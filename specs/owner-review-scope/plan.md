@@ -4,7 +4,7 @@
 
 Stdlib Python 3.11, `cli/wuwei/` (runtime cap 4,400 lines). Touched: `verdict.py` (parse, FORMAT),
 `evidence.py` (`owned`, a new `owner_due`, the owner gap in `gaps`), `report.py` (day merges),
-`charters/_gate.md`, `charters/sentinel-security.md`, docs. No new config key, no new door.
+`charters/sentinel-security.md`, docs. No new config key, no new door.
 
 ## Design
 

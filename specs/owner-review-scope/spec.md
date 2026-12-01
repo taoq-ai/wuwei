@@ -13,7 +13,7 @@ this change it owes one on such a PR only when one of these holds:
 1. The latest arch verdict for the PR says `Breaking: yes`.
 2. The latest security verdict for the PR says `Trust: widened: <what>`. `Trust:` is a new line in
    the verdict shape: `none`, or `widened: <which trust path a caller can now reach>`. The
-   sentinel-security charter and the gate charter's shape name it, and the parser reads it.
+   sentinel-security charter and the parser's `FORMAT` name it, and the parser reads it.
 3. The touched path is marked always-review in `owner_paths` (an entry that starts `always:`).
 4. The diff changes the owner-review rule itself or a verdict shape: `cli/wuwei/verdict.py`, or an
    `evidence.py` patch whose changed lines or hunk headers name the owner rule (`owner`, `owned`).
@@ -67,8 +67,9 @@ Acceptance, restated:
 - FR-003: rule 4 holds on any PR.
 - FR-004: with owner paths and no owner review owed, `gaps` adds a process line naming the paths
   and the gates; the merge door records it and the day report lists it as its own line.
-- FR-005: the charters (`_gate.md`, `sentinel-security.md`), `verdict.FORMAT`, docs/design.md and
-  the site page say so; the agents are rebuilt and `.claude/` re-vendored.
+- FR-005: `charters/sentinel-security.md`, `verdict.FORMAT`, docs/design.md and the site pages say
+  so (the shared charters stay as they are: sentinel-arch sits at its word ceiling); the agents are
+  rebuilt and `.claude/` re-vendored.
 
 ## Rollback
 
