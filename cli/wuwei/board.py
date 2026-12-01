@@ -31,8 +31,7 @@ def andon(root, repo, reason='', clear=False):
 
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
     try:
-        return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
-                   for repo, n in (p.split('#') for p in prs))
+        return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ()) for repo, n in (p.split('#') for p in prs))
     except (gh.GhError, TypeError):  # an unreadable host keeps the owe
         return False
 
@@ -112,8 +111,7 @@ def compute(root, everything=False):
                          else evidence.gap('awaiting plan approval', actionable=False, owner=True))
                 out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + evidence.uncounted(root, item['id'])})
             for pr in linked:
-                out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
-                            'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
+                out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
     for item in (i for i in open_items if not i.get('repo')):  # a reply has no repository; see replies()
         out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap('no repository named for this item')]})
     said, ignored = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, lambda d: evidence.gap(f'ignored answer {d["url"]} by {d["author"]}: {d["reason"]}', actionable=False, owner=True)  # noqa: E731
@@ -145,15 +143,13 @@ def queue(root, out, items):
     """Finish before starting: an open item is in progress with an open PR, a live builder seat under STALE_HOURS or a running
     Codex job. Free slots under the WIP limit go to the highest-score items with no PR; the rest wait, queued."""
     cap, found = limit(root, 'WIP limit', 4), {i['id'].lower(): i for i in items}
-    busy = found.keys() & ({r['item'].lower() for r in out if r['pr']}
-                           | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True) if s.get('role') == 'builder'}
+    busy = found.keys() & ({r['item'].lower() for r in out if r['pr']} | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True) if s.get('role') == 'builder'}
                            | {k for k, i in found.items() if i.get('job') and job(root, i['job']).startswith('job running')})
     free = cap - len(busy)
     fresh = [r for r in out if r['item'].lower() not in busy and r['gaps'][:1] and r['gaps'][0]['text'] == 'no pull request yet']
     for row in sorted(fresh, key=lambda r: r.get('score') if isinstance(r.get('score'), (int, float)) else 0, reverse=True):
         if (free := free - 1) < 0:
-            row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False),
-                           *(dict(g, actionable=False) for g in row['gaps'][1:])]
+            row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False), *(dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
 
 
@@ -185,8 +181,7 @@ def flow(root, out):
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
         row['score'] = plan.cost(item, rows, days)
-        seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
-                                           last.get((row['pr'] or '').lower())))), default=None)
+        seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()), last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
         if waits := [a for a in item.get('after') or () if (found.get(a) or {}).get('status', 'open') == 'open']:
             row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False), *(dict(g, actionable=False) for g in row['gaps'])]
@@ -194,8 +189,7 @@ def flow(root, out):
                                                                                    or not row['pr'] and item.get('host') == 'session' and item.get('session')):
             row['stale'] = True  # a session builder with no PR: a dead session surfaces here (builder-host)
             row['gaps'] = [evidence.gap(f'stale: no event since {row["last"][:16]}, ' + ('no live seat' if row['pr'] else f'no PR from builder session {item["session"]}')), *row['gaps']]
-    return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
-                                      r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
+    return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'], r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
 
 
 def job(root, path):  # only the Codex companion job file the planner registered with plan run --job; no plugin folder is scanned (#1201)

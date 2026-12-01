@@ -133,13 +133,12 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
 
 
 def _answered(root):
-    """gh-ask-in: a reply quoting an open question's id is recorded as a widget answer (hook._answers, with its URL, author and head) and restores
-    the item only from the owner's login (or the class's answerer: plan:, goal met, scope: on an open goal), never gh's own, after the question,
-    unedited, exactly one offered label; one-way:, trust: and owner review: only by an approval at the asked head. The rest are ask.ignored rows.
-    No reply text is kept or printed."""
+    """gh-ask-in: a reply to an open question, recorded through hook._answers only by the owner (or the class's answerer), never gh's own login, after it,
+    unedited, exactly a label and its id; one-way:, trust: and owner review: by an approval at the asked head. Others are ask.ignored; no reply text is kept."""
     owner, done, out = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, []
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
+    edited = lambda node: gh.run(['api', 'graphql', '-f', 'query=query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}', '-f', f'id={node}'])['data']['node']['lastEditedAt']  # noqa: E731
     for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if owner and guards.GITHUB(root) else ():
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
         if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
@@ -157,18 +156,16 @@ def _answered(root):
                 why = (f'from {who}, the login gh writes as here' if who == me else f'from {who}, not the owner' if who not in allowed else 'older than the question' if when <= asked
                        else (f'at {str(c["commit_id"])[:7]}, not the asked head {bound[:7]}' if c['commit_id'] != bound else '') if 'commit_id' in c
                        else 'edited' if c.get('updated_at') != when else f'{cls} takes an approving review at {bound[:7]}, not a comment' if bound
-                       else 'not exactly one offered label and the question id' if not label else 'edited' if gh.edited(c['node_id']) else '')
+                       else 'not exactly one offered label and the question id' if not label else 'edited' if edited(c['node_id']) else '')
                 head = not why and at[1] == 'pull' and tip(repo, n)
                 why = why or next((f'{r}#{m} moved from {h[:7]} to {now[:7]}: ask again at the new head' for r, m, h in [(repo, n, bound)] * bool(bound)
                                    + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
                 if not why:
-                    out += hook._answers(root, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
                     item and plan.mark(root, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
-                    out.append(f'{d.get("item") or cls} answered {label or "Approve"} by {who} at {url}')
+                    out += hook._answers(root, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})}) + [
+                        f'{d.get("item") or cls} answered {label or "Approve"} by {who} at {url}']
                     break
-                if (url, why) not in seen:
-                    seen.add((url, why))
-                    ws.record(root, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
+                (url, why) in seen or seen.add((url, why)) or ws.record(root, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
         except (gh.GhError, KeyError, TypeError, StopIteration) as exc:  # nothing recorded: the next pass reads it again
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
     return out
@@ -181,8 +178,7 @@ def cmd_watch(args):
         ws.record(root, 'watch.pass', {'summary': args.record})
     passes = ws.rows(root, 'watch.pass')
     open_replies = [r for r in board.replies(root)]
-    print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
-          f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
+    print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} ' f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
 
 
 def cmd_andon(args):
@@ -200,8 +196,7 @@ def cmd_evidence(args):
         print(f'recorded {args.pr} in {args.record}/case.json; copy it under tests/replay/ to hold future versions to it')
         return 1 if gaps else 0
     gaps = evidence.blocking(evidence.gaps(_root(), *_ref(args.pr)))
-    print(json.dumps(gaps, indent=1) if args.json else '\n'.join(
-        f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
+    print(json.dumps(gaps, indent=1) if args.json else '\n'.join(f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0
 
 
@@ -275,8 +270,7 @@ def main(argv=None):
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = sub.add_parser('plan', help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
-                       description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
+    p = sub.add_parser('plan', help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter, description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
         p.add_argument(name, nargs='?')

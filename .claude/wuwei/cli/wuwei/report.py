@@ -58,8 +58,7 @@ def day(root, date=None):
     stops = Counter(r['data'].get('role') for r in rows('seat.stopped'))
     verdicts = Counter(f'{r["data"].get("gate")} {r["data"].get("verdict")}' for r in rows('attest'))
     out += ['', '## Seats and gates', 'Seats: ' + (', '.join(f'{k} {v}' for k, v in sorted(stops.items())) or 'none') + '.',
-            'Verdicts: ' + (', '.join(f'{k} {v}' for k, v in sorted(verdicts.items())) or 'none') + '.',
-            f'Verdicts missing after a reminder: {len(rows("verdict.missing"))}.']
+            'Verdicts: ' + (', '.join(f'{k} {v}' for k, v in sorted(verdicts.items())) or 'none') + '.', f'Verdicts missing after a reminder: {len(rows("verdict.missing"))}.']
     given = [(g, a, f, (m := re.match(r'([\w:-]+)\s*([+-]):', f)) and f'{m[1]} {m[2]}') for g, a, _, f in dict.fromkeys((d.get('role'), d.get('agent'), d.get('session'), f) for d in [r['data'] for r in rows('seat.stopped')] for f in d.get('feedback') or ())]  # a twice-stopped seat once
     out += ['Feedback: ' + (', '.join(f'{k} {n}' for k, n in Counter(s or 'unnamed' for *_, s in given).most_common()) or 'none') + '.']
     out += [f'- {g} ({str(a or "?")[:12]}) on {f}' for g, a, f, s in given if s and s.endswith('-')][:10]
@@ -79,8 +78,7 @@ def since_checkpoint(root, date):
     if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and row.get('ts', '').startswith(date)]):
         return []
     after = Counter(row['kind'] for row in rows[marks[-1] + 1:])
-    return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',
-            ', '.join(f'{kind} {n}' for kind, n in sorted(after.items())) or 'nothing recorded']
+    return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)', ', '.join(f'{kind} {n}' for kind, n in sorted(after.items())) or 'nothing recorded']
 
 
 def learning(root):
@@ -109,8 +107,7 @@ def learning(root):
                 out.append(f'- escaped: {ref} reverted by #{revert["number"]}; it passed: {", ".join(passed) or "no gate"}')
         spent = evidence.budget(root, repo)
         if spent['cfr'] is not None:
-            out.append(f'- {repo}: change failure rate {spent["cfr"]:.0%} over 28 days ({spent["merged"]} merges; '
-                       + ('tiers raised one step)' if spent['raised'] else 'tiers as planned)'))
+            out.append(f'- {repo}: change failure rate {spent["cfr"]:.0%} over 28 days ({spent["merged"]} merges; ' + ('tiers raised one step)' if spent['raised'] else 'tiers as planned)'))
         out += [f'- Unplanned: {repo}#{pr["number"]} {pr["title"]}' for pr in unplanned[:10]]
         if recent := sorted((pr for pr in merged if pr['mergedAt'] >= week), key=lambda pr: pr['number']):
             pick = int(hashlib.sha256(f'{ws.now().isocalendar()[:2]}{repo}'.encode()).hexdigest(), 16) % len(recent)
@@ -142,8 +139,7 @@ def learning(root):
             f'- departures from the model table: {sum(1 for d in gone if d.get("reason"))} with a Model reason: line, {sum(1 for d in gone if not d.get("reason"))} without, over {len(gone)} departures ({sum(1 for d in started if d.get("departed") not in ("yes", "no"))} launches unmeasured)']
     if unrecorded := sum(1 for d in started if {'unrecorded', 'unmeasured'} & {d.get('model', 'unrecorded'), d.get('effort', 'unrecorded')}):
         out.append(f'- model or effort unrecorded on {unrecorded} launches')
-    out += [f'- exception: {d["pr"]} at {d["head"]}: {d["gap"]}' for d in (row['data'] for row in ws.rows(root, 'ruling'))
-            if d.get('kind') == 'exception' and d.get('approved')]
+    out += [f'- exception: {d["pr"]} at {d["head"]}: {d["gap"]}' for d in (row['data'] for row in ws.rows(root, 'ruling')) if d.get('kind') == 'exception' and d.get('approved')]
     return out
 
 
@@ -174,7 +170,6 @@ def dora(root, window=28, today=None):
             table[repo] = {'unmeasured': str(exc)}
             continue
         table[repo] = {'lead_time_hours': round(statistics.median(_hours(pr['createdAt'], pr['mergedAt']) for pr in merged), 1)
-            if merged else 'unmeasured', 'deploys': len(deploys), 'deploy_source': source, 'merged': len(merged),
-            'change_failure_rate': round(min(failed / len(merged), 1), 2) if merged else 'unmeasured',
+            if merged else 'unmeasured', 'deploys': len(deploys), 'deploy_source': source, 'merged': len(merged), 'change_failure_rate': round(min(failed / len(merged), 1), 2) if merged else 'unmeasured',
             'time_to_restore': round(statistics.median(_hours(*r) for r in restored), 1) if restored else 'unmeasured'}
     return table

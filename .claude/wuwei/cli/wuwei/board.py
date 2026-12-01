@@ -31,8 +31,7 @@ def andon(root, repo, reason='', clear=False):
 
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
     try:
-        return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
-                   for repo, n in (p.split('#') for p in prs))
+        return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ()) for repo, n in (p.split('#') for p in prs))
     except (gh.GhError, TypeError):  # an unreadable host keeps the owe
         return False
 
@@ -56,7 +55,7 @@ ADOPT_DAYS = 7
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
-    login = evidence.owner_login(root)
+    login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 
@@ -112,12 +111,14 @@ def compute(root, everything=False):
                          else evidence.gap('awaiting plan approval', actionable=False, owner=True))
                 out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + evidence.uncounted(root, item['id'])})
             for pr in linked:
-                out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
-                            'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
+                out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
     for item in (i for i in open_items if not i.get('repo')):  # a reply has no repository; see replies()
         out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap('no repository named for this item')]})
-    out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'waiting on {why}', actionable=False, owner=True)]}
+    said, ignored = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, lambda d: evidence.gap(f'ignored answer {d["url"]} by {d["author"]}: {d["reason"]}', actionable=False, owner=True)  # noqa: E731
+    skipped = [r['data'] for r in ws.rows(root, 'ask.ignored') if r['data'].get('id') not in said]  # replies the watch refused (gh-ask-in)
+    out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'waiting on {why}', actionable=False, owner=True)] + [ignored(d) for d in skipped if d.get('ask') in why]}
             for i in plan.items(root) if i.get('status') == 'parked' and (why := str(i.get('reason') or '')).startswith('owner: ')]  # wuwei ask parked it
+    out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
     out = answers + flow(root, out)  # owed replies stay first
     (busy, cap), live, prs = queue(root, out, open_items), running(root, hosted=True), [r for r in out if r['pr']]  # a duty's text moves only with its count, so a Stop reminds again only then
     crowd, ceiling = max([[s['session'] for s in live].count(s['session']) for s in live], default=0), limit(root, 'Seat ceiling', 8)
@@ -142,15 +143,13 @@ def queue(root, out, items):
     """Finish before starting: an open item is in progress with an open PR, a live builder seat under STALE_HOURS or a running
     Codex job. Free slots under the WIP limit go to the highest-score items with no PR; the rest wait, queued."""
     cap, found = limit(root, 'WIP limit', 4), {i['id'].lower(): i for i in items}
-    busy = found.keys() & ({r['item'].lower() for r in out if r['pr']}
-                           | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True) if s.get('role') == 'builder'}
+    busy = found.keys() & ({r['item'].lower() for r in out if r['pr']} | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True) if s.get('role') == 'builder'}
                            | {k for k, i in found.items() if i.get('job') and job(root, i['job']).startswith('job running')})
     free = cap - len(busy)
     fresh = [r for r in out if r['item'].lower() not in busy and r['gaps'][:1] and r['gaps'][0]['text'] == 'no pull request yet']
     for row in sorted(fresh, key=lambda r: r.get('score') if isinstance(r.get('score'), (int, float)) else 0, reverse=True):
         if (free := free - 1) < 0:
-            row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False),
-                           *(dict(g, actionable=False) for g in row['gaps'][1:])]
+            row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False), *(dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
 
 
@@ -182,8 +181,7 @@ def flow(root, out):
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
         row['score'] = plan.cost(item, rows, days)
-        seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
-                                           last.get((row['pr'] or '').lower())))), default=None)
+        seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()), last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
         if waits := [a for a in item.get('after') or () if (found.get(a) or {}).get('status', 'open') == 'open']:
             row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False), *(dict(g, actionable=False) for g in row['gaps'])]
@@ -191,8 +189,7 @@ def flow(root, out):
                                                                                    or not row['pr'] and item.get('host') == 'session' and item.get('session')):
             row['stale'] = True  # a session builder with no PR: a dead session surfaces here (builder-host)
             row['gaps'] = [evidence.gap(f'stale: no event since {row["last"][:16]}, ' + ('no live seat' if row['pr'] else f'no PR from builder session {item["session"]}')), *row['gaps']]
-    return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
-                                      r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
+    return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'], r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
 
 
 def job(root, path):  # only the Codex companion job file the planner registered with plan run --job; no plugin folder is scanned (#1201)

@@ -56,14 +56,12 @@ def pr(repo, number):
     checks = {c['name']: c for c in sorted(run(['api', f'repos/{repo}/commits/{head}/check-runs?per_page=100']).get(
         'check_runs', []), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
     statuses = run(['api', f'repos/{repo}/commits/{head}/status']).get('statuses', [])
-    return {**_summary(data), 'mergeableState': data.get('mergeable_state'),
-            'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
+    return {**_summary(data), 'mergeableState': data.get('mergeable_state'), 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                        'patch': f.get('patch'), 'renamed': f.get('previous_filename') or ''} for f in pages(f'{base}/files')],
             'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(), 'conclusion': (c.get('conclusion') or '').upper()} for c in checks]
             + [{'context': s['context'], 'state': (s.get('state') or '').upper(), 'url': s.get('target_url')} for s in statuses],
             'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
-            'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
-                         'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
+            'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'), 'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
 
 
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
@@ -110,8 +108,7 @@ def unanswered_threads(repo, number, logins, since=''):
 def compare(repo, older, newer):
     """Status, commits and files (in the shape pr() gives) from older to newer, each a sha or a branch."""
     data = run(['api', f'repos/{repo}/compare/{older}...{newer}'])
-    return {**data, 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
-                              'patch': f.get('patch')} for f in data.get('files') or ()]}
+    return {**data, 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0), 'patch': f.get('patch')} for f in data.get('files') or ()]}
 
 
 def has_path(repo, path):
@@ -144,8 +141,7 @@ def rules(repo, branch):
 
 def required_checks(repo, branch):  # protection then rulesets, each once; the branch read needs read access only, no 404 when unprotected
     found = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']['contexts']
-    return list(dict.fromkeys(found + [
-        c['context'] for r in rules(repo, branch) if r['type'] == 'required_status_checks' for c in r['parameters']['required_status_checks']]))
+    return list(dict.fromkeys(found + [c['context'] for r in rules(repo, branch) if r['type'] == 'required_status_checks' for c in r['parameters']['required_status_checks']]))
 
 
 def file(repo, path, ref=None):

@@ -3,10 +3,8 @@
 import json
 from pathlib import Path
 
-DESCRIPTIONS = {'lead': 'Discovery, scope, tier and ranked candidates for a WUWEI plan pass.',
-    'builder': 'Builds one WUWEI plan item test first in its own branch and worktree.',
-    'shepherd': 'Owns WUWEI pull requests from raise to merge, with reviewers, threads, CI and conflicts.',
-    'steward': 'Reads the WUWEI day at a close and writes the retro with the smallest rule changes.',
+DESCRIPTIONS = {'lead': 'Discovery, scope, tier and ranked candidates for a WUWEI plan pass.', 'builder': 'Builds one WUWEI plan item test first in its own branch and worktree.',
+    'shepherd': 'Owns WUWEI pull requests from raise to merge, with reviewers, threads, CI and conflicts.', 'steward': 'Reads the WUWEI day at a close and writes the retro with the smallest rule changes.',
     'sentinel-arch': 'Independent WUWEI architecture gate for one item at one head.', 'sentinel-quality': 'Independent WUWEI quality gate for one item at one head.',
     'sentinel-security': 'Independent WUWEI security gate for one item at one head.', 'sentinel-goal': 'Independent WUWEI goal gate for one item at one head.'}
 AUTHORING = {'lead', 'builder', 'shepherd', 'steward'}
@@ -15,8 +13,7 @@ PATHS, CONFLICT = 'on risky, owner or contract paths', 'for a conflict where bot
 TABLE = {'lead': {'': 'Opus 5.5 xhigh'}, 'sentinel-goal': {'': 'Sonnet 5.5 high', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'},
          'sentinel-arch': {'': 'Opus 5.5 high'}, 'steward': {'': 'Opus 5.5 high'}, 'shepherd': {'': 'Sonnet 5.5 medium', CONFLICT: 'Opus 5.5 high'},
          'builder': {'': 'Opus 5.5 medium', 'light': 'Sonnet 5.5 medium', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'},
-         'sentinel-security': {'': 'Opus 5.5 high', 'full': 'Opus 5.5 xhigh', PATHS: 'Opus 5.5 xhigh'},
-         'sentinel-quality': {'': 'Sonnet 5.5 high', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'}}
+         'sentinel-security': {'': 'Opus 5.5 high', 'full': 'Opus 5.5 xhigh', PATHS: 'Opus 5.5 xhigh'}, 'sentinel-quality': {'': 'Sonnet 5.5 high', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'}}
 
 
 def render(plugin, role, tools):
@@ -40,8 +37,7 @@ def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
     body = render(plugin, role, []).split('-->\n\n', 1)[1]
     model, effort = codex_setting(role, models, tier)
-    return ('# Generated from charters/ by wuwei init --codex; edit the charters, not this file.\n'
-            f'name = {json.dumps(role)}\ndescription = {json.dumps(DESCRIPTIONS[role])}\n'
+    return ('# Generated from charters/ by wuwei init --codex; edit the charters, not this file.\n' f'name = {json.dumps(role)}\ndescription = {json.dumps(DESCRIPTIONS[role])}\n'
             f'model = {json.dumps(model)}\nmodel_reasoning_effort = {json.dumps(effort)}\n' f"developer_instructions = '''\n{body}'''\n")
 
 
@@ -56,5 +52,4 @@ def build(plugin):
 
 def stale(plugin):
     base = Path(plugin) / 'agents'
-    return [role for role, tools in _grants(plugin).items() if not (base / f'{role}.md').is_file()
-            or (base / f'{role}.md').read_text(encoding='utf-8') != render(plugin, role, tools)]
+    return [role for role, tools in _grants(plugin).items() if not (base / f'{role}.md').is_file() or (base / f'{role}.md').read_text(encoding='utf-8') != render(plugin, role, tools)]

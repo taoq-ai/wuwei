@@ -138,8 +138,7 @@ def config(root):
     table, [merge] owner paths, a [telemetry] table)."""
     data = raw_config(root)
     out = {**DEFAULTS, **{key: value for key, value in data.items() if key in DEFAULTS}}
-    out['repos'] = [r['name'] if isinstance(r, dict) else r for r in out['repos'] if isinstance(r, (str, dict))
-                    and (isinstance(r, str) or isinstance(r.get('name'), str))]
+    out['repos'] = [r['name'] if isinstance(r, dict) else r for r in out['repos'] if isinstance(r, (str, dict)) and (isinstance(r, str) or isinstance(r.get('name'), str))]
     if isinstance(out['prioritisation'], dict):
         out['prioritisation'] = out['prioritisation'].get('framework', DEFAULTS['prioritisation'])
     if isinstance(out['tracker'], dict):
@@ -157,8 +156,7 @@ def config(root):
 def retired(root):
     """Top-level keys and tables 1.0 does not read, and the 0.34 table shapes it rewrites."""
     data = raw_config(root)
-    shapes = [key for key in DEFAULTS if isinstance(data.get(key), dict) and key != 'models'
-              or key == 'repos' and any(isinstance(r, dict) for r in data.get('repos', []))]
+    shapes = [key for key in DEFAULTS if isinstance(data.get(key), dict) and key != 'models' or key == 'repos' and any(isinstance(r, dict) for r in data.get('repos', []))]
     return sorted(set(data) - set(DEFAULTS)) + sorted(f'{key} (0.34 shape)' for key in shapes)
 
 
@@ -173,8 +171,7 @@ def _toml(value):
 
 
 def write_config(root, data):
-    atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
-                         for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
+    atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n' for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
 
 
 def set_config(root, key, value):
@@ -267,8 +264,7 @@ def record(root, kind, data):
     with open(path, 'a+', encoding='utf-8', newline='') as handle, _locked(handle):  # in turn (#1057), \n on every OS
         handle.seek(0)
         mine = _parse(handle.read())
-        row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
-               'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
+        row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data, 'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
         row['hash'] = _digest(row)
         handle.write(json.dumps(row, sort_keys=True) + '\n')
     return row

@@ -118,6 +118,7 @@ def test_an_answerer_login_answers_plan_questions_only_when_set(root, parked, mo
     assert cli.main(['watch']) == 0
     assert [r['data']['id'] for r in ws.rows(root, 'prompt')] == ['q1'] and ws.rows(root, 'plan.approved')
     assert {r['data']['id']: r['data']['reason'] for r in ws.rows(root, 'ask.ignored')}['q2'] == 'from paperclip, not the owner'
+    assert ignored(root, 'owner') == [f'ignored answer {URL.format("issues", 7, 102)} by paperclip: from paperclip, not the owner']  # q1 answered: off the board
 
 
 def test_without_owner_on_github_watch_reads_no_comments(root, parked):
