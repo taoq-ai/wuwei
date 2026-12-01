@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.6.0](https://github.com/taoq-ai/wuwei/compare/v5.5.0...v5.6.0) (2026-12-01)
+
+
+### Features
+
+* **ask:** post owner questions on GitHub and park the item under owner-on-github ([#1310](https://github.com/taoq-ai/wuwei/issues/1310)) ([766c491](https://github.com/taoq-ai/wuwei/commit/766c4912dd1531ab8c7aad353c5f116b89893ee4))
+* **sync:** sync wuwei/state on a host that sets WUWEI_SYNC=1 ([#1309](https://github.com/taoq-ai/wuwei/issues/1309)) ([76be142](https://github.com/taoq-ai/wuwei/commit/76be1428ebe18981b243384650a2f3f1e996cdcb))
+* **watch:** record an owner answer on GitHub like a widget answer, only from the owner's login ([#1311](https://github.com/taoq-ai/wuwei/issues/1311)) ([99cc8ff](https://github.com/taoq-ai/wuwei/commit/99cc8ffb0b61b7ae1e7d78c18b5537ceb8efc32c))
+
+
+### Documentation
+
+* **builder:** behaviour claims in a PR body name their evidence or read unverified ([#1307](https://github.com/taoq-ai/wuwei/issues/1307)) ([654e946](https://github.com/taoq-ai/wuwei/commit/654e946dc698b41640279a49261431f0f4072c45))
+
 ## [5.5.0](https://github.com/taoq-ai/wuwei/compare/v5.4.0...v5.5.0) (2026-11-10)
 
 
