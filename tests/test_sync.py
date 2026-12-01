@@ -370,3 +370,21 @@ def test_a_push_never_sends_a_file_holding_a_token_or_the_canary(remote, tmp_pat
     assert 'held credentials/gh, env, goals.md' in sync.push(a)
     assert 'branch copy' not in sync.pull(a) and (a / ws.DIR / 'goals.md').read_text() == f'ship {canary}\n'  # a held owner file is not taken back
     assert git(a, 'show', 'origin/wuwei/state:goals.md') == 'ship it'
+    ws.record(a, 'beside-a-held-file', {})  # a push that sends something keeps the held file's synced digest
+    assert sync.push(a).startswith('pushed') and 'branch copy' not in sync.pull(a)
+    assert (a / ws.DIR / 'goals.md').read_text() == f'ship {canary}\n'
+
+
+def test_a_push_after_a_plan_merge_still_holds_a_file_with_a_token(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    plan.add(a, 'I-1', 'one', 'G-1', 'acme/app', 'light', SCORES)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    plan.add(a, 'I-2', 'two', 'G-1', 'acme/app', 'light', SCORES)
+    sync.push(a)
+    (b / ws.DIR / 'env').write_text('TOKEN=ghp_' + 'A1b2' * 9 + '\n')
+    ws.record(b, 'from-b', {})
+    assert 'held env' in sync.push(b)  # the branch plan changed since b's pull: the push merges it first
+    assert 'env' not in git(b, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
+    assert [i['id'] for i in plan.items(b)] == ['I-1', 'I-2']
