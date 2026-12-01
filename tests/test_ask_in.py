@@ -5,7 +5,7 @@ import pytest
 
 from conftest import HEAD, OLD, footer, make_pr, write_plan
 from wuwei import __main__ as cli
-from wuwei import board, guards, plan, ws
+from wuwei import board, gh, guards, hook, plan, ws
 
 URL = 'https://github.com/acme/app/{}/{}#issuecomment-{}'
 ASKED, LATER = '2026-12-01T10:00:00Z', '2026-12-01T10:05:00Z'
@@ -155,3 +155,43 @@ def test_a_scope_answerer_counts_only_on_an_open_goal(root, parked, monkeypatch,
     assert cli.main(['watch']) == 0
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{'scope: also cover B?': 'Change'}] * answered
     assert plan.find(root, 'A')['status'] == ('open' if answered else 'parked')
+
+
+def refuse_user(monkeypatch, fake):
+    """GET /user refused, as for a GitHub App installation token; returns the list of those calls."""
+    calls = []
+
+    def run(args, timeout=30):
+        if args[:2] == ['api', 'user']:
+            calls.append(args)
+            raise gh.GhError('HTTP 403: Resource not accessible by integration')
+        return fake(args, timeout)
+    monkeypatch.setattr(gh, 'run', run)
+    return calls
+
+
+@pytest.mark.parametrize('bot, answered', [('weft-rnd[bot]', True), ('', False)], ids=['bot-login-set', 'no-bot-login'])
+def test_an_app_token_refused_on_user_reads_the_bot_login_once_per_pass(root, parked, monkeypatch, capsys, bot, answered):
+    monkeypatch.setenv('WUWEI_BOT_LOGIN', bot)
+    calls = refuse_user(monkeypatch, parked)
+    ask(root, parked, 'scope: also cover B?')
+    ask(root, parked, 'scope: and C?', item=None, qid='q2')
+    parked.issue_comments['42'] += [comment(101, 'weft-rnd[bot]', 'Approve q1'), comment(102, 'the-owner', 'Approve q1'), comment(103, 'the-owner', 'Change q2')]
+    assert cli.main(['watch']) == 0
+    assert len(calls) == 1  # one lookup per pass
+    assert [r['data']['author'] for r in ws.rows(root, 'prompt')] == ['the-owner'] * 2 * answered
+    assert plan.find(root, 'A')['status'] == ('open' if answered else 'parked')
+    assert answered or 'WUWEI_BOT_LOGIN' in capsys.readouterr().out
+    assert sum('issues/42/comments' in c[1] for c in parked.calls if len(c) > 1) == answered  # the issue read once for both questions
+
+
+def test_the_answer_is_recorded_before_the_item_is_restored(root, parked, monkeypatch):
+    ask(root, parked, 'scope: also cover B?')
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
+
+    def full(root, kept):
+        raise OSError('ledger full')
+    monkeypatch.setattr(hook, '_answers', full)
+    with pytest.raises(OSError):
+        cli.main(['watch'])
+    assert plan.find(root, 'A')['status'] == 'parked'  # the next pass reads the answer again

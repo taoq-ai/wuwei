@@ -23,7 +23,8 @@ TEMPLATES = ('.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.
 # Each engine's artifacts per tier, read at the PR head: (path under the feature, rule).
 SPEC_RULES = {'.specify': (r'^(specs/[^/]+/)(spec\.md)$', {'standard': (('spec.md', 'present'), ('plan.md', 'present'), ('tasks.md', 'checked')),
                                        'full': (('spec.md', 'clarified'), ('analysis.md', 'clean'), ('checklists/', 'checked'))}),
-    'openspec': (r'^(openspec/changes/(?:archive/)?[^/]+/)(proposal\.md|specs/.+)$', {'standard': (('proposal.md', 'present'), ('specs/', 'present'), ('tasks.md', 'checked')), 'full': ()}),}
+    'openspec': (r'^(openspec/changes/(?:archive/)?[^/]+/)(proposal\.md|specs/.+)$', {'standard': (('proposal.md', 'present'),
+                                                                          ('specs/', 'present'), ('tasks.md', 'checked')), 'full': ()}),}
 # The plan item a PR names: the WUWEI footer ([WUWEI <version>](<site>) · Item <id> · ...), or a WUWEI-Item: line.
 ITEM = re.compile(r'(?:WUWEI-Item:|\[WUWEI[^\]\n]*\]\([^)\n]*\)[^\n]*?\bItem\b)[ \t:]*\\?`?([\w.-]+)')
 BOX = re.compile(r'^\s*[-*] \[([ xX])\]', re.M)
@@ -282,7 +283,8 @@ def newer(root, repo, v, held, head):
 def needed(root, tier, files, item=None, rose=bool):
     """The gates a change needs: the tier is the ceiling, the diff decides (#1050). Docs alone need none; security comes for risky or owner
     paths, arch for a contract or a wide change of all but prose; full all four. At smart the domain sets a floor measured signals raise."""
-    code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path']) or not DOCS.search(f['path']) and not f['path'].startswith(('specs/', 'openspec/'))]
+    code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path'])
+            or not DOCS.search(f['path']) and not f['path'].startswith(('specs/', 'openspec/'))]
     wide = [f for f in files if not PROSE.match(f['path']) or f['path'].startswith(('specs/', 'openspec/'))]
     risky = owned(root, code) or any(RISKY.search(p) for p in code)
     if tier == 'full' and code:
@@ -309,7 +311,8 @@ def rose(repo, pr, files):
         except (gh.GhError, SyntaxError, ValueError, RecursionError):
             return None
     return any(now is None or any(n >= MCCABE and n > (was or {}).get(k, 0) for k, n in now.items()) for path in [f['path'] for f in files
-               if f['path'].endswith('.py') and f.get('additions') and not TEST.search(f['path'])] for was, now in [(count(path, pr.get('baseRefOid'), {}), count(path, pr.get('headRefOid'), {}))])
+               if f['path'].endswith('.py') and f.get('additions') and not TEST.search(f['path'])]
+               for was, now in [(count(path, pr.get('baseRefOid'), {}), count(path, pr.get('headRefOid'), {}))])
 
 
 def lines(files):
@@ -356,7 +359,8 @@ def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard',
         return []
     delta = compare(root, repo, last, head)['files']
     if base:  # a file whose patch from the base, line numbers aside, is the same at both heads is out; one GitHub omits moves
-        was, now = ({f['path']: (re.sub(r'(?m)^@@.*', '@@', f['patch']) if isinstance(f.get('patch'), str) else object(), f) for f in compare(root, repo, base, sha)['files']} for sha in (last, head))
+        was, now = ({f['path']: (re.sub(r'(?m)^@@.*', '@@', f['patch']) if isinstance(f.get('patch'), str) else object(), f)
+                     for f in compare(root, repo, base, sha)['files']} for sha in (last, head))
         made = re.findall(r'[^\s`,]+', ' '.join(re.findall(rf'(?im)^[-*\s]*Generated \({re.escape(repo)}, [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\):(.*)$',
             path.read_text(encoding='utf-8')))) if (path := Path(root) / ws.DIR / 'standards.md').is_file() else []
         moved = [p for p in was.keys() | now.keys() if (was.get(p) or [0])[0] != (now.get(p) or [0])[0] and (not any(fnmatch.fnmatch(p, g) for g in made)
@@ -401,7 +405,8 @@ def breaking_gaps(root, ref, pr, item_id):
         ours = v['ref'].lower() in (ref.lower(), repo.lower())  # another PR's yes holds only on this line: a squash leaves it (#1292)
         if ours and newer(root, repo, v, said, head) or v['breaking'] and (ours or ancestor(root, repo, v['head'], head)):
             said = v
-    rulings = [r['data'] for r in ws.rows(root, 'ruling') if r['data'].get('kind') == 'breaking' and r['data'].get('pr') == ref and head.startswith(r['data'].get('head') or '-')]
+    rulings = [r['data'] for r in ws.rows(root, 'ruling') if r['data'].get('kind') == 'breaking' and r['data'].get('pr') == ref
+               and head.startswith(r['data'].get('head') or '-')]
     owner = [r['breaking'] for r in rulings if 'breaking' in r][-1:]  # the owner's latest classification at this head
     if not (declared or (owner[0] if owner else said and said['breaking'])):
         return []
@@ -509,7 +514,8 @@ def gaps(root, repo, number, listed=None):
         if approvals and not any(head.startswith(r.get('commit') or '-') for r in approvals) and \
                 any(g['text'].startswith(('CI failing', 'change request outstanding')) for g in found):
             last = approvals[-1]
-            found.append(gap(f'the approval from {last["author"]["login"]} is for {str(last.get("commit"))[:7]}, not the head ' f'{head[:7]}: re-request review if a check wants it at the head'))
+            found.append(gap(f'the approval from {last["author"]["login"]} is for {str(last.get("commit"))[:7]}, not the head '
+                             f'{head[:7]}: re-request review if a check wants it at the head'))
         if owners and not owner_approved(root, repo, pr):
             found.append(gap(f'owner review needed (owner_paths: {", ".join(owners[:3])})', actionable=False, owner=True))
         age = (ws.now() - datetime.datetime.fromisoformat(pr['createdAt'].replace('Z', '+00:00'))).days
@@ -527,7 +533,8 @@ def gaps(root, repo, number, listed=None):
 def excepted(root, ref, head, found):
     """Drop each gap the owner accepted at this head by its exact text or its gate gap's exact gates, never by a part
     of either (case, spacing, end marks and a printed [waiting] aside); each acceptance is an exception on the record."""
-    accepted = {norm(row['data']['gap']) for row in ws.rows(root, 'ruling') if isinstance(row['data'].get('gap'), str) and row['data'].get('kind') == 'exception' and row['data'].get('approved')
+    accepted = {norm(row['data']['gap']) for row in ws.rows(root, 'ruling') if isinstance(row['data'].get('gap'), str)
+                and row['data'].get('kind') == 'exception' and row['data'].get('approved')
                 and row['data'].get('pr') == ref and head.startswith(row['data'].get('head') or '-')} - {''}
     kept = [g for g in found if not {norm(g['text']), norm((GATES.match(g['text']) or ('', ''))[1])} & accepted]
     gone = any(GATES.match(g['text']) for g in found if g not in kept)  # its "verdict ... not counted" lines go with it (#1168)
@@ -536,6 +543,7 @@ def excepted(root, ref, head, found):
 
 def owner_approved(root, repo, pr):
     login, head, ref = owner_login(root), pr['headRefOid'], f'{repo}#{pr["number"]}'  # a review or ruling at the head only (#886)
-    return any((r.get('author') or {}).get('login') == login and r.get('state') == 'APPROVED' and head.startswith(r.get('commit') or '-') for r in pr.get('reviews') or ()) or \
+    return any((r.get('author') or {}).get('login') == login and r.get('state') == 'APPROVED'
+               and head.startswith(r.get('commit') or '-') for r in pr.get('reviews') or ()) or \
         any(row['data'].get('pr') == ref and head.startswith(row['data'].get('head') or '-') and row['data'].get('approved')
             and 'kind' not in row['data'] for row in ws.rows(root, 'ruling'))  # an owner review ruling has no kind

@@ -52,7 +52,8 @@ def cost(item, rows, days=None):
             found['time'] = FIB[min(FIB.index(found['time']) + step, len(FIB) - 1)]
         return found
     try:
-        waiting = sum(delay(r.get('framework', 'wsjf'), aged(r)) for r in rows if r.get('status') == 'open' and item['id'].lower() in {str(a).lower() for a in r.get('after') or ()})
+        waiting = sum(delay(r.get('framework', 'wsjf'), aged(r)) for r in rows
+                      if r.get('status') == 'open' and item['id'].lower() in {str(a).lower() for a in r.get('after') or ()})
         return score(item.get('framework', 'wsjf'), aged(item), waiting)
     except (ValueError, KeyError, TypeError):
         return item.get('score', 0)
@@ -80,7 +81,8 @@ def expedite(rows, item_id):  # at most one expedite item is in progress (open)
 
 
 # The names a lead may give its scores, mapped to the framework's own.
-ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time', 'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
+ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time',
+           'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
 
 
 def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent'):
@@ -130,8 +132,10 @@ def add_from(root, path):
     found = []
     for c in rows:
         scores = c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}
-        found.append(add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'), scores, c.get('why', ''), c.get('promise', ''),
-                         c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'), c.get('class'), c.get('after') or (), c.get('host') or 'agent'))
+        found.append(add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''),
+                         c.get('tier', 'smart'), scores, c.get('why', ''), c.get('promise', ''),
+                         c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
+                         c.get('class'), c.get('after') or (), c.get('host') or 'agent'))
     return found
 
 
@@ -150,7 +154,8 @@ def followup(root, title, repo, goal, why):
     """A small item the process owes itself, such as closing an accepted exception."""
     taken = {item['id'] for item in items(root)}
     item_id = next(f'X-{n}' for n in range(1, len(taken) + 2) if f'X-{n}' not in taken)
-    scores = ({'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf' else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5})
+    scores = ({'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf'
+              else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5})
     item = add(root, item_id, title, goal, repo, 'light', scores, why)
     rows = items(root)
     next(r for r in rows if r['id'] == item_id)['approved'] = True  # the owner accepted the exception
@@ -184,7 +189,8 @@ def owe(root, where, what, who, within='4h', due=None):
         due = (ws.now() + datetime.timedelta(**{unit: int(within[:-1])})).isoformat(timespec='seconds')
     taken = {row['id'] for row in rows}
     item = {'id': next(f'R-{n}' for n in range(1, len(taken) + 2) if f'R-{n}' not in taken), 'kind': 'reply',
-            'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True, 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
+            'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+            'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
     save(root, rows + [item])
     ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due})
     return item

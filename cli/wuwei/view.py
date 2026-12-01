@@ -44,7 +44,8 @@ def goals(root):
 def goal_status(root):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
     said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in ws.rows(root, 'ruling') if (g := r['data']).get('kind') == 'goal.met'}
     seen = [(n, d, *said.get((n, o), (False, ''))) for n, (o, d) in ((k.upper(), v) for k, v in goals(root).items()) if re.fullmatch(r'G-[0-9]+', n)]
-    return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()], [n for n, _, met, _ in seen if met])
+    return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()],
+            [n for n, _, met, _ in seen if met])
 
 
 def _size(item):
@@ -71,7 +72,8 @@ def render(root):
     planned = [g for g in groups if g != 'unplanned']
     effort = sum(_size(i) for i in open_items)
     unit = 'build hours (1 size point = 1 h)' if framework == 'wsjf' else 'seat-days of effort'
-    line = (f'{len(open_items)} items on {len(planned)} goals' + (f' and {len(groups["unplanned"])} unplanned' if 'unplanned' in groups else '') + f', about {effort:g} {unit}; the plan is shown above.')
+    line = (f'{len(open_items)} items on {len(planned)} goals' + (f' and {len(groups["unplanned"])} unplanned' if 'unplanned' in groups else '')
+            + f', about {effort:g} {unit}; the plan is shown above.')
     ai = _ai(root, effort)
     tiles = [(FORMULA[framework], 'ranking'), (f'{effort:g}', unit), (ai[0], f'AI estimate ({ai[1]})'), (str(len(open_items)), 'open items'),
              (str(sum(1 for i in open_items if not i.get('approved'))), 'awaiting approval')]
@@ -92,7 +94,8 @@ def render(root):
         summary = summary[:29] + [f'and {len(summary) - 29} more lines in .wuwei/plan.html']
     body = ''.join(f'<div class="tile"><b>{escape(value)}</b><span>{escape(label)}</span></div>' for value, label in tiles)
     fragment = f'{STYLE}<div class="wv"><h2>Plan</h2><div class="tiles">{body}</div>{"".join(cards)}</div>'
-    page = (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">' '<title>WUWEI plan</title><style>body{margin:0;padding:16px;background:#F4FAF8}@media '
+    page = (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            '<title>WUWEI plan</title><style>body{margin:0;padding:16px;background:#F4FAF8}@media '
             f'(prefers-color-scheme: dark){{body{{background:#102622}}}}</style></head><body>{fragment}</body></html>')
     return page, '\n'.join(summary), line
 

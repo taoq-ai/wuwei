@@ -44,7 +44,13 @@ class. No other class ever takes it.
 ## Clarifications
 
 - The owner rulings of 2026-12-01 (trust: approved) fix the login source, the label and review
-  classes, the edit fields and the answerer design.
+  classes and the edit fields. A separate owner ruling the same day lets an Owner agent answer
+  only `plan:`, `scope:` within an open goal and goal met; the answerer logins implement exactly that.
+- gh's own login is read once per pass. A GitHub App installation token is refused `GET /user`, so
+  then it comes from `WUWEI_BOT_LOGIN` (host setup sets it, for example `weft-rnd[bot]`). With
+  neither, the pass reads no answer: an unknown writer login is never taken as the owner.
+- Each issue's comments are read once per pass, however many questions sit on it.
+- The runtime budget rises from 4,000 to 4,400 lines (owner scope: ruling 2026-12-01, G-5).
 - The token's own login never answers, even when it equals `WUWEI_OWNER`: an agent holding the
   owner's token could otherwise write the answer.
 - A reply without the question id is no answer and is not listed.

@@ -62,7 +62,8 @@ def _scores(row, framework):
 
 def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
     scores = _scores(row, framework)
-    item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''), 'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
+    item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
+            'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
             'framework': framework, 'scores': scores or {}, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
     try:
         item['score'] = plan.score(framework, scores) if scores else 0
@@ -81,7 +82,8 @@ def items(root):
             continue
         if name.lower() not in known:
             title = (row.get('approved_as') or name).split(';')[0].strip() or name
-            _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass', [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
+            _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
+                 [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
             known.add(name.lower())
     lead = next((ws.read_json(p) for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
     candidates = lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []

@@ -49,7 +49,7 @@ def offline(monkeypatch, stub):
     monkeypatch.delenv('GH_TOKEN', raising=False)
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setenv('GH_CONFIG_DIR', str(stub / 'config'))
-    for name in ('WUWEI_OWNER', 'WUWEI_ANSWERER_PLAN', 'WUWEI_ANSWERER_SCOPE', 'WUWEI_ANSWERER_GOAL'):  # owner logins read from the host (gh-ask-in)
+    for name in ('WUWEI_OWNER', 'WUWEI_ANSWERER_PLAN', 'WUWEI_ANSWERER_SCOPE', 'WUWEI_ANSWERER_GOAL', 'WUWEI_BOT_LOGIN'):  # owner logins read from the host (gh-ask-in)
         monkeypatch.delenv(name, raising=False)
 
 

@@ -12,7 +12,8 @@ from wuwei import gh, guards, ws
 ALLOW = ['Bash(git:*)', 'Bash(gh:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
 DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)', 'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
         'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)', 'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
-ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')), ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
+ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
+                                                     ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
 denied = lambda root: [r for r in DENY if '--admin' not in r or 'admin-merge' not in ws.config(root)['allow']]  # noqa: E731 (#1290)
 GOALS = '''# Goals
@@ -108,7 +109,8 @@ def init(directory, cloud=False, codex=False):
 
 def _levels(rule_types):
     merge = 'wall + refused' if {'pull_request', 'required_status_checks'} <= rule_types else 'refused + detected'
-    return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused', 'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
+    return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
+            'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
 
 
 def doctor(root):
@@ -127,7 +129,8 @@ def doctor(root):
              ('canary', 'ok' if (Path(root) / ws.DIR / 'canary').is_file() else 'warn', '.wuwei/canary')]
     if (roles := Path(root) / '.codex' / 'agents').is_dir():
         from wuwei import agents
-        stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file() or (roles / f'{r}.toml').read_text(encoding='utf-8') != agents.render_codex(ws.PLUGIN, r, config['models'])]
+        stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file()
+                 or (roles / f'{r}.toml').read_text(encoding='utf-8') != agents.render_codex(ws.PLUGIN, r, config['models'])]
         rows.append(('codex roles', 'warn' if stale else 'ok', f'stale: {", ".join(stale)}: run wuwei init --codex' if stale else 'match the charters'))
     rows += [(var, 'note', f'set to {os.environ[var]}: {half} advice is off') for var, half in (  # a note: the exit code ignores it
         ('CLAUDE_CODE_EFFORT_LEVEL', 'effort'), ('CLAUDE_CODE_SUBAGENT_MODEL', 'model')) if os.environ.get(var)]

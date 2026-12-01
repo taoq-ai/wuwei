@@ -12,7 +12,8 @@
   (`_label`), GraphQL `lastEditedAt` null, PR heads unmoved. The first valid reply goes through
   `hook._answers` and restores the item; others are `ask.ignored` rows, one per URL and reason.
 - `wuwei ask` tells the owner the exact lines to reply with (`<label> <id>`).
-- `cli/wuwei/gh.py`: line joins only; `_answered` reads a comment's GraphQL `lastEditedAt` through `gh.run`.
+- `cli/wuwei/gh.py`: `edited(node)`, a comment's GraphQL `lastEditedAt`.
+- gh's login once per pass, `WUWEI_BOT_LOGIN` when `GET /user` is refused; each issue read once per pass.
 - `cli/wuwei/hook.py`: `_answers` copies `url`, `author` and `head` into the prompt row when given.
   A widget answer's kept entry never holds these keys.
 - `cli/wuwei/evidence.py`: `owner_login` reads `WUWEI_OWNER` first.
@@ -20,9 +21,9 @@
   one `owner` row. `adopted` reads gh's own login.
 - `skills/wuwei-watch/SKILL.md` step 1 names the GitHub answers; `docs/site/reference.md` the
   watch row.
-- Lines: the change adds 49 runtime lines, freed by formatting-only joins of bracket continuation
-  lines (each at most 210 characters) outside guards.py, hook.py and sync.py. The AST of each joined
-  file equals the pre-join AST. `gh.edited` became a local lambda beside `tip` to save lines.
+- Lines: the change adds 62 runtime lines. The owner's scope: ruling of 2026-12-01 raises the
+  runtime budget from 4,000 to 4,400 lines for G-5 (constitution VI, design, AGENTS.md and the
+  budget test). No lines are joined.
 
 ## Constitution check
 
