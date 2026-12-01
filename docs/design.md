@@ -376,7 +376,8 @@ sync`; pulled at a cloud session's start, pushed at its stops, and the same on a
 where the vendored copy still waits for a cloud session); a verdict file is pushed masked for `guards.SECRETS` and the canary, whether or not a stop read it,
 and any other file holding either stays here and the push names it, and a push never follows a link; on a pull, `goals.md` and `standards.md`
 changed on the branch take the branch copy, named in the pull, even when also changed here, and a push leaves them for that pull;
-a `config.toml` from the branch never replaces a local one (the pull names it), so a writer to `wuwei/state` cannot widen a host's doors; `wuwei init --cloud` copies the
+a `config.toml` from the branch never replaces a local one (the pull names it), so a writer to `wuwei/state` cannot widen a host's doors,
+and a push leaves a branch copy changed since the last sync, so neither side overwrites the other (a host's config comes from its setup); `wuwei init --cloud` copies the
 plugin into a repository's `.claude/` for cloud sessions, where repository plugins do not load.
 
 The report: plan passes and checkpoints with the diff since the last, the board, merges through the

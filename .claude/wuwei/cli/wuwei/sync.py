@@ -96,7 +96,7 @@ def pull(root):
         except OSError as exc:
             raise OSError(exc.errno, f'{exc.strerror} at {exc.filename!r} on the way to {ws.DIR}/{name}; a link there is never followed') from exc
         took += [name] * mine
-    ws.cache_put(root, 'sync', branch)  # what the branch holds, so push still sends what was kept or is new here (#1060)
+    ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
     note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
     return f'pulled {BRANCH} at {commit[:7]}{note}'
@@ -124,9 +124,9 @@ def push(root):
             env = {'GIT_INDEX_FILE': str(Path(temp) / 'index'), **ident}
             _git(top, 'read-tree', *([parent] if parent else ['--empty']), env=env)
             for name, data in here.items():
-                if name in names and (_theirs(root, name) or name in OWNER and _digests({name: _git(top, 'cat-file', 'blob', f'{parent}:{name}')})[name] != prior.get(name)):
+                if name in names and (_theirs(root, name) or name in (*OWNER, 'config.toml') and _digests({name: _git(top, 'cat-file', 'blob', f'{parent}:{name}')})[name] != prior.get(name)):
                     skipped.add(name)
-                    continue  # another clone's rows, or an owner edit made on the branch: the next pull takes it
+                    continue  # another clone's rows, or an owner file or config changed on the branch: the next pull takes or names it
                 blob = _text(top, 'hash-object', '-w', '--stdin', data=data)
                 _git(top, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{name}', env=env)
             tree = _text(top, 'write-tree', env=env)
@@ -139,7 +139,7 @@ def push(root):
         except RuntimeError:
             if attempt == 2:
                 raise
-    ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & set(OWNER)}})  # a skipped owner file keeps its last synced digest, so the next pull names a local edit
+    ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & {*OWNER, 'config.toml'}}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {BRANCH}{note}'
 
 

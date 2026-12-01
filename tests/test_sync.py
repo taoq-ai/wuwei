@@ -316,8 +316,14 @@ def test_a_config_changed_on_the_branch_is_never_taken(remote, tmp_path):
     mine = (b / ws.DIR / 'config.toml').read_text()
     (a / ws.DIR / 'config.toml').write_text(mine + 'allow = ["admin-merge"]\n')
     sync.push(a)
+    theirs = git(a, 'show', 'origin/wuwei/state:config.toml')
+    ws.record(b, 'before-pull', {})
+    assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # a Stop before the pull
     note = sync.pull(b)
     assert (b / ws.DIR / 'config.toml').read_text() == mine and 'kept local config.toml' in note
+    ws.record(b, 'after-pull', {})
+    assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # neither side clobbers the other
+    assert 'kept local config.toml' in sync.pull(b) and (b / ws.DIR / 'config.toml').read_text() == mine
 
 
 def test_a_push_never_follows_a_link_under_the_workspace(remote, tmp_path):
