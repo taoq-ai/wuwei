@@ -73,8 +73,7 @@ def day(root, date=None):
     tools = Counter(t.get('tool') for t in traces)
     out += ['', '## Telemetry', f'Tool calls: {len(traces)}; outward (MCP) calls: '
             f'{sum(n for k, n in tools.items() if str(k).startswith("mcp__"))}.',
-            'Top tools: ' + (', '.join(f'{k} {v}' for k, v in tools.most_common(8)) or 'none') + '.',
-            f'Hook errors: {len(rows("hook.error"))}.']
+            'Top tools: ' + (', '.join(f'{k} {v}' for k, v in tools.most_common(8)) or 'none') + '.', f'Hook errors: {len(rows("hook.error"))}.']
     out += learning(root)
     broken = ws.verify(root)
     out += ['', 'Ledger: intact' if not broken else f'Ledger: broken at {", ".join(broken)}', '']
@@ -181,8 +180,7 @@ def dora(root, window=28, today=None):
         except gh.GhError as exc:
             table[repo] = {'unmeasured': str(exc)}
             continue
-        table[repo] = {
-            'lead_time_hours': round(statistics.median(_hours(pr['createdAt'], pr['mergedAt']) for pr in merged), 1)
+        table[repo] = {'lead_time_hours': round(statistics.median(_hours(pr['createdAt'], pr['mergedAt']) for pr in merged), 1)
             if merged else 'unmeasured',
             'deploys': len(deploys), 'deploy_source': source, 'merged': len(merged),
             'change_failure_rate': round(min(failed / len(merged), 1), 2) if merged else 'unmeasured',

@@ -372,7 +372,10 @@ A kind of owner question always answered with the recommendation becomes a rule.
 `.wuwei/`: `config.toml`, `plan.json`, `goals.md`, `standards.md`, `verdicts/`, `ledger/<clone>.jsonl`
 (hash-chained, versioned rows, one file per clone, `wuwei verify`), `traces.jsonl`, `days/<date>/report.md`,
 `retro/<date>.md`, `canary`, `cache/`. The state travels on the `wuwei/state` branch (`wuwei
-sync`; pulled at a cloud session's start, pushed at its stops); a verdict file is pushed masked for `guards.SECRETS` and the canary, whether or not a stop read it; `wuwei init --cloud` copies the
+sync`; pulled at a cloud session's start, pushed at its stops, and the same on a host that sets `WUWEI_SYNC=1`,
+where the vendored copy still waits for a cloud session); a verdict file is pushed masked for `guards.SECRETS` and the canary, whether or not a stop read it,
+and any other file holding either stays here and the push names it; on a pull, `goals.md`, `standards.md` and `config.toml`
+changed on the branch take the branch copy, named in the pull, even when also changed here; `wuwei init --cloud` copies the
 plugin into a repository's `.claude/` for cloud sessions, where repository plugins do not load.
 
 The report: plan passes and checkpoints with the diff since the last, the board, merges through the

@@ -754,11 +754,11 @@ def main(event):
     except ValueError:
         return 0
     root = ws.find(payload.get('cwd'))
-    if sync.remote() and event == 'SessionStart':
+    if sync.remote(True) and event == 'SessionStart':
         root = _sync(sync.restore, payload.get('cwd')) or root
     if root is not None:
         if out := handle(root, event, payload):
             print(json.dumps(out))
-        if sync.remote() and event == 'Stop':
+        if sync.remote(True) and event == 'Stop':
             _sync(sync.push, root)
     return 0

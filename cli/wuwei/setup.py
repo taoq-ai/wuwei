@@ -80,8 +80,7 @@ def codex_files(directory):
     pattern = lambda rule: json.dumps(rule[len('Bash('):-len(':*)')].split())  # noqa: E731
     rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in denied(directory) if r.startswith('Bash(')]
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
-    ws.atomic_write(base / 'rules' / 'wuwei.rules',
-                    '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
+    ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
     return base
 
 
@@ -112,8 +111,7 @@ def init(directory, cloud=False, codex=False):
 
 def _levels(rule_types):
     merge = 'wall + refused' if {'pull_request', 'required_status_checks'} <= rule_types else 'refused + detected'
-    return {'merge with gaps': merge,
-            'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
+    return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
             'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
 
 
@@ -128,8 +126,7 @@ def doctor(root):
     if root is None:
         return rows + [('workspace', 'fail', 'no .wuwei/ here or above: run wuwei init')]
     broken = ws.verify(root)
-    rows += [('workspace', 'ok', str(root)),
-             ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
+    rows += [('workspace', 'ok', str(root)), ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
              ('ledger', 'ok' if not broken else 'fail', 'intact' if not broken else f'broken at {", ".join(broken)}'),
              ('canary', 'ok' if (Path(root) / ws.DIR / 'canary').is_file() else 'warn', '.wuwei/canary')]
     if (roles := Path(root) / '.codex' / 'agents').is_dir():
