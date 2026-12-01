@@ -4,7 +4,7 @@
 
 You want no owner question to reach a Claude session. When `allow` holds `owner-on-github`, the
 session's question tool refuses every owner question and names `wuwei ask`. `wuwei ask` posts the
-question as one GitHub comment: on the item's open PR, else on the issue the item names, else on one
+question as one GitHub comment: on the item's open PR, else on the item's own issue, else on one
 pinned workspace issue (the only place for `plan:` and goal-met questions, which have no item). The
 comment mentions the owner (`WUWEI_OWNER`) and holds the class, the recommendation, a question id
 and the exact option labels. `one-way:`, `trust:` and `owner review:` go only on the item's open PR
@@ -32,6 +32,7 @@ from GitHub is trusted here: answers are read in gh-ask-in.
 
 ## Clarifications
 
+- The item's issue is its id when numeric, or an `issue` field; a `#n` in prose never counts.
 - The repository of the workspace issue is the item's repository, else the first configured repo.
 - A question with a class but no `--option` is refused, except `one-way:`, `trust:` and
   `owner review:`, whose yes is an approval at the head. `--recommend` must name one of the labels.

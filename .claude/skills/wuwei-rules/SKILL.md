@@ -39,7 +39,9 @@ its gates pass (a draft opens first); a force push, a push to or deletion of the
 admin merges (unless the config holds `allow = ["admin-merge"]`), protection, status and access writes through `gh api`; a secret or the workspace
 canary in an outward call; writes to the ledger (`.wuwei/ledger/`); a hand-made `wuwei hook` call;
 and a question to the owner that the process answers. Infrastructure commands ask the owner through
-the harness. Everything else passes and is recorded.
+the harness. With `owner-on-github` in `allow`, every owner question and infrastructure command is
+refused in the session instead: questions go to GitHub through `wuwei ask`, and an infrastructure
+step parks its item for the owner to run. Everything else passes and is recorded.
 
 ## Andon
 

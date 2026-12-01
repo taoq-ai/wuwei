@@ -11,11 +11,14 @@ from wuwei import board, gh, guards, plan, ws
 
 @pytest.fixture
 def posted(root, fake, monkeypatch):
-    """Issue and comment writes answered as GitHub's REST API would; every other call goes to the fake."""
-    out = []
+    """Issue and comment writes answered as GitHub's REST API would; every other call goes to the fake. posted.fail = True
+    plays a comment GitHub refuses (a 502)."""
+    out = Posted()
 
     def run(args, timeout=30):
         if args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+/issues(/[0-9]+/comments)?', args[1]):
+            if out.fail and args[1].endswith('/comments'):
+                raise gh.GhError('HTTP 502: Bad Gateway')
             out.append((args[1], {args[i + 1].split('=', 1)[0]: args[i + 1].split('=', 1)[1] for i in range(2, len(args) - 1) if args[i] == '-f'}))
             return {'number': 900 + len(out), 'html_url': f'https://github.com/{args[1]}#c{len(out)}'}
         if args[:2] == ['issue', 'pin']:
@@ -27,8 +30,16 @@ def posted(root, fake, monkeypatch):
     monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
     ws.set_config(root, 'allow', 'owner-on-github')
     write_plan(root, [{'id': 'A', 'title': 'a', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True},
-                      {'id': 'B', 'title': 'b (#77)', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True}])
+                      {'id': 'B', 'title': 'port other/lib#12 fix (#77)', 'promise': 'same as acme/app#13', 'goal': 'G-1', 'repo': 'acme/app',
+                       'tier': 'standard', 'approved': True},
+                      {'id': '77', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True},
+                      {'id': 'D', 'title': 'd', 'issue': 88, 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True},
+                      {'id': 'E', 'title': 'e', 'goal': 'G-1', 'repo': 'other/lib', 'tier': 'standard', 'approved': True}])
     return out
+
+
+class Posted(list):
+    fail = False
 
 
 def ask(*words):
@@ -37,33 +48,61 @@ def ask(*words):
 
 def test_a_scope_question_goes_on_the_items_pr_and_parks_it(root, fake, posted, capsys):
     fake.prs['42'] = make_pr(body=footer('A'))
-    assert ask('A', 'scope: also cover B? Recommend Approve.', '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve') == 0
+    assert ask('A', ' scope: also cover B? Recommend Approve. ', '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve') == 0
     [(path, fields)] = posted
     row = ws.rows(root, 'ask.posted')[-1]['data']
     assert path == 'repos/acme/app/issues/42/comments'
     assert all(t in fields['body'] for t in ('@the-owner', 'scope:', row['id'], '`Approve`', '`Change`', 'Recommendation: Approve'))
     url = 'https://github.com/repos/acme/app/issues/42/comments#c1'
-    assert row == {'id': row['id'], 'class': 'scope:', 'labels': ['Approve', 'Change'], 'url': url, 'repo': 'acme/app', 'item': 'A'}
+    assert row == {'id': row['id'], 'class': 'scope:', 'question': 'scope: also cover B? Recommend Approve.', 'labels': ['Approve', 'Change'],
+                   'url': url, 'repo': 'acme/app', 'item': 'A'}  # the question is ours: gh-ask-in never reads it back from GitHub
     assert plan.find(root, 'A')['status'] == 'parked' and plan.find(root, 'A')['reason'] == f'owner: scope: {url}'
     assert plan.find(root, 'B').get('status', 'open') == 'open' and url in capsys.readouterr().out  # B starts in the same turn
-    shown = next(r for r in board.compute(root) if r['item'] == 'A')
-    assert shown['gaps'][0]['text'] == f'waiting on owner: scope: {url}' and shown['gaps'][0]['owner']
+    plan.mark(root, 'D', 'parked', 'waits on a date')
+    shown = {r['item']: r for r in board.compute(root)}
+    assert shown['A']['gaps'][0] == {'text': f'waiting on owner: scope: {url}', 'actionable': False, 'owner': True, 'kind': 'safety'}
+    assert 'D' not in shown  # parked for another reason: off the board, as before
 
 
-def test_without_a_pr_the_question_goes_on_the_issue_the_item_names(root, posted):
-    assert ask('B', 'goal: move B to G-2? Recommend Yes.', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes') == 0
-    assert [p for p, _ in posted] == ['repos/acme/app/issues/77/comments']
+def test_an_exception_question_is_kept_whole_in_the_ledger(root, fake, posted):
+    question = f'exception: acme/app#42 at {HEAD[:7]}: no test in the diff. Accept?'
+    assert ask('A', question, '--option', 'Accept', '--option', 'Fix', '--recommend', 'Fix') == 0
+    assert ws.rows(root, 'ask.posted')[-1]['data']['question'] == question
+
+
+@pytest.mark.parametrize('item, where', [('77', 'repos/acme/app/issues/77/comments'), ('D', 'repos/acme/app/issues/88/comments'),
+                                         ('B', 'repos/acme/app/issues')])  # B names #77, acme/app#13 and other/lib#12 in prose: none counts
+def test_without_a_pr_the_question_goes_on_the_items_own_issue_else_the_workspace_issue(root, posted, item, where):
+    assert ask(item, 'goal: move it to G-2? Recommend Yes.', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes') == 0
+    assert posted[0][0] == where
 
 
 def test_a_plan_question_goes_to_one_pinned_workspace_issue_created_once(root, posted):
     for question in ('plan: approve this plan? 2 items', 'goal: G-1 met? 3 of 3 merged.'):
         assert ask(question, '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve') == 0
     assert [p for p, _ in posted] == ['repos/acme/app/issues', 'pin', 'repos/acme/app/issues/901/comments', 'repos/acme/app/issues/901/comments']
-    assert [r['data'].get('pinned') for r in ws.rows(root, 'ask.posted')] == [901, 901]
+    assert [r['data'] for r in ws.rows(root, 'ask.pinned')] == [{'repo': 'acme/app', 'issue': 901}]
 
 
-def test_a_one_way_question_asks_for_an_approving_review_at_the_head(root, fake, posted):
+def test_a_comment_refused_after_the_issue_is_made_never_makes_a_second_issue(root, posted):
+    posted.fail = True
+    assert ask('plan: approve this plan? 2 items', '--option', 'Approve', '--recommend', 'Approve') == 2
+    assert not ws.rows(root, 'ask.posted') and ws.rows(root, 'ask.pinned')[-1]['data']['issue'] == 901
+    posted.fail = False
+    assert ask('plan: approve this plan? 2 items', '--option', 'Approve', '--recommend', 'Approve') == 0
+    assert [p for p, _ in posted] == ['repos/acme/app/issues', 'pin', 'repos/acme/app/issues/901/comments']
+
+
+def test_the_workspace_issue_of_one_repository_is_never_reused_for_another(root, posted):
+    assert ask('plan: approve this plan? 2 items', '--option', 'Approve', '--recommend', 'Approve') == 0
+    assert ask('E', 'scope: widen E? Recommend Yes.', '--option', 'Yes', '--recommend', 'Yes') == 0
+    assert [p for p, _ in posted if p != 'pin'] == ['repos/acme/app/issues', 'repos/acme/app/issues/901/comments',
+                                                    'repos/other/lib/issues', 'repos/other/lib/issues/904/comments']
+
+
+def test_a_one_way_question_asks_for_an_approving_review_at_the_head(root, fake, posted, capsys):
     assert ask('A', 'one-way: drop the v1 API? Recommend Approve.', '--recommend', 'Approve') == 2  # no PR: nowhere to approve
+    assert "approving review at the head of the item's open PR, and A has none" in capsys.readouterr().err and not posted
     fake.prs['42'] = make_pr(body=footer('A'))
     assert ask('A', 'one-way: drop the v1 API? Recommend Approve.', '--recommend', 'Approve') == 0
     assert f'approve this PR at {HEAD}' in posted[-1][1]['body'] and ws.rows(root, 'ask.posted')[-1]['data']['head'] == HEAD
@@ -117,3 +156,20 @@ def test_the_goal_met_line_names_the_github_route_with_the_entry(root, monkeypat
     assert cli.main(['plan', 'pass']) == 0 and "ask the owner 'goal: G-1 met?" in capsys.readouterr().out
     ws.set_config(root, 'allow', 'owner-on-github')
     assert cli.main(['plan', 'pass']) == 0 and 'wuwei ask "goal: G-1 met? <evidence>"' in capsys.readouterr().out
+
+
+def test_with_the_entry_a_question_the_guard_cannot_read_is_still_refused(root, monkeypatch):
+    def broken(root):
+        raise OSError('ledger unreadable')
+    monkeypatch.setattr(ws, 'answers', broken)
+    with pytest.raises(OSError):  # without the entry the hook fails open, as before
+        guards.pre_tool(root, ask_tool('scope: widen I-1?'))
+    ws.set_config(root, 'allow', 'owner-on-github')
+    decision = guards.pre_tool(root, ask_tool('scope: widen I-1?'))
+    assert decision['decision'] == 'deny' and 'wuwei ask' in decision['reason']
+
+
+def test_a_seat_running_wuwei_ask_is_told_so(root):
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': 'wuwei ask plan: --recommend Y'}, 'cwd': '/repo', 'session_id': 's1', 'agent_type': 'wuwei:builder'}
+    decision = guards.pre_tool(root, payload)
+    assert decision['decision'] == 'deny' and 'wuwei ask' in decision['reason']

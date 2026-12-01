@@ -74,7 +74,7 @@ HARNESS = ("the harness's session transcripts (.claude/projects, .codex/sessions
 LEDGER_DENIED = ("the ledger is written only by WUWEI's hooks; it is the audit record. The cache (.wuwei/cache) is written only by WUWEI: "
                  'its entries feed gate inputs (ci-, review-, default-branch). Removing a cache file passes; the next read fetches it.')
 OWNER_ONLY = (" From a seat: .wuwei/config.toml, .wuwei/plan.json and .wuwei/goals.md set the gates a change owes, who reviews it and what starts, so only the owner's own session changes "
-              'them (wuwei config <key> <value>, wuwei plan add, done, park, ..., wuwei sync, a push to wuwei/state): ask the owner. Reads pass: wuwei plan show, wuwei plan view, wuwei config, cat, head, grep, jq, diff.')
+              'them (wuwei config <key> <value>, wuwei plan add, done, park, ..., wuwei sync, wuwei ask, a push to wuwei/state): ask the owner. Reads pass: wuwei plan show, wuwei plan view, wuwei config, cat, head, grep, jq, diff.')
 READER_ONLY = ('from a seat, a command naming .wuwei, its config, plan, ledger or canary, or run inside .wuwei, passes only for a reading program: '
                f'{", ".join(sorted(READERS))}. A wrapper (sudo, env, timeout) counts as the program. A record path in a title or -m message counts too: '
                "drop it, or pass the text with -F or --body-file. A test fixture's .wuwei: write its files with the Write tool, or make them in the test's "
@@ -481,32 +481,37 @@ def pre_tool(root, payload):
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':
-        questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
-        process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(
-            r"template's sections|changed lines|open [0-9]+ days", q)]  # a spec gap is safety at full tier (#1223)
-        if process:
-            return deny('process gaps never block a merge and are nobody\'s decision: merge when the safety '
-                        'evidence is complete; the merge records the process fit for the retro.')
-        unparsed = [q for q in questions if q.strip().lower().startswith(('exception:', 'owner review:', 'breaking:')) and not re.match(
-                    r'(?i:exception:)[^#]*?(?<![\w.-])[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b(?: and (?:[\w.-]+/[\w.-]+)?#[0-9]+ at [0-9a-f]{7,40}\b)*'
-                    r' *: *+(?![\s\S]*#[0-9]+ at [0-9a-f]{7,40}\b)[^\W_]|\s*(?i:owner review:|breaking:)\s*[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b', q)]
-        if unparsed:
-            return deny(f'"{unparsed[0][:120]}" will not be recorded as asked (one-way:, scope:, goal:, trust:, infra: '
-                        'and plan: take any wording). Use the exact shape: "exception: '
-                        'owner/repo#n at <sha7> [and #m at <sha7>]: <the gap as wuwei evidence prints it>. <question>" or '
-                        '"owner review: owner/repo#n at <sha7>. <question>" or, before an announcement, "breaking: owner/repo#n at <sha7>: '
-                        '<what changes>. Treat as breaking?", then "breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?".')
-        known = ws.answers(root)[0]
-        shown = all(i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')  # else plan: is asked again
-        if again := [known[k] for q in questions if (k := ' '.join(q.casefold().split())) in known and (shown or k[:5] != 'plan:')]:
-            return deny('already answered: ' + '; '.join(f'on {ts:.10}, "{q:.200}" -> "{a:.300}"' for ts, q, a in again)
-                        + '. Act on that; a new head, PR or plan item is a new question.')
-        if not (unclassed := [q for q in questions if not q.strip().lower().startswith(OWNER_CLASSES)]):
-            return GITHUB(root) and deny('owner questions go to GitHub (owner-on-github): wuwei ask <item> "<class: question>" --option <label> '
-                                         '... --recommend <label> posts it and parks the item; start the next one.') or None
-        named = '; '.join(f'"{q[:120]}"' for q in unclassed)
-        rest = ' Decide those yourself and resend the classed questions on their own.' if len(unclassed) < len(questions) else ''
-        return deny(f'{NOT_OWNERS}\nSent back: {named}.{rest}')
+        try:
+            questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
+            process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(
+                r"template's sections|changed lines|open [0-9]+ days", q)]  # a spec gap is safety at full tier (#1223)
+            if process:
+                return deny('process gaps never block a merge and are nobody\'s decision: merge when the safety '
+                            'evidence is complete; the merge records the process fit for the retro.')
+            unparsed = [q for q in questions if q.strip().lower().startswith(('exception:', 'owner review:', 'breaking:')) and not re.match(
+                        r'(?i:exception:)[^#]*?(?<![\w.-])[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b(?: and (?:[\w.-]+/[\w.-]+)?#[0-9]+ at [0-9a-f]{7,40}\b)*'
+                        r' *: *+(?![\s\S]*#[0-9]+ at [0-9a-f]{7,40}\b)[^\W_]|\s*(?i:owner review:|breaking:)\s*[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b', q)]
+            if unparsed:
+                return deny(f'"{unparsed[0][:120]}" will not be recorded as asked (one-way:, scope:, goal:, trust:, infra: '
+                            'and plan: take any wording). Use the exact shape: "exception: '
+                            'owner/repo#n at <sha7> [and #m at <sha7>]: <the gap as wuwei evidence prints it>. <question>" or '
+                            '"owner review: owner/repo#n at <sha7>. <question>" or, before an announcement, "breaking: owner/repo#n at <sha7>: '
+                            '<what changes>. Treat as breaking?", then "breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?".')
+            known = ws.answers(root)[0]
+            shown = all(i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')  # else plan: is asked again
+            if again := [known[k] for q in questions if (k := ' '.join(q.casefold().split())) in known and (shown or k[:5] != 'plan:')]:
+                return deny('already answered: ' + '; '.join(f'on {ts:.10}, "{q:.200}" -> "{a:.300}"' for ts, q, a in again)
+                            + '. Act on that; a new head, PR or plan item is a new question.')
+            if not (unclassed := [q for q in questions if not q.strip().lower().startswith(OWNER_CLASSES)]):
+                return GITHUB(root) and deny('owner questions go to GitHub (owner-on-github): wuwei ask <item> "<class: question>" --option <label> '
+                                             '... --recommend <label> posts it and parks the item; start the next one.') or None
+            named = '; '.join(f'"{q[:120]}"' for q in unclassed)
+            rest = ' Decide those yourself and resend the classed questions on their own.' if len(unclassed) < len(questions) else ''
+            return deny(f'{NOT_OWNERS}\nSent back: {named}.{rest}')
+        except Exception:  # under owner-on-github a question the guard cannot read still never reaches the session
+            if not GITHUB(root):
+                raise
+            return deny("owner questions go to GitHub (owner-on-github), and this one could not be read: send it with wuwei ask.")
     repo = f'{data.get("owner")}/{data.get("repo")}' if data.get('owner') and data.get('repo') else ''
     number = int(n) if (n := str(data.get('pullNumber', data.get('pull_number')))).isascii() and n.isdigit() else None
     if tool.startswith('mcp__') and tool.endswith(DOORS['push']):

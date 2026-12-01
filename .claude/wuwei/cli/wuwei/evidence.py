@@ -12,8 +12,7 @@ import re
 from wuwei import gh, plan, ws
 from wuwei.verdict import parse
 
-REQUIRED = {'light': ('quality',), 'standard': ('arch', 'quality', 'security'),
-            'full': ('arch', 'quality', 'security', 'goal')}
+REQUIRED = {'light': ('quality',), 'standard': ('arch', 'quality', 'security'), 'full': ('arch', 'quality', 'security', 'goal')}
 TEST = re.compile(r'(^|/)(tests?|spec|__tests__)/|(^|/)test_[^/]+$|_test\.\w+$|\.(test|spec)\.\w+$')
 DOCS = re.compile(r'\.(md|rst|txt|adoc)$|(^|/)docs/|^(LICENSE|NOTICE)$')
 # Prose, a license, specs: may skip CI not started, and outside specs/ never wide; never a .txt, code under docs/ or a seat's file.
@@ -25,13 +24,10 @@ TEMPLATES = ('.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.
 # Each engine's artifacts per tier, read at the PR head: (path under the feature, rule).
 SPEC_RULES = {
     '.specify': (r'^(specs/[^/]+/)(spec\.md)$', {'standard': (('spec.md', 'present'), ('plan.md', 'present'), ('tasks.md', 'checked')),
-                                       'full': (('spec.md', 'clarified'), ('analysis.md', 'clean'),
-                                                ('checklists/', 'checked'))}),
+                                       'full': (('spec.md', 'clarified'), ('analysis.md', 'clean'), ('checklists/', 'checked'))}),
     'openspec': (r'^(openspec/changes/(?:archive/)?[^/]+/)(proposal\.md|specs/.+)$', {'standard': (('proposal.md', 'present'),
-                                                                          ('specs/', 'present'),
-                                                                          ('tasks.md', 'checked')),
-                                                              'full': ()}),
-}
+                                                                          ('specs/', 'present'), ('tasks.md', 'checked')),
+                                                              'full': ()}),}
 # The plan item a PR names: the WUWEI footer ([WUWEI <version>](<site>) · Item <id> · ...), or a WUWEI-Item: line.
 ITEM = re.compile(r'(?:WUWEI-Item:|\[WUWEI[^\]\n]*\]\([^)\n]*\)[^\n]*?\bItem\b)[ \t:]*\\?`?([\w.-]+)')
 BOX = re.compile(r'^\s*[-*] \[([ xX])\]', re.M)
@@ -223,8 +219,7 @@ def spec_gaps(repo, engine, tier, files, head):
         return []
     pattern, rules = SPEC_RULES[engine]
     if not (features := sorted({m[1] for m in (re.match(pattern, path) for path in files) if m})):
-        return [] if any(p.startswith(('specs/', 'openspec/')) for p in files) else [
-            gap(f'no spec in the diff (the repository uses {engine})')]
+        return [] if any(p.startswith(('specs/', 'openspec/')) for p in files) else [gap(f'no spec in the diff (the repository uses {engine})')]
     wanted = rules['standard'] + (rules['full'] if tier == 'full' else ())
     found = [*dict.fromkeys((feature, *((p, p) if isinstance(p, str) else p)) for feature in features for name, rule in wanted
                             for p in _rule(repo, feature + name, rule, head) if p)]  # (feature, whole, cut)
@@ -526,8 +521,7 @@ def gaps(root, repo, number, listed=None):
         if not pr.get('reviewRequests') and all((r.get('author') or {}).get('login') == author for r in pr.get('reviews') or ()):
             found.append(gap('no reviewer requested'))
         found += review_duty(root, f'{repo}#{number}', pr)
-        approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED'
-                     and (r.get('author') or {}).get('login') != author]
+        approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED' and (r.get('author') or {}).get('login') != author]
         if approvals and not any(head.startswith(r.get('commit') or '-') for r in approvals) and \
                 any(g['text'].startswith(('CI failing', 'change request outstanding')) for g in found):
             last = approvals[-1]

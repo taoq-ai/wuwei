@@ -1,4 +1,4 @@
-"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh."""
+"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
 
 import argparse
 import contextlib
@@ -102,22 +102,23 @@ def cmd_ask(args):
     try:
         if not (pr := item and next((p for p in gh.open_prs(repo) if board.names(root, p, repo, item['id'])), None)) and bound:  # yes: an approval at its head
             raise ValueError(f'{cls} is answered by an approving review at the head of the item\'s open PR, and {item_id[0] if item else "no item"} has none; nothing posted')
-        named = item and not pr and re.search(rf'(?<![\w/.-])(?:{re.escape(repo)})?#([0-9]+)\b', f'#{item["id"]} ' * item['id'].isdigit() + f'{item["title"]} {item.get("promise") or ""}', re.I)
-        pinned = not (pr or named) and next((r['data']['pinned'] for r in reversed(ws.rows(root, 'ask.posted')) if r['data'].get('repo') == repo and r['data'].get('pinned')), 0)
+        issue = item and not pr and next((int(n) for n in (item.get('issue'), item['id']) if re.fullmatch('[0-9]+', str(n))), 0)  # never a #n in prose
+        pinned = not (pr or issue) and next((r['data']['issue'] for r in reversed(ws.rows(root, 'ask.pinned')) if r['data'].get('repo') == repo), 0)
         body = '\n\n'.join([f'@{owner} {cls} question `{qid}`' + (f' for item `{item["id"]}`' if item else ''), question.strip(), f'Recommendation: {args.recommend}']
                            + ([f'To say yes, approve this PR at {pr["headRefOid"]}; a push after this comment needs a new approval.'] if bound else [])
                            + ['Answer with one of these labels, exactly:\n' + '\n'.join(f'- `{o}`' for o in args.option or ())] * bool(args.option) + [f'<!-- wuwei-ask {qid} -->'])
         if found := guards.leak(root, body):
             raise ValueError(f'{found["reason"]} Nothing posted.')
-        if not (target := pr and pr['number'] or named and int(named[1]) or pinned):
-            target = pinned = gh.run(['api', f'repos/{repo}/issues', '-f', 'title=WUWEI: questions for the owner', '-f', 'body=Owner questions with no item (plan:, goal met).'])['number']
+        if not (target := pr and pr['number'] or issue or pinned):
+            target = gh.run(['api', f'repos/{repo}/issues', '-f', 'title=WUWEI: questions for the owner', '-f', 'body=Owner questions with no item (plan:, goal met).'])['number']
+            ws.record(root, 'ask.pinned', {'repo': repo, 'issue': target})  # before the comment: a failed comment never makes a second issue
             with contextlib.suppress(gh.GhError):  # a pin only lifts the issue on the list; the comment still lands
                 gh.run(['issue', 'pin', str(target), '-R', repo])
         url = gh.run(['api', f'repos/{repo}/issues/{target}/comments', '-f', f'body={body}'])['html_url']
     except (gh.GhError, KeyError, TypeError) as exc:
         raise ValueError(f'GitHub refused the question: {exc}; nothing parked') from exc
-    ws.record(root, 'ask.posted', {'id': qid, 'class': cls, 'labels': args.option or [], 'url': url, 'repo': repo, **({'item': item['id']} if item else {}),
-                                   **({'head': pr['headRefOid']} if bound else {}), **({'pinned': pinned} if pinned else {})})
+    ws.record(root, 'ask.posted', {'id': qid, 'class': cls, 'question': question.strip(), 'labels': args.option or [], 'url': url, 'repo': repo,
+                                   **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
 

@@ -1152,7 +1152,7 @@ def door_reached(decision):
 
 def test_the_route_corpus_names_a_source_and_a_known_verdict_for_each_route():
     assert len(ROUTES) >= 30
-    assert all(r['command'] and r['source'] and r['verdict'] in ('pass', 'merge', 'create', 'ready', 'push', 'refusal')
+    assert all(r['command'] and r['source'] and r['verdict'] in ('pass', 'merge', 'create', 'ready', 'push', 'refusal', 'ask')
                and r.get('seat', True) is True and set(r) <= {'command', 'source', 'verdict', 'seat'} for r in ROUTES)
     assert len({r['command'] for r in ROUTES}) == len(ROUTES)
     assert {'command': PING, 'verdict': 'pass'}.items() <= next((r for r in ROUTES if r['command'] == PING), {}).items()
@@ -2553,6 +2553,10 @@ OWNED_WRITES = [  # item config-door: a seat's write to .wuwei/config.toml or .w
     r"$'wuwei' plan done I-1", "echo x > .wuwei/pla$'n'.json", "wuwei con$'f'ig owner_paths x", "wu$'w'ei config owner_paths x",
     "rm $'.wuwei/config.toml'", "echo 'echo x > .wuwei/config.toml' | sh", r"echo 'w\uwei plan done I-1' | sh", r"w\uwei $'plan' done I-1",
     'wuwei sync', 'python3 -m wuwei sync', '"$(cat .wuwei/executable)" sync', "eval 'wuwei sync'",
+    # gh-ask-out: wuwei ask parks an item, so a seat meets it in every spelling the other verbs carry (SEAT_CLI and SEAT_WORDS)
+    "wuwei $'ask' I-1 'scope: x?' --option Y --recommend Y", "$'wuwei' ask plan:", 'wuwei "ask" plan:', "wuwei a$'s'k plan:",
+    r"wuwei $'\x61sk' plan:", 'bash -c "wuwei ask plan:"', "eval 'wuwei ask plan:'", "echo 'wuwei ask plan:' | sh",
+    'echo ' + shlex.quote("wuwei $'ask' plan:") + ' | sh', '"$(cat .wuwei/executable)" ask plan:', 'env A=1 wuwei -- ask plan:',
     # mutant round 7: sync and a \u escape in unreadable text
     "echo 'wuwei sync' | sh", r"$'\u0077uwei' plan done I-1", r"$'\U00000077uwei' plan done I-1",
     # the round 1 probe: an escape inside $'..' inside a quoted body (1,107 holes before escapes were decoded at any depth)
