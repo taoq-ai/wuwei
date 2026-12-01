@@ -106,7 +106,7 @@ def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
     if not (top := _top(root)):
         return 'not a git repository: the state stays local'
-    (here, held), prior = _sendable(root), ws.cache_get(root, 'sync', float('inf')) or {}
+    (here, held), prior, skipped = _sendable(root), ws.cache_get(root, 'sync', float('inf')) or {}, set()
     note = f'; held {", ".join(held)} (a token or the canary in it)' if held else ''
     if prior == (want := {**{name: prior[name] for name in held if name in prior}, **_digests(here)}):  # a held file stays as the branch has it
         return 'state already pushed' + note
@@ -125,6 +125,7 @@ def push(root):
             _git(top, 'read-tree', *([parent] if parent else ['--empty']), env=env)
             for name, data in here.items():
                 if name in names and (_theirs(root, name) or name in OWNER and _digests({name: _git(top, 'cat-file', 'blob', f'{parent}:{name}')})[name] != prior.get(name)):
+                    skipped.add(name)
                     continue  # another clone's rows, or an owner edit made on the branch: the next pull takes it
                 blob = _text(top, 'hash-object', '-w', '--stdin', data=data)
                 _git(top, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{name}', env=env)
@@ -138,7 +139,7 @@ def push(root):
         except RuntimeError:
             if attempt == 2:
                 raise
-    ws.cache_put(root, 'sync', {**want, **_digests(here)})
+    ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & set(OWNER)}})  # a skipped owner file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {BRANCH}{note}'
 
 

@@ -274,6 +274,22 @@ def test_a_push_never_overwrites_an_owner_edit_made_on_the_branch(remote, tmp_pa
     assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n'
 
 
+@pytest.mark.parametrize('name', ['goals.md', 'standards.md'])
+def test_an_owner_file_edited_on_both_sides_before_a_push_is_named_at_the_next_pull(remote, tmp_path, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / name).write_text('v1\n')
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    (a / ws.DIR / name).write_text('edited on GitHub\n')
+    sync.push(a)
+    (b / ws.DIR / name).write_text('a host edit\n')
+    assert sync.push(b).startswith('pushed')
+    assert git(b, 'show', f'origin/wuwei/state:{name}') == 'edited on GitHub'
+    assert f'took the branch copy of {name}' in sync.pull(b)
+    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n'
+
+
 def test_a_host_session_names_what_its_sync_held_or_took(remote, tmp_path, monkeypatch, capsys):
     a = workspace(clone(remote, tmp_path / 'a'))
     (a / ws.DIR / 'goals.md').write_text('v1\n')
