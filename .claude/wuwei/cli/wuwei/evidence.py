@@ -5,6 +5,7 @@ import datetime
 import fnmatch
 import hashlib
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -246,8 +247,8 @@ def budget(root, repo):
     return {**found, 'raised': found['cfr'] is not None and found['merged'] >= 5 and found['cfr'] > BUDGET}
 
 
-def owner_login(root):
-    return _cached(root, 'login', gh.login)
+def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
+    return os.environ.get('WUWEI_OWNER', '').strip() or _cached(root, 'login', gh.login)
 
 
 def verdicts(root, item_id, repo, ref=''):

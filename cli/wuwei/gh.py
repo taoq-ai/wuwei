@@ -130,6 +130,10 @@ def login():
     return run(['api', 'user', '--jq', '.login'])
 
 
+def edited(node):  # an issue comment's GraphQL lastEditedAt (gh-ask-in); GhError where GraphQL is refused, so no answer is read there
+    return run(['api', 'graphql', '-f', 'query=query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}', '-f', f'id={node}'])['data']['node']['lastEditedAt']
+
+
 def deployments(repo, since):
     return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: (d.get('created_at') or '') < since) if (d.get('created_at') or '') >= since]
 

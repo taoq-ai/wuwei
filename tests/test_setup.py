@@ -119,7 +119,7 @@ def test_no_runtime_module_imports_outside_the_standard_library():
 
 def test_the_runtime_holds_its_size_budget():
     lines = sum(len(path.read_text().splitlines()) for path in (PLUGIN / 'cli' / 'wuwei').glob('*.py'))
-    assert lines <= 4000, f'{lines} runtime lines: the constitution budget is 4000'
+    assert lines <= 4400, f'{lines} runtime lines: the constitution budget is 4400'  # raised from 4000, owner scope: ruling 2026-12-01 (G-5)
 
 
 def test_the_runtime_reads_numbers_in_ascii_digits_only():

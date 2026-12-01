@@ -271,6 +271,15 @@ def test_owner_approval_closes_owner_paths(root, fake):
     assert evidence.gaps(root, 'acme/app', 42) == []
 
 
+@pytest.mark.parametrize('approver, gaps', [('the-owner', []), ('owner', ['owner review needed (owner_paths: infra/main.tf)'])])
+def test_wuwei_owner_names_whose_approval_counts_when_gh_is_a_machine_identity(root, fake, monkeypatch, approver, gaps):
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')  # gh answers `api user` with 'owner': the host's machine identity (gh-ask-in)
+    write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light'}])
+    fake.prs['42'] = make_pr(files=('infra/main.tf', 'tests/test_x.py'), reviews=((approver, 'APPROVED'),), body=footer() + '\nRollback: revert the PR')
+    attest(root, 'quality')
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == gaps
+
+
 def test_spec_required_when_the_repo_has_a_spec_engine(root, fake):
     standard(root)
     fake.paths.add('.specify')

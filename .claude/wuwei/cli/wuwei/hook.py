@@ -497,7 +497,8 @@ def _confirm(root, payload, final):
 
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
-    ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500]})
+    ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
+                               **{k: kept[k] for k in ('url', 'author', 'head') if k in kept}})  # a GitHub answer's comment or review (gh-ask-in)
     notes = []
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''

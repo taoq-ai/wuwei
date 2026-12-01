@@ -37,7 +37,7 @@ Tests assert on decisions, records and files, never on model prose.
 ### VI. Simplicity, with budgets
 
 The laziest solution that works. Reuse before writing; stdlib before custom code; no interface
-with one implementation. Budgets: runtime at most 4,000 lines (a test holds it), seven config keys
+with one implementation. Budgets: runtime at most 4,400 lines (a test holds it; raised from 4,000 by the owner's scope: ruling of 2026-12-01 for G-5), seven config keys
 (`repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`). A change that breaks
 a budget deletes something first. An item that adds more than 10 runtime lines names the lines it
 removes where it can, and no item waits on a free-lines round. Never simplify away validation at
