@@ -166,7 +166,8 @@ def _answered(root):
                        else 'not exactly one offered label and the question id' if not label else 'edited' if gh.edited(c['node_id']) else '')
                 head = not why and at[1] == 'pull' and tip(repo, n)
                 why = why or next((f'{r}#{m} moved from {h[:7]} to {now[:7]}: ask again at the new head' for r, m, h in [(repo, n, bound)] * bool(bound)
-                                   + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
+                                   + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if (head or (r, m) != (repo, n))  # the asking issue has no head
+                                   and not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
                 if not why:
                     out += hook._answers(root, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
                     item and plan.mark(root, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
