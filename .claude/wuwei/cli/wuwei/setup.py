@@ -10,10 +10,8 @@ import sys
 from wuwei import gh, guards, ws
 
 ALLOW = ['Bash(git:*)', 'Bash(gh:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
-DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)',
-        'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
-        'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)',
-        'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
+DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)', 'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
+        'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)', 'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
@@ -133,8 +131,7 @@ def doctor(root):
         from wuwei import agents
         stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file()
                  or (roles / f'{r}.toml').read_text(encoding='utf-8') != agents.render_codex(ws.PLUGIN, r, config['models'])]
-        rows.append(('codex roles', 'warn' if stale else 'ok',
-                     f'stale: {", ".join(stale)}: run wuwei init --codex' if stale else 'match the charters'))
+        rows.append(('codex roles', 'warn' if stale else 'ok', f'stale: {", ".join(stale)}: run wuwei init --codex' if stale else 'match the charters'))
     rows += [(var, 'note', f'set to {os.environ[var]}: {half} advice is off') for var, half in (  # a note: the exit code ignores it
         ('CLAUDE_CODE_EFFORT_LEVEL', 'effort'), ('CLAUDE_CODE_SUBAGENT_MODEL', 'model')) if os.environ.get(var)]
     if gone := ws.retired(root):

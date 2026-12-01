@@ -12,8 +12,7 @@ from wuwei.verdict import GATES
 
 def _days(root):
     days = Path(root) / ws.DIR / 'days'
-    return sorted((d for d in days.iterdir() if d.is_dir() and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d.name)),
-                  reverse=True) if days.is_dir() else []
+    return sorted((d for d in days.iterdir() if d.is_dir() and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d.name)), reverse=True) if days.is_dir() else []
 
 
 def review_channel(root):
@@ -36,8 +35,7 @@ def config(root):
     if not backup.exists():
         backup.write_text((Path(root) / ws.DIR / 'config.toml').read_text(encoding='utf-8'), encoding='utf-8')
     ws.write_config(root, ws.config(root))
-    return [f'config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: '
-            + ', '.join(gone)]
+    return [f'config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
 
 
 def goals(root):
@@ -111,8 +109,7 @@ def verdicts(root):
             if relative in done or not (verdict and head and gate and item):
                 continue
             ws.record(root, 'attest', {'path': relative, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                                       'gate': gate, 'item': item, 'head': head[1].lower(), 'verdict': verdict[1],
-                                       'imported': True, 'role': f'sentinel-{gate}'})
+                                       'gate': gate, 'item': item, 'head': head[1].lower(), 'verdict': verdict[1], 'imported': True, 'role': f'sentinel-{gate}'})
             moved += 1
     return [f'verdicts: imported {moved} verdicts from 0.34 as attestations'] if moved else []
 

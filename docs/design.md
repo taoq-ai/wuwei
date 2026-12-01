@@ -26,7 +26,10 @@ the work was done, only whether its evidence exists.
    recorded.
 4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
    reviews, exceptions. A process step never reaches the owner.
-5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records.
+5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The one
+   exception is `wuwei ask`, opt-in by `allow = ["owner-on-github"]`: it posts an owner question as a
+   GitHub comment (creating one pinned workspace issue when needed) and parks the item, because the
+   owner answers on GitHub and never in a session.
 6. The harness owns permissions; WUWEI adds deny and ask rules and checks what a static rule
    cannot: content, evidence and completion.
 7. Be water: read each repository's own process and fill only the gaps.

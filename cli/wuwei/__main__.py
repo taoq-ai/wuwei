@@ -1,10 +1,14 @@
-"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh."""
+"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
 
 import argparse
+import contextlib
 import json
+import os
+import re
 import sys
+import uuid
 
-from wuwei import agents, board, evidence, hook, plan, report, setup, view, ws
+from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
 
 def _root():
@@ -28,8 +32,7 @@ def cmd_plan(args):
             print(f'{item["id"]} added with score {item["score"]}')
     elif args.action == 'add':
         scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
-        scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v)
-                  for k, v in scores.items() if v is not None}
+        scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
         item = plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
                         args.promise or '', args.accept or (), [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else (),
                         args.domain or '', args.in_doubt, args.cls, args.after or (), args.host)
@@ -65,7 +68,8 @@ def cmd_plan(args):
         ws.record(root, 'plan.pass', {'note': args.reason or ''})
         print('plan pass recorded; the day is open')
         for name, date in view.goal_status(root)[0]:
-            print(f"goal {name} dated {date}: ask the owner 'goal: {name} met? <evidence>'")
+            print(f'goal {name} dated {date}: wuwei ask "goal: {name} met? <evidence>" --option Met --option "Not met" --recommend <label>'
+                  if guards.GITHUB(root) else f"goal {name} dated {date}: ask the owner 'goal: {name} met? <evidence>'")
     else:
         rows = plan.items(root)
         if args.json:
@@ -84,6 +88,39 @@ def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
+
+
+def cmd_ask(args):
+    """An owner question on GitHub (allow owner-on-github): on the item's open PR, else the issue it names, else one pinned workspace
+    issue, posted with whatever identity gh holds; the item parks. Answers are read elsewhere (gh-ask-in): nothing here trusts GitHub."""
+    root, (*item_id, question), qid = _root(), [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
+    cls, item = next((c for c in guards.OWNER_CLASSES if question.strip().lower().startswith(c)), ''), item_id and plan.find(root, item_id[0])
+    bound, owner, repo = cls in ('one-way:', 'trust:', 'owner review:'), os.environ.get('WUWEI_OWNER', '').strip(), item.get('repo') if item else next(iter(ws.config(root)['repos']), '')
+    if not (guards.GITHUB(root) and owner and cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
+        raise ValueError(f'wuwei ask needs allow = ["owner-on-github"], WUWEI_OWNER (the owner login), an item in the plan or a configured repo, a question starting with one of '
+                         f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
+    try:
+        if not (pr := item and next((p for p in gh.open_prs(repo) if board.names(root, p, repo, item['id'])), None)) and bound:  # yes: an approval at its head
+            raise ValueError(f'{cls} is answered by an approving review at the head of the item\'s open PR, and {item_id[0] if item else "no item"} has none; nothing posted')
+        issue = item and not pr and next((int(n) for n in (item.get('issue'), item['id']) if re.fullmatch('[0-9]+', str(n))), 0)  # never a #n in prose
+        pinned = not (pr or issue) and next((r['data']['issue'] for r in reversed(ws.rows(root, 'ask.pinned')) if r['data'].get('repo') == repo), 0)
+        body = '\n\n'.join([f'@{owner} {cls} question `{qid}`' + (f' for item `{item["id"]}`' if item else ''), question.strip(), f'Recommendation: {args.recommend}']
+                           + ([f'To say yes, approve this PR at {pr["headRefOid"]}; a push after this comment needs a new approval.'] if bound else [])
+                           + ['Answer with one of these labels, exactly:\n' + '\n'.join(f'- `{o}`' for o in args.option or ())] * bool(args.option) + [f'<!-- wuwei-ask {qid} -->'])
+        if found := guards.leak(root, body):
+            raise ValueError(f'{found["reason"]} Nothing posted.')
+        if not (target := pr and pr['number'] or issue or pinned):
+            target = gh.run(['api', f'repos/{repo}/issues', '-f', 'title=WUWEI: questions for the owner', '-f', 'body=Owner questions with no item (plan:, goal met).'])['number']
+            ws.record(root, 'ask.pinned', {'repo': repo, 'issue': target})  # before the comment: a failed comment never makes a second issue
+            with contextlib.suppress(gh.GhError):  # a pin only lifts the issue on the list; the comment still lands
+                gh.run(['issue', 'pin', str(target), '-R', repo])
+        url = gh.run(['api', f'repos/{repo}/issues/{target}/comments', '-f', f'body={body}'])['html_url']
+    except (gh.GhError, KeyError, TypeError) as exc:
+        raise ValueError(f'GitHub refused the question: {exc}; nothing parked') from exc
+    ws.record(root, 'ask.posted', {'id': qid, 'class': cls, 'question': question.strip(), 'labels': args.option or [], 'url': url, 'repo': repo,
+                                   **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
+    item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
+    print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
 
 
 def cmd_owe(args):
@@ -241,6 +278,12 @@ def main(argv=None):
     p.add_argument('pr', help='owner/repo#number')
     p.add_argument('link')
     p.set_defaults(func=cmd_sent)
+    p = sub.add_parser('ask', help='post an owner question on GitHub and park its item (allow owner-on-github)')
+    p.add_argument('item', help='the plan item, or the question when none (plan:, goal met)')
+    p.add_argument('question', nargs='?', help='"<class: question>"')
+    p.add_argument('--option', action='append', help='an exact answer label; repeat for each')
+    p.add_argument('--recommend', required=True, help='the label you recommend')
+    p.set_defaults(func=cmd_ask)
     p = sub.add_parser('owe', help='record a reply someone is waiting for')
     p.add_argument('where', help='the thread link or id')
     p.add_argument('what')

@@ -150,8 +150,7 @@ def config(root):
     out['allow'] = [name for name in out['allow'] if isinstance(name, str)] if isinstance(out['allow'], list) else []
     merge = data.get('merge') if isinstance(data.get('merge'), dict) else {}
     if not data.get('owner_paths'):
-        out['owner_paths'] = [p for key in ('owner_paths', 'never_auto_paths') for p in merge.get(key, [])
-                              if isinstance(p, str)]
+        out['owner_paths'] = [p for key in ('owner_paths', 'never_auto_paths') for p in merge.get(key, []) if isinstance(p, str)]
     return out
 
 
@@ -321,8 +320,7 @@ def trace(root, row):
 
 def traces(root, day=None):
     path = Path(root) / DIR / 'traces.jsonl'
-    return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '')
-            if day is None or row.get('ts', '').startswith(day)]
+    return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '') if day is None or row.get('ts', '').startswith(day)]
 
 
 def _cached(root, name, suffix='.json'):

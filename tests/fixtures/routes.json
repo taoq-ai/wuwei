@@ -308,6 +308,13 @@
     {"command": "cd src && echo x > ../.wuwei/./canary", "source": "canary-guard acceptance 2 (a write to .wuwei/canary meets the ledger door: the leak check looks for the canary)", "verdict": "refusal"},
     {"command": "env -C src tee ../x/../.wuwei/canary", "source": "canary-guard acceptance 2 (a write to .wuwei/canary meets the ledger door: the leak check looks for the canary)", "verdict": "refusal"},
     {"command": "sudo -D src truncate -s0 ../x%2F/../.wuwei/canary", "source": "canary-guard acceptance 2 (a write to .wuwei/canary meets the ledger door: the leak check looks for the canary)", "verdict": "refusal"},
-    {"command": "cat .wuwei/canary", "source": "canary-guard acceptance 3 (reading the canary passes, as reading the ledger does)", "verdict": "pass"}
+    {"command": "cat .wuwei/canary", "source": "canary-guard acceptance 3 (reading the canary passes, as reading the ledger does)", "verdict": "pass"},
+    {"command": "wuwei ask plan: --option Approve --recommend Approve", "source": "gh-ask-out (wuwei ask parks an item: only the owner's own session runs it)", "verdict": "refusal", "seat": true},
+    {"command": "wuwei ask I-1 \"scope: widen I-1?\" --option Yes --recommend Yes", "source": "gh-ask-out (wuwei ask parks an item: only the owner's own session runs it)", "verdict": "refusal", "seat": true},
+    {"command": "tofu apply", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
+    {"command": "terraform destroy -auto-approve", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
+    {"command": "pulumi up", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
+    {"command": "kubectl apply -f x.yaml", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
+    {"command": "helm upgrade app ./chart", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"}
   ]
 }

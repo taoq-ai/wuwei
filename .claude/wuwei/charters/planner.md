@@ -105,6 +105,13 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
 Only decisions in `_common.md` Decisions 2, each once with your recommendation, batched when
 there are several. Everything else you decide, record and show in the report.
 
+With `owner-on-github` in the owner's `allow`, no question reaches the session: the question tool
+is refused. Post each with `wuwei ask <item> "<class: question>" --option <label> ...
+--recommend <label>` (no item for `plan:` and goal met). It lands on the item's open PR, else its
+issue, else one pinned workspace issue. `one-way:`, `trust:` and `owner review:` ask for an
+approving review at the PR head. The item parks with the link; start the next one. An
+infrastructure command is refused too: park its item as an owner-run step.
+
 - An owner's `one-way:` answer becomes a short ADR (context, decision, consequences) through the
   item's PR. It goes where the repository keeps its ADRs: an existing `docs/adr/` or
   `docs/decisions/`, else the item's spec folder. When the answer re-confirms an existing ADR,

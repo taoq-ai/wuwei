@@ -24,8 +24,7 @@ def day(root, date=None):
     rows = lambda kind: ws.rows(root, kind, date)  # noqa: E731
     passes, closes = rows('plan.pass'), rows('day.closed')
     done, parked = rows('item.done'), rows('item.parked')
-    out += ['## Plan', f'Plan passes: {len(passes)}. Checkpoints: {len(closes)}. '
-            f'Done today: {len(done)}. Parked today: {len(parked)}.']
+    out += ['## Plan', f'Plan passes: {len(passes)}. Checkpoints: {len(closes)}. ' f'Done today: {len(done)}. Parked today: {len(parked)}.']
     out += [f'- parked {r["data"]["id"]}: {r["data"].get("reason", "")}' for r in parked]
     out += [f'Met goals: {", ".join(view.goal_status(root)[1]) or "none"}.']
     out += since_checkpoint(root, date)
@@ -39,24 +38,19 @@ def day(root, date=None):
             continue
         for pr in merged:
             ref = f'{repo}#{pr["number"]}'
-            out.append(f'- {ref} merged through WUWEI\'s check' if ref in checked else
-                       f'- {ref} merged without WUWEI reading its evidence (an exception for the retro)')
-    out += [f'- {r["data"]["pr"]} merged with process gaps: {"; ".join(r["data"]["process"])}'
-            for r in rows('merge.checked') if r['data'].get('process')]
+            out.append(f'- {ref} merged through WUWEI\'s check' if ref in checked else f'- {ref} merged without WUWEI reading its evidence (an exception for the retro)')
+    out += [f'- {r["data"]["pr"]} merged with process gaps: {"; ".join(r["data"]["process"])}' for r in rows('merge.checked') if r['data'].get('process')]
     refused = rows('refused')
     questions = [r for r in refused if r['data'].get('tool') == 'AskUserQuestion']
     out += ['', '## Doors', f'Refused: {len(refused)} (questions sent back to the model: {len(questions)}). '
-            f'Asked the owner (infrastructure): {len(rows("asked"))}. Notes: {len(rows("note"))}. '
-            f'Stop reminders: {len(rows("stop.reminded"))}.']
+            f'Asked the owner (infrastructure): {len(rows("asked"))}. Notes: {len(rows("note"))}. ' f'Stop reminders: {len(rows("stop.reminded"))}.']
     out += [f'- {n} x {reason}' for reason, n in _count(refused, 'reason').most_common(8)]
     replies = [i for i in plan.items(root) if i.get('kind') == 'reply']
     now = ws.now().isoformat(timespec='seconds')
     still = [i for i in replies if i.get('status') == 'open']
-    took = sorted(_hours(r['ts'], d['ts']) * 60 for r in rows('reply.owed') for d in rows('item.done')
-                  if d['data'].get('id') == r['data']['id'])
+    took = sorted(_hours(r['ts'], d['ts']) * 60 for r in rows('reply.owed') for d in rows('item.done') if d['data'].get('id') == r['data']['id'])
     out += ['', '## Replies', f'Replies: {len(rows("reply.owed"))} owed today, {len(took)} closed, {len(still)} open, '
-            f'{sum(1 for i in still if i["due"] < now)} overdue'
-            + (f'; median response {statistics.median(took):.0f} min.' if took else '.')]
+            f'{sum(1 for i in still if i["due"] < now)} overdue' + (f'; median response {statistics.median(took):.0f} min.' if took else '.')]
     prompts = rows('prompt')
     out += ['', '## Owner', f'Owner prompts: {len(prompts)}.']
     out += [f'- {q}' for r in prompts for q in r['data'].get('questions', [])]
@@ -71,8 +65,7 @@ def day(root, date=None):
     out += [f'- {g} ({str(a or "?")[:12]}) on {f}' for g, a, f, s in given if s and s.endswith('-')][:10]
     traces = ws.traces(root, date)
     tools = Counter(t.get('tool') for t in traces)
-    out += ['', '## Telemetry', f'Tool calls: {len(traces)}; outward (MCP) calls: '
-            f'{sum(n for k, n in tools.items() if str(k).startswith("mcp__"))}.',
+    out += ['', '## Telemetry', f'Tool calls: {len(traces)}; outward (MCP) calls: ' f'{sum(n for k, n in tools.items() if str(k).startswith("mcp__"))}.',
             'Top tools: ' + (', '.join(f'{k} {v}' for k, v in tools.most_common(8)) or 'none') + '.', f'Hook errors: {len(rows("hook.error"))}.']
     out += learning(root)
     broken = ws.verify(root)
@@ -181,8 +174,7 @@ def dora(root, window=28, today=None):
             table[repo] = {'unmeasured': str(exc)}
             continue
         table[repo] = {'lead_time_hours': round(statistics.median(_hours(pr['createdAt'], pr['mergedAt']) for pr in merged), 1)
-            if merged else 'unmeasured',
-            'deploys': len(deploys), 'deploy_source': source, 'merged': len(merged),
+            if merged else 'unmeasured', 'deploys': len(deploys), 'deploy_source': source, 'merged': len(merged),
             'change_failure_rate': round(min(failed / len(merged), 1), 2) if merged else 'unmeasured',
             'time_to_restore': round(statistics.median(_hours(*r) for r in restored), 1) if restored else 'unmeasured'}
     return table

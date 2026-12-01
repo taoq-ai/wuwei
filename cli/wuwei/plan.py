@@ -75,8 +75,7 @@ def merge(root, data):  # another clone's plan.json merged into this one by item
 
 
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
-    if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open'
-                      and r['id'].lower() != str(item_id).lower()), None):
+    if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
         raise ValueError(f'{other} is already expedite: at most one expedite item is in progress; free the slot with '
                          f'wuwei plan done {other} --reason "<what finished it>", or wuwei plan park {other} --reason "<why it waits>"')
 
@@ -86,8 +85,7 @@ ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_crit
            'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
 
 
-def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False,
-        cls=None, after=(), host='agent'):
+def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent'):
     """Add an item, or update it in place when its id is already in the plan (a parked or dropped
     item reopens). The promise and acceptance travel with it, so every seat reads them here."""
     if tier not in TIERS or cls not in (None, *CLASSES):

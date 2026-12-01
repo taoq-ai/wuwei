@@ -59,14 +59,11 @@ def pr(repo, number):
     return {**_summary(data), 'mergeableState': data.get('mergeable_state'),
             'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                        'patch': f.get('patch'), 'renamed': f.get('previous_filename') or ''} for f in pages(f'{base}/files')],
-            'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(),
-                                   'conclusion': (c.get('conclusion') or '').upper()} for c in checks]
+            'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(), 'conclusion': (c.get('conclusion') or '').upper()} for c in checks]
             + [{'context': s['context'], 'state': (s.get('state') or '').upper(), 'url': s.get('target_url')} for s in statuses],
-            'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()]
-            + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
+            'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
             'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
-                         'commit': r.get('commit_id')}
-                        for r in run(['api', f'{base}/reviews?per_page=100'])]}
+                         'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
 
 
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
