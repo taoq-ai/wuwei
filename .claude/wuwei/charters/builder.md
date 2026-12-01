@@ -62,7 +62,7 @@ FINDING, with the command you ran:
 - VAL: changed parsers tested on blank, malformed, duplicate and boundary input. A parser or guard
   change also runs the probes the repository's own process names (`AGENTS.md`, `CLAUDE.md`, the
   standards lines in your brief), with their counts in the PR.
-- TEST: assertions reach the real consumer; tests of the old contract updated.
+- TEST: assertions reach the real consumer; tests of the old contract updated. Each claim in the PR body that something works, is unaffected, is read-only or also fails on base names the test, probe or command that showed it at the head, or reads `unverified`.
 - ERR: validation, timeout and partial failures give the caller an error it can act on.
 - STATE: interleaved writers and replays around read-check-write.
 - CON: a real producer fixture through each consumer of a changed field or type.
