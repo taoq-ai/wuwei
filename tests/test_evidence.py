@@ -7,10 +7,10 @@ from conftest import HEAD, OLD, footer, make_pr, verdict_text, write_plan
 from wuwei import evidence, gh, plan, ws
 
 
-def attest(root, gate, head=HEAD, verdict='PASS', item='I-1', name=None, breaking='no', pr='acme/app#42', extra=''):
+def attest(root, gate, head=HEAD, verdict='PASS', item='I-1', name=None, breaking='no', pr='acme/app#42', extra='', trust='none'):
     path = root / ws.DIR / 'verdicts' / item / (name or f'{gate}-{head[:7]}.md')
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(extra + verdict_text(gate=gate, verdict=verdict, head=head, item=item, pr=pr, breaking=breaking))
+    path.write_text(extra + verdict_text(gate=gate, verdict=verdict, head=head, item=item, pr=pr, breaking=breaking, trust=trust))
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
                                'gate': gate, 'item': item, 'head': head, 'verdict': verdict, 'role': f'sentinel-{gate}', 'agent': 'x'})
     return path
@@ -1942,6 +1942,7 @@ def test_allow_admin_merge_drops_the_unnamed_block_and_keeps_every_safety_gap(ro
         fake.prs['42']['statusCheckRollup'][0]['conclusion'] = 'FAILURE'
     if other == 'owner':
         fake.prs['42']['files'] = make_pr(files=('infra/main.tf', 'tests/test_app.py'))['files']
+        ws.set_config(root, 'owner_paths', 'always:infra/**')  # the gates carry a plain owner path (owner-review-scope)
     assert BLOCKED not in texts(evidence.gaps(root, 'acme/app', 42))
     assert (held in denied(root)) if held else denied(root) == ''
 

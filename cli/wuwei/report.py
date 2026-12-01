@@ -39,7 +39,10 @@ def day(root, date=None):
         for pr in merged:
             ref = f'{repo}#{pr["number"]}'
             out.append(f'- {ref} merged through WUWEI\'s check' if ref in checked else f'- {ref} merged without WUWEI reading its evidence (an exception for the retro)')
-    out += [f'- {r["data"]["pr"]} merged with process gaps: {"; ".join(r["data"]["process"])}' for r in rows('merge.checked') if r['data'].get('process')]
+    for r in rows('merge.checked'):  # an owner path the gates carried is its own line (owner-review-scope)
+        carried = [t for t in r['data'].get('process') or () if t.startswith('owner_paths carried by the gates')]
+        rest = [t for t in r['data'].get('process') or () if t not in carried]
+        out += [f'- {r["data"]["pr"]} merged on {t}' for t in carried] + ([f'- {r["data"]["pr"]} merged with process gaps: {"; ".join(rest)}'] if rest else [])
     refused = rows('refused')
     questions = [r for r in refused if r['data'].get('tool') == 'AskUserQuestion']
     out += ['', '## Doors', f'Refused: {len(refused)} (questions sent back to the model: {len(questions)}). '

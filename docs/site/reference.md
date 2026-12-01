@@ -44,7 +44,7 @@ With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting ite
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `repos` | the origin of the init directory | the repositories in the workspace |
-| `owner_paths` | `[]` | glob patterns you review yourself |
+| `owner_paths` | `[]` | glob patterns you review yourself when arch says `Breaking: yes` or security `Trust: widened`; an entry that starts `always:` (`"always:infra/**"`) asks every time |
 | `prioritisation` | `wsjf` | `wsjf` or `rice` |
 | `tracker` | `github` | where issues live |
 | `telemetry` | `true` | local tool-call traces |
@@ -88,6 +88,7 @@ PR: <owner/repo>#<number>   (or <owner/repo> alone before its draft PR exists)
 Head: <the 40-character sha you reviewed>
 Confidence: low | medium | high
 Breaking: no | yes: <what breaks for which clients>   (arch only)
+Trust: none | widened: <the trust path a caller can now reach>   (security only)
 
 ## Findings
 - [critical|high|medium|low] <file>:<line> blocks: yes. Failure: <the concrete scenario>
