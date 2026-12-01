@@ -1,0 +1,119 @@
+"""gh-ask-out: with allow = ["owner-on-github"], owner questions go to GitHub through wuwei ask and their item parks."""
+
+import re
+
+import pytest
+
+from conftest import HEAD, footer, make_pr, write_plan
+from wuwei import __main__ as cli
+from wuwei import board, gh, guards, plan, ws
+
+
+@pytest.fixture
+def posted(root, fake, monkeypatch):
+    """Issue and comment writes answered as GitHub's REST API would; every other call goes to the fake."""
+    out = []
+
+    def run(args, timeout=30):
+        if args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+/issues(/[0-9]+/comments)?', args[1]):
+            out.append((args[1], {args[i + 1].split('=', 1)[0]: args[i + 1].split('=', 1)[1] for i in range(2, len(args) - 1) if args[i] == '-f'}))
+            return {'number': 900 + len(out), 'html_url': f'https://github.com/{args[1]}#c{len(out)}'}
+        if args[:2] == ['issue', 'pin']:
+            out.append(('pin', args[2]))
+            return ''
+        return fake(args, timeout)
+    monkeypatch.setattr(gh, 'run', run)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    ws.set_config(root, 'allow', 'owner-on-github')
+    write_plan(root, [{'id': 'A', 'title': 'a', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True},
+                      {'id': 'B', 'title': 'b (#77)', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True}])
+    return out
+
+
+def ask(*words):
+    return cli.main(['ask', *words])
+
+
+def test_a_scope_question_goes_on_the_items_pr_and_parks_it(root, fake, posted, capsys):
+    fake.prs['42'] = make_pr(body=footer('A'))
+    assert ask('A', 'scope: also cover B? Recommend Approve.', '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve') == 0
+    [(path, fields)] = posted
+    row = ws.rows(root, 'ask.posted')[-1]['data']
+    assert path == 'repos/acme/app/issues/42/comments'
+    assert all(t in fields['body'] for t in ('@the-owner', 'scope:', row['id'], '`Approve`', '`Change`', 'Recommendation: Approve'))
+    url = 'https://github.com/repos/acme/app/issues/42/comments#c1'
+    assert row == {'id': row['id'], 'class': 'scope:', 'labels': ['Approve', 'Change'], 'url': url, 'repo': 'acme/app', 'item': 'A'}
+    assert plan.find(root, 'A')['status'] == 'parked' and plan.find(root, 'A')['reason'] == f'owner: scope: {url}'
+    assert plan.find(root, 'B').get('status', 'open') == 'open' and url in capsys.readouterr().out  # B starts in the same turn
+    shown = next(r for r in board.compute(root) if r['item'] == 'A')
+    assert shown['gaps'][0]['text'] == f'waiting on owner: scope: {url}' and shown['gaps'][0]['owner']
+
+
+def test_without_a_pr_the_question_goes_on_the_issue_the_item_names(root, posted):
+    assert ask('B', 'goal: move B to G-2? Recommend Yes.', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes') == 0
+    assert [p for p, _ in posted] == ['repos/acme/app/issues/77/comments']
+
+
+def test_a_plan_question_goes_to_one_pinned_workspace_issue_created_once(root, posted):
+    for question in ('plan: approve this plan? 2 items', 'goal: G-1 met? 3 of 3 merged.'):
+        assert ask(question, '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve') == 0
+    assert [p for p, _ in posted] == ['repos/acme/app/issues', 'pin', 'repos/acme/app/issues/901/comments', 'repos/acme/app/issues/901/comments']
+    assert [r['data'].get('pinned') for r in ws.rows(root, 'ask.posted')] == [901, 901]
+
+
+def test_a_one_way_question_asks_for_an_approving_review_at_the_head(root, fake, posted):
+    assert ask('A', 'one-way: drop the v1 API? Recommend Approve.', '--recommend', 'Approve') == 2  # no PR: nowhere to approve
+    fake.prs['42'] = make_pr(body=footer('A'))
+    assert ask('A', 'one-way: drop the v1 API? Recommend Approve.', '--recommend', 'Approve') == 0
+    assert f'approve this PR at {HEAD}' in posted[-1][1]['body'] and ws.rows(root, 'ask.posted')[-1]['data']['head'] == HEAD
+
+
+@pytest.mark.parametrize('words', [['A', 'Should I continue?', '--option', 'Y', '--recommend', 'Y'],  # no class
+                                   ['A', 'scope: x?', '--recommend', 'Y'],  # no labels
+                                   ['A', 'scope: x?', '--option', 'Y', '--recommend', 'Z'],  # recommends no label
+                                   ['Q', 'scope: x?', '--option', 'Y', '--recommend', 'Y'],  # no such item
+                                   ['A', 'scope: ghp_' + 'a' * 36, '--option', 'Y', '--recommend', 'Y']])  # a secret
+def test_a_malformed_ask_posts_nothing_and_parks_nothing(root, posted, words):
+    assert ask(*words) == 2 and not posted and plan.find(root, 'A').get('status', 'open') == 'open'
+
+
+def test_without_the_allow_entry_or_an_owner_login_ask_posts_nothing(root, posted, monkeypatch):
+    ws.set_config(root, 'allow', '')
+    assert ask('A', 'scope: x?', '--option', 'Y', '--recommend', 'Y') == 2
+    ws.set_config(root, 'allow', 'owner-on-github')
+    monkeypatch.delenv('WUWEI_OWNER')
+    assert ask('A', 'scope: x?', '--option', 'Y', '--recommend', 'Y') == 2 and not posted
+
+
+def ask_tool(question):
+    return {'tool_name': 'AskUserQuestion', 'cwd': '/w', 'session_id': 's1',
+            'tool_input': {'questions': [{'question': question, 'header': 'h', 'options': [], 'multiSelect': False}]}}
+
+
+@pytest.mark.parametrize('question', ['scope: widen I-1? Recommend yes.', 'one-way: drop v1?', 'plan: approve this plan?',
+                                      'goal: G-1 met? 3 of 3.', 'owner review: acme/app#4 at aaaaaaa. Merge?'])
+def test_with_the_entry_every_owner_question_is_refused_naming_wuwei_ask(root, question):
+    assert guards.pre_tool(root, ask_tool(question)) is None
+    ws.set_config(root, 'allow', 'owner-on-github')
+    decision = guards.pre_tool(root, ask_tool(question))
+    assert decision['decision'] == 'deny' and 'wuwei ask' in decision['reason']
+
+
+@pytest.mark.parametrize('command', ['tofu apply', 'terraform destroy', 'kubectl apply -f x.yaml', 'helm upgrade app ./c'])
+def test_with_the_entry_infrastructure_is_refused_as_an_owner_run_step(root, command):
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': '/repo', 'session_id': 's1'}
+    assert guards.pre_tool(root, payload)['decision'] == 'ask'
+    ws.set_config(root, 'allow', 'owner-on-github')
+    decision = guards.pre_tool(root, payload)
+    assert decision['decision'] == 'deny' and 'owner-run' in decision['reason'] and 'wuwei plan park' in decision['reason']
+
+
+def test_the_goal_met_line_names_the_github_route_with_the_entry(root, monkeypatch, capsys):
+    import datetime
+    monkeypatch.chdir(root)
+    day = (ws.now() - datetime.timedelta(days=1)).date().isoformat()
+    (root / ws.DIR / 'goals.md').write_text(f'# Goals\n\n## G-1\nOutcome: o\nMeasure: m\nDate: {day}\n')
+    assert cli.main(['plan', 'pass']) == 0 and "ask the owner 'goal: G-1 met?" in capsys.readouterr().out
+    ws.set_config(root, 'allow', 'owner-on-github')
+    assert cli.main(['plan', 'pass']) == 0 and 'wuwei ask "goal: G-1 met? <evidence>"' in capsys.readouterr().out

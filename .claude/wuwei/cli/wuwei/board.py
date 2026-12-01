@@ -46,8 +46,7 @@ def replies(root):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
             when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}')
-            out.append({'item': item['id'], 'title': item['title'], 'pr': None,
-                        'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
+            out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
 
 
@@ -59,8 +58,7 @@ def adopted(root, repo, prs, keep):
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
     login = evidence.owner_login(root)
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}',
-             'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
-            for pr in prs if (pr.get('author') or {}).get('login') == login
+             'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))} for pr in prs if (pr.get('author') or {}).get('login') == login
             and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 
 
@@ -88,12 +86,10 @@ def compute(root, everything=False):
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
             slug = repo.replace('/', '__')  # a list read also drops PR and compare entries a day old (#1161)
-            prs = evidence._cached(root, 'prs-' + slug, lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*')
-                                   or gh.open_prs(repo), TTL)
+            prs = evidence._cached(root, 'prs-' + slug, lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
-            out += [{'item': i['id'], 'title': i['title'], 'pr': None,
-                     'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
+            out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
             continue
         out += adopted(root, repo, prs, keep)
         print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
@@ -120,8 +116,9 @@ def compute(root, everything=False):
                 out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
                             'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
     for item in (i for i in open_items if not i.get('repo')):  # a reply has no repository; see replies()
-        out.append({'item': item['id'], 'title': item['title'], 'pr': None,
-                    'gaps': [evidence.gap('no repository named for this item')]})
+        out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap('no repository named for this item')]})
+    out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'waiting on {why}', actionable=False, owner=True)]}
+            for i in plan.items(root) if i.get('status') == 'parked' and (why := str(i.get('reason') or '')).startswith('owner: ')]  # wuwei ask parked it
     out = answers + flow(root, out)  # owed replies stay first
     (busy, cap), live, prs = queue(root, out, open_items), running(root, hosted=True), [r for r in out if r['pr']]  # a duty's text moves only with its count, so a Stop reminds again only then
     crowd, ceiling = max([[s['session'] for s in live].count(s['session']) for s in live], default=0), limit(root, 'Seat ceiling', 8)
@@ -190,8 +187,7 @@ def flow(root, out):
                                            last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
         if waits := [a for a in item.get('after') or () if (found.get(a) or {}).get('status', 'open') == 'open']:
-            row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False),
-                           *(dict(g, actionable=False) for g in row['gaps'])]
+            row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False), *(dict(g, actionable=False) for g in row['gaps'])]
         elif seen and ws.now() - seen >= datetime.timedelta(hours=STALE_HOURS) and (row['pr'] and row['item'].lower() not in live
                                                                                    or not row['pr'] and item.get('host') == 'session' and item.get('session')):
             row['stale'] = True  # a session builder with no PR: a dead session surfaces here (builder-host)
@@ -219,8 +215,7 @@ def text(found, root=None):
     lines = cords + ['Board (what each open item still lacks):']
     for row in found:
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'
-        head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (
-            f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
+        head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
         lines.append(f'- {head}: {gaps}')
     return '\n'.join(lines)

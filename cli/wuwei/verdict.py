@@ -30,10 +30,8 @@ def parse(text, strict=False):
     """strict (at attestation) also asks the arch gate for its Breaking: line."""
     errors, text = [], text.replace('\r\n', '\n')  # a file saved on Windows reads as one saved on Linux
     result = {'verdict': _field(text, 'Verdict').upper(), 'gate': _field(text, 'Gate').lower(),
-              'item': _field(text, 'Item'), 'head': _field(text, 'Head').lower(),
-              'confidence': _field(text, 'Confidence').lower(),
-              'supersedes': [p for p in re.split(r'[\s,]+', _field(text, 'Supersedes')) if p],
-              'repo': '', 'pr': None, 'findings': [], 'errors': errors}
+              'item': _field(text, 'Item'), 'head': _field(text, 'Head').lower(), 'confidence': _field(text, 'Confidence').lower(),
+              'supersedes': [p for p in re.split(r'[\s,]+', _field(text, 'Supersedes')) if p], 'repo': '', 'pr': None, 'findings': [], 'errors': errors}
     if result['verdict'] not in VERDICTS:
         errors.append('Verdict: must be PASS, FIX or ESCALATE')
     if result['gate'] not in GATES:
@@ -63,8 +61,7 @@ def parse(text, strict=False):
                 if blocks and not (where and failure):
                     errors.append(f'a blocking finding needs "<file>:<line>" and "Failure: <the scenario>": {line[:80]}')
                     continue
-                result['findings'].append({'severity': found[1].lower(), 'where': where, 'blocks': blocks,
-                                           'failure': failure[1] if failure else rest})
+                result['findings'].append({'severity': found[1].lower(), 'where': where, 'blocks': blocks, 'failure': failure[1] if failure else rest})
     said = re.match(r'(no|yes)\b[ \t:]*(.*)', _field(text, 'Breaking'), re.I)
     result['breaking'] = (said[2].strip() or 'yes') if said and said[1].lower() == 'yes' else ''
     if strict and result['gate'] == 'arch' and not said:

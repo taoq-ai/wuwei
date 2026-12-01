@@ -51,6 +51,9 @@ queue; this pass adds, drops or re-ranks.
    again and re-ask. The answer is recorded only from that question tool. Work outside the goals
    sits in the view under unplanned; the same question covers it. When the view prints no `Ask:`
    line (the owner put `auto-approve` in `allow`), every open item is approved: ask nothing.
+   With `owner-on-github` in `allow`, the question tool is refused: post the question on GitHub
+   with `wuwei ask "plan: approve this plan? <line>" --option Approve --option Change --recommend
+   Approve` and go on with the approved work.
 10. Start the approved work as the planner charter says: highest score first, under the WIP limit
    and the seat ceiling, none in a repository under andon. Items added later wait on the board as `awaiting plan approval`
    until the next view is approved; with `auto-approve`, `wuwei plan add` approves an item on an open goal of goals.md at once.
