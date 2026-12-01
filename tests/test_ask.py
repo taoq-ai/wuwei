@@ -52,7 +52,7 @@ def test_a_scope_question_goes_on_the_items_pr_and_parks_it(root, fake, posted, 
     [(path, fields)] = posted
     row = ws.rows(root, 'ask.posted')[-1]['data']
     assert path == 'repos/acme/app/issues/42/comments'
-    assert all(t in fields['body'] for t in ('@the-owner', 'scope:', row['id'], '`Approve`', '`Change`', 'Recommendation: Approve'))
+    assert all(t in fields['body'] for t in ('@the-owner', 'scope:', row['id'], f'`Approve {row["id"]}`', f'`Change {row["id"]}`', 'Recommendation: Approve'))
     url = 'https://github.com/repos/acme/app/issues/42/comments#c1'
     assert row == {'id': row['id'], 'class': 'scope:', 'question': 'scope: also cover B? Recommend Approve.', 'labels': ['Approve', 'Change'],
                    'url': url, 'repo': 'acme/app', 'item': 'A'}  # the question is ours: gh-ask-in never reads it back from GitHub

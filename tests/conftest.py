@@ -49,6 +49,8 @@ def offline(monkeypatch, stub):
     monkeypatch.delenv('GH_TOKEN', raising=False)
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setenv('GH_CONFIG_DIR', str(stub / 'config'))
+    for name in ('WUWEI_OWNER', 'WUWEI_ANSWERER_PLAN', 'WUWEI_ANSWERER_SCOPE', 'WUWEI_ANSWERER_GOAL'):  # owner logins read from the host (gh-ask-in)
+        monkeypatch.delenv(name, raising=False)
 
 
 ASKED = iter(range(1, 10 ** 6))  # one tool_use id per answer
@@ -122,6 +124,8 @@ class FakeGh:
         self.statuses = {}  # deployment id -> its status states, newest first; a missing id answers 404
         self.protection = {}  # base branch -> the contexts its protection requires, or a GhError; absent plays no protection
         self.rulesets = {}  # base branch -> the contexts its rulesets require
+        self.issue_comments = {}  # issue or PR number -> its REST issue comments (gh-ask-in)
+        self.edits = {}  # comment node id -> its GraphQL lastEditedAt
 
     @staticmethod
     def rest(pr):
@@ -153,6 +157,8 @@ class FakeGh:
         if args[:2] == ['api', 'graphql']:
             if not self.graphql:
                 raise gh.GhError('HTTP 403: GitHub GraphQL is not available from Claude Code sessions')
+            if node := next((a.split('=', 1)[1] for a in args if a.startswith('id=')), None):
+                return {'data': {'node': {'lastEditedAt': self.edits.get(node)}}}
             number = next(a.split('=', 1)[1] for a in args if a.startswith('number='))
             return {'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': self.threads.get(number, [])}}}}}
         path, _, query = (args[1].partition('?') if len(args) > 1 else ('', '', ''))
@@ -162,8 +168,10 @@ class FakeGh:
             return [{'filename': f['path'], 'additions': f['additions'], 'deletions': f['deletions'],
                      **{k: f[k] for k in ('patch', 'previous_filename') if k in f}} for f in self.pr(m[1])['files']]
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/pulls/(\d+)/reviews', path)):
-            return [{'user': {'login': r['author']['login']}, 'state': r['state'], 'commit_id': r.get('commit')}
-                    for r in self.pr(m[1])['reviews']]
+            return self.page(query, [{'user': {'login': r['author']['login']}, 'state': r['state'], 'commit_id': r.get('commit'),
+                                      'html_url': r.get('url'), 'submitted_at': r.get('at')} for r in self.pr(m[1])['reviews']])
+        if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/issues/(\d+)/comments', path)):
+            return self.page(query, self.issue_comments.get(m[1], []))
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/pulls/(\d+)/ccr/review_threads', path)):
             if self.graphql:
                 raise gh.GhError('HTTP 404: Not Found')
