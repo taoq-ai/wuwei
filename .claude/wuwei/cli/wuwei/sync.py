@@ -2,13 +2,14 @@
 so a cloud session's fresh clone starts where the last session stopped. Each clone pushes only its own ledger file,
 so no session drops another's rows; plan.json merges by item, the newest change to each winning; other files
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
-takes the branch copy. A file holding a token or the canary never leaves the machine."""
+takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from wuwei import guards, plan, ws
@@ -16,7 +17,7 @@ from wuwei import guards, plan, ws
 BRANCH = 'wuwei/state'
 REF = 'refs/remotes/origin/' + BRANCH
 LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
-OWNER = ('goals.md', 'standards.md', 'config.toml')  # changed on the branch, the branch copy wins: an owner edit made on GitHub
+OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
@@ -54,7 +55,7 @@ def files(root):
     """The durable files under .wuwei/, by their path inside it; a verdict masked for secrets and the canary (wuwei/state may be public)."""
     base, canary = Path(root) / ws.DIR, ws.canary(root)
     return {name: guards.mask(path.read_bytes(), canary) if name.startswith('verdicts/') else path.read_bytes() for path in sorted(base.rglob('*'))
-            if path.is_file() and (name := path.relative_to(base).as_posix()).split('/')[0] not in LOCAL and not path.name.endswith('.tmp')}
+            if path.is_file() and not path.is_symlink() and (name := path.relative_to(base).as_posix()).split('/')[0] not in LOCAL and not path.name.endswith('.tmp')}
 
 
 def _sendable(root):
@@ -87,7 +88,7 @@ def pull(root):
         if local == data or name == f'ledger/{ws.clone(root)}.jsonl' or name == 'plan.json' and local is not None and plan.merge(root, data):
             continue
         mine = local is not None and not _theirs(root, name) and _digests({name: local})[name] != synced.get(name)
-        if mine and (name not in OWNER or branch[name] == synced.get(name)):
+        if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
         try:  # no link a seat planted is followed: the pull stops there and names the file
@@ -96,7 +97,7 @@ def pull(root):
             raise OSError(exc.errno, f'{exc.strerror} at {exc.filename!r} on the way to {ws.DIR}/{name}; a link there is never followed') from exc
         took += [name] * mine
     ws.cache_put(root, 'sync', branch)  # what the branch holds, so push still sends what was kept or is new here (#1060)
-    note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push wins)' if kept else ''
+    note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
     return f'pulled {BRANCH} at {commit[:7]}{note}'
 
@@ -123,8 +124,8 @@ def push(root):
             env = {'GIT_INDEX_FILE': str(Path(temp) / 'index'), **ident}
             _git(top, 'read-tree', *([parent] if parent else ['--empty']), env=env)
             for name, data in here.items():
-                if _theirs(root, name) and name in names:
-                    continue  # another clone's rows: that clone pushes them
+                if name in names and (_theirs(root, name) or name in OWNER and _digests({name: _git(top, 'cat-file', 'blob', f'{parent}:{name}')})[name] != prior.get(name)):
+                    continue  # another clone's rows, or an owner edit made on the branch: the next pull takes it
                 blob = _text(top, 'hash-object', '-w', '--stdin', data=data)
                 _git(top, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{name}', env=env)
             tree = _text(top, 'write-tree', env=env)
@@ -145,7 +146,8 @@ def restore(cwd):
     """At a cloud session's start: the workspace, rebuilt from the state branch when the clone has none."""
     root = ws.find(cwd)
     if root is not None:
-        pull(root)
+        if '; ' in (note := pull(root)):  # a kept or taken file, named for the session
+            print(f'wuwei sync: {note}'[:300], file=sys.stderr)
         return root
     if not (top := _top(cwd or os.getcwd())):
         return None

@@ -740,7 +740,9 @@ VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuw
 
 def _sync(step, arg):
     try:
-        return step(arg)
+        if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
+            print(f'wuwei sync: {done}'[:300], file=sys.stderr)
+        return done
     except Exception as exc:  # the state sync fails open; the next Stop tries again
         print(f'wuwei sync: {exc}'[:300], file=sys.stderr)
         return None
