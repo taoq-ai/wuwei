@@ -112,11 +112,11 @@ def test_a_verdict_no_stop_masked_is_pushed_masked_and_pulls_back_clean(remote, 
     (a / ws.DIR / 'verdicts' / 'x').mkdir(parents=True)
     (a / ws.DIR / 'verdicts' / 'x' / 'quality-abc1234.md').write_bytes(f'read {token} beside {canary}\n'.encode() + b'\xff')
     (a / ws.DIR / 'goals.md').write_text(f'not a verdict: {token}\n')
-    assert sync.push(a).startswith('pushed')
+    assert 'held goals.md' in sync.push(a)  # any other file holding a token stays here (#1305)
     shown = subprocess.run(['git', 'show', 'origin/wuwei/state:verdicts/x/quality-abc1234.md'], cwd=a, capture_output=True, check=True).stdout
     assert shown == b'read *** beside ***\n\xff'
-    assert git(a, 'show', 'origin/wuwei/state:goals.md') == f'not a verdict: {token}'  # only verdicts are masked here
-    assert 'kept local' not in sync.pull(a) and sync.push(a) == 'state already pushed'
+    assert 'goals.md' not in git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state')
+    assert 'kept local' not in sync.pull(a) and sync.push(a).startswith('state already pushed')
 
 
 def test_a_kept_local_copy_is_pushed(remote, tmp_path):
@@ -217,3 +217,174 @@ def test_a_plan_that_is_not_a_plan_is_never_merged(root, theirs):
     plan.add(root, 'I-1', 'one', 'G-1', 'acme/app', 'light', SCORES)
     before = (root / ws.DIR / 'plan.json').read_bytes()
     assert not plan.merge(root, theirs) and (root / ws.DIR / 'plan.json').read_bytes() == before
+
+
+def hook_run(monkeypatch, event, cwd):
+    import io
+    from wuwei import hook
+    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'cwd': str(cwd)})))
+    return hook.main(event)
+
+
+@pytest.mark.parametrize('env, vendored, runs', [
+    ({'WUWEI_SYNC': '1'}, False, ['restore', 'push']),  # a host that asks for the sync
+    ({}, False, []),  # a machine as today
+    ({'WUWEI_SYNC': '1'}, True, []),  # the vendored copy stays for cloud sessions: the installed plugin acts
+    ({'CLAUDE_CODE_REMOTE': 'true'}, True, ['restore', 'push']),
+], ids=('host', 'off', 'vendored-host', 'cloud'))
+def test_the_hook_syncs_on_a_host_that_sets_wuwei_sync(root, monkeypatch, env, vendored, runs):
+    from wuwei import hook
+    for name in ('WUWEI_SYNC', 'CLAUDE_CODE_REMOTE'):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(hook, 'VENDORED', vendored)
+    ran = []
+    monkeypatch.setattr(sync, 'restore', lambda cwd: ran.append('restore') or root)
+    monkeypatch.setattr(sync, 'push', lambda r: ran.append('push'))
+    assert hook_run(monkeypatch, 'SessionStart', root) == 0 and hook_run(monkeypatch, 'Stop', root) == 0
+    assert ran == runs
+
+
+def test_a_fresh_host_clone_is_restored_at_session_start(remote, tmp_path, monkeypatch):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    plan.add(a, 'I-1', 'the first item', 'G-1', 'acme/app', 'light', SCORES)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.delenv('CLAUDE_CODE_REMOTE', raising=False)
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    assert [i['id'] for i in plan.items(b)] == [i['id'] for i in plan.items(a)] == ['I-1']
+
+
+@pytest.mark.parametrize('name', ['goals.md', 'standards.md'])
+def test_a_push_never_overwrites_an_owner_edit_made_on_the_branch(remote, tmp_path, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / name).write_text('v1\n')
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    (a / ws.DIR / name).write_text('edited on GitHub\n')
+    sync.push(a)
+    ws.record(b, 'from-b', {})
+    assert sync.push(b).startswith('pushed')  # a Stop before any pull: the stale copy stays here
+    assert git(b, 'show', f'origin/wuwei/state:{name}') == 'edited on GitHub'
+    assert f'ledger/{ws.clone(b)}.jsonl' in git(b, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state')
+    sync.pull(b)
+    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n'
+
+
+@pytest.mark.parametrize('name', ['goals.md', 'standards.md'])
+def test_an_owner_file_edited_on_both_sides_before_a_push_is_named_at_the_next_pull(remote, tmp_path, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / name).write_text('v1\n')
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    (a / ws.DIR / name).write_text('edited on GitHub\n')
+    sync.push(a)
+    (b / ws.DIR / name).write_text('a host edit\n')
+    assert sync.push(b).startswith('pushed')
+    assert git(b, 'show', f'origin/wuwei/state:{name}') == 'edited on GitHub'
+    assert f'took the branch copy of {name}' in sync.pull(b)
+    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n'
+
+
+def test_a_host_session_names_what_its_sync_held_or_took(remote, tmp_path, monkeypatch, capsys):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'goals.md').write_text('v1\n')
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    (a / ws.DIR / 'goals.md').write_text('edited on GitHub\n')
+    sync.push(a)
+    (b / ws.DIR / 'goals.md').write_text('a host edit\n')
+    (b / ws.DIR / 'notes.md').write_text('ghp_' + 'A1b2' * 9 + '\n')
+    monkeypatch.delenv('CLAUDE_CODE_REMOTE', raising=False)
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    assert 'took the branch copy of goals.md' in capsys.readouterr().err
+    hook_run(monkeypatch, 'Stop', b)
+    assert 'held notes.md' in capsys.readouterr().err
+
+
+def test_a_config_changed_on_the_branch_is_never_taken(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    mine = (b / ws.DIR / 'config.toml').read_text()
+    (a / ws.DIR / 'config.toml').write_text(mine + 'allow = ["admin-merge"]\n')
+    sync.push(a)
+    theirs = git(a, 'show', 'origin/wuwei/state:config.toml')
+    ws.record(b, 'before-pull', {})
+    assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # a Stop before the pull
+    note = sync.pull(b)
+    assert (b / ws.DIR / 'config.toml').read_text() == mine and 'kept local config.toml' in note
+    ws.record(b, 'after-pull', {})
+    assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # neither side clobbers the other
+    assert 'kept local config.toml' in sync.pull(b) and (b / ws.DIR / 'config.toml').read_text() == mine
+
+
+def test_a_push_never_follows_a_link_under_the_workspace(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (tmp_path / '.npmrc').write_text('//registry.npmjs.org/:_authToken=npm_secret\n')
+    (a / ws.DIR / 'notes.md').symlink_to(tmp_path / '.npmrc')
+    (a / ws.DIR / 'goals.md').write_text('ship it\n')
+    assert sync.push(a).startswith('pushed')
+    pushed = git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
+    assert 'goals.md' in pushed and 'notes.md' not in pushed
+
+
+@pytest.mark.parametrize('name', ['goals.md', 'standards.md'])
+def test_an_owner_file_changed_on_the_branch_takes_the_branch_copy(remote, tmp_path, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / name).write_text('v1\n')
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    (a / ws.DIR / name).write_text('edited on GitHub\n')
+    (a / ws.DIR / 'retro.md').write_text('theirs\n')
+    sync.push(a)
+    (b / ws.DIR / name).write_text('a host edit\n')
+    (b / ws.DIR / 'retro.md').write_text('mine\n')
+    note = sync.pull(b)
+    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n' and f'took the branch copy of {name}' in note
+    assert (b / ws.DIR / 'retro.md').read_text() == 'mine\n' and 'kept local retro.md' in note  # any other file as today
+
+
+def test_a_push_never_sends_a_file_holding_a_token_or_the_canary(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    canary = 'wuwei-canary-abcdef'
+    (a / ws.DIR / 'canary').write_text(canary + '\n')
+    (a / ws.DIR / 'credentials').mkdir()
+    (a / ws.DIR / 'credentials' / 'gh').write_text('ghp_' + 'A1b2' * 9 + '\n')
+    (a / ws.DIR / 'env').write_text(f'X={canary}\n')
+    (a / ws.DIR / 'goals.md').write_text('ship it\n')
+    note = sync.push(a)
+    assert note.startswith('pushed') and 'held credentials/gh, env' in note
+    pushed = git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
+    assert 'goals.md' in pushed and 'config.toml' in pushed and not {'credentials/gh', 'env'} & set(pushed)
+    assert (a / ws.DIR / 'env').read_text() == f'X={canary}\n'  # never deleted here
+    (a / ws.DIR / 'goals.md').write_text(f'ship {canary}\n')
+    assert 'held credentials/gh, env, goals.md' in sync.push(a)
+    assert 'branch copy' not in sync.pull(a) and (a / ws.DIR / 'goals.md').read_text() == f'ship {canary}\n'  # a held owner file is not taken back
+    assert git(a, 'show', 'origin/wuwei/state:goals.md') == 'ship it'
+    ws.record(a, 'beside-a-held-file', {})  # a push that sends something keeps the held file's synced digest
+    assert sync.push(a).startswith('pushed') and 'branch copy' not in sync.pull(a)
+    assert (a / ws.DIR / 'goals.md').read_text() == f'ship {canary}\n'
+
+
+def test_a_push_after_a_plan_merge_still_holds_a_file_with_a_token(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    plan.add(a, 'I-1', 'one', 'G-1', 'acme/app', 'light', SCORES)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    plan.add(a, 'I-2', 'two', 'G-1', 'acme/app', 'light', SCORES)
+    sync.push(a)
+    (b / ws.DIR / 'env').write_text('TOKEN=ghp_' + 'A1b2' * 9 + '\n')
+    ws.record(b, 'from-b', {})
+    assert 'held env' in sync.push(b)  # the branch plan changed since b's pull: the push merges it first
+    assert 'env' not in git(b, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
+    assert [i['id'] for i in plan.items(b)] == ['I-1', 'I-2']

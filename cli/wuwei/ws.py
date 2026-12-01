@@ -174,8 +174,7 @@ def _toml(value):
 
 
 def write_config(root, data):
-    atomic_write(Path(root) / DIR / 'config.toml',
-                 ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
+    atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
                          for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
 
 

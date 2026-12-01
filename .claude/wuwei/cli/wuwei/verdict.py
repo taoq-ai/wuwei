@@ -30,8 +30,7 @@ def parse(text, strict=False):
     """strict (at attestation) also asks the arch gate for its Breaking: line."""
     errors, text = [], text.replace('\r\n', '\n')  # a file saved on Windows reads as one saved on Linux
     result = {'verdict': _field(text, 'Verdict').upper(), 'gate': _field(text, 'Gate').lower(),
-              'item': _field(text, 'Item'), 'head': _field(text, 'Head').lower(),
-              'confidence': _field(text, 'Confidence').lower(),
+              'item': _field(text, 'Item'), 'head': _field(text, 'Head').lower(), 'confidence': _field(text, 'Confidence').lower(),
               'supersedes': [p for p in re.split(r'[\s,]+', _field(text, 'Supersedes')) if p],
               'repo': '', 'pr': None, 'findings': [], 'errors': errors}
     if result['verdict'] not in VERDICTS:

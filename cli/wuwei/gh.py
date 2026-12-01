@@ -93,8 +93,7 @@ def unanswered_threads(repo, number, logins, since=''):
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
     owner, name = repo.split('/', 1)
     try:
-        data = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}',
-                    '-F', f'number={number}'])
+        data = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={number}'])
         threads = [(t['isResolved'], t['comments']) for t in data['data']['repository']['pullRequest']['reviewThreads']['nodes']]
     except GhError:
         try:
