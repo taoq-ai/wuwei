@@ -35,8 +35,8 @@ DOOR_WORDS = ((r'\bgit\b', r'\bpush\b'), (r'\bgh\b', r'\b(pr|api|repo)\b'), (r'\
 SECRETS = re.compile(r'gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{22,}|sk-ant-[\w-]{20,}|sk-[A-Za-z0-9]{32,}'
                      r'|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{35}')
 LEDGER, CACHE, OWNED = ('ledger', 'ledger.jsonl', 'canary'), ('ledger', 'ledger.jsonl', 'canary', 'cache'), ('config.toml', 'plan.json', 'goals.md')  # below .wuwei: none, no seat
-SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*(config|plan|sync)\b',))  # door words for a seat only
-SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0)(--\0)?(config\0|sync(\0|$)|plan\0([\s\S]*\0)?(add|park|drop|done|restore|run|session|tier|approve)(\0|$))'  # a seat's wuwei calls that set a key or the plan
+SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*(config|plan|sync|ask)\b',))  # door words for a seat only
+SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0)(--\0)?(config\0|ask\0|sync(\0|$)|plan\0([\s\S]*\0)?(add|park|drop|done|restore|run|session|tier|approve)(\0|$))'  # a seat's wuwei calls that set a key or the plan
 WRITE, REPO = ('POST', 'PUT', 'PATCH', 'DELETE'), r'repos/([^/]+/[^/]+)'
 API = ((REPO + '/pulls', ('POST',), 'create'), (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(merge|ccr/auto_merge)', ('PUT',), 'merge'),
        (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(ccr/ready_for_review|requested_reviewers)', ('POST',), 'ready'),  # 7abc, %207: PR 7
@@ -63,6 +63,7 @@ GIT_OPTS = re.compile(r'(?=(?P<steer>(-c|--config-env)[=\0](?i:(?P<run>alias|inc
                       r'((no-)?literal|(no)?glob|icase)-pathspecs|no-optional-locks|(exec|html|man|info)-path|help|version|(git-dir|work-tree|namespace|'
                       r'config-env|attr-source|exec-path|list-cmds)=[^\0]*))\0')  # git 2.43's options (git.c) on word\0next\0: a -c that steers, a pair, a word
 OWNER_CLASSES = ('one-way:', 'scope:', 'goal:', 'trust:', 'infra:', 'owner review:', 'exception:', 'plan:', 'breaking:')
+GITHUB = lambda root: 'owner-on-github' in ws.config(root)['allow']  # noqa: E731 (gh-ask-out)
 NOT_OWNERS = ('''question sent back: the process answers it, not the owner.
 Take your recommendation, record it under Assumptions in the spec or PR body (what you assumed, why, what would overturn it) and go on. Ask the owner only for a
 decision of one of these classes, named at the start of the question: ''' + ', '.join(OWNER_CLASSES)
@@ -73,7 +74,7 @@ HARNESS = ("the harness's session transcripts (.claude/projects, .codex/sessions
 LEDGER_DENIED = ("the ledger is written only by WUWEI's hooks; it is the audit record. The cache (.wuwei/cache) is written only by WUWEI: "
                  'its entries feed gate inputs (ci-, review-, default-branch). Removing a cache file passes; the next read fetches it.')
 OWNER_ONLY = (" From a seat: .wuwei/config.toml, .wuwei/plan.json and .wuwei/goals.md set the gates a change owes, who reviews it and what starts, so only the owner's own session changes "
-              'them (wuwei config <key> <value>, wuwei plan add, done, park, ..., wuwei sync, a push to wuwei/state): ask the owner. Reads pass: wuwei plan show, wuwei plan view, wuwei config, cat, head, grep, jq, diff.')
+              'them (wuwei config <key> <value>, wuwei plan add, done, park, ..., wuwei sync, wuwei ask, a push to wuwei/state): ask the owner. Reads pass: wuwei plan show, wuwei plan view, wuwei config, cat, head, grep, jq, diff.')
 READER_ONLY = ('from a seat, a command naming .wuwei, its config, plan, ledger or canary, or run inside .wuwei, passes only for a reading program: '
                f'{", ".join(sorted(READERS))}. A wrapper (sudo, env, timeout) counts as the program. A record path in a title or -m message counts too: '
                "drop it, or pass the text with -F or --body-file. A test fixture's .wuwei: write its files with the Write tool, or make them in the test's "
@@ -466,8 +467,9 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
         elif program == 'gh' and (found := gh_command(root, argv[1:], cwd, session, command)):  # a clean gh falls to INFRA: no gh key
             return found
         elif program in INFRA and INFRA[program] & set(argv[1:]):
-            return {'decision': 'ask', 'reason': f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} '
-                    'changes infrastructure: a one-way door the owner decides.'}
+            said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'
+            return deny(said + ', never a session (owner-on-github): park it as an owner-run step, wuwei plan park <id> --reason '
+                        '"owner-run: <the command>".') if GITHUB(root) else {'decision': 'ask', 'reason': said + '.'}
     return None
 
 
@@ -479,31 +481,37 @@ def pre_tool(root, payload):
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':
-        questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
-        process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(
-            r"template's sections|changed lines|open [0-9]+ days", q)]  # a spec gap is safety at full tier (#1223)
-        if process:
-            return deny('process gaps never block a merge and are nobody\'s decision: merge when the safety '
-                        'evidence is complete; the merge records the process fit for the retro.')
-        unparsed = [q for q in questions if q.strip().lower().startswith(('exception:', 'owner review:', 'breaking:')) and not re.match(
-                    r'(?i:exception:)[^#]*?(?<![\w.-])[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b(?: and (?:[\w.-]+/[\w.-]+)?#[0-9]+ at [0-9a-f]{7,40}\b)*'
-                    r' *: *+(?![\s\S]*#[0-9]+ at [0-9a-f]{7,40}\b)[^\W_]|\s*(?i:owner review:|breaking:)\s*[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b', q)]
-        if unparsed:
-            return deny(f'"{unparsed[0][:120]}" will not be recorded as asked (one-way:, scope:, goal:, trust:, infra: '
-                        'and plan: take any wording). Use the exact shape: "exception: '
-                        'owner/repo#n at <sha7> [and #m at <sha7>]: <the gap as wuwei evidence prints it>. <question>" or '
-                        '"owner review: owner/repo#n at <sha7>. <question>" or, before an announcement, "breaking: owner/repo#n at <sha7>: '
-                        '<what changes>. Treat as breaking?", then "breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?".')
-        known = ws.answers(root)[0]
-        shown = all(i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')  # else plan: is asked again
-        if again := [known[k] for q in questions if (k := ' '.join(q.casefold().split())) in known and (shown or k[:5] != 'plan:')]:
-            return deny('already answered: ' + '; '.join(f'on {ts:.10}, "{q:.200}" -> "{a:.300}"' for ts, q, a in again)
-                        + '. Act on that; a new head, PR or plan item is a new question.')
-        if not (unclassed := [q for q in questions if not q.strip().lower().startswith(OWNER_CLASSES)]):
-            return None
-        named = '; '.join(f'"{q[:120]}"' for q in unclassed)
-        rest = ' Decide those yourself and resend the classed questions on their own.' if len(unclassed) < len(questions) else ''
-        return deny(f'{NOT_OWNERS}\nSent back: {named}.{rest}')
+        try:
+            questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
+            process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(
+                r"template's sections|changed lines|open [0-9]+ days", q)]  # a spec gap is safety at full tier (#1223)
+            if process:
+                return deny('process gaps never block a merge and are nobody\'s decision: merge when the safety '
+                            'evidence is complete; the merge records the process fit for the retro.')
+            unparsed = [q for q in questions if q.strip().lower().startswith(('exception:', 'owner review:', 'breaking:')) and not re.match(
+                        r'(?i:exception:)[^#]*?(?<![\w.-])[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b(?: and (?:[\w.-]+/[\w.-]+)?#[0-9]+ at [0-9a-f]{7,40}\b)*'
+                        r' *: *+(?![\s\S]*#[0-9]+ at [0-9a-f]{7,40}\b)[^\W_]|\s*(?i:owner review:|breaking:)\s*[\w.-]+/[\w.-]+#[0-9]+ at [0-9a-f]{7,40}\b', q)]
+            if unparsed:
+                return deny(f'"{unparsed[0][:120]}" will not be recorded as asked (one-way:, scope:, goal:, trust:, infra: '
+                            'and plan: take any wording). Use the exact shape: "exception: '
+                            'owner/repo#n at <sha7> [and #m at <sha7>]: <the gap as wuwei evidence prints it>. <question>" or '
+                            '"owner review: owner/repo#n at <sha7>. <question>" or, before an announcement, "breaking: owner/repo#n at <sha7>: '
+                            '<what changes>. Treat as breaking?", then "breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?".')
+            known = ws.answers(root)[0]
+            shown = all(i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')  # else plan: is asked again
+            if again := [known[k] for q in questions if (k := ' '.join(q.casefold().split())) in known and (shown or k[:5] != 'plan:')]:
+                return deny('already answered: ' + '; '.join(f'on {ts:.10}, "{q:.200}" -> "{a:.300}"' for ts, q, a in again)
+                            + '. Act on that; a new head, PR or plan item is a new question.')
+            if not (unclassed := [q for q in questions if not q.strip().lower().startswith(OWNER_CLASSES)]):
+                return GITHUB(root) and deny('owner questions go to GitHub (owner-on-github): wuwei ask <item> "<class: question>" --option <label> '
+                                             '... --recommend <label> posts it and parks the item; start the next one.') or None
+            named = '; '.join(f'"{q[:120]}"' for q in unclassed)
+            rest = ' Decide those yourself and resend the classed questions on their own.' if len(unclassed) < len(questions) else ''
+            return deny(f'{NOT_OWNERS}\nSent back: {named}.{rest}')
+        except Exception:  # under owner-on-github a question the guard cannot read still never reaches the session
+            if not GITHUB(root):
+                raise
+            return deny("owner questions go to GitHub (owner-on-github), and this one could not be read: send it with wuwei ask.")
     repo = f'{data.get("owner")}/{data.get("repo")}' if data.get('owner') and data.get('repo') else ''
     number = int(n) if (n := str(data.get('pullNumber', data.get('pull_number')))).isascii() and n.isdigit() else None
     if tool.startswith('mcp__') and tool.endswith(DOORS['push']):

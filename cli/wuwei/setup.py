@@ -10,10 +10,8 @@ import sys
 from wuwei import gh, guards, ws
 
 ALLOW = ['Bash(git:*)', 'Bash(gh:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
-DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)',
-        'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
-        'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)',
-        'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
+DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)', 'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
+        'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)', 'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
@@ -80,8 +78,7 @@ def codex_files(directory):
     pattern = lambda rule: json.dumps(rule[len('Bash('):-len(':*)')].split())  # noqa: E731
     rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in denied(directory) if r.startswith('Bash(')]
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
-    ws.atomic_write(base / 'rules' / 'wuwei.rules',
-                    '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
+    ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
     return base
 
 
@@ -112,8 +109,7 @@ def init(directory, cloud=False, codex=False):
 
 def _levels(rule_types):
     merge = 'wall + refused' if {'pull_request', 'required_status_checks'} <= rule_types else 'refused + detected'
-    return {'merge with gaps': merge,
-            'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
+    return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
             'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
 
 
@@ -128,16 +124,14 @@ def doctor(root):
     if root is None:
         return rows + [('workspace', 'fail', 'no .wuwei/ here or above: run wuwei init')]
     broken = ws.verify(root)
-    rows += [('workspace', 'ok', str(root)),
-             ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
+    rows += [('workspace', 'ok', str(root)), ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
              ('ledger', 'ok' if not broken else 'fail', 'intact' if not broken else f'broken at {", ".join(broken)}'),
              ('canary', 'ok' if (Path(root) / ws.DIR / 'canary').is_file() else 'warn', '.wuwei/canary')]
     if (roles := Path(root) / '.codex' / 'agents').is_dir():
         from wuwei import agents
         stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file()
                  or (roles / f'{r}.toml').read_text(encoding='utf-8') != agents.render_codex(ws.PLUGIN, r, config['models'])]
-        rows.append(('codex roles', 'warn' if stale else 'ok',
-                     f'stale: {", ".join(stale)}: run wuwei init --codex' if stale else 'match the charters'))
+        rows.append(('codex roles', 'warn' if stale else 'ok', f'stale: {", ".join(stale)}: run wuwei init --codex' if stale else 'match the charters'))
     rows += [(var, 'note', f'set to {os.environ[var]}: {half} advice is off') for var, half in (  # a note: the exit code ignores it
         ('CLAUDE_CODE_EFFORT_LEVEL', 'effort'), ('CLAUDE_CODE_SUBAGENT_MODEL', 'model')) if os.environ.get(var)]
     if gone := ws.retired(root):

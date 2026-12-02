@@ -497,7 +497,8 @@ def _confirm(root, payload, final):
 
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
-    ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500]})
+    ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
+                               **{k: kept[k] for k in ('url', 'author', 'head') if k in kept}})  # a GitHub answer's comment or review (gh-ask-in)
     notes = []
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
@@ -740,7 +741,9 @@ VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuw
 
 def _sync(step, arg):
     try:
-        return step(arg)
+        if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
+            print(f'wuwei sync: {done}'[:300], file=sys.stderr)
+        return done
     except Exception as exc:  # the state sync fails open; the next Stop tries again
         print(f'wuwei sync: {exc}'[:300], file=sys.stderr)
         return None
@@ -754,11 +757,11 @@ def main(event):
     except ValueError:
         return 0
     root = ws.find(payload.get('cwd'))
-    if sync.remote() and event == 'SessionStart':
+    if sync.remote(True) and event == 'SessionStart':
         root = _sync(sync.restore, payload.get('cwd')) or root
     if root is not None:
         if out := handle(root, event, payload):
             print(json.dumps(out))
-        if sync.remote() and event == 'Stop':
+        if sync.remote(True) and event == 'Stop':
             _sync(sync.push, root)
     return 0

@@ -12,8 +12,7 @@ from wuwei.verdict import GATES
 
 def _days(root):
     days = Path(root) / ws.DIR / 'days'
-    return sorted((d for d in days.iterdir() if d.is_dir() and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d.name)),
-                  reverse=True) if days.is_dir() else []
+    return sorted((d for d in days.iterdir() if d.is_dir() and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d.name)), reverse=True) if days.is_dir() else []
 
 
 def review_channel(root):
@@ -36,8 +35,7 @@ def config(root):
     if not backup.exists():
         backup.write_text((Path(root) / ws.DIR / 'config.toml').read_text(encoding='utf-8'), encoding='utf-8')
     ws.write_config(root, ws.config(root))
-    return [f'config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: '
-            + ', '.join(gone)]
+    return [f'config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
 
 
 def goals(root):
@@ -56,8 +54,7 @@ def _scores(row, framework):
     score = row.get('score') if isinstance(row.get('score'), dict) else {}
     try:
         if framework == 'wsjf':
-            return {'value': score['value'], 'time': score['time_criticality'], 'risk': score['risk_reduction'],
-                    'size': score['job_size']}
+            return {'value': score['value'], 'time': score['time_criticality'], 'risk': score['risk_reduction'], 'size': score['job_size']}
         return {key: score[key] for key in ('reach', 'impact', 'confidence', 'effort')}
     except KeyError:
         return None
@@ -67,8 +64,7 @@ def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
     scores = _scores(row, framework)
     item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
             'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
-            'framework': framework, 'scores': scores or {}, 'why': why, 'added': ws.today(), 'prs': list(prs),
-            'approved': approved}
+            'framework': framework, 'scores': scores or {}, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
     try:
         item['score'] = plan.score(framework, scores) if scores else 0
     except ValueError:
@@ -93,8 +89,7 @@ def items(root):
     candidates = lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []
     for row in candidates:
         if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].lower() not in known:
-            _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework,
-                 'imported from the 0.34 proposal')
+            _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
             known.add(row['id'].lower())
     return [f'plan: imported {len(known) - before} open items from 0.34'] if len(known) > before else []
 
@@ -114,8 +109,7 @@ def verdicts(root):
             if relative in done or not (verdict and head and gate and item):
                 continue
             ws.record(root, 'attest', {'path': relative, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                                       'gate': gate, 'item': item, 'head': head[1].lower(), 'verdict': verdict[1],
-                                       'imported': True, 'role': f'sentinel-{gate}'})
+                                       'gate': gate, 'item': item, 'head': head[1].lower(), 'verdict': verdict[1], 'imported': True, 'role': f'sentinel-{gate}'})
             moved += 1
     return [f'verdicts: imported {moved} verdicts from 0.34 as attestations'] if moved else []
 

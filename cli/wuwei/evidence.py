@@ -5,6 +5,7 @@ import datetime
 import fnmatch
 import hashlib
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -12,26 +13,18 @@ import re
 from wuwei import gh, plan, ws
 from wuwei.verdict import parse
 
-REQUIRED = {'light': ('quality',), 'standard': ('arch', 'quality', 'security'),
-            'full': ('arch', 'quality', 'security', 'goal')}
+REQUIRED = {'light': ('quality',), 'standard': ('arch', 'quality', 'security'), 'full': ('arch', 'quality', 'security', 'goal')}
 TEST = re.compile(r'(^|/)(tests?|spec|__tests__)/|(^|/)test_[^/]+$|_test\.\w+$|\.(test|spec)\.\w+$')
 DOCS = re.compile(r'\.(md|rst|txt|adoc)$|(^|/)docs/|^(LICENSE|NOTICE)$')
 # Prose, a license, specs: may skip CI not started, and outside specs/ never wide; never a .txt, code under docs/ or a seat's file.
 PROSE = re.compile(r'^(?!(.*/)?(AGENTS\.md|CLAUDE\.md|(charters|agents)/[^/]+\.md|skills/[^/]+/SKILL\.md)$)(.+\.(md|rst|adoc)|LICENSE|NOTICE|(open)?specs/.+)$')
-GENERATED = re.compile(r'(^|/)([\w.-]+\.lock|package-lock\.json|pnpm-lock\.yaml|go\.sum)$|\.min\.(js|css)$'
-                       r'|(^|/)(dist|vendor|__snapshots__)/')
-TEMPLATES = ('.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'PULL_REQUEST_TEMPLATE.md',
-             'docs/pull_request_template.md')
+GENERATED = re.compile(r'(^|/)([\w.-]+\.lock|package-lock\.json|pnpm-lock\.yaml|go\.sum)$|\.min\.(js|css)$' r'|(^|/)(dist|vendor|__snapshots__)/')
+TEMPLATES = ('.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md')
 # Each engine's artifacts per tier, read at the PR head: (path under the feature, rule).
-SPEC_RULES = {
-    '.specify': (r'^(specs/[^/]+/)(spec\.md)$', {'standard': (('spec.md', 'present'), ('plan.md', 'present'), ('tasks.md', 'checked')),
-                                       'full': (('spec.md', 'clarified'), ('analysis.md', 'clean'),
-                                                ('checklists/', 'checked'))}),
+SPEC_RULES = {'.specify': (r'^(specs/[^/]+/)(spec\.md)$', {'standard': (('spec.md', 'present'), ('plan.md', 'present'), ('tasks.md', 'checked')),
+                                       'full': (('spec.md', 'clarified'), ('analysis.md', 'clean'), ('checklists/', 'checked'))}),
     'openspec': (r'^(openspec/changes/(?:archive/)?[^/]+/)(proposal\.md|specs/.+)$', {'standard': (('proposal.md', 'present'),
-                                                                          ('specs/', 'present'),
-                                                                          ('tasks.md', 'checked')),
-                                                              'full': ()}),
-}
+                                                                          ('specs/', 'present'), ('tasks.md', 'checked')), 'full': ()}),}
 # The plan item a PR names: the WUWEI footer ([WUWEI <version>](<site>) · Item <id> · ...), or a WUWEI-Item: line.
 ITEM = re.compile(r'(?:WUWEI-Item:|\[WUWEI[^\]\n]*\]\([^)\n]*\)[^\n]*?\bItem\b)[ \t:]*\\?`?([\w.-]+)')
 BOX = re.compile(r'^\s*[-*] \[([ xX])\]', re.M)
@@ -100,8 +93,7 @@ def review_duty(root, ref, pr):
     if not place or pr.get('isDraft') or any((r.get('author') or {}).get('login') != author for r in pr.get('reviews') or ()) \
             or any(ref.lower() in row['data'].get('refs', ()) for row in ws.rows(root, 'sent')):
         return []
-    return [gap(f'review not requested in {place}: post the PR link there (posted outside this session? '
-                f'wuwei sent {ref} <link to the post>)')]
+    return [gap(f'review not requested in {place}: post the PR link there (posted outside this session? ' f'wuwei sent {ref} <link to the post>)')]
 
 
 def item_for(root, pr, repo=None):
@@ -112,8 +104,7 @@ def item_for(root, pr, repo=None):
     ref = f'{repo}#{pr.get("number")}' if repo else None
     linked = next((item for item in plan.items(root) if ref and ref in item.get('prs', ())), None)
     branch = (pr.get('headRefName') or '').lower()
-    return linked or next((item for item in plan.items(root)
-                           if branch == item['id'].lower() or branch.startswith(item['id'].lower() + '-')), None)
+    return linked or next((item for item in plan.items(root) if branch == item['id'].lower() or branch.startswith(item['id'].lower() + '-')), None)
 
 
 def release(repo, pr):
@@ -144,8 +135,7 @@ def compare(root, repo, older, newer):
     """gh.compare, kept a day for two commit shas, whose answer never changes (#1161)."""
     if not (SHA.fullmatch(older or '') and SHA.fullmatch(newer or '')):
         return gh.compare(repo, older, newer)
-    return _cached(root, f'cmp-{repo.replace("/", "__")}-{older}-{newer}',
-                   lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
+    return _cached(root, f'cmp-{repo.replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
 
 
 def ancestor(root, repo, older, newer):
@@ -154,8 +144,7 @@ def ancestor(root, repo, older, newer):
 
 
 def spec_engine(root, repo):
-    return _cached(root, 'spec-' + repo.replace('/', '__'),
-                   lambda: next((path for path in ('.specify', 'openspec') if gh.has_path(repo, path)), ''))
+    return _cached(root, 'spec-' + repo.replace('/', '__'), lambda: next((path for path in ('.specify', 'openspec') if gh.has_path(repo, path)), ''))
 
 
 def template_sections(root, repo):
@@ -198,8 +187,7 @@ def _rule(repo, path, rule, head):
     if path.endswith('/'):
         if not (entries := gh.listing(repo, path.rstrip('/'), head)):
             return [f'{path} missing: run the spec engine step that writes it']
-        return [_unchecked(e['path'], gh.file(repo, e['path'], head)) for e in entries
-                if rule == 'checked' and e.get('type') == 'file' and e['name'].endswith('.md')]
+        return [_unchecked(e['path'], gh.file(repo, e['path'], head)) for e in entries if rule == 'checked' and e.get('type') == 'file' and e['name'].endswith('.md')]
     try:
         text = gh.file(repo, path, head)
     except gh.GhError:
@@ -223,16 +211,14 @@ def spec_gaps(repo, engine, tier, files, head):
         return []
     pattern, rules = SPEC_RULES[engine]
     if not (features := sorted({m[1] for m in (re.match(pattern, path) for path in files) if m})):
-        return [] if any(p.startswith(('specs/', 'openspec/')) for p in files) else [
-            gap(f'no spec in the diff (the repository uses {engine})')]
+        return [] if any(p.startswith(('specs/', 'openspec/')) for p in files) else [gap(f'no spec in the diff (the repository uses {engine})')]
     wanted = rules['standard'] + (rules['full'] if tier == 'full' else ())
     found = [*dict.fromkeys((feature, *((p, p) if isinstance(p, str) else p)) for feature in features for name, rule in wanted
                             for p in _rule(repo, feature + name, rule, head) if p)]  # (feature, whole, cut)
     seen = [n for _, *texts in found for n in {*map(norm, texts)}]  # what an exception reads each gap as, over the whole PR
     shown = [(feature, cut if seen.count(norm(cut)) == 1 else whole) for feature, whole, cut in found]
     keys = [norm(text) for _, text in shown]  # gaps that still read alike carry their place after the feature folder
-    return [gap(text if keys.count(k) == 1 else f'{f}({keys[:i].count(k) + 1} of {keys.count(k)}) {text[len(f):]}')
-            for i, ((f, text), k) in enumerate(zip(shown, keys))]
+    return [gap(text if keys.count(k) == 1 else f'{f}({keys[:i].count(k) + 1} of {keys.count(k)}) {text[len(f):]}') for i, ((f, text), k) in enumerate(zip(shown, keys))]
 
 
 def failures(repo, merged, deploys):
@@ -261,8 +247,8 @@ def budget(root, repo):
     return {**found, 'raised': found['cfr'] is not None and found['merged'] >= 5 and found['cfr'] > BUDGET}
 
 
-def owner_login(root):
-    return _cached(root, 'login', gh.login)
+def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
+    return os.environ.get('WUWEI_OWNER', '').strip() or _cached(root, 'login', gh.login)
 
 
 def verdicts(root, item_id, repo, ref=''):
@@ -404,8 +390,7 @@ def uncounted(root, item_id, gates=REQUIRED['full']):
         parsed = parse(body.decode('utf-8', 'replace'))
         if parsed['gate'] in REQUIRED['full'] and parsed['gate'] not in gates:
             continue
-        why = parsed['errors'][0] if parsed['errors'] else (
-            f'not attested: launch the gate as a supported seat of agent type sentinel-{parsed["gate"]} and end its '
+        why = parsed['errors'][0] if parsed['errors'] else (f'not attested: launch the gate as a supported seat of agent type sentinel-{parsed["gate"]} and end its '
             f'report with "Verdict file: {path.relative_to(root).as_posix()}" (a companion task job never attests; native seats require protected launch/report proof)')
         found.append(gap(f'verdict {path.relative_to(root).as_posix()} not counted: {why}'))
     return found
@@ -430,8 +415,7 @@ def breaking_gaps(root, ref, pr, item_id):
                     'communication, release note or migration guide>", the URL alone on its line, without brackets')]
     if any(r.get('approved') and 'breaking' not in r for r in rulings):
         return []
-    return [gap(f'breaking change needs the owner\'s confirmation: ask "breaking: {ref} at {head[:7]}: <what breaks>. '
-                'Announced at <link>. Proceed?"', owner=True)]
+    return [gap(f'breaking change needs the owner\'s confirmation: ask "breaking: {ref} at {head[:7]}: <what breaks>. ' 'Announced at <link>. Proceed?"', owner=True)]
 
 
 def review_contexts(root, repo, rollup):
@@ -526,8 +510,7 @@ def gaps(root, repo, number, listed=None):
         if not pr.get('reviewRequests') and all((r.get('author') or {}).get('login') == author for r in pr.get('reviews') or ()):
             found.append(gap('no reviewer requested'))
         found += review_duty(root, f'{repo}#{number}', pr)
-        approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED'
-                     and (r.get('author') or {}).get('login') != author]
+        approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED' and (r.get('author') or {}).get('login') != author]
         if approvals and not any(head.startswith(r.get('commit') or '-') for r in approvals) and \
                 any(g['text'].startswith(('CI failing', 'change request outstanding')) for g in found):
             last = approvals[-1]
