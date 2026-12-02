@@ -49,6 +49,12 @@ Without `WUWEI_DAY_END` there is no notice and no Stop message: only the idle ru
   the steward's own output is the evidence; the day-end time is local.
 - The notice uses the `scope:` class: `plan:` answers are read as plan approvals by `hook._answers`,
   and a `scope:` question with no item takes only the owner's login.
+- The day is the local calendar day for the end, its extension, the Stop and the retro. The retro
+  counts under the local date or the report's UTC date, whichever names it.
+- Past the end, `wuwei watch` keeps saying to start no new seats even after the retro, and the Stop
+  gives no other reminder (gate round 1).
+- Only the owner's session runs `wuwei watch`: it moves the owner's day end and posts the notice, so
+  a seat is refused it like `wuwei ask` (gate round 1).
 - The runtime budget is 4,400 lines (the owner's scope: ruling of 2026-12-01, already in the
   constitution and the budget test).
 

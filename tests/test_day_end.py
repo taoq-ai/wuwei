@@ -182,3 +182,125 @@ def test_a_day_end_that_is_not_hh_mm_turns_the_time_close_off_and_says_so(root, 
     monkeypatch.setattr(ws, 'now', lambda: at(23, 50))
     assert cli.main(['watch']) == 0 and notice(posted) == [] and ws.day_end(root) is None and 'day ended' not in str(stop(root))
     assert ('is not HH:MM' in capsys.readouterr().out) is bool(value.strip()) and f'{ws.day_end(root, "17:00"):%H:%M}' == '17:00'
+
+
+# Gate round 1 at 276179d
+
+
+def test_a_handback_or_notification_naming_human_is_no_owner_message(day, capsys):  # quality M03, security
+    peer = {'origin': {'kind': 'peer', 'handback': True}, 'turnOrigin': 'peer'}
+    note = {'origin': {'kind': 'task-notification'}, 'turnOrigin': 'task_notification'}
+    turns(day, [(25, '/wuwei-run', HUMAN), (5, 'report: the human owner must review hook.py', peer), (3, 'a human-readable summary', note),
+                (2, 'human', {'origin': 'human'}), (1, '/wuwei-watch', LOOP)])
+    assert idle(capsys)[0] == 0
+
+
+@pytest.mark.parametrize('session', ['*', '?1', '[p]1', 'p1.jsonl', 'pé1', '../p1'])
+def test_a_planted_session_id_never_globs_or_climbs_to_a_transcript(day, capsys, session):  # security: the session filter
+    turns(day, [(1, 'go on', HUMAN)])  # p1 under ws.PROJECTS: the owner wrote a minute ago
+    (day / ws.DIR / 'ledger').rename(day / ws.DIR / 'old')  # only the planted id names a session
+    ws.record(day, 'plan.session', {'session': session})
+    code, out = idle(capsys)
+    assert code == 1 and 'unmeasured' in out and 'the owner wrote' not in out
+
+
+def test_a_job_or_an_unreadable_board_keeps_idle_at_1(day, monkeypatch, capsys):  # quality M29, M30; goal
+    from wuwei import board
+    turns(day, [(30, '/wuwei-run', HUMAN)])
+    for text in ('run: built; job running', 'acme/app unreadable: HTTP 502'):
+        monkeypatch.setattr(board, 'rows', lambda root, t=text: [{'item': 'I-1', 'gaps': [{'text': t, 'actionable': False}]}])
+        code, out = idle(capsys)
+        assert code == 1 and text in out
+
+
+def test_a_running_codex_job_keeps_idle_at_1(day, capsys):  # goal P5: a job registered with plan run --job
+    turns(day, [(30, '/wuwei-run', HUMAN)])
+    (day / 'jobs').mkdir()
+    (day / 'jobs' / 'j1.json').write_text(json.dumps({'status': 'running'}))
+    write_plan(day, [{'id': 'I-1', 'title': 'a', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'approved': True, 'kind': 'run',
+                      'job': 'jobs/j1.json'}])
+    code, out = idle(capsys)
+    assert code == 1 and 'job running' in out
+
+
+def test_yesterdays_extension_and_notice_do_not_carry(root, fake, posted, monkeypatch):  # noqa: F811  quality M16, M20
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    yday = (at(12).astimezone().date() - datetime.timedelta(days=1)).isoformat()
+    ws.record(root, 'day.extended', {'date': yday, 'hours': 3, 'end': '22:00', 'source': 'x'})
+    ws.record(root, 'ask.posted', {'id': 'q0', 'class': 'scope:', 'question': f'scope: the day closes at 19:00 on {yday}. Close then, or extend?'})
+    monkeypatch.setattr(ws, 'now', lambda: at(18, 35))
+    assert f'{ws.day_end(root):%H:%M}' == '19:00'
+    assert cli.main(['watch']) == 0 and len(notice(posted)) == 1
+
+
+@pytest.mark.parametrize('hours', ['3', 3.0, True, None])
+def test_an_extension_row_without_whole_hours_moves_nothing(day, monkeypatch, hours):  # security: ws.day_end's int check
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(18))
+    ws.record(day, 'day.extended', {'date': ws.local_day(), 'hours': hours, 'end': '22:00', 'source': 'x'})
+    assert f'{ws.day_end(day):%H:%M}' == '19:00'
+
+
+def test_past_the_end_the_watch_says_no_new_seats_even_after_the_retro(root, fake, monkeypatch, capsys):  # goal 1, quality M17
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
+    capsys.readouterr()
+    assert cli.main(['watch']) == 0 and 'start no new seats' in (out := capsys.readouterr().out) and '/wuwei-close' in out
+    (root / ws.DIR / 'retro').mkdir()
+    (root / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')
+    monkeypatch.setattr(ws, 'now', lambda: at(19, 50))
+    assert cli.main(['watch']) == 0 and 'start no new seats' in (out := capsys.readouterr().out) and '/wuwei-close' not in out
+
+
+def test_past_the_end_a_later_stop_never_nudges_new_work(root, fake, monkeypatch):  # goal 2
+    write_plan(root, [{'id': 'I-2', 'title': 'b', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'approved': True}])
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(18, 50))
+    assert 'I-2' in stop(root)['reason']  # before the end the nudge holds
+    monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
+    assert 'the day ended' in stop(root)['reason']
+    write_plan(root, [{'id': f'I-{n}', 'title': 'b', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'approved': True} for n in (2, 3)])
+    monkeypatch.setattr(ws, 'now', lambda: at(19, 10))
+    assert stop(root) is None  # I-3 is new work, and the day has ended
+
+
+def test_a_checkpoint_before_the_end_still_gets_the_day_end_stop(root, fake, monkeypatch):  # quality M27: closed() after the day end
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(18, 30))
+    stop(root)
+    assert cli.main(['close']) == 0
+    monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
+    assert 'the day ended at 19:00' in stop(root)['reason']
+
+
+def test_one_local_day_holds_across_utc_midnight(root, fake, monkeypatch):  # arch: west of UTC the UTC date rolls over in the evening
+    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
+    local = datetime.datetime.combine(datetime.date.today(), datetime.time(17, 30)).astimezone()
+    monkeypatch.setattr(ws, 'now', lambda: local.astimezone(datetime.timezone.utc))
+    assert 'the day ended' in stop(root)['reason']
+    (root / ws.DIR / 'retro').mkdir()
+    (root / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')
+    later = local + datetime.timedelta(hours=7)  # past UTC midnight anywhere west of UTC+7, still the same local day for most hosts
+    monkeypatch.setattr(ws, 'now', lambda: later.astimezone(datetime.timezone.utc))
+    monkeypatch.setattr(ws, 'local_day', lambda: local.date().isoformat())  # hold the local day fixed, whatever this host's zone
+    assert not ws.retro_due(root) and stop(root) is None
+
+
+SEAT_WATCH = ['wuwei watch --extend 3h --source "owner said keep going"', 'python3 -m wuwei watch --extend 1h --source x', 'wuwei watch',
+              '"$(cat .wuwei/executable)" watch', "eval 'wuwei watch'", "echo 'wuwei watch --extend 3h --source x' | sh", "wuwei $'watch'",
+              'wuwei "watch" --extend 1h --source x', 'env A=1 wuwei -- watch', "bash -c 'wuwei watch --extend 3h --source x'", 'python3 -mwuwei watch']
+
+
+@pytest.mark.parametrize('command', SEAT_WATCH)
+def test_a_seat_never_runs_the_watch_and_the_owner_session_does(root, monkeypatch, command):  # security: watch writes the owner's day
+    from wuwei import guards
+    from test_guards import bash
+    monkeypatch.setattr(guards, 'origin', lambda cwd: 'acme/app')
+    monkeypatch.setattr(guards, 'current_branch', lambda cwd: 'i-1-change')
+    decision = guards.pre_tool(root, {**bash(command), 'agent_type': 'wuwei:builder'})
+    assert decision['decision'] == 'deny' and "only the owner's own session" in decision['reason'], command
+    assert guards.pre_tool(root, bash(command)) is None, command
+    for read in ('wuwei idle', 'wuwei status --all', 'echo wuwei watchful'):
+        assert guards.pre_tool(root, {**bash(read), 'agent_type': 'wuwei:builder'}) is None, read

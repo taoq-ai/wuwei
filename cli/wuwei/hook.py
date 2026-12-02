@@ -136,8 +136,10 @@ def planner(root, session):  # a session that ran a plan pass or launched a seat
 def stop(root, payload):
     if payload.get('stop_hook_active') or not planner(root, payload.get('session_id')) or any(s['session'] == payload.get('session_id') for s in board.running(root)):
         return None  # a running seat's completion wakes the planner anyway
-    if (end := ws.day_end(root)) and ws.now() >= end and ws.retro_due(root) and not ws.rows(root, 'day.ended', ws.today()):  # day-end, once a day
-        ws.record(root, 'day.ended', {'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
+    if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
+        if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
+            return None
+        ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
         return {'decision': 'block', 'reason': f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
                 'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
     if closed(root):

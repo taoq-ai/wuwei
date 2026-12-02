@@ -186,7 +186,7 @@ NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
 
 
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
-    today = ws.now().astimezone().date().isoformat()
+    today = ws.local_day()
     if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
         raise ValueError('the day end moved once today already; nothing recorded')
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
@@ -199,7 +199,7 @@ def _day(root):
     goes to the owner through wuwei ask; past the end, no new seats."""
     if not (end := ws.day_end(root)):
         return [f'WUWEI_DAY_END={raw} is not HH:MM: the time-based close is off' for raw in [os.environ.get('WUWEI_DAY_END', '').strip()] if raw]
-    out, today, now = [], ws.now().astimezone().date().isoformat(), ws.now()
+    out, today, now = [], ws.local_day(), ws.now()
     asked = {r['data'].get('id') for r in ws.rows(root, 'ask.posted') if str(r['data'].get('question')).startswith(NOTICE) and f' on {today}.' in r['data']['question']}
     moved = any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended'))
     for d in [r['data'] for r in ws.rows(root, 'prompt') if r['data'].get('id') in asked and isinstance(r['data'].get('answers'), dict)][:1]:
@@ -212,8 +212,9 @@ def _day(root):
                                        option=[f'Close at {end:%H:%M}', 'Extend 1h', 'Extend 3h'], recommend=f'Close at {end:%H:%M}'))
         except ValueError as exc:  # no owner channel: the session still hears it
             out.append(f'the day ends at {end:%H:%M}; notice not posted: {exc}')
-    if now >= end and ws.retro_due(root):
-        out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish, then run /wuwei-close')
+    if now >= end:  # past the end no new seat starts, retro or not
+        out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
+                   + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
 
 

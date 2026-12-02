@@ -59,17 +59,21 @@ def today():
     return now().date().isoformat()
 
 
+def local_day():  # the day-end calendar day: the end is local time, so is its day
+    return now().astimezone().date().isoformat()
+
+
 def day_end(root, default=''):
     """Today's local day end (day-end): WUWEI_DAY_END=HH:MM, else default, moved once by today's day.extended row; None when neither reads."""
     if not (hm := next(filter(None, (re.fullmatch(r'([01][0-9]|2[0-3]):([0-5][0-9])', t) for t in (os.environ.get('WUWEI_DAY_END', '').strip(), default))), None)):
         return None
     at = now().astimezone()
-    moved = [d['hours'] for r in rows(root, 'day.extended') if (d := r['data']).get('date') == at.date().isoformat() and isinstance(d.get('hours'), int)]
+    moved = [d['hours'] for r in rows(root, 'day.extended') if (d := r['data']).get('date') == local_day() and type(d.get('hours')) is int]
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 
 
-def retro_due(root):  # no retro written today: the first close past the day end runs it, once a day (day-end)
-    return not (Path(root) / DIR / 'retro' / f'{today()}.md').is_file()
+def retro_due(root):  # no retro this local day, named by it or by the report's UTC date: the first close past the end runs it (day-end)
+    return not any((Path(root) / DIR / 'retro' / f'{d}.md').is_file() for d in {local_day(), today()})
 
 
 def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed
