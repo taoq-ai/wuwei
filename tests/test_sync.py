@@ -410,3 +410,17 @@ def test_a_state_branch_under_wuwei_state_is_refused_with_the_reason(remote, tmp
     a = workspace(clone(remote, tmp_path / 'a'))
     with pytest.raises(RuntimeError, match='git cannot hold wuwei/state and wuwei/state/<x> together'):
         step(a)
+
+
+@pytest.mark.parametrize('name', ['main', 'refs/heads/wuwei/state', 'wuwei/state-', 'wuwei/state--x', 'wuwei/state-a/b',
+                                  'wuwei/state-a..b', 'wuwei/statex', 'wuwei/state-a b', ' wuwei/state', 'wuwei/state-a\n'])
+def test_a_state_branch_outside_wuwei_state_dash_name_is_refused(monkeypatch, name):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', name)
+    with pytest.raises(RuntimeError, match='only wuwei/state or wuwei/state-<name>'):
+        ws.state_branch()
+
+
+@pytest.mark.parametrize('name', ['wuwei/state', 'wuwei/state-alice', 'wuwei/state-a.b_C-9'])
+def test_a_state_branch_named_wuwei_state_dash_name_is_taken(monkeypatch, name):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', name)
+    assert ws.state_branch() == name

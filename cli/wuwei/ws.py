@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import tomllib
@@ -199,8 +200,9 @@ def _digest(row):
 
 def state_branch():
     """The state branch: WUWEI_STATE_BRANCH, or wuwei/state."""
-    if (name := os.environ.get('WUWEI_STATE_BRANCH') or 'wuwei/state').startswith('wuwei/state/'):
-        raise RuntimeError(f'WUWEI_STATE_BRANCH={name} refused: git cannot hold wuwei/state and wuwei/state/<x> together; name it wuwei/state-<x>')
+    if not re.fullmatch(r'wuwei/state(-(?!-)(?!.*\.\.)[A-Za-z0-9._-]+)?', name := os.environ.get('WUWEI_STATE_BRANCH') or 'wuwei/state'):
+        raise RuntimeError(f'WUWEI_STATE_BRANCH={name!r} refused: only wuwei/state or wuwei/state-<name> (letters, digits, . _ -, no leading dash, '
+                           'no ..), and git cannot hold wuwei/state and wuwei/state/<x> together')
     return name
 
 
