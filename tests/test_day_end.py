@@ -12,7 +12,7 @@ from test_ask import Posted, posted  # noqa: F401  (the fixture that answers iss
 from test_ask_in import comment
 from test_hook import stop
 from wuwei import __main__ as cli
-from wuwei import ws
+from wuwei import report, ws
 
 PLUGIN = Path(__file__).resolve().parents[1]
 
@@ -295,10 +295,20 @@ def test_a_close_counts_for_its_local_day_only_in_every_zone(root, fake, monkeyp
     monkeypatch.chdir(root)
     monkeypatch.setenv('WUWEI_DAY_END', '00:00')  # past the end all day: the Stop and idle read only the retro
     local = lambda d, h, m: datetime.datetime(2026, 12, d, h, m).astimezone().astimezone(datetime.timezone.utc)  # noqa: E731
+    z = lambda d, h, m: local(d, h, m).isoformat().replace('+00:00', 'Z')  # noqa: E731
+    for d, h, m in ((1, 23, 50), (2, 0, 10), (2, hour, minute), (3, 0, 10)):  # arch round 3: the report counts its local day's rows only
+        monkeypatch.setattr(ws, 'now', lambda: local(d, h, m))
+        ws.record(root, 'plan.pass', {'note': f'{d} {h}:{m}'})
+    for n, d, h, m in ((8, 1, 23, 55), (9, 2, 0, 5), (10, 3, 0, 5)):
+        fake.prs[str(n)] = {**make_pr(number=n, state='MERGED'), 'mergedAt': z(d, h, m), 'updatedAt': z(d, h, m)}
     monkeypatch.setattr(ws, 'now', lambda: local(2, hour, minute))
     assert ws.local_day() == '2026-12-02' and ws.retro_due(root)
-    assert cli.main(['close']) == 0
+    assert cli.main(['close']) == 0 and cli.main(['close']) == 0
     [folder] = [f.name for f in (root / ws.DIR / 'days').iterdir()]
+    text = (root / ws.DIR / 'days' / folder / 'report.md').read_text()
+    assert folder == '2026-12-02' and text.startswith('# WUWEI report 2026-12-02') and 'Plan passes: 2. Checkpoints: 1.' in text, zone
+    assert '## Since the last checkpoint' in text and 'acme/app#9 merged' in text and '#8 merged' not in text and '#10 merged' not in text
+    assert report.day(root).startswith('# WUWEI report 2026-12-02')  # wuwei report with no --day reads the day wuwei close names
     (root / ws.DIR / 'retro').mkdir()
     (root / ws.DIR / 'retro' / f'{folder}.md').write_text('# retro\n')  # what the steward writes for that report
     for h, m in ((0, 0), (hour, minute), (23, 59)):

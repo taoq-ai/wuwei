@@ -63,6 +63,13 @@ def local_day():  # the day-end calendar day: the end is local time, so is its d
     return now().astimezone().date().isoformat()
 
 
+def day_of(ts):  # the local day of an ISO time: the day key of a report, a checkpoint and the day end ('' when it is no time)
+    try:
+        return datetime.datetime.fromisoformat(str(ts).replace('Z', '+00:00')).astimezone().date().isoformat()
+    except ValueError:
+        return ''
+
+
 def day_end(root, default=''):
     """Today's local day end (day-end): WUWEI_DAY_END=HH:MM, else default, moved once by today's day.extended row; None when neither reads."""
     if not (hm := next(filter(None, (re.fullmatch(r'([01][0-9]|2[0-3]):([0-5][0-9])', t) for t in (os.environ.get('WUWEI_DAY_END', '').strip(), default))), None)):
@@ -310,7 +317,7 @@ def verify(root):
 
 
 def rows(root, kind, day=None):
-    return [row for row in ledger(root) if row.get('kind') == kind and (day is None or row.get('ts', '').startswith(day))]
+    return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
 
 
 def answers(root, days=7):
@@ -338,7 +345,7 @@ def trace(root, row):
 
 def traces(root, day=None):
     path = Path(root) / DIR / 'traces.jsonl'
-    return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '') if day is None or row.get('ts', '').startswith(day)]
+    return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '') if day is None or day_of(row.get('ts')) == day]
 
 
 def _cached(root, name, suffix='.json'):

@@ -19,7 +19,7 @@ def _count(rows, key):
 
 
 def day(root, date=None):
-    date = date or ws.today()
+    date = date or ws.local_day()  # the day wuwei close names (day-end)
     out = [f'# WUWEI report {date}', '']
     rows = lambda kind: ws.rows(root, kind, date)  # noqa: E731
     passes, closes = rows('plan.pass'), rows('day.closed')
@@ -32,7 +32,8 @@ def day(root, date=None):
     checked = {r['data'].get('pr') for r in ws.rows(root, 'merge.checked')}
     for repo in _repos(root):
         try:
-            merged = [pr for pr in gh.merged_prs(repo, date) if (pr.get('mergedAt') or '').startswith(date)]
+            start = datetime.datetime.fromisoformat(date).astimezone().astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # local midnight
+            merged = [pr for pr in gh.merged_prs(repo, start) if ws.day_of(pr.get('mergedAt')) == date]
         except gh.GhError as exc:
             out.append(f'- {repo}: unmeasured ({exc})')
             continue
@@ -76,7 +77,7 @@ def day(root, date=None):
 def since_checkpoint(root, date):
     """What changed since the day's last checkpoint, so a second close reads as a diff."""
     rows = ws.ledger(root)
-    if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and row.get('ts', '').startswith(date)]):
+    if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and ws.day_of(row.get('ts')) == date]):
         return []
     after = Counter(row['kind'] for row in rows[marks[-1] + 1:])
     return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',

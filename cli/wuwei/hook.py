@@ -124,7 +124,7 @@ def advise(root, data, note='', check=False):
 
 def closed(root):
     marks = [row['kind'] for row in ws.ledger(root)
-             if row.get('kind') in ('day.closed', 'plan.pass') and row.get('ts', '').startswith(ws.today())]
+             if row.get('kind') in ('day.closed', 'plan.pass') and ws.day_of(row.get('ts')) == ws.local_day()]
     return bool(marks) and marks[-1] == 'day.closed'
 
 

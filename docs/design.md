@@ -402,7 +402,9 @@ The report: plan passes and checkpoints with the diff since the last, the board,
 check or as exceptions, the doors, owner prompts, seats and verdicts, learning (escapes traced to
 gates with confidence, change failure rate and raised tiers, unplanned PRs, gate yield, tokens by
 role, each seat by model and effort, open exceptions, the weekly sample), telemetry, ledger integrity. DORA comes from the code
-host alone. Replay cases (`wuwei evidence --record`) hold every future version to past answers.
+host alone. Day keys: the report and its folder (`wuwei report`, `wuwei close`), the retro, the ledger and
+trace day filters, the closed day (`hook.closed`), the day end, `day.extended` and `day.ended` use the
+local calendar day; DORA windows, an item's `added` date and goal dates use the UTC date. Replay cases (`wuwei evidence --record`) hold every future version to past answers.
 
 ## 11. Configuration and budgets
 
