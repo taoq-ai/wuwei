@@ -134,8 +134,14 @@ def planner(root, session):  # a session that ran a plan pass or launched a seat
 
 
 def stop(root, payload):
-    if payload.get('stop_hook_active') or closed(root) or not planner(root, payload.get('session_id')) or any(s['session'] == payload.get('session_id') for s in board.running(root)):
+    if payload.get('stop_hook_active') or not planner(root, payload.get('session_id')) or any(s['session'] == payload.get('session_id') for s in board.running(root)):
         return None  # a running seat's completion wakes the planner anyway
+    if (end := ws.day_end(root)) and ws.now() >= end and ws.retro_due(root) and not ws.rows(root, 'day.ended', ws.today()):  # day-end, once a day
+        ws.record(root, 'day.ended', {'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
+        return {'decision': 'block', 'reason': f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
+                'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
+    if closed(root):
+        return None
     rows = board.rows(root)
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]

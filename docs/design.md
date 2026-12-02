@@ -83,6 +83,18 @@ role's lines of `.wuwei/standards.md`.
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
+- `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
+  and owner-waiting items do not count) and no owner message (a transcript row the harness marks
+  human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. A
+  watch pass that started nothing and finds it idle ends its loop and checkpoints (`wuwei close`,
+  `wuwei sync`); the first idle past the day end with no retro written today runs `/wuwei-close`
+  with the retro instead. The day end is `WUWEI_DAY_END=HH:MM` (host setup, local time), else 17:00.
+  Only with `WUWEI_DAY_END` set: in the last 30 minutes `wuwei watch` posts one `scope:` notice
+  through `wuwei ask` (Close at HH:MM, Extend 1h, Extend 3h; no answer closes on time); the owner's
+  Extend answer, or `wuwei watch --extend 1h|3h --source` for a keep going in the session, moves the
+  end once a day (`day.extended` with its source); past the end the planner's next Stop, after its
+  own seats finish, says once to start no new seats and run `/wuwei-close`. A close never stops a
+  seat or answers an owner question.
 
 ## 5. Decisions
 
@@ -327,7 +339,7 @@ flow.
 | PreToolUse | the doors; an owner question answered in the last 7 days (same class and text, case and spacing aside) sent back with its answer and date, unless it is `plan:` and the plan has an unapproved item; the PR standard with a ready body once per session; a gate's verdict lint and attestation at its hand-back, the file masked for `guards.SECRETS` and the canary first, and the refused row masked too; outside auto mode a hand-back, which the harness refuses, is answered with the plain-text report rule so the seat ends instead of retrying; a note, never a refusal, on a launch that takes this session's live seats over the seat ceiling |
 | PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output starts with the CLI's `plan pass recorded` reply (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below) |
 | SubagentStop | seat stops with tokens and confidence; verdict lint and attestation of the file masked for `guards.SECRETS` and the canary, or a masked `verdict.missing` when a block can no longer reach the seat; all only when the session transcript shows the seat's launch, else `seat.unconfirmed`; outside auto mode a seat's report is kept for the planner, with `guards.SECRETS` and the canary masked, once per text, and given once on its next call or stop; one the seat's own task notification enqueued after it was kept gave (or its hand-back), and no cleared queue dropped, is a pointer on a call and never blocks a Stop |
-| Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order (an item waiting on another is left out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour, or to plan from the goals when the queue is empty; never a loop |
+| Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order (an item waiting on another is left out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour, or to plan from the goals when the queue is empty; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close; never a loop |
 
 An owner answer and a seat stop count only when the harness wrote them (#962). The harness keeps
 each session's transcript under the projects folder (`.claude/projects` in the account's home,

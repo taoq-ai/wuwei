@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import tomllib
@@ -56,6 +57,19 @@ def now():
 
 def today():
     return now().date().isoformat()
+
+
+def day_end(root, default=''):
+    """Today's local day end (day-end): WUWEI_DAY_END=HH:MM, else default, moved once by today's day.extended row; None when neither reads."""
+    if not (hm := next(filter(None, (re.fullmatch(r'([01][0-9]|2[0-3]):([0-5][0-9])', t) for t in (os.environ.get('WUWEI_DAY_END', '').strip(), default))), None)):
+        return None
+    at = now().astimezone()
+    moved = [d['hours'] for r in rows(root, 'day.extended') if (d := r['data']).get('date') == at.date().isoformat() and isinstance(d.get('hours'), int)]
+    return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
+
+
+def retro_due(root):  # no retro written today: the first close past the day end runs it, once a day (day-end)
+    return not (Path(root) / DIR / 'retro' / f'{today()}.md').is_file()
 
 
 def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed

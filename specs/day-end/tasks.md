@@ -1,0 +1,9 @@
+# Tasks: the day ends by itself when nothing moves, or at a set time (day-end, G-5)
+
+- [x] T001 Write the failing tests in tests/test_day_end.py (idle, the checkpoint and full close, the notice, the Extend answer, keep going, the Stop)
+- [x] T002 Run them red (10 failed, 2 passed: the two tests that hold the off state)
+- [x] T003 `ws.day_end` and `ws.retro_due`
+- [x] T004 `wuwei idle`, `_day` and `_extend` in __main__.py, `wuwei watch --extend --source`
+- [x] T005 The day-end message in `hook.stop`, once a day, before the closed day check
+- [x] T006 skills/wuwei-watch steps 6 and 7, skills/wuwei-close housekeeping line, design sections 4 and 8, the reference rows; copy into .claude/
+- [x] T007 Full suite green; route corpus at main and the head with WUWEI_DAY_END unset
