@@ -336,3 +336,12 @@ def test_a_seat_never_runs_the_watch_and_the_owner_session_does(root, monkeypatc
     assert guards.pre_tool(root, bash(command)) is None, command
     for read in ('wuwei idle', 'wuwei status --all', 'echo wuwei watchful'):
         assert guards.pre_tool(root, {**bash(read), 'agent_type': 'wuwei:builder'}) is None, read
+
+
+def test_a_ledger_time_at_the_calendar_edge_is_no_day_and_crashes_nothing(root, fake, monkeypatch, zone):  # security at 99f211a
+    edge = [{'v': 1, 'ts': ts, 'kind': kind, 'data': {}} for ts in ('0001-01-01T00:00:00+00:00', '9999-12-31T23:59:59-14:00')
+            for kind in ('plan.pass', 'day.closed')]
+    monkeypatch.setattr(ws, 'ledger', lambda root: edge)  # in memory: no scratch ledger write
+    assert ws.day_of(edge[0]['ts']) in ('', '0001-01-01') and ws.rows(root, 'plan.pass', '2026-12-02') == []
+    from wuwei import hook
+    assert hook.closed(root) is False and report.since_checkpoint(root, '2026-12-02') == []

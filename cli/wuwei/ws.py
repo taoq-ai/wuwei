@@ -66,7 +66,7 @@ def local_day():  # the day-end calendar day: the end is local time, so is its d
 def day_of(ts):  # the local day of an ISO time: the day key of a report, a checkpoint and the day end ('' when it is no time)
     try:
         return datetime.datetime.fromisoformat(str(ts).replace('Z', '+00:00')).astimezone().date().isoformat()
-    except ValueError:
+    except (ValueError, OverflowError):  # a time at the calendar edge has no local day
         return ''
 
 
