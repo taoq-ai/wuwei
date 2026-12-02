@@ -402,6 +402,9 @@ def test_a_configured_state_branch_starts_empty_and_carries_the_state(remote, tm
     assert git(a, 'ls-remote', '--heads', 'origin', 'wuwei/state') == ''
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b and (b / ws.DIR / 'plan.json').read_text() == '{"items": ["I-1"]}\n'
+    (b / ws.DIR / 'goals.md').write_text('next\n')
+    assert sync.push(b) == 'pushed .wuwei/ to wuwei/state-alice'
+    assert git(b, 'rev-list', '--count', 'origin/wuwei/state-alice') == '2'  # the second push builds on the first
 
 
 @pytest.mark.parametrize('step', [sync.pull, sync.push])
@@ -424,3 +427,8 @@ def test_a_state_branch_outside_wuwei_state_dash_name_is_refused(monkeypatch, na
 def test_a_state_branch_named_wuwei_state_dash_name_is_taken(monkeypatch, name):
     monkeypatch.setenv('WUWEI_STATE_BRANCH', name)
     assert ws.state_branch() == name
+
+
+def test_an_empty_state_branch_setting_is_wuwei_state(monkeypatch):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', '')
+    assert ws.state_branch() == 'wuwei/state'

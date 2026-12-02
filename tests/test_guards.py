@@ -2720,6 +2720,20 @@ def test_a_seat_stays_off_every_state_branch_whatever_the_setting(root, repo, mo
     assert guards.pre_tool(root, {**bash('git push origin HEAD:wuwei/statement'), **seat}) is None
 
 
+@pytest.mark.parametrize('spec', ['refs/heads/x/*-alice:refs/heads/wuwei/*-alice', 'x/*-alice:wuwei/*-alice', 'x/*:wuwei/state-*',
+                                  'refs/heads/x/*:refs/heads/wuwei/state-*', 'refs/heads/*:refs/heads/w*', 'x/*:heads/wuwei/st*',
+                                  'refs/heads/*:refs/*', 'x/*:wuwei/sta*', 'refs/heads/x/*:refs/heads/wuwei/state-a/*',
+                                  'refs/heads/*:refs/heads/*/state-alice', 'x/*:*/state-alice', 'x/*:heads/*-alice', 'x/*:*'])
+def test_a_seat_glob_push_that_may_reach_a_state_branch_is_refused(root, repo, spec):
+    """Security and quality gates at 87a21d3: a glob destination expanded onto wuwei/state-alice (refs/heads/x/*-alice onto
+    refs/heads/wuwei/*-alice; refs/heads/* onto refs/heads/*/state-alice with a local branch wuwei) passed the guard."""
+    seat = {'agent_id': 'b1', 'agent_type': 'wuwei:builder'}
+    for word in (spec, '+' + spec):
+        decision = guards.pre_tool(root, {**bash(f"git push origin '{word}'"), **seat})
+        assert decision['decision'] == 'deny' and re.search("only the owner's own session|default branch|force push refused", decision['reason']), word
+    assert guards.pre_tool(root, {**bash("git push origin 'refs/heads/x/*:refs/heads/feature/*'"), **seat}) is None
+
+
 def test_every_plan_action_but_the_reads_is_refused_to_a_seat(root, repo, capsys):
     """Arch at 256a8a2: SEAT_CLI copies the plan's writing actions; a new action must not pass a seat unseen."""
     from wuwei import __main__
