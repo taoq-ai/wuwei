@@ -2709,6 +2709,19 @@ def test_a_seat_push_to_the_state_branch_is_refused_and_the_owner_one_passes(roo
     assert guards.pre_tool(root, {**bash('git push origin HEAD:wuwei/statement'), 'agent_type': 'wuwei:builder'}) is None
 
 
+def test_a_configured_state_branch_is_the_one_a_seat_cannot_push(root, repo, monkeypatch):
+    """WUWEI_STATE_BRANCH moves the protection to the configured name."""
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', 'wuwei/state-alice')
+    seat = {'agent_id': 'b1', 'agent_type': 'wuwei:builder'}
+    assert OWNER_ONLY in guards.pre_tool(root, {**bash('git push origin HEAD:wuwei/state-alice'), **seat})['reason']
+    assert OWNER_ONLY in guards.pre_tool(root, {**mcp('push_files', branch='wuwei/state-alice'), **seat})['reason']
+    assert guards.pre_tool(root, bash('git push origin HEAD:wuwei/state-alice')) is None
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', 'wuwei/state/alice')
+    for call in (bash('git push origin HEAD:wuwei/state/alice'), mcp('push_files', branch='wuwei/state/alice')):
+        with pytest.raises(RuntimeError, match='git cannot hold wuwei/state and wuwei/state/<x> together'):
+            guards.pre_tool(root, {**call, **seat})
+
+
 def test_every_plan_action_but_the_reads_is_refused_to_a_seat(root, repo, capsys):
     """Arch at 256a8a2: SEAT_CLI copies the plan's writing actions; a new action must not pass a seat unseen."""
     from wuwei import __main__

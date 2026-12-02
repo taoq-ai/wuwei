@@ -197,6 +197,13 @@ def _digest(row):
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
+def state_branch():
+    """The state branch: WUWEI_STATE_BRANCH, or wuwei/state."""
+    if (name := os.environ.get('WUWEI_STATE_BRANCH') or 'wuwei/state').startswith('wuwei/state/'):
+        raise RuntimeError(f'WUWEI_STATE_BRANCH={name} refused: git cannot hold wuwei/state and wuwei/state/<x> together; name it wuwei/state-<x>')
+    return name
+
+
 def clone(root):
     """This clone's id. Each clone appends only to its own ledger file, so two sessions syncing
     through git never edit the same rows."""

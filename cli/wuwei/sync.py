@@ -1,4 +1,4 @@
-"""Durable state in git. .wuwei/ travels on its own branch, wuwei/state, never in a working branch,
+"""Durable state in git. .wuwei/ travels on its own branch, wuwei/state or WUWEI_STATE_BRANCH, never in a working branch,
 so a cloud session's fresh clone starts where the last session stopped. Each clone pushes only its own ledger file,
 so no session drops another's rows; plan.json merges by item, the newest change to each winning; other files
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
@@ -14,8 +14,6 @@ import tempfile
 
 from wuwei import guards, plan, ws
 
-BRANCH = 'wuwei/state'
-REF = 'refs/remotes/origin/' + BRANCH
 LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
@@ -42,11 +40,11 @@ def _top(path):
         return None
 
 
-def _fetch(top):
+def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when it does not exist (or cannot be read)."""
     try:
-        _git(top, 'fetch', '-q', 'origin', f'+refs/heads/{BRANCH}:{REF}')
-        return _text(top, 'rev-parse', REF)
+        _git(top, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+        return _text(top, 'rev-parse', f'refs/remotes/origin/{branch}')
     except RuntimeError:
         return None
 
@@ -75,10 +73,11 @@ def _theirs(root, name):
 
 def pull(root):
     """Bring the state branch into .wuwei/."""
+    state = ws.state_branch()
     if not (top := _top(root)):
         return 'not a git repository: the state stays local'
-    if not (commit := _fetch(top)):
-        return f'no {BRANCH} branch yet'
+    if not (commit := _fetch(top, state)):
+        return f'no {state} branch yet'
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch = files(root), [], [], {}
     for name in _text(top, 'ls-tree', '-r', '--name-only', commit).splitlines():
@@ -99,11 +98,12 @@ def pull(root):
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
     note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
-    return f'pulled {BRANCH} at {commit[:7]}{note}'
+    return f'pulled {state} at {commit[:7]}{note}'
 
 
 def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
+    state = ws.state_branch()
     if not (top := _top(root)):
         return 'not a git repository: the state stays local'
     (here, held), prior, skipped = _sendable(root), ws.cache_get(root, 'sync', float('inf')) or {}, set()
@@ -117,7 +117,7 @@ def push(root):
         ident = {f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER')
                  for what, value in (('NAME', 'wuwei'), ('EMAIL', 'wuwei@localhost'))}
     for attempt in (1, 2):
-        parent = _fetch(top)
+        parent = _fetch(top, state)
         names = set(_text(top, 'ls-tree', '-r', '--name-only', parent).splitlines()) if parent else set()
         here = _sendable(root)[0] if 'plan.json' in names and plan.merge(root, _git(top, 'cat-file', 'blob', f'{parent}:plan.json')) else here
         with tempfile.TemporaryDirectory() as temp:
@@ -134,13 +134,13 @@ def push(root):
                 break
             commit = _text(top, 'commit-tree', tree, *(['-p', parent] if parent else []), '-m', f'wuwei: state from clone {ws.clone(root)}', env=env)
         try:
-            _git(top, 'push', '-q', 'origin', f'{commit}:refs/heads/{BRANCH}')
+            _git(top, 'push', '-q', 'origin', f'{commit}:refs/heads/{state}')
             break
         except RuntimeError:
             if attempt == 2:
                 raise
     ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & {*OWNER, 'config.toml'}}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
-    return f'pushed .wuwei/ to {BRANCH}{note}'
+    return f'pushed .wuwei/ to {state}{note}'
 
 
 def restore(cwd):
