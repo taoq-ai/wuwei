@@ -72,8 +72,8 @@ def day_end(root, default=''):
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 
 
-def retro_due(root):  # no retro this local day, named by it or by the report's UTC date: the first close past the end runs it (day-end)
-    return not any((Path(root) / DIR / 'retro' / f'{d}.md').is_file() for d in {local_day(), today()})
+def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
+    return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
 
 
 def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed

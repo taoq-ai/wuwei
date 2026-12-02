@@ -94,7 +94,8 @@ role's lines of `.wuwei/standards.md`.
   Extend answer, or `wuwei watch --extend 1h|3h --source` for a keep going in the session, moves the
   end once a day (`day.extended` with its source); past the end `wuwei watch` says to start no new
   seats, and the planner's next Stop, after its own seats finish, says once to run `/wuwei-close`
-  and nudges no new work after it. The day is the local calendar day. Only the owner's session runs
+  and nudges no new work after it. The day is the local calendar day, and a checkpoint's report
+  folder (so its retro) is named by it. Only the owner's session runs
   `wuwei watch`: a seat is refused it, as it is `wuwei ask`. A close never stops a seat or answers an
   owner question.
 

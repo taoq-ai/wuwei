@@ -9,3 +9,4 @@
 - [x] T007 Full suite green; route corpus at main and the head with WUWEI_DAY_END unset
 - [x] T008 Round 1: tests for a seat running the watch, the day end after the retro, a later Stop past the end, one local day, yesterday's rows, the origin rule, planted session ids, a job or an unreadable board, run red (18 failed)
 - [x] T009 `ws.local_day` for the day end, its extension, the Stop and the retro; the watch says no new seats after the retro; no Stop nudge past the end; a seat is refused `wuwei watch` (SEAT_CLI, SEAT_WORDS) with three corpus rows
+- [x] T010 Round 2: the zone test (four zones, six close times) run red (15 failed); the report folder and the retro by the local day only

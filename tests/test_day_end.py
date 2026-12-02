@@ -82,15 +82,15 @@ def test_idle_checkpoints_then_the_full_close_once_a_day_after_the_end(day, monk
     turns(day, [(30, '/wuwei-run', HUMAN)])
     code, out = idle(capsys)
     assert code == 0 and 'checkpoint: wuwei close, then wuwei sync' in out and 'full close' not in out
-    assert cli.main(['close']) == 0 and (day / ws.DIR / 'days' / ws.today() / 'report.md').is_file()
+    assert cli.main(['close']) == 0 and (day / ws.DIR / 'days' / ws.local_day() / 'report.md').is_file()
     monkeypatch.setattr(ws, 'now', lambda: at(17, 30))
     assert 'full close due: run /wuwei-close' in idle(capsys)[1]
     (day / ws.DIR / 'retro').mkdir()
-    (day / ws.DIR / 'retro' / f'{ws.today()}.md').write_text('# retro\n')  # the steward wrote it at the full close
+    (day / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')  # the steward wrote it at the full close
     code, out = idle(capsys)
     assert code == 0 and 'checkpoint: wuwei close, then wuwei sync' in out and 'full close' not in out
     monkeypatch.setenv('WUWEI_DAY_END', '19:00')
-    (day / ws.DIR / 'retro' / f'{ws.today()}.md').unlink()
+    (day / ws.DIR / 'retro' / f'{ws.local_day()}.md').unlink()
     assert 'full close' not in idle(capsys)[1]  # the set end, not 17:00
 
 
@@ -172,7 +172,7 @@ def test_past_the_end_with_the_retro_written_the_stop_says_nothing_of_it(root, f
     monkeypatch.setenv('WUWEI_DAY_END', '19:00')
     monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
     (root / ws.DIR / 'retro').mkdir()
-    (root / ws.DIR / 'retro' / f'{ws.today()}.md').write_text('# retro\n')
+    (root / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')
     assert 'day ended' not in str(stop(root))
 
 
@@ -275,17 +275,39 @@ def test_a_checkpoint_before_the_end_still_gets_the_day_end_stop(root, fake, mon
     assert 'the day ended at 19:00' in stop(root)['reason']
 
 
-def test_one_local_day_holds_across_utc_midnight(root, fake, monkeypatch):  # arch: west of UTC the UTC date rolls over in the evening
-    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
-    local = datetime.datetime.combine(datetime.date.today(), datetime.time(17, 30)).astimezone()
-    monkeypatch.setattr(ws, 'now', lambda: local.astimezone(datetime.timezone.utc))
-    assert 'the day ended' in stop(root)['reason']
+@pytest.fixture(params=['America/Los_Angeles', 'UTC', 'Europe/Berlin', 'Asia/Tokyo'])
+def zone(request, monkeypatch):
+    """The host's time zone, pinned (TZ and time.tzset) and restored after, so the local day is tested the same on every host."""
+    import time
+    if not hasattr(time, 'tzset'):
+        pytest.skip('time.tzset is POSIX only')
+    monkeypatch.setenv('TZ', request.param)
+    time.tzset()
+    yield request.param
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize('hour, minute', [(0, 30), (8, 30), (12, 0), (16, 30), (19, 30), (23, 30)])
+def test_a_close_counts_for_its_local_day_only_in_every_zone(root, fake, monkeypatch, zone, hour, minute):
+    """arch rounds 1 and 2: the report, its retro (the steward names it by the report's folder) and the Stop keep one local day, also when
+    the close runs after UTC midnight (an evening west of UTC, a morning east of it)."""
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')  # past the end all day: the Stop and idle read only the retro
+    local = lambda d, h, m: datetime.datetime(2026, 12, d, h, m).astimezone().astimezone(datetime.timezone.utc)  # noqa: E731
+    monkeypatch.setattr(ws, 'now', lambda: local(2, hour, minute))
+    assert ws.local_day() == '2026-12-02' and ws.retro_due(root)
+    assert cli.main(['close']) == 0
+    [folder] = [f.name for f in (root / ws.DIR / 'days').iterdir()]
     (root / ws.DIR / 'retro').mkdir()
-    (root / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')
-    later = local + datetime.timedelta(hours=7)  # past UTC midnight anywhere west of UTC+7, still the same local day for most hosts
-    monkeypatch.setattr(ws, 'now', lambda: later.astimezone(datetime.timezone.utc))
-    monkeypatch.setattr(ws, 'local_day', lambda: local.date().isoformat())  # hold the local day fixed, whatever this host's zone
-    assert not ws.retro_due(root) and stop(root) is None
+    (root / ws.DIR / 'retro' / f'{folder}.md').write_text('# retro\n')  # what the steward writes for that report
+    for h, m in ((0, 0), (hour, minute), (23, 59)):
+        monkeypatch.setattr(ws, 'now', lambda: local(2, h, m))
+        assert not ws.retro_due(root) and 'the day ended' not in str(stop(root)), (zone, h, m)
+    for h, m in ((0, 0), (hour, minute), (19, 30), (23, 59)):
+        monkeypatch.setattr(ws, 'now', lambda: local(3, h, m))
+        assert ws.retro_due(root), (zone, h, m)
+    assert 'the day ended' in stop(root)['reason']
 
 
 SEAT_WATCH = ['wuwei watch --extend 3h --source "owner said keep going"', 'python3 -m wuwei watch --extend 1h --source x', 'wuwei watch',
