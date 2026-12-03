@@ -103,6 +103,7 @@ def test_idle_checkpoints_then_the_full_close_once_a_day_after_the_end(day, monk
 def test_the_watch_skill_ends_its_loop_and_checkpoints_when_idle():
     text = (PLUGIN / 'skills' / 'wuwei-watch' / 'SKILL.md').read_text()
     assert all(t in text for t in ('wuwei idle', 'CronDelete', '`wuwei close`', '`wuwei sync`', 'full close due', '/wuwei-close'))
+    assert '`wuwei idle` exits 1 or 2, run a plan pass' in text and 'On exit 1 or 2, go on' in text  # 2 (unknown) is never an idle close
     close = (PLUGIN / 'skills' / 'wuwei-close' / 'SKILL.md').read_text()
     assert 'never stops a seat or answers an owner question' in close
 
