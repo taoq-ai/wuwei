@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.2](https://github.com/taoq-ai/wuwei/compare/v5.7.1...v5.7.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ask:** an owner reply counts when its own line matches under a quote ([#1318](https://github.com/taoq-ai/wuwei/issues/1318)) ([b39520e](https://github.com/taoq-ai/wuwei/commit/b39520e31a44e8a8cf2f235109704feff6e4ccec))
+
 ## [5.7.1](https://github.com/taoq-ai/wuwei/compare/v5.7.0...v5.7.1) (2026-12-03)
 
 
