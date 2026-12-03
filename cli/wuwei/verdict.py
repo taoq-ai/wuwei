@@ -13,6 +13,7 @@ PR: <owner/repo>#<number>   (or <owner/repo> alone before its draft PR exists)
 Head: <the 40-character sha you reviewed>
 Confidence: medium   (exactly one word: low, medium or high; give the reason under Probes)
 Breaking: no   (arch gate only; or "yes: <what breaks for which clients>")
+Trust: none   (security gate only; or "widened: <the trust path a caller can now reach>")
 Supersedes: <item>/<FIX file at this head>   (PASS only: finding closed outside the diff)
 
 ## Findings
@@ -27,7 +28,7 @@ def _field(text, name):
 
 
 def parse(text, strict=False):
-    """strict (at attestation) also asks the arch gate for its Breaking: line."""
+    """strict (at attestation) also asks the arch gate for its Breaking: line and the security gate for its Trust: line."""
     errors, text = [], text.replace('\r\n', '\n')  # a file saved on Windows reads as one saved on Linux
     result = {'verdict': _field(text, 'Verdict').upper(), 'gate': _field(text, 'Gate').lower(),
               'item': _field(text, 'Item'), 'head': _field(text, 'Head').lower(), 'confidence': _field(text, 'Confidence').lower(),
@@ -66,6 +67,10 @@ def parse(text, strict=False):
     result['breaking'] = (said[2].strip() or 'yes') if said and said[1].lower() == 'yes' else ''
     if strict and result['gate'] == 'arch' and not said:
         errors.append('Breaking: an arch verdict says "Breaking: no" or "Breaking: yes: <what breaks for which clients>"')
+    trust = re.match(r'(none|no|widened)\b(.*)', _field(text, 'Trust'), re.I)  # absent or unreadable is None: unmeasured, never none
+    result['trust'] = None if not trust else 'widened' + trust[2].rstrip() if trust[1].lower() == 'widened' else ''
+    if strict and result['gate'] == 'security' and result['trust'] is None:
+        errors.append('Trust: a security verdict says "Trust: none" or "Trust: widened: <the trust path a caller can now reach>"')
     if result['verdict'] == 'PASS' and any(f['blocks'] for f in result['findings']):
         errors.append('PASS with a blocking finding: make it FIX, or mark the finding blocks: no')
     return result

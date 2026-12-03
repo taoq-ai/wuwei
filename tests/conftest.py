@@ -267,8 +267,8 @@ def make_pr(number=42, head=HEAD, files=('src/app.py', 'tests/test_app.py'), che
             'reviews': [{'author': {'login': r[0]}, 'state': r[1], 'commit': r[2] if len(r) > 2 else head} for r in reviews]}
 
 
-def verdict_text(gate='quality', verdict='PASS', head=HEAD, item='I-1', pr='acme/app#42', findings='none', breaking='no'):
-    said = f'Breaking: {breaking}\n' if gate == 'arch' and breaking is not None else ''
+def verdict_text(gate='quality', verdict='PASS', head=HEAD, item='I-1', pr='acme/app#42', findings='none', breaking='no', trust='none'):
+    said = f'Breaking: {breaking}\n' if gate == 'arch' and breaking is not None else f'Trust: {trust}\n' if gate == 'security' and trust is not None else ''
     return (f'Verdict: {verdict}\nGate: {gate}\nItem: {item}\nPR: {pr}\nHead: {head}\nConfidence: high\n{said}\n'
             f'## Findings\n{findings}\n')
 

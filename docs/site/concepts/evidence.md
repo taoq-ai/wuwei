@@ -23,7 +23,7 @@ head or did not.
 | A review status settled (see [review statuses](#review-statuses)) | a commit status from a workflow the repo runs on `pull_request_review` | safety | a gate waiting on a reviewer needs someone to act; it is not a build |
 | Every review thread answered | every PR | safety | people's questions are obligations |
 | A reviewer requested | every PR | process | a PR nobody is asked to read is not reviewed |
-| Owner review: your approving review, or your `owner review:` answer, at the head (a `breaking:` or `exception:` answer is not one) | `owner_paths` touched | safety | what you chose to review yourself |
+| Owner review: your approving review, or your `owner review:` answer, at the head (a `breaking:` or `exception:` answer is not one) | `owner_paths` touched and the latest arch verdict says `Breaking: yes`, the latest security verdict says `Trust: widened`, either is missing, or the entry starts `always:`; and any change to the owner-review rule or a verdict shape. Otherwise the gates carry it and the day report lists the merge with its gates | safety | what you chose to review yourself |
 | Not stale (under three days open) | every PR | process | inventory rots; flow over stock |
 
 ## Review statuses

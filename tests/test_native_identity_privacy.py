@@ -23,7 +23,7 @@ def test_native_task_identity_redacts_known_secret_shapes(root, native, shape):
     parent[2]['payload']['output'] = json.dumps({'task_name':task})
     path = root/'.wuwei/verdicts/I-1/security.md'
     path.parent.mkdir(parents=True)
-    path.write_text(verdict_text().replace('Gate: quality', 'Gate: security'))
+    path.write_text(verdict_text(gate='security'))
     report(native, 'Verdict file: .wuwei/verdicts/I-1/security.md', 'sentinel-security')
     args = json.loads(parent[1]['payload']['arguments'])
     args['task_name'] = secret
