@@ -1,6 +1,7 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
 import json
+import re
 import subprocess
 from urllib.parse import quote
 
@@ -48,13 +49,23 @@ def _summary(pr):
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
 
 
+def check_runs(repo, head):
+    """The check runs at head. A fine-grained token cannot hold the Checks permission (403): the head's Actions jobs, then."""
+    try:
+        return run(['api', f'repos/{repo}/commits/{head}/check-runs?per_page=100']).get('check_runs', [])
+    except GhError as exc:
+        if not re.search(r'\bHTTP 403\b', str(exc)):
+            raise
+    runs = run(['api', f'repos/{repo}/actions/runs?head_sha={head}&per_page=100']).get('workflow_runs', [])
+    return [job for r in runs for job in run(['api', f'repos/{repo}/actions/runs/{r["id"]}/jobs?per_page=100']).get('jobs', [])]
+
+
 def pr(repo, number):
     """One PR in the shape evidence reads: files, checks, review requests and reviews included."""
     base = f'repos/{repo}/pulls/{number}'
     data = run(['api', base])
     head = data['head']['sha']
-    checks = {c['name']: c for c in sorted(run(['api', f'repos/{repo}/commits/{head}/check-runs?per_page=100']).get(
-        'check_runs', []), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
+    checks = {c['name']: c for c in sorted(check_runs(repo, head), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
     statuses = run(['api', f'repos/{repo}/commits/{head}/status']).get('statuses', [])
     return {**_summary(data), 'mergeableState': data.get('mergeable_state'),
             'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),

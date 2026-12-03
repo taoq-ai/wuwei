@@ -119,6 +119,7 @@ class FakeGh:
         self.default = 'main'
         self.merge_base = ''  # the merge_base_commit sha every compare answers
         self.runs = {}  # workflow run id -> (workflow path, event); None plays an Actions read that fails
+        self.checks = None  # a GhError the check-runs read raises; the jobs of run <PR number> then carry the PR's checks
         self.deployments = []  # None plays a refused read, as for releases
         self.releases = []
         self.statuses = {}  # deployment id -> its status states, newest first; a missing id answers 404
@@ -180,6 +181,8 @@ class FakeGh:
             return self.comments.get(m[1], [])
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/commits/(\w+)/(check-runs|status)', path)):
             rollup = next((pr['statusCheckRollup'] for pr in self.prs.values() if pr['headRefOid'] == m[1]), [])
+            if m[2] == 'check-runs' and self.checks:
+                raise self.checks
             if m[2] == 'check-runs':
                 return {'check_runs': [{'name': c['name'], 'status': c['status'].lower(), 'id': c.get('id', 1),
                                         'conclusion': (c.get('conclusion') or '').lower() or None}
@@ -189,10 +192,18 @@ class FakeGh:
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/actions/runs(?:/(\d+))?', path)):
             if self.runs is None:
                 raise gh.GhError('HTTP 403: Resource not accessible by integration')
+            if sha := re.search(r'head_sha=(\w+)', query):
+                return {'workflow_runs': [{'id': int(n)} for n, pr in self.prs.items() if pr['headRefOid'] == sha[1]]}
             if m[1]:
                 return {'id': int(m[1]), 'path': self.runs[m[1]][0], 'event': self.runs[m[1]][1]}
             event = re.search(r'event=(\w+)', query)[1]
             return {'workflow_runs': [{'id': int(i), 'path': p, 'event': e} for i, (p, e) in self.runs.items() if e == event]}
+        if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/actions/runs/(\d+)/jobs', path)):
+            if self.runs is None:
+                raise gh.GhError('HTTP 403: Resource not accessible by integration')
+            return {'jobs': [{'name': c['name'], 'status': c['status'].lower(), 'id': c.get('id', 1),
+                              'conclusion': (c.get('conclusion') or '').lower() or None}
+                             for c in self.prs[m[1]]['statusCheckRollup'] if 'name' in c]}
         if args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+/pulls', path):
             wanted = 'open' if 'state=open' in query else 'closed'
             return self.page(query, [self.rest(pr) for pr in self.prs.values() if self.rest(pr)['state'] == wanted])
