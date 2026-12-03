@@ -197,6 +197,9 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
     return None if None in (listed, found) else (dict(re.findall(r'(?m)^([^ \n]+) ([^ \n]+)$', listed)), found.split())
 
 
+STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
+
+
 def git_push(root, args, cwd, seat=False):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
     operands, named = [v for n, v in flags if not n], [n for n, v in flags if n]  # parse-options takes a unique prefix: --mirr is --mirror
@@ -222,8 +225,10 @@ def git_push(root, args, cwd, seat=False):  # git 2.43 (refspec.c): the last col
             destination = '*' if ref == ':' else head  # : pushes each branch both sides hold
         targets.append(destination if '*' in destination else 'refs/heads/' + re.sub('^(refs/)?heads/', '', destination))  # a glob is whole
     protected = [*_default(root, origin(cwd)), *['wuwei/state'] * seat]  # wuwei sync takes the plan and the config from it
-    if hit := [b for b in protected for t in targets if t == 'refs/heads/' + b or '*' in t and fnmatchcase('refs/heads/' + b, t)]:
-        return deny(OWNER_ONLY.strip() if hit[0] == 'wuwei/state' else f'{"deleting" if deleting else "pushing to"} the default branch {hit[0]} ' + PUSHED)
+    states = [t for t in targets if seat and (re.fullmatch('refs/heads/wuwei/state-.+', t) or '*' in t and any(  # and every engineer's
+        s.startswith(p) or p.startswith(s) for p in [t.partition('*')[0]] for s in STATES))]  # WUWEI_STATE_BRANCH, or a glob that may reach one
+    if hit := [b for b in protected for t in targets if t == 'refs/heads/' + b or '*' in t and fnmatchcase('refs/heads/' + b, t)] + states:
+        return deny(OWNER_ONLY.strip() if hit[0] == 'wuwei/state' or hit[0] in states else f'{"deleting" if deleting else "pushing to"} the default branch {hit[0]} ' + PUSHED)
     return None
 
 
@@ -516,7 +521,7 @@ def pre_tool(root, payload):
     number = int(n) if (n := str(data.get('pullNumber', data.get('pull_number')))).isascii() and n.isdigit() else None
     if tool.startswith('mcp__') and tool.endswith(DOORS['push']):
         branch = str(data.get('branch') or '').removeprefix('refs/heads/')
-        return leak(root, json.dumps(data)) or (deny(OWNER_ONLY.strip()) if seat and branch == 'wuwei/state' else deny(
+        return leak(root, json.dumps(data)) or (deny(OWNER_ONLY.strip()) if seat and re.fullmatch('wuwei/state(-.+)?', branch) else deny(
             f'pushing to the default branch {branch or "(no branch named)"} ' + PUSHED) if not branch or branch in _default(root, repo) else None)
     if tool.startswith('mcp__') and tool.endswith(DOORS['merge']):
         return leak(root, json.dumps(data)) or merge_door(root, repo, number, auto=tool.endswith('auto_merge'))

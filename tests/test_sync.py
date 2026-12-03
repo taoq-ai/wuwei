@@ -166,7 +166,7 @@ def test_two_clones_that_each_add_an_item_both_keep_both(remote, tmp_path):
     assert {i['id'] for i in plan.items(b)} == {'I-1', 'A-2', 'B-2'}
     assert sync.pull(a).startswith('pulled') and {i['id'] for i in plan.items(a)} == {'I-1', 'A-2', 'B-2'}
     assert plan.find(a, 'I-1')['status'] == 'parked'
-    shown = json.loads(git(a, 'show', 'origin/' + sync.BRANCH + ':plan.json'))['items']
+    shown = json.loads(git(a, 'show', 'origin/' + ws.state_branch() + ':plan.json'))['items']
     assert {i['id'] for i in shown} == {'I-1', 'A-2', 'B-2'}
 
 
@@ -186,7 +186,7 @@ def test_the_newest_change_to_an_item_wins_whichever_clone_syncs_last(remote, tm
     assert 'kept local' not in sync.pull(b)  # changed here and there: merged by item, the newer change wins
     assert plan.find(b, 'I-1')['reason'] == 'newer change'
     sync.push(b)
-    assert json.loads(git(b, 'show', 'origin/' + sync.BRANCH + ':plan.json'))['items'][0]['reason'] == 'newer change'
+    assert json.loads(git(b, 'show', 'origin/' + ws.state_branch() + ':plan.json'))['items'][0]['reason'] == 'newer change'
 
 
 def test_a_plan_change_stamps_only_the_items_it_changed(root, monkeypatch):
@@ -388,3 +388,47 @@ def test_a_push_after_a_plan_merge_still_holds_a_file_with_a_token(remote, tmp_p
     assert 'held env' in sync.push(b)  # the branch plan changed since b's pull: the push merges it first
     assert 'env' not in git(b, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
     assert [i['id'] for i in plan.items(b)] == ['I-1', 'I-2']
+
+
+def test_a_configured_state_branch_starts_empty_and_carries_the_state(remote, tmp_path, monkeypatch):
+    """WUWEI_STATE_BRANCH names the state branch: the first sync creates it from an empty tree, never from main."""
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', 'wuwei/state-alice')
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'plan.json').write_text('{"items": ["I-1"]}\n')
+    assert sync.pull(a) == 'no wuwei/state-alice branch yet'
+    assert sync.push(a) == 'pushed .wuwei/ to wuwei/state-alice'
+    assert git(a, 'rev-list', '--count', 'origin/wuwei/state-alice') == '1'
+    assert 'README.md' not in git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state-alice')
+    assert git(a, 'ls-remote', '--heads', 'origin', 'wuwei/state') == ''
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b and (b / ws.DIR / 'plan.json').read_text() == '{"items": ["I-1"]}\n'
+    (b / ws.DIR / 'goals.md').write_text('next\n')
+    assert sync.push(b) == 'pushed .wuwei/ to wuwei/state-alice'
+    assert git(b, 'rev-list', '--count', 'origin/wuwei/state-alice') == '2'  # the second push builds on the first
+
+
+@pytest.mark.parametrize('step', [sync.pull, sync.push])
+def test_a_state_branch_under_wuwei_state_is_refused_with_the_reason(remote, tmp_path, monkeypatch, step):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', 'wuwei/state/alice')
+    a = workspace(clone(remote, tmp_path / 'a'))
+    with pytest.raises(RuntimeError, match='git cannot hold wuwei/state and wuwei/state/<x> together'):
+        step(a)
+
+
+@pytest.mark.parametrize('name', ['main', 'refs/heads/wuwei/state', 'wuwei/state-', 'wuwei/state--x', 'wuwei/state-a/b',
+                                  'wuwei/state-a..b', 'wuwei/statex', 'wuwei/state-a b', ' wuwei/state', 'wuwei/state-a\n'])
+def test_a_state_branch_outside_wuwei_state_dash_name_is_refused(monkeypatch, name):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', name)
+    with pytest.raises(RuntimeError, match='only wuwei/state or wuwei/state-<name>'):
+        ws.state_branch()
+
+
+@pytest.mark.parametrize('name', ['wuwei/state', 'wuwei/state-alice', 'wuwei/state-a.b_C-9'])
+def test_a_state_branch_named_wuwei_state_dash_name_is_taken(monkeypatch, name):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', name)
+    assert ws.state_branch() == name
+
+
+def test_an_empty_state_branch_setting_is_wuwei_state(monkeypatch):
+    monkeypatch.setenv('WUWEI_STATE_BRANCH', '')
+    assert ws.state_branch() == 'wuwei/state'

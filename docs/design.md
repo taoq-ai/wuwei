@@ -276,7 +276,7 @@ same spellings and after the same `cd`, `pushd`, `-C`, `--chdir` and `-D` (reads
 a literal `-m wuwei hook` through any interpreter; from a seat (a hook payload that names an
 `agent_type`), a write to `.wuwei/config.toml`, `.wuwei/plan.json` or `.wuwei/goals.md` by every route the ledger rule
 reads, `wuwei config <key> [<value>]`, the `wuwei plan` actions that write the plan, `wuwei sync`,
-and a push to `wuwei/state`, while the owner's own session keeps them all and seats keep the reads
+and a push to `wuwei/state` or any `wuwei/state-<name>`, while the owner's own session keeps them all and seats keep the reads
 (`wuwei plan show`, `wuwei plan view`, `wuwei config`, `cat`); from a seat, any command with a word
 naming `.wuwei` itself, the config, the plan, the ledger or the canary (read from each folder a
 `cd`, `pushd`, `-C`, `--chdir` or `-D` reached, past 64 such folders any non-reader, and in a
@@ -374,12 +374,13 @@ A kind of owner question always answered with the recommendation becomes a rule.
 
 `.wuwei/`: `config.toml`, `plan.json`, `goals.md`, `standards.md`, `verdicts/`, `ledger/<clone>.jsonl`
 (hash-chained, versioned rows, one file per clone, `wuwei verify`), `traces.jsonl`, `days/<date>/report.md`,
-`retro/<date>.md`, `canary`, `cache/`. The state travels on the `wuwei/state` branch (`wuwei
+`retro/<date>.md`, `canary`, `cache/`. The state travels on the `wuwei/state` branch, or the `wuwei/state-<name>` that `WUWEI_STATE_BRANCH` names (any other name is
+refused with the reason), created from an empty tree on its first push (`wuwei
 sync`; pulled at a cloud session's start, pushed at its stops, and the same on a host that sets `WUWEI_SYNC=1`,
 where the vendored copy still waits for a cloud session); a verdict file is pushed masked for `guards.SECRETS` and the canary, whether or not a stop read it,
 and any other file holding either stays here and the push names it, and a push never follows a link; on a pull, `goals.md` and `standards.md`
 changed on the branch take the branch copy, named in the pull, even when also changed here, and a push leaves them for that pull;
-a `config.toml` from the branch never replaces a local one (the pull names it), so a writer to `wuwei/state` cannot widen a host's doors,
+a `config.toml` from the branch never replaces a local one (the pull names it), so a writer to the state branch cannot widen a host's doors,
 and a push leaves a branch copy changed since the last sync, so neither side overwrites the other (a host's config comes from its setup); `wuwei init --cloud` copies the
 plugin into a repository's `.claude/` for cloud sessions, where repository plugins do not load.
 

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import threading
 import time
 import tomllib
@@ -195,6 +196,14 @@ def set_config(root, key, value):
 def _digest(row):
     body = {key: value for key, value in row.items() if key != 'hash'}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def state_branch():
+    """The state branch: WUWEI_STATE_BRANCH, or wuwei/state."""
+    if not re.fullmatch(r'wuwei/state(-(?!-)(?!.*\.\.)[A-Za-z0-9._-]+)?', name := os.environ.get('WUWEI_STATE_BRANCH') or 'wuwei/state'):
+        raise RuntimeError(f'WUWEI_STATE_BRANCH={name!r} refused: only wuwei/state or wuwei/state-<name> (letters, digits, . _ -, no leading dash, '
+                           'no ..), and git cannot hold wuwei/state and wuwei/state/<x> together')
+    return name
 
 
 def clone(root):
