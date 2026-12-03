@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.3](https://github.com/taoq-ai/wuwei/compare/v5.7.2...v5.7.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **day:** wuwei idle answers unknown, not busy, when no planner transcript is readable and nothing else moves ([#1320](https://github.com/taoq-ai/wuwei/issues/1320)) ([9b013a4](https://github.com/taoq-ai/wuwei/commit/9b013a4b4c223e472bce8922020e79104e554bb3))
+
 ## [5.7.2](https://github.com/taoq-ai/wuwei/compare/v5.7.1...v5.7.2) (2026-12-03)
 
 
