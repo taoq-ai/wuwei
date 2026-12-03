@@ -5,3 +5,5 @@
 - [x] T003 Run them red (5 failed, 2 passed: the 404 and 500 cases already failed closed)
 - [x] T004 Add check_runs(repo, head) to cli/wuwei/gh.py and its vendored copy; call it from pr()
 - [x] T005 Run the new tests green (7 passed) and the full suite green (5675 passed, 7 skipped)
+- [x] T006 Security fix round: tests for an unstable PR read through the jobs (holds), a clean one and a classic-token one (pass), and an unstable one with a job running (CI running); run red (1 failed)
+- [x] T007 Hold through a failing "check outside Actions" entry in check_runs when mergeable_state is unstable and every job completed; suite green

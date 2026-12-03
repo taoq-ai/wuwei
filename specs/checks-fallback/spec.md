@@ -24,6 +24,10 @@ runs and their jobs from the Actions API into the same rollup. Any other failure
 - FR-2: any other error, and any error of the Actions reads, raises, so evidence fails closed.
 - FR-3: the jobs feed the same `statusCheckRollup` entries (name, status and conclusion upper-cased),
   the newest of each name by id deciding.
+- FR-4 (security fix round): a non-required check from another App (CodeQL, Codecov) is not among
+  the jobs. When CI was read through the jobs, every job has completed and GitHub reports the PR's
+  mergeable_state as `unstable`, a failing entry "a check outside Actions (check runs unreadable,
+  GitHub reports the PR unstable)" holds the PR.
 
 ## Assumptions
 
@@ -31,4 +35,6 @@ runs and their jobs from the Actions API into the same rollup. Any other failure
   `(HTTP 403)`. Overturned if gh changes that format; the fallback would then not run (fails closed).
 - Actions job names equal the check run names GitHub creates for them. A check from another GitHub
   App is absent from the jobs and reads as a required check not run (fails closed).
+- GitHub may report mergeable_state `unknown` while it computes it; that read does not hold, as
+  on a classic token before CI is read. Overturned if a PR merged with a failing App check.
 - One page of 100 runs and of 100 jobs per run is enough, as one page of check runs was before.

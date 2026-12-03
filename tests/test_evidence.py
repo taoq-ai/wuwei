@@ -201,7 +201,29 @@ def test_check_runs_failing_otherwise_or_with_the_actions_read_fails_closed(root
     assert texts(evidence.gaps(root, 'acme/app', 42)) == [f'evidence unreadable: {shown}']
 
 
-GATE ='https://github.com/acme/app/actions/runs/'
+@pytest.mark.parametrize('refused, state, shown', [
+    (True, 'unstable', ['CI failing: a check outside Actions (check runs unreadable, GitHub reports the PR unstable)']),
+    (True, 'clean', []),
+    (False, 'unstable', [])])
+def test_an_unstable_pr_read_through_the_actions_jobs_holds(root, fake, refused, state, shown):
+    """A failing check from another App (CodeQL, Codecov) is not among the Actions jobs; GitHub's unstable state still shows it."""
+    write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light'}])
+    attest(root, 'quality')
+    fake.checks = gh.GhError('gh: Resource not accessible by personal access token (HTTP 403)') if refused else None
+    fake.prs['42'] = {**make_pr(), 'mergeableState': state}
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == shown
+
+
+def test_an_unstable_pr_with_actions_jobs_running_reads_running(root, fake):
+    write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light'}])
+    attest(root, 'quality')
+    fake.checks = gh.GhError('gh: Resource not accessible by personal access token (HTTP 403)')
+    fake.prs['42'] = {**make_pr(checks=''), 'mergeableState': 'unstable'}
+    fake.prs['42']['statusCheckRollup'][0]['status'] = 'IN_PROGRESS'
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == ['CI running']
+
+
+GATE = 'https://github.com/acme/app/actions/runs/'
 
 
 def review_gate(root, fake, state, reviews=()):
