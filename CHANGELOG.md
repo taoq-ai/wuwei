@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.7.0](https://github.com/taoq-ai/wuwei/compare/v5.6.0...v5.7.0) (2026-12-03)
+
+
+### Features
+
+* **day:** wuwei idle, the idle checkpoint and a day end the owner can extend ([#1313](https://github.com/taoq-ai/wuwei/issues/1313)) ([d21c12f](https://github.com/taoq-ai/wuwei/commit/d21c12f8495002949003f31b5a8f01eca14a0b7a))
+* **evidence:** owner review on owner_paths only when a gate marks Breaking or a widened trust path ([#1312](https://github.com/taoq-ai/wuwei/issues/1312)) ([2373699](https://github.com/taoq-ai/wuwei/commit/2373699e99ed599fd10d2b955ef793fc038e8102))
+* **sync:** the state branch name comes from WUWEI_STATE_BRANCH, default wuwei/state ([#1314](https://github.com/taoq-ai/wuwei/issues/1314)) ([1e164cb](https://github.com/taoq-ai/wuwei/commit/1e164cbf413d8ec0bb22abf5f28eebd408d1d693))
+
 ## [5.6.0](https://github.com/taoq-ai/wuwei/compare/v5.5.0...v5.6.0) (2026-12-01)
 
 
