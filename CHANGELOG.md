@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.1](https://github.com/taoq-ai/wuwei/compare/v5.7.0...v5.7.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **gh:** when a fine-grained token cannot read check runs, WUWEI reads CI from the Actions jobs API ([#1316](https://github.com/taoq-ai/wuwei/issues/1316)) ([3df8bfb](https://github.com/taoq-ai/wuwei/commit/3df8bfb79bbe136382fe04dbe39c4f476ef10f65))
+
 ## [5.7.0](https://github.com/taoq-ai/wuwei/compare/v5.6.0...v5.7.0) (2026-12-03)
 
 
