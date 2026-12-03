@@ -220,7 +220,8 @@ def _day(root):
 
 
 def cmd_idle(args):
-    """day-end: 0 when no seat runs, no item moves (a seat, a job or CI on it) and no owner message in a planner session for 20 minutes."""
+    """day-end: 0 when no seat runs, no item moves (a seat, a job or CI on it) and no owner message in a planner session for 20 minutes;
+    2 (unknown) when only that message is unmeasured, with no planner transcript readable."""
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
@@ -229,13 +230,15 @@ def cmd_idle(args):
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
     said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
             and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
-    if not found:
-        why.append('no planner session transcript readable: owner activity unmeasured')
-    elif said and now - max(said) < IDLE:
+    if said and now - max(said) < IDLE:
         why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
+    unmeasured = [] if found else ['no planner session transcript readable: owner activity unmeasured']
     if why:
-        print('not idle:\n' + '\n'.join('- ' + w for w in why))
+        print('not idle:\n' + '\n'.join('- ' + w for w in why + unmeasured))
         return 1
+    if unmeasured:  # neither idle nor busy: a host falls back to its own quiet minutes (weft-idle-stop)
+        print('unknown:\n- ' + unmeasured[0])
+        return 2
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 
