@@ -7,3 +7,5 @@
 - [x] T005 Run the new tests green (7 passed) and the full suite green (5675 passed, 7 skipped)
 - [x] T006 Security fix round: tests for an unstable PR read through the jobs (holds), a clean one and a classic-token one (pass), and an unstable one with a job running (CI running); run red (1 failed)
 - [x] T007 Hold through a failing "check outside Actions" entry in check_runs when mergeable_state is unstable and every job completed; suite green
+- [x] T008 Security fix round 2: tests for an unknown or missing mergeable_state read through the jobs (CI running) and on a classic token (no change); run red (2 failed)
+- [x] T009 Append a queued "check outside Actions" entry in check_runs when the state is unknown or missing; suite green

@@ -61,6 +61,8 @@ def check_runs(repo, head, state=None):
     if state == 'unstable' and all(j.get('status') == 'completed' for j in jobs):  # another App's check (CodeQL, Codecov) is unread
         jobs.append({'name': 'a check outside Actions (check runs unreadable, GitHub reports the PR unstable)',
                      'status': 'completed', 'conclusion': 'failure'})
+    if state in (None, 'unknown'):  # GitHub recomputes the state after a base-branch merge: wait for the next read
+        jobs.append({'name': 'a check outside Actions (GitHub has not computed the PR state yet)', 'status': 'queued'})
     return jobs
 
 
