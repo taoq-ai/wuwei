@@ -31,7 +31,8 @@ BOX = re.compile(r'^\s*[-*] \[([ xX])\]', re.M)
 norm = lambda text: ' '.join(text.casefold().split()).rstrip(' .,;:!?').removesuffix('[waiting]').rstrip(' .,;:!?')  # noqa: E731
 # Process fit, never a block: recorded at merge for the retro, shown to nobody while the work flows.
 PROCESS = re.compile(r"^(specs/|openspec/|no spec in the diff|PR body misses the repository template|[0-9]+ changed lines"
-                     r"|open [0-9]+ days|no Rollback: line|not linked to a plan item|no reviewer requested|PR names (its item by the old|[\w.-]+, which is not in the plan))")
+                     r"|open [0-9]+ days|no Rollback: line|owner_paths carried by the gates|not linked to a plan item|no reviewer requested|PR names (its item by the old|[\w.-]+, which is not in the plan))")
+RULE = re.compile(r'(^|/)cli/wuwei/(verdict|evidence|ws)\.py$')  # the verdict shapes, and where the owner-review rule lives
 CONTRACT = re.compile(r'(^|/)(openapi|swagger)[^/]*\.(ya?ml|json)$|\.proto$|\.graphql$|\.schema\.json$'
                       r'|^(specs|openspec)/(.+/)?contracts/', re.I)  # a contract file, or a spec's contract
 # Trust paths raise a light item to standard (#1016); with data, infrastructure and dependencies they call security.
@@ -320,7 +321,25 @@ def lines(files):
 
 
 def owned(root, files):
-    return [path for path in files if any(fnmatch.fnmatch(path, p) for p in ws.config(root)['owner_paths'])]
+    return [path for path in files if any(fnmatch.fnmatch(path, p.removeprefix('always:')) for p in ws.config(root)['owner_paths'])]
+
+
+def owner_due(root, repo, ref, item_id, pr, owners):
+    """Why owner review is owed, or '': a change to the owner-review rule or a verdict shape, on any path (an omitted patch is one);
+    on owner paths an always: entry, or the latest arch Breaking: yes or security Trust: widened for this PR, or either unmeasured."""
+    if rule := [f['path'] for f in pr.get('files') or () if RULE.search(f['path']) and (f['path'].endswith('verdict.py')
+                or not isinstance(f.get('patch'), str) or re.search(r'\bown(er|ed)', changed(f)))]:
+        return f'the owner-review rule or a verdict shape changed: {", ".join(rule[:3])}'
+    if always := [p for p in owners if any(fnmatch.fnmatch(p, g[7:]) for g in ws.config(root)['owner_paths'] if g.startswith('always:'))]:
+        return f'owner_paths always-review: {", ".join(always[:3])}'
+    if not owners:
+        return ''
+    said = {v['gate']: v for v in verdicts(root, item_id, repo, ref) if (v['ref'] or repo).lower() in (ref.lower(), repo.lower())}  # latest per gate
+    arch, security = said.get('arch', {}), said.get('security', {})
+    marked = (['arch says Breaking: yes' + (f': {arch["breaking"]}' if arch['breaking'] != 'yes' else '')] if arch.get('breaking') else []) \
+        + ([f'security says Trust: {security["trust"]}'] if security.get('trust') else [])
+    unmeasured = 'breaking' not in arch or security.get('trust') is None  # no verdict, or one that never read it, is never clean
+    return '; '.join([f'owner_paths: {", ".join(owners[:3])}'] + marked) if marked or unmeasured else ''
 
 
 def gates_for(root, repo, pr, files, item):
@@ -516,8 +535,10 @@ def gaps(root, repo, number, listed=None):
             last = approvals[-1]
             found.append(gap(f'the approval from {last["author"]["login"]} is for {str(last.get("commit"))[:7]}, not the head '
                              f'{head[:7]}: re-request review if a check wants it at the head'))
-        if owners and not owner_approved(root, repo, pr):
-            found.append(gap(f'owner review needed (owner_paths: {", ".join(owners[:3])})', actionable=False, owner=True))
+        if (due := owner_due(root, repo, ref, item_id, pr, owners)) and not owner_approved(root, repo, pr):
+            found.append(gap(f'owner review needed ({due})', actionable=False, owner=True))
+        elif owners and not due:  # the merge records it and the day report lists it with its gates
+            found.append(gap(f'owner_paths carried by the gates ({", ".join(gates)}): {", ".join(owners[:3])}'))
         age = (ws.now() - datetime.datetime.fromisoformat(pr['createdAt'].replace('Z', '+00:00'))).days
         if age >= STALE_DAYS and pr.get('state', 'OPEN') == 'OPEN':
             found.append(gap(f'open {age} days: finish, rebase or close'))

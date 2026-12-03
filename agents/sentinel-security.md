@@ -208,3 +208,8 @@ OWASP Top 10 for LLM applications and CWE; name the class in each finding.
    redirect or is echoed into a log; untrusted text or files that crash the tool, exhaust memory,
    write through a planted link or steer a model prompt; a merge or protection setting that lets
    automation merge a change the owner must review.
+8. Add a line after `Breaking:` in the verdict: `Trust: none`, or `Trust: widened: <the trust
+   path a caller can now reach>` when the change lets a caller, credential or input reach what it
+   could not at the base (a new route past a guard, a looser check, a new secret or host). Widened
+   owes owner review on `owner_paths`; none lets the passed gates carry it. When unsure, write
+   widened.
