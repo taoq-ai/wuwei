@@ -57,9 +57,15 @@ def test_only_watch_loop_turns_for_25_minutes_is_idle(day, capsys):
     assert code == 1 and 'the owner wrote' in out
 
 
-def test_no_readable_planner_transcript_is_unmeasured_not_idle(day, capsys):
+def test_no_readable_planner_transcript_is_unknown_not_idle_or_busy(day, capsys):  # a host then stops on its quiet-minutes fallback
     code, out = idle(capsys)
-    assert code == 1 and 'unmeasured' in out
+    assert code == 2 and out.startswith('unknown:') and 'unmeasured' in out
+
+
+def test_a_running_seat_with_no_planner_transcript_is_busy(day, capsys):
+    ws.record(day, 'seat.started', {'session': 'p1', 'agent': 'a1', 'role': 'builder', 'item': 'I-1'})
+    code, out = idle(capsys)
+    assert code == 1 and 'builder' in out and 'unmeasured' in out
 
 
 def test_a_running_seat_is_not_idle_and_is_named(day, capsys):
@@ -201,7 +207,7 @@ def test_a_planted_session_id_never_globs_or_climbs_to_a_transcript(day, capsys,
     (day / ws.DIR / 'ledger').rename(day / ws.DIR / 'old')  # only the planted id names a session
     ws.record(day, 'plan.session', {'session': session})
     code, out = idle(capsys)
-    assert code == 1 and 'unmeasured' in out and 'the owner wrote' not in out
+    assert code == 2 and 'unmeasured' in out and 'the owner wrote' not in out
 
 
 def test_a_job_or_an_unreadable_board_keeps_idle_at_1(day, monkeypatch, capsys):  # quality M29, M30; goal

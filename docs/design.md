@@ -85,7 +85,9 @@ role's lines of `.wuwei/standards.md`.
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
   and owner-waiting items do not count) and no owner message (a transcript row the harness marks
-  human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. A
+  human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. With
+  nothing else moving and no planner transcript readable, it exits 2 (unknown), so a host falls back
+  to its own quiet minutes. A
   watch pass that started nothing and finds it idle ends its loop and checkpoints (`wuwei close`,
   `wuwei sync`); the first idle past the day end with no retro written today runs `/wuwei-close`
   with the retro instead. The day end is `WUWEI_DAY_END=HH:MM` (host setup, local time), else 17:00.
