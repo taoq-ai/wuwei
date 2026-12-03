@@ -43,7 +43,8 @@ Without `WUWEI_DAY_END` there is no notice and no Stop message: only the idle ru
 
 - Owner messages are read from the transcripts of planner sessions (a `plan.session` row, or a
   seat launched for an item), under the harness's projects folder. With no such transcript readable,
-  owner activity is unmeasured and `wuwei idle` exits 1.
+  owner activity is unmeasured: `wuwei idle` exits 2 (unknown) when nothing else moves, so a host
+  falls back to its own quiet minutes, and lists it under exit 1 when something else does.
 - A board gap the host could not read (`<repo> unreadable`) is unmeasured, so not idle.
 - "Once per calendar day" reads the retro file `.wuwei/retro/<date>.md` of the report's date, so
   the steward's own output is the evidence; the day-end time is local.

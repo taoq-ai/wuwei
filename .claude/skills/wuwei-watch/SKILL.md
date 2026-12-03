@@ -32,7 +32,7 @@ One pass. Act on what the team can close; record it; say nothing when nothing ch
    gets its run checked and its evidence recorded with `wuwei plan run <id> --reason "..."`. A run
    row that names a Codex job gets the job checked: if it completed or failed, record the outcome
    and its `HANDOFF.md` path the same way. When
-   the queue is empty and `wuwei idle` exits 1, run a plan pass from the goals (`/wuwei-run`).
+   the queue is empty and `wuwei idle` exits 1 or 2, run a plan pass from the goals (`/wuwei-run`).
 6. Day end: `wuwei watch` posts the `WUWEI_DAY_END` notice and records an owner's Extend answer by
    itself. When it says the day ended, start no new seats; let running seats finish, then run
    `/wuwei-close` unless it says the retro ran today. When the owner says keep going in the session, record it once:
@@ -40,7 +40,7 @@ One pass. Act on what the team can close; record it; say nothing when nothing ch
 7. Idle: when this pass started nothing, run `wuwei idle`. On exit 0, end the loop (delete the
    watch's job with CronDelete, or schedule no next ScheduleWakeup), then checkpoint: run `wuwei close` and
    `wuwei sync`, or run `/wuwei-close` instead when it prints `full close due`. A later plan pass
-   reopens the day. On exit 1, go on.
+   reopens the day. On exit 1 or 2, go on.
 8. Record the pass: `wuwei watch --record "<one line: what you did>"`. If you did nothing, record
    `nothing changed` and end the turn without a message to the owner.
 
