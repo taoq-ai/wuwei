@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import datetime
 import json
 import os
 import re
@@ -181,9 +182,69 @@ def _answered(root):
     return out
 
 
+NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
+
+
+def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
+    today = ws.local_day()
+    if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
+        raise ValueError('the day end moved once today already; nothing recorded')
+    end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
+    ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
+    return f'the day end moved to {end:%H:%M} ({source})'
+
+
+def _day(root):
+    """day-end, only with WUWEI_DAY_END: an owner Extend answer to today's notice moves the end once; in the last 30 minutes one notice
+    goes to the owner through wuwei ask; past the end, no new seats."""
+    if not (end := ws.day_end(root)):
+        return [f'WUWEI_DAY_END={raw} is not HH:MM: the time-based close is off' for raw in [os.environ.get('WUWEI_DAY_END', '').strip()] if raw]
+    out, today, now = [], ws.local_day(), ws.now()
+    asked = {r['data'].get('id') for r in ws.rows(root, 'ask.posted') if str(r['data'].get('question')).startswith(NOTICE) and f' on {today}.' in r['data']['question']}
+    moved = any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended'))
+    for d in [r['data'] for r in ws.rows(root, 'prompt') if r['data'].get('id') in asked and isinstance(r['data'].get('answers'), dict)][:1]:
+        if (h := re.fullmatch(r'Extend ([13])h', str(next(iter(d['answers'].values()), '')))) and not moved:
+            out.append(_extend(root, int(h[1]), d.get('url') or f'answer {d["id"]}'))
+            moved, end = True, ws.day_end(root)
+    if not asked and not moved and end - datetime.timedelta(minutes=30) <= now < end:
+        try:
+            cmd_ask(argparse.Namespace(item=f'{NOTICE}{end:%H:%M} on {today}. Close then, or extend?', question=None,
+                                       option=[f'Close at {end:%H:%M}', 'Extend 1h', 'Extend 3h'], recommend=f'Close at {end:%H:%M}'))
+        except ValueError as exc:  # no owner channel: the session still hears it
+            out.append(f'the day ends at {end:%H:%M}; notice not posted: {exc}')
+    if now >= end:  # past the end no new seat starts, retro or not
+        out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
+                   + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
+    return out
+
+
+def cmd_idle(args):
+    """day-end: 0 when no seat runs, no item moves (a seat, a job or CI on it) and no owner message in a planner session for 20 minutes."""
+    root, now = _root(), ws.now()
+    why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
+    why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
+    sessions = {d['session'] for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started') and isinstance((d := r.get('data') or {}).get('session'), str)
+                and (r['kind'] == 'plan.session' or d.get('item')) and re.fullmatch(r'[\w-]+', d['session'], re.A)}  # hook.planner's sessions
+    found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
+    said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
+            and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
+    if not found:
+        why.append('no planner session transcript readable: owner activity unmeasured')
+    elif said and now - max(said) < IDLE:
+        why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
+    if why:
+        print('not idle:\n' + '\n'.join('- ' + w for w in why))
+        return 1
+    full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
+    print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
+
+
 def cmd_watch(args):
     root = _root()
-    (said := _answered(root)) and print('\n'.join(said))
+    if args.extend and not args.source:
+        raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
+    args.extend and print(_extend(root, int(args.extend[0]), args.source))
+    (said := _answered(root) + _day(root)) and print('\n'.join(said))
     if args.record:
         ws.record(root, 'watch.pass', {'summary': args.record})
     passes = ws.rows(root, 'watch.pass')
@@ -347,7 +408,10 @@ def main(argv=None):
     p.set_defaults(func=cmd_owe)
     p = sub.add_parser('watch', help='the last watch pass and replies owed; --record notes a pass')
     p.add_argument('--record', metavar='SUMMARY')
+    p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
+    p.add_argument('--source', help='with --extend: where and when the owner said it')
     p.set_defaults(func=cmd_watch)
+    sub.add_parser('idle', help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes').set_defaults(func=cmd_idle)
     p = sub.add_parser('andon', help='pull the cord on one repository: no new builds there until cleared')
     p.add_argument('repo')
     p.add_argument('--reason')

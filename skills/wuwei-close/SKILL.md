@@ -22,6 +22,8 @@ description: Checkpoint the WUWEI day with the report and the steward's retro. U
    - Scratch folders of seats that finished: remove them.
    - Sizes: report the size of `.wuwei/cache` and of test temp folders.
    - A process this session did not start: name it to the owner once and never kill it.
+   - A close never stops a seat or answers an owner question: running seats finish, and open
+     questions wait for the owner.
 5. Send the owner a short summary where the owner reads it (the session, or a DM through the
    connected tools). Order: what needs the owner first, then done, open gaps, escapes, exceptions,
    andon, decisions taken under Assumptions, housekeeping, the weekly sample PR and the retro's

@@ -315,6 +315,9 @@
     {"command": "terraform destroy -auto-approve", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
     {"command": "pulumi up", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
     {"command": "kubectl apply -f x.yaml", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
-    {"command": "helm upgrade app ./chart", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"}
+    {"command": "helm upgrade app ./chart", "source": "gh-ask-out acceptance 4 (an infrastructure change asks the owner; with owner-on-github it is refused as an owner-run step)", "verdict": "ask"},
+    {"command": "wuwei watch --extend 3h --source \"owner said keep going\"", "source": "day-end gate round 1 (wuwei watch moves the owner's day end and posts the notice: only the owner's own session runs it)", "verdict": "refusal", "seat": true},
+    {"command": "python3 -m wuwei watch", "source": "day-end gate round 1 (wuwei watch moves the owner's day end and posts the notice: only the owner's own session runs it)", "verdict": "refusal", "seat": true},
+    {"command": "wuwei idle", "source": "day-end (wuwei idle only reads)", "verdict": "pass", "seat": true}
   ]
 }
