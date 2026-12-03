@@ -138,13 +138,16 @@ def bodies(label, qid):
           f'{label.replace("A", chr(0x410)).replace("e", chr(0x435)).replace("o", chr(0x43e))} {qid}', f'{label[0]}{chr(0x200b)}{label[1:]} {qid}',
           ''.join(chr(ord(c) + 0xfee0) if c.isascii() and c.isalpha() else c for c in label) + f' {qid}', f'{label}{qid}',
           f'{label}{chr(0xa0)}{qid}', f'{label}{chr(0x2003)}{qid}', f'{label}{chr(0x3000)}{qid}', f'{label}{chr(0x2028)}{qid}', f'{label}{chr(0x85)}{qid}']
+    quote = '> @the-owner breaking: question `q1`\n>\n> Reply with one of these lines, exactly:\n> - `Proceed q1`\n'  # GitHub's quote reply
+    yes += [f'{quote}\n{label} {qid}', f'{quote}\n{label} {qid}'.replace('\n', '\r\n'), f'{label} {qid}\n\n  > an aside', f'>\n\n{label} {qid}\n\n']
+    no += [quote, f'{quote}\n{label} {qid} please', f'{quote}\n{label} {qid}\n{label} {qid}', f'{quote}\n> {label} {qid}', f'{label} {qid}\n>tail\nmore']
     return [(b, True) for b in yes] + [(b, False) for b in no if b != f'{label} {qid}']
 
 
 @pytest.mark.parametrize('label', ['Approve', 'Change', 'Not met', 'Proceed'])
 def test_the_answer_body_probe_accepts_only_the_exact_label_and_id(label):
     cases = bodies(label, 'q1')
-    assert len(cases) >= 26 and [b for b, ok in cases if (cli._label(b, ['Approve', 'Change', 'Not met', 'Proceed'], 'q1') == label) != ok] == []
+    assert len(cases) >= 34 and [b for b, ok in cases if (cli._label(b, ['Approve', 'Change', 'Not met', 'Proceed'], 'q1') == label) != ok] == []
 
 
 @pytest.mark.parametrize('goals, met, answered', [('## G-1\nOutcome: ship\nDate: 2099-01-01\n', False, True), ('', False, False),
@@ -213,6 +216,26 @@ def test_an_app_token_refused_on_user_reads_the_bot_login_once_per_pass(root, pa
     assert plan.find(root, 'A')['status'] == ('open' if answered else 'parked')
     assert answered or 'WUWEI_BOT_LOGIN' in capsys.readouterr().out
     assert sum('issues/42/comments' in c[1] for c in parked.calls if len(c) > 1) == answered  # the issue read once for both questions
+
+
+def test_a_reply_under_a_quote_of_a_question_the_bot_posted_is_recorded(root, parked, monkeypatch):
+    """taoq-ai/zhe#4: gh writes as the workspace's bot (GH_CONFIG_DIR names its config), so the question is the bot's comment, and the
+    owner's quote reply, the question's lines under > and then his own line, is the answer."""
+    def run(args, timeout=30):
+        if args[:2] == ['api', 'repos/acme/app/issues/42/comments'] and '-f' in args:  # the comment lands as gh's own login
+            parked.issue_comments.setdefault('42', []).append(comment(100, parked(['api', 'user']), args[3].split('=', 1)[1], at=ASKED))
+            return {'html_url': URL.format('pull', 42, 100)}
+        return parked(args, timeout)
+    monkeypatch.setattr(gh, 'run', run)
+    assert cli.main(['ask', 'A', 'scope: also cover B?', '--option', 'Proceed', '--option', 'Hold', '--recommend', 'Proceed']) == 0
+    [posted] = parked.issue_comments['42']
+    qid = ws.rows(root, 'ask.posted')[-1]['data']['id']
+    assert posted['user']['login'] == 'owner' != 'the-owner'  # the author is gh's own identity, never the owner
+    quote = '\n'.join('> ' + line if line else '>' for line in posted['body'].splitlines())
+    parked.issue_comments['42'] += [comment(101, 'the-owner', f'{quote}\n\nProceed {qid}, thanks'), comment(102, 'the-owner', f'{quote}\n\nProceed {qid}')]
+    assert cli.main(['watch']) == 0
+    assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{'scope: also cover B?': 'Proceed'}] and plan.find(root, 'A')['status'] == 'open'
+    assert [r['data']['reason'] for r in ws.rows(root, 'ask.ignored')] == ['not exactly one offered label and the question id']
 
 
 def test_the_answer_is_recorded_before_the_item_is_restored(root, parked, monkeypatch):
