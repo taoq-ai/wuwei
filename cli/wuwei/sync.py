@@ -91,7 +91,7 @@ def pull(root):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
         try:  # no link a seat planted is followed: the pull stops there and names the file
-            ws.atomic_write(Path(root) / ws.DIR / name, data.decode('utf-8'), Path(root) / ws.DIR)
+            ws.atomic_write(Path(root) / ws.DIR / name, data, Path(root) / ws.DIR)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
             raise OSError(exc.errno, f'{exc.strerror} at {exc.filename!r} on the way to {ws.DIR}/{name}; a link there is never followed') from exc
         took += [name] * mine
