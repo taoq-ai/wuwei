@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.7.4](https://github.com/taoq-ai/wuwei/compare/v5.7.3...v5.7.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **sync:** a binary file on the state branch no longer stops wuwei sync ([#1325](https://github.com/taoq-ai/wuwei/issues/1325)) ([eeb84f7](https://github.com/taoq-ai/wuwei/commit/eeb84f7a031c63f2048e60b12c6a830b59716421))
+
 ## [5.7.3](https://github.com/taoq-ai/wuwei/compare/v5.7.2...v5.7.3) (2026-12-03)
 
 
