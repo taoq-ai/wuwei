@@ -51,6 +51,17 @@ def test_a_fresh_clone_starts_where_the_last_session_stopped(remote, tmp_path):
     assert git(b, 'log', '--format=%s', 'main') == 'init'  # the working branch never carries the state
 
 
+def test_a_binary_file_on_the_branch_pulls_byte_for_byte(remote, tmp_path):  # a PNG artifact once stopped every pull (0x89)
+    png = b'\x89PNG\r\n\x1a\n\x00\xff binary'
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'artifacts').mkdir()
+    (a / ws.DIR / 'artifacts' / 'shot.png').write_bytes(png)
+    assert sync.push(a).startswith('pushed')
+    b = workspace(clone(remote, tmp_path / 'b'))
+    assert sync.pull(b).startswith('pulled')
+    assert (b / ws.DIR / 'artifacts' / 'shot.png').read_bytes() == png
+
+
 def test_two_clones_never_lose_each_others_ledger_rows(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
     ws.record(a, 'from-a', {})
