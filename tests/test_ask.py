@@ -1,12 +1,15 @@
 """gh-ask-out: with allow = ["owner-on-github"], owner questions go to GitHub through wuwei ask and their item parks."""
 
+import json
 import re
+import threading
+import time
 
 import pytest
 
 from conftest import HEAD, footer, make_pr, write_plan
 from wuwei import __main__ as cli
-from wuwei import board, gh, guards, plan, ws
+from wuwei import board, gh, guards, hook, plan, ws
 
 
 @pytest.fixture
@@ -55,7 +58,7 @@ def test_a_scope_question_goes_on_the_items_pr_and_parks_it(root, fake, posted, 
     assert all(t in fields['body'] for t in ('@the-owner', 'scope:', row['id'], f'`Approve {row["id"]}`', f'`Change {row["id"]}`', 'Recommendation: Approve'))
     url = 'https://github.com/repos/acme/app/issues/42/comments#c1'
     assert row == {'id': row['id'], 'class': 'scope:', 'question': 'scope: also cover B? Recommend Approve.', 'labels': ['Approve', 'Change'],
-                   'url': url, 'repo': 'acme/app', 'item': 'A'}  # the question is ours: gh-ask-in never reads it back from GitHub
+                   'recommend': 'Approve', 'url': url, 'repo': 'acme/app', 'item': 'A'}  # the question is ours: gh-ask-in never reads it back from GitHub
     assert plan.find(root, 'A')['status'] == 'parked' and plan.find(root, 'A')['reason'] == f'owner: scope: {url}'
     assert plan.find(root, 'B').get('status', 'open') == 'open' and url in capsys.readouterr().out  # B starts in the same turn
     plan.mark(root, 'D', 'parked', 'waits on a date')
@@ -173,3 +176,66 @@ def test_a_seat_running_wuwei_ask_is_told_so(root):
     payload = {'tool_name': 'Bash', 'tool_input': {'command': 'wuwei ask plan: --recommend Y'}, 'cwd': '/repo', 'session_id': 's1', 'agent_type': 'wuwei:builder'}
     decision = guards.pre_tool(root, payload)
     assert decision['decision'] == 'deny' and 'wuwei ask' in decision['reason']
+
+
+PLAN_Q = ('plan: approve this plan? 2 items', '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve')
+
+
+def test_an_item_less_question_with_repo_lands_there_whatever_the_order_of_repos(root, posted, capsys):
+    ws.set_config(root, 'repos', 'acme/app, other/lib')
+    assert ask(*PLAN_Q, '--repo', 'other/lib') == 0
+    assert [p for p, _ in posted if p != 'pin'] == ['repos/other/lib/issues', 'repos/other/lib/issues/901/comments']
+    assert ws.rows(root, 'ask.posted')[-1]['data']['repo'] == 'other/lib'
+    assert ask(*PLAN_Q, '--repo', 'stranger/app') == 2 and 'stranger/app' in capsys.readouterr().err  # never an unconfigured repository
+    assert len(posted) == 3
+
+
+def test_without_key_or_repo_ask_posts_and_prints_as_before(root, posted, capsys):
+    ws.set_config(root, 'repos', 'acme/app, other/lib')
+    assert ask(*PLAN_Q) == 0 and ask(*PLAN_Q) == 0  # no key: each call posts, on the first repository
+    assert [p for p, _ in posted if p != 'pin'] == ['repos/acme/app/issues', 'repos/acme/app/issues/901/comments', 'repos/acme/app/issues/901/comments']
+    first, second = [r['data'] for r in ws.rows(root, 'ask.posted')]
+    assert 'key' not in first and capsys.readouterr().out.splitlines() == [f'posted plan: question {d["id"]} at {d["url"]}' for d in (first, second)]
+
+
+def test_a_key_posts_once_and_a_second_call_prints_the_first_url(root, posted, capsys):
+    assert ask(*PLAN_Q, '--key', 'tool:digest:2026-12-07') == 0
+    url = ws.rows(root, 'ask.posted')[-1]['data']['url']
+    assert ask(*PLAN_Q, '--key', 'tool:digest:2026-12-07') == 0
+    assert len([p for p, _ in posted if p.endswith('/comments')]) == 1 and len(ws.rows(root, 'ask.posted')) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert url in out[0] and out[1] == f'already asked tool:digest:2026-12-07 at {url}; nothing posted'
+    assert ask(*PLAN_Q, '--key', 'other') == 0 and len(ws.rows(root, 'ask.posted')) == 2
+    assert ask(*PLAN_Q, '--key', ' ') == 2 and len(ws.rows(root, 'ask.posted')) == 2  # a blank key never posts unkeyed
+
+
+def test_two_concurrent_calls_with_one_key_post_exactly_once_and_both_print_its_url(root, posted, monkeypatch, capsys):
+    slow = gh.run
+    monkeypatch.setattr(gh, 'run', lambda args, timeout=30: (time.sleep(0.2), slow(args, timeout))[1])  # widen the check-then-post window
+    codes = []
+    threads = [threading.Thread(target=lambda: codes.append(ask(*PLAN_Q, '--key', 'k'))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    [row] = ws.rows(root, 'ask.posted')
+    assert codes == [0, 0] and len([p for p, _ in posted if p.endswith('/comments')]) == 1
+    assert [row['data']['url'] in line for line in capsys.readouterr().out.splitlines()] == [True, True]
+
+
+def test_answers_prints_each_item_less_question_with_the_owners_answer_or_none(root, fake, posted, capsys):
+    fake.prs['42'] = make_pr(body=footer('A'))
+    assert ask('A', 'scope: also cover B?', '--option', 'Yes', '--recommend', 'Yes') == 0  # an item's question: not listed
+    assert ask(*PLAN_Q, '--key', 'k1') == 0 and ask('goal: G-1 met? 3 of 3.', '--option', 'Met', '--option', 'Not met', '--recommend', 'Met') == 0
+    d, e = [r['data'] for r in ws.rows(root, 'ask.posted') if 'item' not in r['data']]
+    hook._answers(root, {'id': d['id'], 'questions': [d['question']], 'answers': {d['question']: 'Change'}, 'url': 'https://x/c9', 'author': 'the-owner'})
+    answered = ws.rows(root, 'prompt')[-1]['ts']  # the row wuwei watch writes for a GitHub answer (gh-ask-in)
+    capsys.readouterr()
+    assert cli.main(['answers', '--json']) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {'id': d['id'], 'key': 'k1', 'question': d['question'], 'url': d['url'], 'repo': 'acme/app', 'options': ['Approve', 'Change'],
+         'recommendation': 'Approve', 'answer': {'label': 'Change', 'time': answered, 'author': 'the-owner', 'url': 'https://x/c9'}},
+        {'id': e['id'], 'key': None, 'question': 'goal: G-1 met? 3 of 3.', 'url': e['url'], 'repo': 'acme/app',
+         'options': ['Met', 'Not met'], 'recommendation': 'Met', 'answer': None}]
+    assert cli.main(['answers', '--json', '--key', 'k1']) == 0 and [q['key'] for q in json.loads(capsys.readouterr().out)] == ['k1']
+    assert cli.main(['answers']) == 0 and capsys.readouterr().out.splitlines() == [f'k1 Change {d["url"]}', f'{e["id"]} none {e["url"]}']
