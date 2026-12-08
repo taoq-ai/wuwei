@@ -311,13 +311,17 @@ pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.w
 its quotes and backslashes removed and its `$'..'` escapes decoded), with a hint to run the door command in its own
 one-line call (#1068). The refusal names the door words it found (`found: gh pr`), says a door name anywhere in the text
 counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117). A
-readable multi-line command is read command by command, as sh runs it (#1257): comments are dropped, and a here-document
-outside quotes, `( )` and backticks is its program's stdin, never commands, unless its delimiter is unquoted and its body
-holds `$( )` or a backtick, or its delimiter line never comes. A here-document or here-string feeding a reader, `tee`,
-`git` or `gh` is data; feeding python it is read as `python -c` code, unread when it calls git push or gh pr, api or repo
-as a program or names wuwei hook; feeding any other program it is unread. Unread too: xargs running git, gh, wuwei, eval,
-a shell or python; `source` and `.`; a carriage return; and a file the command writes (a redirect, tee or python) and
-then runs or hands to gh or wuwei. `$( )` inside double quotes and backticks are read as the commands sh runs. A note or
+readable multi-line command is read command by command, as sh runs it (#1257): a comment (a `#` that starts a word: not
+after an escape, inside `${ }`, or after the `)` of `$( )`, `<( )` or `x=( )`) is dropped, and a here-document outside
+quotes, `( )` and backticks is its program's stdin, never commands, unless its delimiter is unquoted and its body holds
+`$( )` or a backtick, or its delimiter line never comes. Its body starts after the first newline outside `( )` and
+backticks; after a `case`, a `)` closes nothing for this reading. A here-document or here-string feeding a reader, `tee`,
+`git` or `gh` is data; feeding python it is read as `python -c` code, unread when a string in it holds git push or gh pr,
+api or repo, or it names wuwei hook; feeding any other program it is unread. Unread too: xargs running git, gh, wuwei,
+eval, a shell or python; `source` and `.`; a carriage return; `BASH_ENV`; a program word that is a variable (`$x`,
+`"$@"`, also after a wrapper); and a file the command writes (a redirect, tee, dd or python) and then names to any
+program but git or a reader. `trap`'s action and each `alias` value are read as commands, as eval's words are. `$( )`
+inside double quotes and backticks are read as the commands sh runs. A note or
 an ask from one command waits for a refusal from a later one. `$'...'` and `$"..."` quoting
 makes a command unreadable, and so does a shell with no `-c` body (fed by a pipe, a here-string, `-s` or
 `< file`, or given a script path), while its segments still meet the other doors; a run of punctuation such

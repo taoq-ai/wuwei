@@ -147,7 +147,7 @@ SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
-    out, i, depth, pending, lost, word, subs, brace = [], 0, 0, [], False, False, [], 0
+    out, i, depth, pending, lost, word, subs, brace, case = [], 0, 0, [], False, False, [], 0, False
     while i < len(command):
         if command[i] == '#' and not word and not brace:  # a comment starts a word: not after \x, inside ${ }, or after $( )'s )
             i = command.find('\n', i) % (len(command) + 1)
@@ -156,10 +156,11 @@ def heredocs(command):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
         else:
             m, t = SHELL_TEXT.match(command, i), command[i - 1:i]
-            depth = (depth + (m[0] == '(') - (m[0] == ')' and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # 2048: inside backticks
-            subs += [t in ('$', '<', '>')] * (m[0] == '(')  # $( $(( <( >( are part of a word; a subshell's ( ) are not
+            case = case or m[0][0] not in '\'"\\' and bool(re.search(r'\bcase\b', m[0]))  # from a case on, a ) may close a pattern:
+            depth = (depth + (m[0] == '(') - (m[0] == ')' and not case and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # it closes nothing
+            subs += [t in ('$', '<', '>', '=')] * (m[0] == '(')  # $( $(( <( >( x=( are part of a word; a subshell's ( ) are not
             brace += (m[0] == '{' and t == '$') - (m[0] == '}' and brace > 0)
-            word = (subs.pop() if subs else False) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
+            word = (case or (subs.pop() if subs else False)) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
         i = m.end()
         if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
@@ -224,7 +225,7 @@ def _unwrap(tokens, depth=0):
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
-    var = any(re.match(r'\$(\w+|\{[^}]*\}|[@*])(?![\w/])', a) for a in (argv if program in WRAPPERS else argv[:1]))  # $x "$@": its words run
+    var = any(re.match(r'\$(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])', a) for a in (argv if program in WRAPPERS else argv[:1]))  # $x "$@": its words run
     unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
