@@ -234,16 +234,15 @@ def _unwrap(tokens, depth=0):
     # commands come from stdin or a file
 
 
-def _staged(parts):  # a file this command writes, then runs or hands a door (gh -F, wuwei --from): read before it is written
+def _staged(parts):  # a file this command writes, then names to any program but git or a reader (a wrapper, cp, gh -F may run it)
     staged, name = set(), lambda w: PurePosixPath(re.sub('^[^=@]*[=@]', '', w)).name
     for argv, targets in parts:
         program = progname(argv[0]) if argv else ''
-        runs = argv[:1] + (argv[1:] if program in ('gh', 'wuwei', 'source') or argv[:1] == ['.'] else [next((a for a in argv[1:] if a[:1] != '-'), '')] if re.match(
-            'python|node|perl|ruby|php', program) else [])  # an interpreter's script, after its options
-        if any(name(w) in staged for w in runs if w and w[:1] != '-'):
+        reads = program == 'git' or program in READERS and not (program == 'find' and FIND & {*argv})
+        if any(w and name(w) in staged for w in (argv[:1] if reads else argv)):
             return True
         staged |= {name(t) for t in targets if not re.fullmatch(r'[0-9]*-?|/dev/\w+', t)} | ({name(w) for w in re.findall(
-            r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program == 'tee' or program.startswith('python') else set())  # paths
+            r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program in ('tee', 'dd') or program.startswith('python') else set())  # paths
     return False
 
 
@@ -486,7 +485,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
-    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
+    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
