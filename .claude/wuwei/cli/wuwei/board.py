@@ -56,7 +56,10 @@ ADOPT_DAYS = 7
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
-    login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
+    try:
+        login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
+    except gh.GhError:  # unknown login (#1332): no PR is adopted by author
+        return []
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 

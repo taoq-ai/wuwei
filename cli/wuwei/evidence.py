@@ -249,7 +249,10 @@ def budget(root, repo):
 
 
 def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
-    return os.environ.get('WUWEI_OWNER', '').strip() or _cached(root, 'login', gh.login)
+    try:
+        return os.environ.get('WUWEI_OWNER', '').strip() or _cached(root, 'login', gh.login)
+    except gh.GhError:  # unknown login (#1332): a name no GitHub login can match, so no review or reply counts as the owner's
+        return '(unknown)'
 
 
 def verdicts(root, item_id, repo, ref=''):
