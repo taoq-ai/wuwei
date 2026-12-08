@@ -93,10 +93,28 @@ def cmd_status(args):
 
 def cmd_ask(args):
     """An owner question on GitHub (allow owner-on-github): on the item's open PR, else the issue it names, else one pinned workspace
-    issue, posted with whatever identity gh holds; the item parks. Answers are read elsewhere (gh-ask-in): nothing here trusts GitHub."""
-    root, (*item_id, question), qid = _root(), [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
+    issue, posted with whatever identity gh holds; the item parks. Answers are read elsewhere (gh-ask-in): nothing here trusts GitHub.
+    With --key, the lookup and the post run in turn under one lock: a key already asked prints its URL and posts nothing."""
+    root = _root()
+    if args.key is not None and not args.key.strip():
+        raise ValueError('--key is blank; nothing posted')
+    if not args.key:
+        return _ask(root, args)
+    if not (lock := ws._cached(root, 'ask', '.lock')):  # never a link out of the workspace
+        raise ValueError('.wuwei/cache is a link; nothing posted')
+    lock.parent.mkdir(exist_ok=True)
+    with open(lock, 'a+', encoding='utf-8') as handle, ws._locked(handle):
+        if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
+            return print(f'already asked {args.key} at {url}; nothing posted')
+        return _ask(root, args)
+
+
+def _ask(root, args):
+    (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
     cls, item = next((c for c in guards.OWNER_CLASSES if question.strip().lower().startswith(c)), ''), item_id and plan.find(root, item_id[0])
-    bound, owner, repo = cls in ('one-way:', 'trust:', 'owner review:'), os.environ.get('WUWEI_OWNER', '').strip(), item.get('repo') if item else next(iter(ws.config(root)['repos']), '')
+    bound, owner, repo = cls in ('one-way:', 'trust:', 'owner review:'), os.environ.get('WUWEI_OWNER', '').strip(), item.get('repo') if item else args.repo or next(iter(ws.config(root)['repos']), '')
+    if args.repo and args.repo not in ws.config(root)['repos']:
+        raise ValueError(f'--repo {args.repo} is not in repos; nothing posted')
     if not (guards.GITHUB(root) and owner and cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
         raise ValueError(f'wuwei ask needs allow = ["owner-on-github"], WUWEI_OWNER (the owner login), an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
@@ -118,10 +136,21 @@ def cmd_ask(args):
         url = gh.run(['api', f'repos/{repo}/issues/{target}/comments', '-f', f'body={body}'])['html_url']
     except (gh.GhError, KeyError, TypeError) as exc:
         raise ValueError(f'GitHub refused the question: {exc}; nothing parked') from exc
-    ws.record(root, 'ask.posted', {'id': qid, 'class': cls, 'question': question.strip(), 'labels': args.option or [], 'url': url, 'repo': repo,
-                                   **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
+    ws.record(root, 'ask.posted', {'id': qid, 'class': cls, 'question': question.strip(), 'labels': args.option or [], 'recommend': args.recommend, 'url': url, 'repo': repo,
+                                   **({'key': args.key} if args.key else {}), **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
+
+
+def cmd_answers(args):
+    """Each item-less wuwei ask question with the owner's recorded answer (the prompt row wuwei watch writes) or none: what other tools read,
+    so the ledger rows stay internal."""
+    root = _root()
+    said = {r['data'].get('id'): r for r in ws.rows(root, 'prompt')}
+    out = [{'id': d['id'], 'key': d.get('key'), 'question': d['question'], 'url': d['url'], 'repo': d['repo'], 'options': d['labels'], 'recommendation': d.get('recommend'),
+            'answer': (p := said.get(d['id'])) and {'label': p['data']['answers'].get(d['question']), 'time': p['ts'], 'author': p['data'].get('author'), 'url': p['data'].get('url')}}
+           for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
+    print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 
 
 def cmd_owe(args):
@@ -142,7 +171,7 @@ def _answered(root):
     owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
     try:
         me = owner and guards.GITHUB(root) and gh.login()  # once per pass
-    except gh.GhError:  # an App installation token is refused GET /user: host setup names the bot login
+    except gh.GhError:  # GET /user and the GraphQL viewer both refused: host setup names the bot login
         me = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
     if owner and guards.GITHUB(root) and not me:  # an unknown writer login is never read as the owner
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
@@ -209,7 +238,7 @@ def _day(root):
             moved, end = True, ws.day_end(root)
     if not asked and not moved and end - datetime.timedelta(minutes=30) <= now < end:
         try:
-            cmd_ask(argparse.Namespace(item=f'{NOTICE}{end:%H:%M} on {today}. Close then, or extend?', question=None,
+            cmd_ask(argparse.Namespace(item=f'{NOTICE}{end:%H:%M} on {today}. Close then, or extend?', question=None, repo=None, key=None,
                                        option=[f'Close at {end:%H:%M}', 'Extend 1h', 'Extend 3h'], recommend=f'Close at {end:%H:%M}'))
         except ValueError as exc:  # no owner channel: the session still hears it
             out.append(f'the day ends at {end:%H:%M}; notice not posted: {exc}')
@@ -402,7 +431,13 @@ def main(argv=None):
     p.add_argument('question', nargs='?', help='"<class: question>"')
     p.add_argument('--option', action='append', help='an exact answer label; repeat for each')
     p.add_argument('--recommend', required=True, help='the label you recommend')
+    p.add_argument('--repo', help='with no item: the configured repository to ask on, instead of the first in repos')
+    p.add_argument('--key', help='post at most once per key; a repeat prints the first URL')
     p.set_defaults(func=cmd_ask)
+    p = sub.add_parser('answers', help="each question asked with no item, with the owner's answer or none")
+    p.add_argument('--key')
+    p.add_argument('--json', action='store_true')
+    p.set_defaults(func=cmd_answers)
     p = sub.add_parser('owe', help='record a reply someone is waiting for')
     p.add_argument('where', help='the thread link or id')
     p.add_argument('what')
