@@ -75,7 +75,7 @@ def test_decisions_and_done_are_stated_once_in_common():
     days = {3: 'three'}[evidence.STALE_DAYS]
     for threshold in (f'a delta of docs, or of generated files or at most {evidence.TRIVIAL} lines off risky paths, carries', f'28-day change failure rate is over {evidence.BUDGET:.0%}'.replace('%', ' percent'),
                       f'about {evidence.MAX_LINES} changed lines', f'{days} days or more', f'at `standard`, risky or owner paths add security and a wide change (over {evidence.WIDE} lines that are not prose, or 10 code files) adds arch',
-                      "a spec contract (a file under a spec's `contracts/` folder) takes arch at any tier"):
+                      "a spec contract (a file under a spec's `contracts/` folder) takes arch at any tier", f"a complex item's diff over {evidence.TRIVIAL} non-prose lines or with a contract takes all four"):
         assert threshold in ' '.join(common.split()), threshold
     for other in ('_way.md', 'planner.md'):
         text = (PLUGIN / 'charters' / other).read_text(encoding='utf-8')
@@ -118,13 +118,13 @@ def test_the_goal_gate_is_the_red_team_and_keeps_its_goal_duties():
 
 def test_the_goal_trigger_reads_the_same_in_the_charters_and_the_docs():
     """evidence.needed holds the rule (tests/test_smart.py); each home that states it names all three triggers."""
-    homes = {'charters/_common.md': 'goal runs on complex items, owner or risky paths, or promises in doubt',
-             'charters/lead.md': 'The goal gate runs on a complex item, on owner or risky paths, and on a promise in doubt',
-             'docs/design.md': 'goal on a complex item, on owner or risky paths and on a promise in doubt',
+    homes = {'charters/_common.md': 'owner or risky paths and promises in doubt add goal',
+             'charters/lead.md': 'The goal gate runs on such a complex diff, on owner or risky paths, and on a promise in doubt',
+             'docs/design.md': 'goal on that complex diff, on owner or risky paths and on a promise in doubt',
              'docs/site/concepts/evidence.md': '| owner or risky paths, or the promise marked in doubt (`--in-doubt`) | + goal |'}
     for name, phrase in homes.items():
         assert phrase in ' '.join((PLUGIN / name).read_text(encoding='utf-8').split()), name
-    assert 'complex, or no domain recorded, or a domain in another spelling | all four gates' in ' '.join(
+    assert 'complex, or no domain recorded, or a domain in another spelling | a short `How this fails` and the spec engine' in ' '.join(
         (PLUGIN / 'docs' / 'site' / 'concepts' / 'evidence.md').read_text(encoding='utf-8').split())
 
 

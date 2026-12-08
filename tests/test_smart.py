@@ -217,6 +217,19 @@ def test_docs_alone_need_no_gate_at_smart(root):
     assert evidence.needed(root, 'smart', [{'path': 'README.md', 'additions': 900, 'deletions': 0}], plan.find(root, 'I-1')) == ()
 
 
+@pytest.mark.parametrize('path, size, gates', [
+    ('config/app.yaml', 20, ('quality',)),  # a small diff: only its own gates (taoq-ai/weft#116)
+    ('deploy/run.py', 20, ('quality', 'security', 'goal')),  # small on a risky path: security and goal from the path
+    ('config/app.yaml', 21, ('arch', 'quality', 'security', 'goal')),  # over 20 non-prose lines: the complex raise
+    ('api/openapi.yaml', 2, ('arch', 'quality', 'security', 'goal'))])  # a contract file is never small
+def test_a_complex_item_raises_only_a_diff_over_20_lines_or_with_a_contract(root, path, size, gates):
+    smart(root, 'complex: x')
+    files = [{'path': path, 'additions': size - 2, 'deletions': 0, 'patch': '@@ -1 +1 @@\n+x: 1'},
+             {'path': 'tests/test_app.py', 'additions': 2, 'deletions': 0, 'patch': '@@ -1 +1,2 @@\n+    assert True'},
+             {'path': 'README.md', 'additions': 50, 'deletions': 0}]  # prose never counts toward the size
+    assert evidence.needed(root, 'smart', files, plan.find(root, 'I-1')) == gates
+
+
 def test_acceptance_4_a_full_item_keeps_its_gates(root, fake):
     write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'full', 'domain': 'clear: x'}])
     pr_with(fake, {'src/app.py': (PLAIN, branchy(1), branchy(2)), **TESTS})

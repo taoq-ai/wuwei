@@ -283,15 +283,18 @@ def newer(root, repo, v, held, head):
 
 def needed(root, tier, files, item=None, rose=bool):
     """The gates a change needs: the tier is the ceiling, the diff decides (#1050). Docs alone need none; security comes for risky or owner
-    paths, arch for a contract or a wide change of all but prose; full all four. At smart the domain sets a floor measured signals raise."""
+    paths, arch for a contract or a wide change of all but prose; full all four. At smart the domain sets a floor measured signals raise
+    (a complex domain only on a contract or over TRIVIAL non-prose lines)."""
     code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path'])
             or not DOCS.search(f['path']) and not f['path'].startswith(('specs/', 'openspec/'))]
     wide = [f for f in files if not PROSE.match(f['path']) or f['path'].startswith(('specs/', 'openspec/'))]
     risky = owned(root, code) or any(RISKY.search(p) for p in code)
     if tier == 'full' and code:
         return REQUIRED['full']
-    std, smart, deep = tier in ('standard', 'smart'), tier == 'smart' and bool(code), cynefin(item) == 'complex'
-    wants = {'quality': code, 'security': std and risky or smart and (deep or rose()), 'arch': any(CONTRACT.search(f['path']) for f in files)
+    contract = any(CONTRACT.search(f['path']) for f in files)
+    std, smart = tier in ('standard', 'smart'), tier == 'smart' and bool(code)
+    deep = cynefin(item) == 'complex' and (contract or lines(wide) > TRIVIAL)  # a small diff on a complex item takes its own gates
+    wants = {'quality': code, 'security': std and risky or smart and (deep or rose()), 'arch': contract
              or std and (lines(wide) > WIDE or len(code) > 10) or smart and (deep or any(not isinstance(f.get('patch'), str) and lines([f])
              or WAIVE.search(changed(f)) or re.search(TRUST, f['path'], re.I) and cynefin(item) != 'clear' for f in files if f['path'] in code)),
              'goal': smart and (deep or risky or (item or {}).get('in_doubt'))}

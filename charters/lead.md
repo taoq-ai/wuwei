@@ -35,11 +35,11 @@ question for its source, not a build.
    reading settles them; quality, plus security and goal on risky or owner paths. Complicated:
    experts can work it out by analysis; it adds arch when it changes a trust or contract rule.
    Complex: the effect shows only once built (a new protocol, a boundary, agent tooling, a change
-   to what a guard waives or refuses); it takes all four gates, a short `How this fails` and the
-   spec engine's artifacts. When unsure, go up. Set `in_doubt: true` only when the promise itself
-   may be wrong. The goal gate runs on a complex item, on owner or risky paths, and on a promise
-   in doubt. Signals measured at the head only raise the gates. They are owner, risky or contract
-   paths, a function's cyclomatic complexity rising over 10, over 200 non-prose lines, and a change
+   to what a guard waives or refuses); it takes a short `How this fails`, the spec engine's
+   artifacts and, on a diff over 20 non-prose lines or with a contract, all four gates. When unsure,
+   go up. Set `in_doubt: true` only when the promise itself may be wrong. The goal gate runs on such
+   a complex diff, on owner or risky paths, and on a promise in doubt. Signals measured at the head
+   only raise the gates. They are owner, risky or contract paths, a function's cyclomatic complexity rising over 10, over 200 non-prose lines, and a change
    to what a guard waives or refuses.
 4. In a repository whose own process states a runtime line budget (its constitution or
    `AGENTS.md`), an item that adds runtime lines states its estimate and a budget about one and a

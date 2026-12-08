@@ -32,14 +32,14 @@ Done means safety evidence at the PR head. Only these gaps hold a merge or show 
   (`breaking:`);
 - at `full`, or `smart` for a complex item, the spec engine's artifacts.
 
-The gates: the tier is the ceiling and the diff decides. Docs need none; code needs quality; at
+The gates: the tier is the ceiling, the diff decides. Docs need none; code needs quality; at
 `standard`, risky or owner paths add security and a wide change (over 200 lines that are not
 prose, or 10 code files) adds arch; a contract file or a spec contract (a file under a spec's
-`contracts/` folder) takes arch at any tier; `full` takes all four. `smart`, the default, gates as
-`standard`, raised by the item's Cynefin domain and measured signals (`wuwei evidence` names
-them); goal runs on complex items, owner or risky paths, or promises in doubt. After review fixes, a delta of docs, or of generated files or
-at most 20 lines off risky paths, carries the passes; the one gate
-`wuwei evidence` names re-reads a larger one. When a repository's 28-day change failure rate is
+`contracts/` folder) takes arch at any tier; `full` takes all four. `smart`, the default, adds
+measured signals to `standard`; a complex item's diff over 20 non-prose lines or with a contract
+takes all four; owner or risky paths and promises in doubt add goal. After review fixes, a delta
+of docs, or of generated files or at most 20 lines off risky paths, carries the passes; the one
+gate `wuwei evidence` names re-reads a larger one. When a repository's 28-day change failure rate is
 over 15 percent (five merges or more), every tier there rises one step to its full gate
 set.
 
