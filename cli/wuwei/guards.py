@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from wuwei import evidence, gh, plan, ws
 
 SHELLS = {'sh', 'bash', 'zsh', 'dash'}
-WRAPPERS = {'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'nice', 'timeout', 'stdbuf'}
+WRAPPERS = {'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'nice', 'timeout', 'stdbuf', 'setsid', 'coproc'}
 CONTROL, REDIRECTS = {'&&', '||', ';', '|', '&', ';;', '(', ')', '|&'}, {'>', '>>', '>|', '&>', '&>>', '<', '<>', '>&', '<&', '<<', '<<<'}
 OPS = r'&>>|<<<|&&|\|\||>>|<<|>&|<&|<>|>\||&>|\|&|[();<>|&]'  # sh's operators in a run of punctuation, longest first (;; splits the same)
 INFRA = {'terraform': {'apply', 'destroy', 'import'}, 'tofu': {'apply', 'destroy', 'import'},
@@ -26,7 +26,7 @@ INFRA = {'terraform': {'apply', 'destroy', 'import'}, 'tofu': {'apply', 'destroy
 NETWORK = {'gh', 'curl', 'wget', 'nc', 'ssh', 'scp', 'http', 'https'}
 WRITERS, FIND = {'tee', 'truncate', 'rm', 'mv', 'cp', 'dd', 'chmod', 'ln', 'shred'}, {'-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'}
 READERS = {'cat', 'head', 'tail', 'grep', 'rg', 'find', 'du', 'jq', 'wc', 'diff', 'cmp', 'ls', 'stat', 'test', '[', 'shasum', 'sha256sum', 'cd', 'pushd'}  # a seat's only programs on records
-READ = {'git', 'gh', 'wuwei', 'sed', 'find', 'eval'} | SHELLS | set(INFRA) | NETWORK | WRITERS  # the programs a door reads
+READ = {'git', 'gh', 'wuwei', 'sed', 'find', 'eval', 'trap', 'alias'} | SHELLS | set(INFRA) | NETWORK | WRITERS  # the programs a door reads
 UNREAD = ([], ['<an unreadable sh -c body>'])  # the segment an unreadable body leaves for the raw-text rule
 DOORS = {'edit': ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 'merge': ('merge_pull_request', 'enable_pr_auto_merge'),
          'create': ('create_pull_request',), 'push': ('push_files', 'create_or_update_file', 'delete_file'),
@@ -140,26 +140,31 @@ def current_branch(cwd):
     return _git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
 
 
+EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executable`'  # a seat's wuwei, read from the file WUWEI wrote
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
-SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n]+)|(?P<other>[\s\S])''')
+SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
 
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
-    out, i, depth, pending, lost = [], 0, 0, [], False
+    out, i, depth, pending, lost, word, subs, brace, case = [], 0, 0, [], False, False, [], 0, False
     while i < len(command):
-        if command[i] == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()<>'):  # a comment runs to its line's end
+        if command[i] == '#' and not word and not brace:  # a comment starts a word: not after \x, inside ${ }, or after $( )'s )
             i = command.find('\n', i) % (len(command) + 1)
             continue
         if not depth and not lost and (m := HEREDOC.match(command, i)):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
         else:
-            m = SHELL_TEXT.match(command, i)
-            depth = (depth + (m[0] == '(') - (m[0] == ')' and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # 2048: inside backticks
+            m, t = SHELL_TEXT.match(command, i), command[i - 1:i]
+            case = case or m[0][0] not in '\'"\\' and bool(re.search(r'\bcase\b|\[\[', m[0]))  # from a case or [[ on, a ) may close a
+            depth = (depth + (m[0] == '(') - (m[0] == ')' and not case and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # pattern: it closes nothing
+            subs += [t not in ' \t\n;&|()'] * (m[0] == '(')  # a ( glued to a word ($( <( x=( @( ...) is part of it; a subshell's ( ) are not
+            brace += (m[0] == '{' and t == '$') - (m[0] == '}' and brace > 0)
+            word = (case or (subs.pop() if subs else False)) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
         i = m.end()
-        if m[0] == '\n':
+        if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
             for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
                 end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
                 if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
@@ -176,8 +181,9 @@ def segments(command, depth=0):
         raise RecursionError('nested too deep')
     command = heredocs(command)
     try:
-        lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])",
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else m[0]), command), posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
+            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
+            posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
         tokens, current = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';'], []
@@ -221,26 +227,27 @@ def _unwrap(tokens, depth=0):
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
-    unread = [UNREAD] * bool(xargs or (re.search(r'''['"](git|gh)['"]?[\s,]*['"]?(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
+    var = program == 'alias' or any(re.match(r'(?!(' + EXECUTABLE + r')$)(`|\$(\(|$|(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])))', a) for a in (  # a program,
+        argv if program in WRAPPERS else argv[:2] if program in ('git', 'gh', 'wuwei') else argv[:1]))  # or a door's subcommand, made by $x "$@" $( ) `..`, or an alias
+    unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
-    if body and (program == 'eval' or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
+    if body and (program in ('eval', 'trap') or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
         return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1)) is not None else [UNREAD]) + (
-            [([], targets)] if targets else []) + unread  # eval runs its words joined, as sh -c runs its body
+            [([], targets)] if targets else []) + unread  # eval runs its words joined, sh -c its body, and later trap its action
     return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
     # commands come from stdin or a file
 
 
-def _staged(parts):  # a file this command writes, then runs or hands a door (gh -F, wuwei --from): read before it is written
+def _staged(parts):  # a file this command writes, then names to any program but git or a reader (a wrapper, cp, gh -F may run it)
     staged, name = set(), lambda w: PurePosixPath(re.sub('^[^=@]*[=@]', '', w)).name
     for argv, targets in parts:
         program = progname(argv[0]) if argv else ''
-        runs = argv[:1] + (argv[1:] if program in ('gh', 'wuwei', 'source') or argv[:1] == ['.'] else [next((a for a in argv[1:] if a[:1] != '-'), '')] if re.match(
-            'python|node|perl|ruby|php', program) else [])  # an interpreter's script, after its options
-        if any(name(w) in staged for w in runs if w and w[:1] != '-'):
+        reads = program == 'git' or program in READERS and not (program == 'find' and FIND & {*argv})
+        if any(w and name(w) in staged for w in (argv[:1] if reads else argv)):
             return True
         staged |= {name(t) for t in targets if not re.fullmatch(r'[0-9]*-?|/dev/\w+', t)} | ({name(w) for w in re.findall(
-            r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program == 'tee' or program.startswith('python') else set())  # paths
+            r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program in ('tee', 'dd') or program.startswith('python') else set())  # paths
     return False
 
 
@@ -483,7 +490,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
-    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
+    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
