@@ -141,25 +141,28 @@ def current_branch(cwd):
 
 
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
-SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n]+)|(?P<other>[\s\S])''')
+SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
 
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
-    out, i, depth, pending, lost = [], 0, 0, [], False
+    out, i, depth, pending, lost, word, subs, brace = [], 0, 0, [], False, False, [], 0
     while i < len(command):
-        if command[i] == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()<>'):  # a comment runs to its line's end
+        if command[i] == '#' and not word and not brace:  # a comment starts a word: not after \x, inside ${ }, or after $( )'s )
             i = command.find('\n', i) % (len(command) + 1)
             continue
         if not depth and not lost and (m := HEREDOC.match(command, i)):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
         else:
-            m = SHELL_TEXT.match(command, i)
+            m, t = SHELL_TEXT.match(command, i), command[i - 1:i]
             depth = (depth + (m[0] == '(') - (m[0] == ')' and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # 2048: inside backticks
+            subs += [t in ('$', '<', '>')] * (m[0] == '(')  # $( $(( <( >( are part of a word; a subshell's ( ) are not
+            brace += (m[0] == '{' and t == '$') - (m[0] == '}' and brace > 0)
+            word = (subs.pop() if subs else False) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
         i = m.end()
-        if m[0] == '\n':
+        if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
             for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
                 end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
                 if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:

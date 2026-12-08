@@ -741,6 +741,49 @@ def test_the_door_words_found_are_listed_each_once_and_bounded(root, fake, repo)
     assert 'found: .wuwei' in reason and len(reason) < 1000
 
 
+@pytest.mark.parametrize('payload', ['git push --force origin x', 'git push origin main', 'gh pr merge 5 --admin', 'wuwei hook Stop'])
+@pytest.mark.parametrize('shape', [
+    # a # that does not start a word is no comment: after an escape, inside ${ }, after the ) of $( ), $(( )) or <( )
+    'echo a\\ #b; {P}', 'echo a\\\n#b; {P}', 'echo a\\\t#b; {P}', 'echo ${x/ #/y}; {P}', 'echo ${x// #/y}; {P}', 'echo ${x:- #}; {P}',
+    'echo ${x:-a #b}; {P}', 'echo ${x%% #*}; {P}', 'echo ${x/#/ #}; {P}', 'echo $(true)#b; {P}', 'echo $(( 1 ))#b; {P}', 'cat <(true)#b; {P}',
+    # a here-document body starts at the first newline outside $( ), <( ), >( ) and backticks
+    'cat <<EOF $(\n{P}\n)\nx\nEOF', "cat <<'EOF' $(\n{P}\n)\nx\nEOF", "cat <<'EOF' <(\n{P}\n)\nx\nEOF", "cat <<'EOF' >(\n{P}\n)\nx\nEOF",
+    "cat <<'EOF' $(\ntrue\n) $(\n{P}\n)\nx\nEOF",
+    # a file the command writes, then runs through a wrapper, a copy, a link or BASH_ENV
+    *(f"cat > s.sh <<'EOF'\n{{P}}\nEOF\nchmod +x s.sh\n{run} ./s.sh" for run in ('env', 'exec', 'nohup', 'time', 'command', 'setsid', 'stdbuf -o0')),
+    "cat > s.sh <<'EOF'\n{P}\nEOF\nchmod +x s.sh\nfind . -name s.sh -exec ./s.sh \\;", "cat > s.sh <<'EOF'\n{P}\nEOF\ncp s.sh t.sh\nchmod +x t.sh\n./t.sh",
+    "cat > s.sh <<'EOF'\n{P}\nEOF\nln -s s.sh t.sh\nchmod +x s.sh\n./t.sh", "echo '{P}' | dd of=s.sh\nchmod +x s.sh\n./s.sh",
+    "cat > s <<'EOF'\n{P}\nEOF\nBASH_ENV=s bash -c true", "export BASH_ENV=s\necho '{P}' > s\nbash -c true",
+    # door text the shell runs later: an alias, a trap, a variable run as a command, eval or sh -c of one, "$@"
+    "alias g='{P}'\nshopt -s expand_aliases\ng", "shopt -s expand_aliases\nalias g='{P}'\neval g", "trap '{P}' EXIT\ntrue",
+    "trap '{P}' DEBUG\ntrue\ntrue", "x='{P}'\n$x", "x='{P}'\n${x}", "x='{P}'\neval \"$x\"", "x='{P}'\nbash -c \"$x\"",
+    "f() { eval \"$1\"; }\nf '{P}'", 'set -- {P}\n"$@"', 'set -- {P}\n$*', "cat <<'EOF' | while read l; do $l; done\n{P}\nEOF",
+    "cat <<'EOF' | while read l; do eval $l; done\n{P}\nEOF",
+    # python code that runs the door through a shell string
+    "python3 <<'EOF'\nimport os\nos.system('echo && {P}')\nEOF", "python3 <<'EOF'\nimport subprocess\nsubprocess.run('true;{P}', shell=True)\nEOF",
+    'python3 <<\'EOF\'\nimport subprocess\nsubprocess.run(" {P}", shell=True)\nEOF',
+])
+def test_a_door_bash_runs_through_a_comment_body_start_staged_file_or_later_run_is_refused(root, fake, repo, shape, payload):
+    """WUWEI-GUARD-HOLES: each shape really runs the door under bash (a stub on PATH); #1335 read it as data and let it pass."""
+    command = shape.replace('{P}', payload)
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('command', ['echo a\\ #b; echo hi > .wuwei/ledger/x.jsonl', 'echo ${x:- #}; tee .wuwei/cache/c.json'])
+def test_a_record_write_after_a_hash_that_starts_no_comment_is_refused(root, repo, command):
+    assert guards.LEDGER_DENIED in guards.pre_tool(root, bash(command))['reason'], command
+
+
+@pytest.mark.parametrize('command', [
+    'echo $# a; ls # gh pr merge 5', '(true) # git push --force origin x', 'echo "${#x}" # gh pr merge 5', 'f() { true; } # git push --force origin x',
+    "cat > msg.txt <<'EOF'\nfix: x\nEOF\ngit commit -F msg.txt\ngit push origin i-1-change", "cat > b.md <<'EOF'\ngit push\nEOF\nwc -l b.md\ngit status",
+])
+def test_a_real_comment_and_a_staged_file_only_read_still_pass(root, fake, repo, command):
+    """The holes close without losing #1335: a comment after a word break is still data, and a file only read or committed is no run."""
+    decision = guards.pre_tool(root, bash(command))
+    assert decision is None or decision['decision'] == 'note', (command, decision)
+
+
 @pytest.mark.parametrize('cwd', ['', '/.wuwei/days/2026-12-01/deliverables/x'])
 @pytest.mark.parametrize('command', ['cp {root}/.wuwei/days/2026-12-01/deliverables/x/in_worker.sh /tmp/s/', 'cp in_worker.sh /tmp/s/',
                                      'bash run.sh | tee "/tmp/s/a.out"', 'python3 x.py 2>&1 | tee -a /tmp/s/a.out', 'pytest -q > out.txt 2>&1'])
