@@ -70,7 +70,9 @@ decision of one of these classes, named at the start of the question: ''' + ', '
               + '. The plan is your mandate: never ask whether to continue planned work.')
 HARNESS = ("the harness's session transcripts (.claude/projects, .codex/sessions) are written only by the harness: WUWEI confirms owner answers and "
            'seat stops against them. Reading passes: the Read tool, cat, grep, or python3 - < <path>. Claude Code\'s memory '
-           '(<project>/memory/<file>) takes Write, Edit, a redirect, tee, sed -i, truncate or rm on its literal path, from outside memory.')
+           '(<project>/memory/<file>) takes Write, Edit, a redirect, tee, sed -i, truncate or rm on its literal path, from outside memory. '
+           'A script (python3, a heredoc into python) cannot edit it: use the Edit tool on its full path, or one line from outside memory: '
+           "sed -i 's/old/new/' ~/.claude/projects/<project>/memory/MEMORY.md.")
 LEDGER_DENIED = ("the ledger is written only by WUWEI's hooks; it is the audit record. The cache (.wuwei/cache) is written only by WUWEI: "
                  'its entries feed gate inputs (ci-, review-, default-branch). Removing a cache file passes; the next read fetches it.')
 OWNER_ONLY = (" From a seat: .wuwei/config.toml, .wuwei/plan.json and .wuwei/goals.md set the gates a change owes, who reviews it and what starts, so only the owner's own session changes "
@@ -138,10 +140,41 @@ def current_branch(cwd):
     return _git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
 
 
+HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
+SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n]+)|(?P<other>[\s\S])''')
+
+
+def heredocs(command):
+    """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
+    of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
+    out, i, depth, pending, lost = [], 0, 0, [], False
+    while i < len(command):
+        if command[i] == '#' and (i == 0 or command[i - 1] in ' \t\n;&|()<>'):  # a comment runs to its line's end
+            i = command.find('\n', i) % (len(command) + 1)
+            continue
+        if not depth and not lost and (m := HEREDOC.match(command, i)):
+            pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
+        else:
+            m = SHELL_TEXT.match(command, i)
+            depth = (depth + (m[0] == '(') - (m[0] == ')' and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # 2048: inside backticks
+        out.append(m[0])
+        i = m.end()
+        if m[0] == '\n':
+            for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
+                end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
+                if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
+                    lost = True  # WUWEI reads the rest as commands
+                    break
+                out[slot], i = '<<< ' + shlex.quote(command[i:end.start()].removesuffix('\n')), end.end()
+            pending = []
+    return ''.join(out)
+
+
 def segments(command, depth=0):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
     if depth > 64:  # eval or sh -c nested 65 deep: bash() refuses it, rather than reading it slowly or overflowing Python's stack
         raise RecursionError('nested too deep')
+    command = heredocs(command)
     try:
         lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])",
             lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else m[0]), command), posix=True, punctuation_chars=True)
@@ -158,16 +191,23 @@ def segments(command, depth=0):
                 out[len(out):], current = _unwrap(current, depth) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
+        for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
+            t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
+            subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
+                t[t.find('$(') + 2:t.rfind(')')] if t.rfind(')') > t.find('$(') else None] * ('$(' in t) if t[:1] == '"' else []
+            for s in subs:  # from the first $( to the last ): an over-read, never an under-read
+                out += n if s is not None and (n := segments(s, depth + 1)) is not None else [UNREAD]
         return out
     except ValueError:
         return None
 
 
 def _unwrap(tokens, depth=0):
-    argv, targets, i = [], [], 0
+    argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
         if tokens[i] in REDIRECTS and i + 1 < len(tokens):
             targets[len(targets):], i = [tokens[i + 1]] * (not re.fullmatch(r'<[<&]*', tokens[i])), i + 1  # an input redirect's word is only read
+            fed += [tokens[i]] * (tokens[i - 1] == '<<<')  # a here-string, or a here-document's body: the program's stdin
         else:
             argv.append(tokens[i])
         i += 1
@@ -177,11 +217,31 @@ def _unwrap(tokens, depth=0):
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
     cut = [(full[:len(full) - len(argv)], [])] if full and full != argv else []  # the words before the cut, for a seat's records check
+    program, code = progname(argv[0]) if argv else '', '\n'.join(fed)
+    xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
+        program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
+    python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
+    unread = [UNREAD] * bool(xargs or (re.search(r'''['"](git|gh)['"]?[\s,]*['"]?(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
+                                       if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
-    if body and (progname(argv[0]) == 'eval' or progname(argv[0]) in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
-        return cut + (n if (n := segments(' '.join(argv[body:]) if progname(argv[0]) == 'eval' else argv[body], depth + 1)) is not None else [UNREAD]) + (
-            [([], targets)] if targets else [])  # eval runs its words joined, as sh -c runs its body
-    return cut + [(argv, targets)] + ([UNREAD] if argv and progname(argv[0]) in SHELLS else [])  # its commands come from stdin or a file
+    if body and (program == 'eval' or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
+        return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1)) is not None else [UNREAD]) + (
+            [([], targets)] if targets else []) + unread  # eval runs its words joined, as sh -c runs its body
+    return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
+    # commands come from stdin or a file
+
+
+def _staged(parts):  # a file this command writes, then runs or hands a door (gh -F, wuwei --from): read before it is written
+    staged, name = set(), lambda w: PurePosixPath(re.sub('^[^=@]*[=@]', '', w)).name
+    for argv, targets in parts:
+        program = progname(argv[0]) if argv else ''
+        runs = argv[:1] + (argv[1:] if program in ('gh', 'wuwei', 'source') or argv[:1] == ['.'] else [next((a for a in argv[1:] if a[:1] != '-'), '')] if re.match(
+            'python|node|perl|ruby|php', program) else [])  # an interpreter's script, after its options
+        if any(name(w) in staged for w in runs if w and w[:1] != '-'):
+            return True
+        staged |= {name(t) for t in targets if not re.fullmatch(r'[0-9]*-?|/dev/\w+', t)} | ({name(w) for w in re.findall(
+            r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program == 'tee' or program.startswith('python') else set())  # paths
+    return False
 
 
 def _default(root, repo):
@@ -423,22 +483,26 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
-    if (parts is None or UNREAD in parts or re.search('[\r\n]', command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
+    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
-        return deny(f'a multi-line or unreadable command naming a door program (found: {", ".join(found)}) is refused, and a door name '
-                    'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line '
-                    'Bash call, and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
+        return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
+                    f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
+                    'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
+                    'and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
                         re.search(w, text, re.I) for (w,) in SEAT_WORDS * seat))  # #1117
     wd = {*re.findall(r'''(?:-C|--chdir|-D)[=\s]*['"]?([^\s'"]+)''', command)}  # env -C, sudo -D
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
+    deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
             program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
         if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own) for a in words) or (
-                inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):
+                inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
+                    re.search(r'\.\.|[$`]', w) for w in [*targets, *(words if writer else ())]))):  # a word with no .., $ or ` stays below it (#1257)
             return deny(LEDGER_DENIED + OWNER_ONLY * seat)
+        deep = deep and program not in ('cd', 'pushd', 'popd')
         if seat and program not in READERS and (len(lands) > 64 or any(records(d, LEDGER + own) or any(records(join(d, b), LEDGER + own, bare=False) for a in words for b in (
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
@@ -469,13 +533,15 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return deny(LEDGER_DENIED)
             if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat)) and not scratch(cwd, rest[:i], rest[i + 1:], command):
                 return found
-        elif program == 'gh' and (found := gh_command(root, argv[1:], cwd, session, command)):  # a clean gh falls to INFRA: no gh key
-            return found
-        elif program in INFRA and INFRA[program] & set(argv[1:]):
+        found = gh_command(root, argv[1:], cwd, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
+        if not found and program in INFRA and INFRA[program] & set(argv[1:]):
             said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'
-            return deny(said + ', never a session (owner-on-github): park it as an owner-run step, wuwei plan park <id> --reason '
-                        '"owner-run: <the command>".') if GITHUB(root) else {'decision': 'ask', 'reason': said + '.'}
-    return None
+            found = deny(said + ', never a session (owner-on-github): park it as an owner-run step, wuwei plan park <id> --reason '
+                         '"owner-run: <the command>".') if GITHUB(root) else {'decision': 'ask', 'reason': said + '.'}
+        if found and found['decision'] == 'deny':
+            return found
+        soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
+    return soft
 
 
 def pre_tool(root, payload):

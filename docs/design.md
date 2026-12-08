@@ -286,6 +286,8 @@ separator as well as a name character, and as Windows reads a name: no drive-rel
 or trailing dots and spaces, an 8.3 short name such as `WUWEI~1`; a program named in any case or with
 `.exe`; `find` with `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprint0`,
 `-fprintf` or `-fls` on them, and `rg --pre`; a path in a `python -c` body; a writer or redirect after `cd .wuwei` or with a `-C`, `--chdir` or `-D` value naming it;
+from a working directory below `.wuwei` in a folder holding no record (a day folder), only a writer word or redirect
+holding `..`, `$` or a backtick, or a command after a `cd`, `pushd` or `popd` (#1257);
 `git clean -x` or an exclude unless every pathspec is a plain word outside `.wuwei`, and git clean
 after any git option but `-C` or with `GIT_` in the command), while
 removing a cache file passes; writes under the harness's transcripts (`.claude/projects`, `.codex/sessions`, or their parent configuration folders) in the
@@ -303,12 +305,20 @@ short option's glued value such as `-o.wuwei/plan.json`), or run in `.wuwei` or 
 `sed -n`, `git log`, `git ls-files`, a reader behind a wrapper (`sudo cat`) and a title or `-m`
 message naming a record are refused too; a command whose `eval` or `sh -c`
 bodies nest more than 64 deep; an owner question without a class.
-A multi-line or unreadable Bash command whose raw text names a door program (git and push; gh with
+An unreadable Bash command whose raw text names a door program (git and push; gh with
 pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.wuwei` itself; and from a seat,
 `.wuwei/config.toml`, `.wuwei/plan.json`, `.wuwei/goals.md`, or wuwei followed by config, plan or sync, also read with
 its quotes and backslashes removed and its `$'..'` escapes decoded), with a hint to run the door command in its own
 one-line call (#1068). The refusal names the door words it found (`found: gh pr`), says a door name anywhere in the text
-counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117); other multi-line commands are read line by line. `$'...'` and `$"..."` quoting
+counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117). A
+readable multi-line command is read command by command, as sh runs it (#1257): comments are dropped, and a here-document
+outside quotes, `( )` and backticks is its program's stdin, never commands, unless its delimiter is unquoted and its body
+holds `$( )` or a backtick, or its delimiter line never comes. A here-document or here-string feeding a reader, `tee`,
+`git` or `gh` is data; feeding python it is read as `python -c` code, unread when it calls git push or gh pr, api or repo
+as a program or names wuwei hook; feeding any other program it is unread. Unread too: xargs running git, gh, wuwei, eval,
+a shell or python; `source` and `.`; a carriage return; and a file the command writes (a redirect, tee or python) and
+then runs or hands to gh or wuwei. `$( )` inside double quotes and backticks are read as the commands sh runs. A note or
+an ask from one command waits for a refusal from a later one. `$'...'` and `$"..."` quoting
 makes a command unreadable, and so does a shell with no `-c` body (fed by a pipe, a here-string, `-s` or
 `< file`, or given a script path), while its segments still meet the other doors; a run of punctuation such
 as `<(` or `;>` is split into the operators sh reads, and every redirect (`<x`, `>&2`, `2>&1`, `{fd}>x`, `<<x`) is
