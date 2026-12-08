@@ -319,8 +319,10 @@ backticks; after a `case` or `[[`, a `)` closes nothing for this reading. A here
 `git` or `gh` is data; feeding python it is read as `python -c` code, unread when a string in it holds git push or gh pr,
 api or repo, or it names wuwei hook; feeding any other program it is unread. Unread too: xargs running git, gh, wuwei,
 eval, a shell or python; `source` and `.`; a carriage return; `BASH_ENV`; a program word that is a variable (`$x`,
-`"$@"`, also after a wrapper); and a file the command writes (a redirect, tee, dd or python) and then names to any
-program but git or a reader. `trap`'s action and each `alias` value are read as commands, as eval's words are. `$( )`
+`"$@"`, also after a wrapper, and the word after git or gh) or a `$( )` or backtick substitution (but
+`$(cat .wuwei/executable)`, the seat's wuwei); an alias; and a file the command writes (a redirect, tee, dd or python)
+and then names to any program but git or a reader. `trap`'s action and each `alias` value are read as commands, as
+eval's words are. `$( )`
 inside double quotes and backticks are read as the commands sh runs. A note or
 an ask from one command waits for a refusal from a later one. `$'...'` and `$"..."` quoting
 makes a command unreadable, and so does a shell with no `-c` body (fed by a pipe, a here-string, `-s` or

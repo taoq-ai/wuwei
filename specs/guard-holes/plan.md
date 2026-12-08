@@ -11,7 +11,7 @@ All in `cli/wuwei/guards.py` (vendored copy kept identical); no new module, no d
   newline at depth 0. From a `case`, a `)` changes no depth.
 - `_staged`: every word of a later command counts, unless its program is git or a reader (find only
   without an action); dd stages its `of=` file.
-- `_unwrap`: `trap` and `alias` join eval on the body route; a variable program word is unread; the
+- `_unwrap`: `trap` and `alias` join eval on the body route; a variable or substitution program word (but `$(cat .wuwei/executable)`), a variable git or gh subcommand and an alias are unread; the
   python stdin regex finds git push or gh pr anywhere in a string.
 - `bash`: `BASH_ENV` in the unquoted text makes the command unread.
 

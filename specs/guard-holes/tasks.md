@@ -16,6 +16,7 @@
 
 ## Phase 3: Integration
 
+- [x] T008a Second round: `$(echo $x)`, `` `echo $x` ``, `$(cat s)` of a written file, `alias g=git`, `f() { git "$@"; }` became tests
 - [x] T009 Real-bash differential at the head: 0 holes that main before #1335 refused
 - [x] T010 Route corpus at the head
 - [x] T011 Mutants, one per fix

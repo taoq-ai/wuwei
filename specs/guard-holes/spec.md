@@ -22,7 +22,9 @@ without undoing what #1335 made pass (a heredoc brief, a quoted title, commit-th
 4. Door text the shell runs later is read or unread, never data: `trap`'s action and each `alias` value
    are read as commands; a program word that is a variable (`$x`, `${x}`, `"$@"`, `$*`, also after a
    wrapper, coproc and setsid included) is unread, which covers `eval "$x"`, `bash -c "$x"` and a while-read
-   loop running `$l`.
+   loop running `$l`. So is a program word that is a `$( )` or backtick substitution (its output runs), except
+   `$(cat .wuwei/executable)`, the seat's own wuwei; the word after git or gh when it is a variable (a function
+   passing `"$@"`); and any alias, since an alias of git runs with the words that follow it.
 5. Python fed on stdin is unread when a string in it holds git push or gh pr, api or repo anywhere, not
    only at the string's start.
 
