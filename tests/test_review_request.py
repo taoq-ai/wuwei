@@ -100,10 +100,10 @@ def test_an_unreadable_login_adopts_nothing_and_the_board_and_idle_still_run(roo
     monkeypatch.chdir(root)
     planned(root)
     fake.prs['42'] = make_pr(body='WUWEI-Item: I-1', reviews=(('', 'APPROVED'),))  # a ghost review never reads as the unknown owner's
-    fake.prs['51'] = make_pr(number=51, body='quick fix', author='owner')
-    fake.prs['52'] = make_pr(number=52, body='ghost', author='')  # a deleted account's PR is not adopted either
+    fake.prs['51'] = {**make_pr(number=51, body='quick fix', author='owner'), 'headRefName': 'fix'}
+    fake.prs['52'] = {**make_pr(number=52, body='ghost', author=''), 'headRefName': 'ghost'}  # a deleted account's PR is not adopted either
     assert cli.main(['status', '--all']) == 0 and 'acme/app#42' in capsys.readouterr().out
-    assert 'unplanned' not in [r['item'] for r in board.compute(root, True)]
+    assert [r['pr'] for r in board.compute(root, True) if r.get('pr')] == ['acme/app#42']
     assert not evidence.owner_approved(root, 'acme/app', fake.prs['42'])
     assert cli.main(['idle']) == 2 and capsys.readouterr().out.startswith('unknown:')  # no planner transcript: its normal rule
     assert ws.cache_get(root, 'login', 86400) is None  # a failure is never cached as a login
