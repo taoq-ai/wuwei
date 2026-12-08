@@ -321,7 +321,7 @@ api or repo, or it names wuwei hook; feeding any other program it is unread. Unr
 eval, a shell or python; `source` and `.`; a carriage return; `BASH_ENV`; a program word that is a variable (`$x`,
 `"$@"`, also after a wrapper, and the word after git or gh) or a `$( )` or backtick substitution (but
 `$(cat .wuwei/executable)`, the seat's wuwei); an alias; and a file the command writes (a redirect, tee, dd or python)
-and then names to any program but git or a reader. `trap`'s action and each `alias` value are read as commands, as
+and then names to any program but git or a reader. `trap`'s action is read as commands, as
 eval's words are. `$( )`
 inside double quotes and backticks are read as the commands sh runs. A note or
 an ask from one command waits for a refusal from a later one. `$'...'` and `$"..."` quoting

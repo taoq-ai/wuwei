@@ -19,8 +19,8 @@ without undoing what #1335 made pass (a heredoc brief, a quoted title, commit-th
 3. A file the command writes and then names to any program but git or a reader (a wrapper such as env,
    exec, nohup, time, command, setsid or stdbuf; find -exec; cp or ln; chmod) is unread, so the raw-text
    rule refuses it when the text names a door. dd's `of=` stages a file; `BASH_ENV` anywhere is unread.
-4. Door text the shell runs later is read or unread, never data: `trap`'s action and each `alias` value
-   are read as commands; a program word that is a variable (`$x`, `${x}`, `"$@"`, `$*`, also after a
+4. Door text the shell runs later is read or unread, never data: `trap`'s action
+   is read as commands; a program word that is a variable (`$x`, `${x}`, `"$@"`, `$*`, also after a
    wrapper, coproc and setsid included) is unread, which covers `eval "$x"`, `bash -c "$x"` and a while-read
    loop running `$l`. So is a program word that is a `$( )` or backtick substitution (its output runs), except
    `$(cat .wuwei/executable)`, the seat's own wuwei; the word after git or gh when it is a variable (a function
