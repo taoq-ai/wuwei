@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.8.0](https://github.com/taoq-ai/wuwei/compare/v5.7.4...v5.8.0) (2026-12-08)
+
+
+### Features
+
+* **ask:** --repo, --key and wuwei answers, so tools never read the ledger rows ([#1330](https://github.com/taoq-ai/wuwei/issues/1330)) ([e1cc308](https://github.com/taoq-ai/wuwei/commit/e1cc308c06fc8c014f9de1b9a9434b4d0855c178))
+* **evidence:** a complex item raises only a diff over 20 non-prose lines or with a contract ([#1333](https://github.com/taoq-ai/wuwei/issues/1333)) ([289b9b2](https://github.com/taoq-ai/wuwei/commit/289b9b2c365c92d489414647d08ef1e10c02452f))
+
+
+### Bug Fixes
+
+* **board:** status and idle survive a GitHub App token refused GET /user ([#1334](https://github.com/taoq-ai/wuwei/issues/1334)) ([5eeb931](https://github.com/taoq-ai/wuwei/commit/5eeb9316e8feb45ce2bf1738ceaa4f82c3c643aa))
+* **guards:** read a multi-line command command by command, and a day folder by its write targets ([#1335](https://github.com/taoq-ai/wuwei/issues/1335)) ([a52f5dc](https://github.com/taoq-ai/wuwei/commit/a52f5dcce86ca4fb4cc9c14abde2afb756431dc2))
+
 ## [5.7.4](https://github.com/taoq-ai/wuwei/compare/v5.7.3...v5.7.4) (2026-12-04)
 
 
