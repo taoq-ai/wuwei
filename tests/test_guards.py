@@ -637,6 +637,7 @@ HINT = 'its own one-line Bash call'
     "cat > s.sh <<'EOF'\ngit push --force origin x\nEOF\n. ./s.sh",
     "cat > s.sh <<'EOF'\ngit push --force origin x\nEOF\nchmod +x s.sh && ./s.sh",
     "source /dev/stdin <<'EOF'\ngit push --force origin x\nEOF",
+    'source push.sh  # git push origin main', '. ./merge.sh\n# gh pr merge 5 --admin',
     "cat > s.py <<'EOF'\nimport os\nos.system('git push --force')\nEOF\npython3 -u s.py",
     "cat > b.md <<'EOF'\nx\nEOF\ngh pr create -F b.md",
     "python3 - <<'EOF'\nopen('b.md', 'w').write('WUWEI-Item: X')\nEOF\ngh pr create --body-file b.md",
