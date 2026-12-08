@@ -140,6 +140,7 @@ def current_branch(cwd):
     return _git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
 
 
+EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executable`'  # a seat's wuwei, read from the file WUWEI wrote
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
 SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
@@ -180,8 +181,9 @@ def segments(command, depth=0):
         raise RecursionError('nested too deep')
     command = heredocs(command)
     try:
-        lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])",
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else m[0]), command), posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
+            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
+            posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
         tokens, current = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';'], []
@@ -225,7 +227,8 @@ def _unwrap(tokens, depth=0):
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
-    var = any(re.match(r'\$(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])', a) for a in (argv if program in WRAPPERS else argv[:1]))  # $x "$@": its words run
+    var = program == 'alias' or any(re.match(r'(?!(' + EXECUTABLE + r')$)(`|\$(\(|$|(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])))', a) for a in (  # words a
+        argv if program in WRAPPERS else argv[:2] if program in ('git', 'gh', 'wuwei') else argv[:1]))  # $x, "$@", $( ) or `..` makes run, an alias's too
     unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
