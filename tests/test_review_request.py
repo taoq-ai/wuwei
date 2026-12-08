@@ -101,6 +101,7 @@ def test_an_unreadable_login_adopts_nothing_and_the_board_and_idle_still_run(roo
     planned(root)
     fake.prs['42'] = make_pr(body='WUWEI-Item: I-1', reviews=(('', 'APPROVED'),))  # a ghost review never reads as the unknown owner's
     fake.prs['51'] = make_pr(number=51, body='quick fix', author='owner')
+    fake.prs['52'] = make_pr(number=52, body='ghost', author='')  # a deleted account's PR is not adopted either
     assert cli.main(['status', '--all']) == 0 and 'acme/app#42' in capsys.readouterr().out
     assert 'unplanned' not in [r['item'] for r in board.compute(root, True)]
     assert not evidence.owner_approved(root, 'acme/app', fake.prs['42'])
