@@ -747,6 +747,7 @@ def test_the_door_words_found_are_listed_each_once_and_bounded(root, fake, repo)
     'echo a\\ #b; {P}', 'echo a\\\n#b; {P}', 'echo a\\\t#b; {P}', 'echo ${x/ #/y}; {P}', 'echo ${x// #/y}; {P}', 'echo ${x:- #}; {P}',
     'echo ${x:-a #b}; {P}', 'echo ${x%% #*}; {P}', 'echo ${x/#/ #}; {P}', 'echo $(true)#b; {P}', 'echo $(( 1 ))#b; {P}', 'cat <(true)#b; {P}',
     'x=(a)#b; {P}', 'echo $(case x in x) true;; esac)#b; {P}', 'cat <<EOF $(case x in x) true;; esac\n{P}\n)\nx\nEOF',
+    'shopt -s extglob\necho @(a)#b; {P}', 'shopt -s extglob\necho !(a)#b; {P}', '[[ x =~ (a)#b ]]; {P}',
     # a here-document body starts at the first newline outside $( ), <( ), >( ) and backticks
     'cat <<EOF $(\n{P}\n)\nx\nEOF', "cat <<'EOF' $(\n{P}\n)\nx\nEOF", "cat <<'EOF' <(\n{P}\n)\nx\nEOF", "cat <<'EOF' >(\n{P}\n)\nx\nEOF",
     "cat <<'EOF' $(\ntrue\n) $(\n{P}\n)\nx\nEOF",
@@ -757,7 +758,7 @@ def test_the_door_words_found_are_listed_each_once_and_bounded(root, fake, repo)
     "cat > s <<'EOF'\n{P}\nEOF\nBASH_ENV=s bash -c true", "export BASH_ENV=s\necho '{P}' > s\nbash -c true",
     # door text the shell runs later: an alias, a trap, a variable run as a command, eval or sh -c of one, "$@"
     "alias g='{P}'\nshopt -s expand_aliases\ng", "shopt -s expand_aliases\nalias g='{P}'\neval g", "trap '{P}' EXIT\ntrue",
-    "trap '{P}' DEBUG\ntrue\ntrue", "x='{P}'\n$x", "x='{P}'\n${x}", "x='{P}'\nenv $x", "x='{P}'\n${x%% }", "x='{P}'\neval \"$x\"", "x='{P}'\nbash -c \"$x\"",
+    "trap '{P}' DEBUG\ntrue\ntrue", "x='{P}'\n$x", "x='{P}'\n${x}", "x='{P}'\nenv $x", "x='{P}'\ncoproc $x", "x='{P}'\n${x%% }", "x='{P}'\neval \"$x\"", "x='{P}'\nbash -c \"$x\"",
     "f() { eval \"$1\"; }\nf '{P}'", 'set -- {P}\n"$@"', 'set -- {P}\n$*', "cat <<'EOF' | while read l; do $l; done\n{P}\nEOF",
     "cat <<'EOF' | while read l; do eval $l; done\n{P}\nEOF",
     # python code that runs the door through a shell string

@@ -17,7 +17,7 @@ from urllib.parse import unquote
 from wuwei import evidence, gh, plan, ws
 
 SHELLS = {'sh', 'bash', 'zsh', 'dash'}
-WRAPPERS = {'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'nice', 'timeout', 'stdbuf'}
+WRAPPERS = {'env', 'command', 'builtin', 'exec', 'nohup', 'time', 'sudo', 'xargs', 'nice', 'timeout', 'stdbuf', 'setsid', 'coproc'}
 CONTROL, REDIRECTS = {'&&', '||', ';', '|', '&', ';;', '(', ')', '|&'}, {'>', '>>', '>|', '&>', '&>>', '<', '<>', '>&', '<&', '<<', '<<<'}
 OPS = r'&>>|<<<|&&|\|\||>>|<<|>&|<&|<>|>\||&>|\|&|[();<>|&]'  # sh's operators in a run of punctuation, longest first (;; splits the same)
 INFRA = {'terraform': {'apply', 'destroy', 'import'}, 'tofu': {'apply', 'destroy', 'import'},
@@ -156,9 +156,9 @@ def heredocs(command):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
         else:
             m, t = SHELL_TEXT.match(command, i), command[i - 1:i]
-            case = case or m[0][0] not in '\'"\\' and bool(re.search(r'\bcase\b', m[0]))  # from a case on, a ) may close a pattern:
-            depth = (depth + (m[0] == '(') - (m[0] == ')' and not case and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # it closes nothing
-            subs += [t in ('$', '<', '>', '=')] * (m[0] == '(')  # $( $(( <( >( x=( are part of a word; a subshell's ( ) are not
+            case = case or m[0][0] not in '\'"\\' and bool(re.search(r'\bcase\b|\[\[', m[0]))  # from a case or [[ on, a ) may close a
+            depth = (depth + (m[0] == '(') - (m[0] == ')' and not case and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # pattern: it closes nothing
+            subs += [t not in ' \t\n;&|()'] * (m[0] == '(')  # a ( glued to a word ($( <( x=( @( ...) is part of it; a subshell's ( ) are not
             brace += (m[0] == '{' and t == '$') - (m[0] == '}' and brace > 0)
             word = (case or (subs.pop() if subs else False)) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
