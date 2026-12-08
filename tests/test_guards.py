@@ -753,7 +753,7 @@ def test_the_door_words_found_are_listed_each_once_and_bounded(root, fake, repo)
     "cat <<'EOF' $(\ntrue\n) $(\n{P}\n)\nx\nEOF",
     # a file the command writes, then runs through a wrapper, a copy, a link or BASH_ENV
     *(f"cat > s.sh <<'EOF'\n{{P}}\nEOF\nchmod +x s.sh\n{run} ./s.sh" for run in ('env', 'exec', 'nohup', 'time', 'command', 'setsid', 'stdbuf -o0')),
-    "cat > s.sh <<'EOF'\n{P}\nEOF\nchmod +x s.sh\nfind . -name s.sh -exec ./s.sh \\;", "cat > s.sh <<'EOF'\n{P}\nEOF\ncp s.sh t.sh\nchmod +x t.sh\n./t.sh",
+    "cat > s.sh <<'EOF'\n{P}\nEOF\nchmod +x s.sh\nfind . -name s.sh -exec ./s.sh \\;", "cat > s.sh <<'EOF'\n{P}\nEOF\nfind . -name s.sh -exec sh {} \\;", "cat > s.sh <<'EOF'\n{P}\nEOF\ncp s.sh t.sh\nchmod +x t.sh\n./t.sh",
     "cat > s.sh <<'EOF'\n{P}\nEOF\nln -s s.sh t.sh\nchmod +x s.sh\n./t.sh", "echo '{P}' | dd of=s.sh\nchmod +x s.sh\n./s.sh",
     "cat > s <<'EOF'\n{P}\nEOF\nBASH_ENV=s bash -c true", "export BASH_ENV=s\necho '{P}' > s\nbash -c true",
     # door text the shell runs later: an alias, a trap, a variable run as a command, eval or sh -c of one, "$@"
@@ -777,7 +777,7 @@ def test_a_record_write_after_a_hash_that_starts_no_comment_is_refused(root, rep
 
 
 @pytest.mark.parametrize('command', [
-    'echo $# a; ls # gh pr merge 5', '(true) # git push --force origin x', 'echo "${#x}" # gh pr merge 5', 'f() { true; } # git push --force origin x',
+    'echo $# a; ls # gh pr merge 5', "echo a \\\n# it's\ngh pr view 5", '(true) # git push --force origin x', 'echo "${#x}" # gh pr merge 5', 'f() { true; } # git push --force origin x',
     "cat > msg.txt <<'EOF'\nfix: x\nEOF\ngit commit -F msg.txt\ngit push origin i-1-change", "cat > b.md <<'EOF'\ngit push\nEOF\nwc -l b.md\ngit status",
 ])
 def test_a_real_comment_and_a_staged_file_only_read_still_pass(root, fake, repo, command):

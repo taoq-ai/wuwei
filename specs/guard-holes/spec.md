@@ -12,7 +12,8 @@ Every command shape that main before #1335 refused and that bash really runs as 
 without undoing what #1335 made pass (a heredoc brief, a quoted title, commit-then-push to the item branch).
 
 1. A `#` is a comment only where sh starts one: at the start of a word. After an escape (`a\ #b`), inside
-   `${ }`, or right after the `)` of `$( )`, `$(( ))`, `<( )`, `>( )` or `x=( )`, it is text.
+   `${ }`, or right after the `)` of a `(` glued to a word (`$( )`, `$(( ))`, `<( )`, `>( )`, `x=( )`,
+   `@( )`), it is text. From a `case` or `[[` on, a `)` closes nothing for this reading.
 2. A pending here-document takes its body after the first newline outside `( )` and backticks, so
    `cat <<EOF $(` on one line and the substitution's commands on the next are read as commands.
 3. A file the command writes and then names to any program but git or a reader (a wrapper such as env,
@@ -20,7 +21,8 @@ without undoing what #1335 made pass (a heredoc brief, a quoted title, commit-th
    rule refuses it when the text names a door. dd's `of=` stages a file; `BASH_ENV` anywhere is unread.
 4. Door text the shell runs later is read or unread, never data: `trap`'s action and each `alias` value
    are read as commands; a program word that is a variable (`$x`, `${x}`, `"$@"`, `$*`, also after a
-   wrapper) is unread, which covers `eval "$x"`, `bash -c "$x"` and a while-read loop running `$l`.
+   wrapper, coproc and setsid included) is unread, which covers `eval "$x"`, `bash -c "$x"` and a while-read
+   loop running `$l`.
 5. Python fed on stdin is unread when a string in it holds git push or gh pr, api or repo anywhere, not
    only at the string's start.
 
@@ -36,7 +38,7 @@ without undoing what #1335 made pass (a heredoc brief, a quoted title, commit-th
 
 1. The comment reading disagrees with sh in a new spelling and drops a real command. Guarded by: a `#`
    counts only after a blank or operator, and the differential probes 30 spellings around it.
-2. A `case` pattern's `)` is read as closing a substitution. Guarded by: from a `case` on, a `)` closes
-   nothing, which over-reads.
+2. A `case` pattern's or a `[[ =~ ]]` regex's `)` is read as closing a substitution. Guarded by: from a
+   `case` or `[[` on, a `)` closes nothing, which over-reads.
 3. The wider staged rule refuses a common legitimate shape. Guarded by: git and readers keep reading a
    written file as data, and the #1335 pass tests run unchanged.

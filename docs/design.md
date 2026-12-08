@@ -312,10 +312,10 @@ its quotes and backslashes removed and its `$'..'` escapes decoded), with a hint
 one-line call (#1068). The refusal names the door words it found (`found: gh pr`), says a door name anywhere in the text
 counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117). A
 readable multi-line command is read command by command, as sh runs it (#1257): a comment (a `#` that starts a word: not
-after an escape, inside `${ }`, or after the `)` of `$( )`, `<( )` or `x=( )`) is dropped, and a here-document outside
+after an escape, inside `${ }`, or after the `)` of a `(` glued to a word: `$( )`, `<( )`, `x=( )`, `@( )`) is dropped, and a here-document outside
 quotes, `( )` and backticks is its program's stdin, never commands, unless its delimiter is unquoted and its body holds
 `$( )` or a backtick, or its delimiter line never comes. Its body starts after the first newline outside `( )` and
-backticks; after a `case`, a `)` closes nothing for this reading. A here-document or here-string feeding a reader, `tee`,
+backticks; after a `case` or `[[`, a `)` closes nothing for this reading. A here-document or here-string feeding a reader, `tee`,
 `git` or `gh` is data; feeding python it is read as `python -c` code, unread when a string in it holds git push or gh pr,
 api or repo, or it names wuwei hook; feeding any other program it is unread. Unread too: xargs running git, gh, wuwei,
 eval, a shell or python; `source` and `.`; a carriage return; `BASH_ENV`; a program word that is a variable (`$x`,

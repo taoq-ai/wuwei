@@ -12,7 +12,7 @@
 - [x] T005 `heredocs`: a body starts after a newline at depth 0
 - [x] T006 `_staged`: any word of a program but git or a reader; dd of=; BASH_ENV unread
 - [x] T007 `_unwrap`: trap and alias read as commands; a variable program word unread; python strings
-- [x] T008 New probe classes; each hole found became a test (x=( ), case in $( ), ${x%% })
+- [x] T008 New probe classes; each hole found became a test (x=( ), case in $( ), ${x%% }, @( ), [[ =~ ]], coproc $x, env $x)
 
 ## Phase 3: Integration
 
