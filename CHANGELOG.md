@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.8.1](https://github.com/taoq-ai/wuwei/compare/v5.8.0...v5.8.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **guards:** refuse again the door shapes the multi-line reader let through ([#1336](https://github.com/taoq-ai/wuwei/issues/1336)) ([3f30092](https://github.com/taoq-ai/wuwei/commit/3f3009236d6e2d0daf6643ff2c97e138effb787a))
+
 ## [5.8.0](https://github.com/taoq-ai/wuwei/compare/v5.7.4...v5.8.0) (2026-12-08)
 
 
