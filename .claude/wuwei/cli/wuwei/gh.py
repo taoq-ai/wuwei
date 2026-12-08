@@ -144,7 +144,10 @@ def default_branch(repo):
 
 
 def login():
-    return run(['api', 'user', '--jq', '.login'])
+    try:
+        return run(['api', 'user', '--jq', '.login'])
+    except GhError:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
+        return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
 
 
 def edited(node):  # an issue comment's GraphQL lastEditedAt (gh-ask-in); GhError where GraphQL is refused, so no answer is read there

@@ -197,6 +197,7 @@ def refuse_user(monkeypatch, fake):
     def run(args, timeout=30):
         if args[:2] == ['api', 'user']:
             calls.append(args)
+        if args[:2] == ['api', 'user'] or 'query={viewer{login}}' in args:  # GraphQL refused too: only WUWEI_BOT_LOGIN names the bot
             raise gh.GhError('HTTP 403: Resource not accessible by integration')
         return fake(args, timeout)
     monkeypatch.setattr(gh, 'run', run)

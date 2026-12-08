@@ -171,7 +171,7 @@ def _answered(root):
     owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
     try:
         me = owner and guards.GITHUB(root) and gh.login()  # once per pass
-    except gh.GhError:  # an App installation token is refused GET /user: host setup names the bot login
+    except gh.GhError:  # GET /user and the GraphQL viewer both refused: host setup names the bot login
         me = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
     if owner and guards.GITHUB(root) and not me:  # an unknown writer login is never read as the owner
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]

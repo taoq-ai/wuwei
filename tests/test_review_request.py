@@ -1,7 +1,7 @@
 """A PR the team raises is put in front of reviewers where the team asks for reviews (#884)."""
 
 from conftest import make_pr, write_plan
-from wuwei import __main__ as cli, board, evidence, hook, ws
+from wuwei import __main__ as cli, board, evidence, gh, hook, ws
 
 PLACE = 'Slack #eng-reviews'
 
@@ -76,3 +76,33 @@ def test_an_unlinked_draft_by_the_session_login_shows_as_unplanned(root, fake):
     fake.prs['53'] = {**make_pr(number=53, body='wip', author='owner'), 'isDraft': True, 'headRefName': 'wip-thing'}
     fake.prs['54'] = {**make_pr(number=54, body='wip', author='someone-else'), 'isDraft': True, 'headRefName': 'other'}
     assert [r['pr'] for r in board.compute(root) if r['item'] == 'unplanned'] == ['acme/app#53']
+
+
+def refuse(monkeypatch, fake, *reads):
+    """The reads (GET /user, the GraphQL viewer query) refused, as for a GitHub App installation token (#1332)."""
+    def run(args, timeout=30):
+        if args[:2] == ['api', 'user'] and 'user' in reads or 'query={viewer{login}}' in args and 'viewer' in reads:
+            raise gh.GhError('HTTP 403: Resource not accessible by integration')
+        return fake(args, timeout)
+    monkeypatch.setattr(gh, 'run', run)
+
+
+def test_an_app_token_refused_get_user_reads_its_login_from_the_graphql_viewer(root, fake, monkeypatch):
+    refuse(monkeypatch, fake, 'user')
+    fake.viewer = 'weft-rnd[bot]'
+    fake.prs['51'] = make_pr(number=51, body='quick fix', author='weft-rnd[bot]')
+    assert gh.login() == 'weft-rnd[bot]'
+    assert [r['pr'] for r in board.compute(root) if r['item'] == 'unplanned'] == ['acme/app#51']
+
+
+def test_an_unreadable_login_adopts_nothing_and_the_board_and_idle_still_run(root, fake, monkeypatch, capsys):
+    refuse(monkeypatch, fake, 'user', 'viewer')
+    monkeypatch.chdir(root)
+    planned(root)
+    fake.prs['42'] = make_pr(body='WUWEI-Item: I-1', reviews=(('', 'APPROVED'),))  # a ghost review never reads as the unknown owner's
+    fake.prs['51'] = make_pr(number=51, body='quick fix', author='owner')
+    assert cli.main(['status', '--all']) == 0 and 'acme/app#42' in capsys.readouterr().out
+    assert 'unplanned' not in [r['item'] for r in board.compute(root, True)]
+    assert not evidence.owner_approved(root, 'acme/app', fake.prs['42'])
+    assert cli.main(['idle']) == 2 and capsys.readouterr().out.startswith('unknown:')  # no planner transcript: its normal rule
+    assert ws.cache_get(root, 'login', 86400) is None  # a failure is never cached as a login

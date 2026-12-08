@@ -127,6 +127,7 @@ class FakeGh:
         self.rulesets = {}  # base branch -> the contexts its rulesets require
         self.issue_comments = {}  # issue or PR number -> its REST issue comments (gh-ask-in)
         self.edits = {}  # comment node id -> its GraphQL lastEditedAt
+        self.viewer = 'owner'  # GraphQL's viewer login, the identity GET /user answers
 
     @staticmethod
     def rest(pr):
@@ -158,6 +159,8 @@ class FakeGh:
         if args[:2] == ['api', 'graphql']:
             if not self.graphql:
                 raise gh.GhError('HTTP 403: GitHub GraphQL is not available from Claude Code sessions')
+            if 'query={viewer{login}}' in args:
+                return self.viewer
             if node := next((a.split('=', 1)[1] for a in args if a.startswith('id=')), None):
                 return {'data': {'node': {'lastEditedAt': self.edits.get(node)}}}
             number = next(a.split('=', 1)[1] for a in args if a.startswith('number='))
