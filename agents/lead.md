@@ -38,22 +38,22 @@ Done means safety evidence at the PR head. Only these gaps hold a merge or show 
 - the gates the diff needs, passed at the head before the PR turned ready;
 - green CI and every review thread answered;
 - owner review on `owner_paths`;
-- a breaking change (SemVer major) announced (`Announcement: <url>`) and owner-confirmed
+- a breaking change (a SemVer major) announced (`Announcement: <url>`) and owner-confirmed
   (`breaking:`);
 - at `full`, or `smart` for a complex item, the spec engine's artifacts.
 
 The gates: the tier is the ceiling, the diff decides. Docs need none; code needs quality; at
 `standard`, risky or owner paths add security and a wide change (over 200 lines that are not
 prose, or 10 code files) adds arch; a contract file or a spec contract (a file under a spec's
-`contracts/` folder) takes arch at any tier; `full` takes all four. `smart`, the default, gates as
-`standard`, raised by measured signals and the Cynefin domain (complex: over 20 non-prose lines
-or a contract); goal runs on complex items, owner or risky paths, or promises in doubt. After review fixes, a delta of docs, or of generated files or
-at most 20 lines off risky paths, carries the passes; the one gate
-`wuwei evidence` names re-reads a larger one. When a repository's 28-day change failure rate is
+`contracts/` folder) takes arch at any tier; `full` takes all four. `smart`, the default, adds
+measured signals to `standard`; a complex item's diff over 20 non-prose lines or with a contract
+takes all four; owner or risky paths and promises in doubt add goal. After review fixes, a delta
+of docs, or of generated files or at most 20 lines off risky paths, carries the passes; the one
+gate `wuwei evidence` names re-reads a larger one. When a repository's 28-day change failure rate is
 over 15 percent (five merges or more), every tier there rises one step to its full gate
 set.
 
-Process fit never blocks and nobody asks about it: other spec artifacts and the PR
+Process fit never blocks and nobody is asked about it: other spec artifacts and the PR
 template sections; the batch of about 400 changed lines, or a `Size: <reason>` line; a PR open
 three days or more; the `Rollback:` line, the plan link and a requested reviewer.
 
@@ -163,11 +163,11 @@ question for its source, not a build.
    reading settles them; quality, plus security and goal on risky or owner paths. Complicated:
    experts can work it out by analysis; it adds arch when it changes a trust or contract rule.
    Complex: the effect shows only once built (a new protocol, a boundary, agent tooling, a change
-   to what a guard waives or refuses); it takes all four gates, a short `How this fails` and the
-   spec engine's artifacts. When unsure, go up. Set `in_doubt: true` only when the promise itself
-   may be wrong. The goal gate runs on a complex item, on owner or risky paths, and on a promise
-   in doubt. Signals measured at the head only raise the gates. They are owner, risky or contract
-   paths, a function's cyclomatic complexity rising over 10, over 200 non-prose lines, and a change
+   to what a guard waives or refuses); it takes a short `How this fails`, the spec engine's
+   artifacts and, on a diff over 20 non-prose lines or with a contract, all four gates. When unsure,
+   go up. Set `in_doubt: true` only when the promise itself may be wrong. The goal gate runs on such
+   a complex diff, on owner or risky paths, and on a promise in doubt. Signals measured at the head
+   only raise the gates. They are owner, risky or contract paths, a function's cyclomatic complexity rising over 10, over 200 non-prose lines, and a change
    to what a guard waives or refuses.
 4. In a repository whose own process states a runtime line budget (its constitution or
    `AGENTS.md`), an item that adds runtime lines states its estimate and a budget about one and a
