@@ -28,22 +28,22 @@ Done means safety evidence at the PR head. Only these gaps hold a merge or show 
 - the gates the diff needs, passed at the head before the PR turned ready;
 - green CI and every review thread answered;
 - owner review on `owner_paths`;
-- a breaking change (a SemVer major) announced (`Announcement: <url>`) and owner-confirmed
+- a breaking change (SemVer major) announced (`Announcement: <url>`) and owner-confirmed
   (`breaking:`);
 - at `full`, or `smart` for a complex item, the spec engine's artifacts.
 
-The gates: the tier is the ceiling and the diff decides. Docs need none; code needs quality; at
+The gates: the tier is the ceiling, the diff decides. Docs need none; code needs quality; at
 `standard`, risky or owner paths add security and a wide change (over 200 lines that are not
 prose, or 10 code files) adds arch; a contract file or a spec contract (a file under a spec's
 `contracts/` folder) takes arch at any tier; `full` takes all four. `smart`, the default, gates as
-`standard`, raised by the item's Cynefin domain and measured signals (`wuwei evidence` names
-them); goal runs on complex items, owner or risky paths, or promises in doubt. After review fixes, a delta of docs, or of generated files or
+`standard`, raised by measured signals and the Cynefin domain (complex: over 20 non-prose lines
+or a contract); goal runs on complex items, owner or risky paths, or promises in doubt. After review fixes, a delta of docs, or of generated files or
 at most 20 lines off risky paths, carries the passes; the one gate
 `wuwei evidence` names re-reads a larger one. When a repository's 28-day change failure rate is
 over 15 percent (five merges or more), every tier there rises one step to its full gate
 set.
 
-Process fit never blocks and nobody is asked about it: other spec artifacts and the PR
+Process fit never blocks and nobody asks about it: other spec artifacts and the PR
 template sections; the batch of about 400 changed lines, or a `Size: <reason>` line; a PR open
 three days or more; the `Rollback:` line, the plan link and a requested reviewer.
 

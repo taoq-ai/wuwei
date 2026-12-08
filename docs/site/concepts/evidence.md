@@ -203,7 +203,7 @@ rows above and the domain and the measured signals at the head only add to them:
 | --- | --- |
 | clear | the standard rows above |
 | complicated, on a trust path (auth, sessions, tokens, secrets, permissions, grants, policies) | + arch |
-| complex, or no domain recorded, or a domain in another spelling | all four gates, a short `How this fails` and the spec engine's artifacts, which hold the merge |
+| complex, or no domain recorded, or a domain in another spelling | all four gates, a short `How this fails` and the spec engine's artifacts, which hold the merge; on a diff of at most 20 non-prose lines with no contract, the gates are the standard rows and the other signals |
 | a changed Python function whose decision nodes (if, loop, except, assert, boolean operator, comprehension, match case, conditional expression), read with `ast` at the base and the head and summed over functions of one name, rise to 10 or more (McCabe complexity over 10); a head that cannot be read or parsed counts as a rise | + security |
 | a code patch that names what a guard waives or refuses (deny, ask, allow, refuse, waive, excepted, exception, `permissionDecision`, `PROCESS`, `DUTY`), or a code file with no patch | + arch |
 | owner or risky paths, or the promise marked in doubt (`--in-doubt`) | + goal |
