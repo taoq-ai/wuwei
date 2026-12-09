@@ -58,6 +58,24 @@ jobs:
       - run: bin/wuwei agents check
         shell: bash
 
+  hook-latency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          # Store the baseline as a fixed revision and time it on the same runner.
+          ref: 503f2d79a819e8fa3556bc8f74a7b7e9abade664
+          path: .hook-latency-baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/hook_latency.py --baseline-root .hook-latency-baseline
+
   ziran-audit:
     runs-on: ubuntu-latest
     permissions:
