@@ -18,5 +18,8 @@
 ## Phase 3: Evidence
 
 - [x] T010 Full suite green; route corpus on main and on the branch, no verdict moves
+- [x] T012 Gate round 68be86a: the redirect-planted test keeps a repository with no config, a stray main checkout
+  outside any workspace, a `.wuwei/` at mode 000 fails closed (find and a PreToolUse door), restore from a branch
+  with no config, the no-workspace message names `config.toml` (each test red first)
 - [x] T011 Live read: from the weft checkout and its worktree `find` returns the workspace; a nested workspace
   with `config.toml` returns itself

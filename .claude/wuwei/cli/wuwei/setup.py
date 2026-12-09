@@ -122,7 +122,7 @@ def doctor(root):
     except gh.GhError as exc:
         rows.append(('gh', 'fail', str(exc)))
     if root is None:
-        return rows + [('workspace', 'fail', 'no .wuwei/ here or above: run wuwei init')]
+        return rows + [('workspace', 'fail', 'no .wuwei/config.toml here or above: run wuwei init')]
     broken = ws.verify(root)
     rows += [('workspace', 'ok', str(root)), ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
              ('ledger', 'ok' if not broken else 'fail', 'intact' if not broken else f'broken at {", ".join(broken)}'),

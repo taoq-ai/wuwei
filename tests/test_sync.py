@@ -112,6 +112,15 @@ def test_a_clone_holding_a_stray_folder_with_no_config_restores_the_workspace_in
     assert [r['kind'] for r in ws.ledger(b)] == ['plan.approved'] and (b / ws.DIR / 'verdicts').is_dir()
 
 
+def test_a_state_branch_with_no_config_restores_no_workspace(remote, tmp_path):
+    a, b = workspace(clone(remote, tmp_path / 'a')), clone(remote, tmp_path / 'b')
+    with (a / ws.DIR / 'config.toml').open('a') as f:
+        f.write('# ghp_' + 'A1b2' * 9 + '\n')  # a token keeps config.toml off the branch
+    ws.record(a, 'plan.approved', {})
+    assert 'held config.toml' in sync.push(a)
+    assert sync.restore(b) is None is ws.find(b) and not (b / ws.DIR).exists()  # restore and find agree
+
+
 def test_outside_git_the_state_stays_local(root):
     assert 'state stays local' in sync.push(root)
     assert sync.restore(root) == root

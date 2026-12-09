@@ -340,6 +340,22 @@ def test_a_stray_folder_with_no_config_in_a_checkout_below_the_workspace_never_t
     assert ws.find(checkout) == ws.find(linked) == ws.find(linked / 'src') == checkout
 
 
+def test_a_stray_folder_in_a_main_checkout_outside_any_workspace_never_takes_its_worktree_from_the_workspace(root, tmp_path_factory):
+    main = tmp_path_factory.mktemp('stray-main')
+    linked = _worktree(main, root / 'wt')
+    (main / ws.DIR / 'verdicts').mkdir(parents=True)
+    assert ws.find(linked) == ws.find(linked / 'src') == root
+
+
+def test_a_folder_holding_only_a_stray_names_the_missing_config(tmp_path, monkeypatch):
+    from wuwei import __main__, setup
+    (tmp_path / ws.DIR / 'verdicts').mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match=r'no \.wuwei/config\.toml here or above; run wuwei init'):
+        __main__.main(['plan', 'show', 'I-1'])
+    assert ('workspace', 'fail', 'no .wuwei/config.toml here or above: run wuwei init') in setup.doctor(ws.find())
+
+
 def test_a_worktree_with_no_workspace_above_its_main_checkout_and_a_plain_folder_are_no_workspace(tmp_path_factory):
     main = tmp_path_factory.mktemp('bare-main')
     linked = _worktree(main, tmp_path_factory.mktemp('wt') / 'linked')
@@ -377,8 +393,9 @@ PLANTED = ['.git', 'commondir', 'root-commondir', 'root-.git', 'undecodable-root
 
 
 @pytest.mark.parametrize('target', ['empty', 'set-up'])
-@pytest.mark.parametrize('git, planted', [(g, p) for g in (True, False) for p in PLANTED if not (g and p.endswith('root-.git'))])
-def test_a_redirect_planted_above_or_at_a_workspace_never_moves_it(tmp_path_factory, target, git, planted):
+@pytest.mark.parametrize('git, planted, config', [(g, p, c) for g in (True, False) for p in PLANTED for c in (True, False)
+                                                  if not (g and p.endswith('root-.git')) and (g or c)])
+def test_a_redirect_planted_above_or_at_a_workspace_never_moves_it(tmp_path_factory, target, git, planted, config):
     # the gates' layouts: T, T2, T3 (above), E (a commondir at the root), F (a .git file at a plain root), Z1, Z2
     top, aim = tmp_path_factory.mktemp('top'), tmp_path_factory.mktemp('aim')
     (aim / '.git').mkdir()
@@ -388,8 +405,9 @@ def test_a_redirect_planted_above_or_at_a_workspace_never_moves_it(tmp_path_fact
     work = top / 'work'
     (work / 'sub').mkdir(parents=True)
     (work / ws.DIR).mkdir()
-    ws.write_config(work, ws.DEFAULTS)  # a set-up workspace ends the look-ahead
-    if git:  # and a repository there ends it too
+    if config:  # a set-up workspace ends the look-ahead
+        ws.write_config(work, ws.DEFAULTS)
+    if git:  # the repository alone ends it too, config or not
         subprocess.run(['git', 'init', '-q', str(work)], check=True, capture_output=True)
     if planted in ('.git', 'undecodable-root-commondir', 'nul-root-commondir', 'undecodable-root-.git'):
         _forge(top, top / 'g', aim / '.git')
@@ -403,7 +421,7 @@ def test_a_redirect_planted_above_or_at_a_workspace_never_moves_it(tmp_path_fact
         (work / 'commondir').write_bytes(b'\xff\xfe\n')
     if planted == 'nul-root-commondir':
         (work / 'commondir').write_text('a\0b\n')
-    assert ws.find(work) == ws.find(work / 'sub') == work
+    assert ws.find(work) == ws.find(work / 'sub') == (work if config else None)  # never aim
 
 
 @pytest.mark.skipif(os.name == 'nt' or os.geteuid() == 0, reason='POSIX modes; root reads past them')
@@ -412,7 +430,7 @@ def test_a_cwd_past_path_max_or_below_an_unreadable_workspace_folder_never_raise
     (root / 'sub' / ws.DIR).mkdir(parents=True)
     (root / 'sub' / ws.DIR).chmod(0)
     try:
-        assert ws.find(root / 'sub' / 'deeper') == root  # a config it cannot read is no workspace
+        assert ws.find(root / 'sub' / 'deeper') == root / 'sub'  # a config it cannot check still counts: the hooks fail closed
     finally:
         (root / 'sub' / ws.DIR).chmod(0o755)
 

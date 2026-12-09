@@ -39,7 +39,8 @@ def find(start=None):
     """The directory whose .wuwei/ holds config.toml, searching upward from start, or None; a linked git worktree defers to its main
     checkout. A .wuwei/ with no config.toml (a verdict a seat wrote relative to its cwd) is no workspace and never takes over."""
     path, read = Path(start or os.getcwd()).resolve(), lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''  # never a FIFO
-    real = lambda c: os.path.isfile(c / DIR / 'config.toml')  # noqa: E731
+    # a .wuwei/ it cannot search (mode 000) still counts, so the hooks fail closed there
+    real = lambda c: os.path.isfile(c / DIR / 'config.toml') or os.path.isdir(c / DIR) and not os.access(c / DIR, os.X_OK)  # noqa: E731
     for candidate in (path, *path.parents):  # one pass, no recursion; with no workspace above the main checkout, the search goes on above the worktree
         with contextlib.suppress(OSError, ValueError):  # only a .git file names a worktree's gitdir; its commondir is the main .git
             gitdir = candidate / (text := read(candidate / '.git')).removeprefix('gitdir:').strip()
