@@ -898,6 +898,18 @@ def test_an_empty_queue_with_goals_asks_once_for_a_plan_pass(root, fake):
     assert stop(root, session='s2') is None
 
 
+def test_an_unreadable_login_leaves_the_empty_queue_nudge_and_the_session_count_alone(root, fake, monkeypatch):
+    def run(args, timeout=30):  # GET /user and the GraphQL viewer refused, as for a GitHub App token (#1332)
+        if args[:2] == ['api', 'user'] or 'query={viewer{login}}' in args:
+            raise board.gh.GhError('HTTP 403: Resource not accessible by integration')
+        return fake(args, timeout)
+    monkeypatch.setattr(board.gh, 'run', run)
+    (root / ws.DIR / 'goals.md').write_text('G-1: ship the grant flow\n')
+    assert '0 open items; wuwei status lists them.' in opened(root, 'other')
+    reason = stop(root)['reason']
+    assert 'run a plan pass from the goals (/wuwei-run)' in reason and 'Left out' not in reason
+
+
 def test_an_unreadable_command_after_it_ran_is_no_hook_error(root):
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'tool_name': 'Bash', 'cwd': str(root),
                                       'tool_input': {'command': "echo it's\nls"}, 'tool_response': {'stdout': 'x'}})
