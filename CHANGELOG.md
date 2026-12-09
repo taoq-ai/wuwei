@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.8.2](https://github.com/taoq-ai/wuwei/compare/v5.8.1...v5.8.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **board:** an unknown gh login shows one waiting row saying why adopted PRs are not shown ([1dd7fb0](https://github.com/taoq-ai/wuwei/commit/1dd7fb0527321617937b97bb78faba1c937213b2))
+* **board:** the unknown-login notice shows on wuwei status only, never in hook counts ([461d806](https://github.com/taoq-ai/wuwei/commit/461d8069a3078c361fc0335635a6e8eda05eb876))
+* **ws:** a .wuwei folder with no config.toml is never the workspace ([06c3feb](https://github.com/taoq-ai/wuwei/commit/06c3feb13b52c0d9f0ed3208690c86a75f68e36c))
+* **ws:** a workspace folder find cannot search still counts, and a restore with no config makes none ([1a3a5f4](https://github.com/taoq-ai/wuwei/commit/1a3a5f4e72fd8c9579611a9414e638e94273d005))
+
 ## [5.8.1](https://github.com/taoq-ai/wuwei/compare/v5.8.0...v5.8.1) (2026-12-08)
 
 
