@@ -3,6 +3,10 @@
 Cold is the first call for an event in a fresh workspace. Warm calls reuse
 that workspace. The OS caches remain intact and every call is a new process.
 With --baseline-root, alternate rounds against a pinned checkout on the same host.
+
+After an accepted slowdown lands on main, update the baseline checkout's
+`ref` in the `hook-latency` job in `.github/workflows/tests.yml` to the full
+SHA of the main commit that includes it. Run the job to verify the new baseline.
 """
 
 import argparse
