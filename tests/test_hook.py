@@ -1162,6 +1162,18 @@ def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_w
     assert sorted(p.name for p in (checkout / ws.DIR).iterdir()) == ['verdicts']  # no ledger in the stray folder
 
 
+@pytest.mark.skipif(os.name == 'nt' or os.geteuid() == 0, reason='POSIX modes; root reads past them')
+def test_a_workspace_folder_the_hook_cannot_search_still_shuts_a_door(root, monkeypatch, capsys):
+    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 's1', 'tool_name': 'Bash',
+                                                             'cwd': str(root), 'tool_input': {'command': 'git ' + 'push origin HEAD:main'}})))
+    (root / ws.DIR).chmod(0)
+    try:
+        assert hook.main('PreToolUse') == 0
+    finally:
+        (root / ws.DIR).chmod(0o755)
+    assert json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 def worktree_verdict(tmp_path_factory, rel='x/quality-abc1234.md'):
     written = tmp_path_factory.mktemp('wt') / '.wuwei' / 'verdicts' / rel
     written.parent.mkdir(parents=True)

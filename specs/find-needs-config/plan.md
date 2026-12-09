@@ -12,9 +12,10 @@
 
 ## Design
 
-1. `find`: one predicate, `.wuwei/config.toml` is a file (`os.path.isfile`, which never raises), used by the
-   redirect, the look-ahead boundary and the final scan.
-2. `sync.restore`: `mkdir(exist_ok=True)`, and `rmtree` only a folder it made.
+1. `find`: one predicate, `.wuwei/config.toml` is a file (`os.path.isfile`, which never raises) or `.wuwei/`
+   cannot be searched, used by the redirect, the look-ahead boundary and the final scan.
+2. `sync.restore`: `mkdir(exist_ok=True)`, a workspace only when the pull brought `config.toml`, and `rmtree`
+   only a folder it made.
 3. `charters/_gate.md`: the verdict path from `<workspace>`, then `wuwei agents build`; the SubagentStop refusal
    names `<root>/.wuwei/verdicts/`. Vendored copy refreshed with `setup.vendor`. One clause in SECURITY.md Hooks.
 

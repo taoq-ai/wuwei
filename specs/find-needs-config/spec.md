@@ -33,11 +33,15 @@ Outside: removing stray folders already on disk, a guard that refuses a Write in
 3. A seat still writes a relative path. Held: the charter and the SubagentStop refusal name the absolute
    workspace path, and a verdict written under any `/.wuwei/verdicts/` is copied into the workspace once `find`
    resolves the real one.
+4. A workspace whose `.wuwei/` is at mode 000 stops resolving, so every hook returns at once and its doors open.
+   Held: a `.wuwei/` that cannot be searched counts as the workspace, and the door fails closed on the read.
 
 ## Requirements
 
 - FR-1: `find` returns the nearest folder at or above the search point whose `.wuwei/config.toml` is a file; the
-  linked-worktree redirect looks for the same, and the look-ahead boundary is unchanged.
+  linked-worktree redirect looks for the same, and the look-ahead boundary is unchanged. A `.wuwei/` the process
+  cannot search (mode 000) still counts, so its hooks fail closed as before.
 - FR-2: `sync.restore` sets up a workspace in an existing `.wuwei/` with no `config.toml` and keeps it on failure.
+  A state branch with no `config.toml` restores no workspace, so restore and `find` agree.
 - FR-3: the gate charter names `<workspace>/.wuwei/verdicts/...` with `<workspace>` the absolute path of the
   folder whose `.wuwei/` holds `config.toml`; the SubagentStop refusal names that absolute folder.
