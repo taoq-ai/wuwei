@@ -58,10 +58,15 @@ def adopted(root, repo, prs, keep):
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
     try:
         login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
-    except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; one waiting row says why (compute drops repeats), worded so idle is not held
-        return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {exc}', actionable=False)]}]
+    except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
+        why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
+        return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
+
+
+def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
+    return row['item'] == 'unplanned' and not row['pr']
 
 
 def running(root, hours=6, hosted=False):
@@ -93,7 +98,7 @@ def compute(root, everything=False):
         except gh.GhError as exc:
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
             continue
-        out += [r for r in adopted(root, repo, prs, keep) if r not in out]
+        out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
         print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
         links = [[pr for pr in prs if names(root, pr, repo, item['id'])] for item in mine]
         any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
@@ -209,7 +214,7 @@ def job(root, path):  # only the Codex companion job file the planner registered
 
 
 def rows(root):
-    return evidence._cached(root, 'board', lambda: compute(root), TTL)
+    return evidence._cached(root, 'board', lambda: [r for r in compute(root) if not notice(r)], TTL)
 
 
 def text(found, root=None):
