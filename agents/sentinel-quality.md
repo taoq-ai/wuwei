@@ -141,10 +141,10 @@ requirement and the running code, not the builder's summary.
 ## The verdict
 
 This is the one verdict path; a brief never names another. Write it to
-`.wuwei/verdicts/<item>/<gate>-<first 7 of head>.md` in this shape with the Write tool, never a
-shell heredoc (the Bash door refuses a heredoc that names a door program). Then end your report
-with `Verdict file: <that path>`. The path is under the workspace that holds `.wuwei/`.
-From a worktree, name the absolute path; WUWEI copies it in.
+`<workspace>/.wuwei/verdicts/<item>/<gate>-<first 7 of head>.md` in this shape with the Write
+tool, never a shell heredoc (the Bash door refuses a heredoc that names a door program).
+`<workspace>` is the absolute path of the folder whose `.wuwei/` holds `config.toml`; a relative
+path makes a stray `.wuwei/`. Then end your report with `Verdict file: <that path>`.
 Never edit a verdict file once written, yours or another seat's: WUWEI counts the bytes it
 recorded, so an edit uncounts it. If the file already exists, another seat reviewed the same head:
 write yours beside it as `-2.md` (or the next free number). WUWEI reads the file at the hand-back

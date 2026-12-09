@@ -14,7 +14,7 @@ from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup
 
 def _root():
     if (root := ws.find()) is None:
-        raise SystemExit('wuwei: no .wuwei/ here or above; run wuwei init')
+        raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
 
 

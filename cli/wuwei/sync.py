@@ -152,9 +152,10 @@ def restore(cwd):
         return root
     if not (top := _top(cwd or os.getcwd())):
         return None
-    base = Path(top) / ws.DIR
-    base.mkdir()
-    if pull(top).startswith('pulled'):
+    base, stray = Path(top) / ws.DIR, (Path(top) / ws.DIR).is_dir()  # a folder with no config.toml: set up by the pull, never removed
+    base.mkdir(exist_ok=True)
+    if pull(top).startswith('pulled') and (base / 'config.toml').is_file():  # a branch with no config.toml restores no workspace, as find says
         return Path(top)
-    shutil.rmtree(base)
+    if not stray:
+        shutil.rmtree(base)
     return None
