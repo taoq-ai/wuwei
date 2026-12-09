@@ -100,6 +100,18 @@ def test_nothing_new_pushes_nothing(remote, tmp_path):
     assert sync.push(a) == 'state already pushed'
 
 
+def test_a_clone_holding_a_stray_folder_with_no_config_restores_the_workspace_into_it(remote, tmp_path):
+    b, c = clone(remote, tmp_path / 'b'), clone(remote, tmp_path / 'c')
+    (b / ws.DIR / 'verdicts').mkdir(parents=True)  # a gate's verdict written relative to its cwd
+    assert sync.restore(b) is None is sync.restore(c)  # no state branch yet
+    assert (b / ws.DIR / 'verdicts').is_dir() and not (c / ws.DIR).exists()  # the stray is never removed
+    a = workspace(clone(remote, tmp_path / 'a'))
+    ws.record(a, 'plan.approved', {})
+    sync.push(a)
+    assert sync.restore(b) == b == ws.find(b)
+    assert [r['kind'] for r in ws.ledger(b)] == ['plan.approved'] and (b / ws.DIR / 'verdicts').is_dir()
+
+
 def test_outside_git_the_state_stays_local(root):
     assert 'state stays local' in sync.push(root)
     assert sync.restore(root) == root

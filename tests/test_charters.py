@@ -481,6 +481,14 @@ def test_a_gate_puts_the_findings_its_fix_closed_under_probes():
         assert 'refuses a wrong shape, naming the next free file: write the corrected verdict there' in text, path
 
 
+def test_a_gate_writes_its_verdict_under_the_workspace_root_never_relative_to_its_cwd():
+    for path in (PLUGIN / 'charters' / '_gate.md', *sorted((PLUGIN / 'agents').glob('sentinel-*.md'))):
+        text = ' '.join(path.read_text(encoding='utf-8').split())
+        assert '`<workspace>/.wuwei/verdicts/<item>/<gate>-<first 7 of head>.md`' in text, path
+        assert '`<workspace>` is the absolute path of the folder whose `.wuwei/` holds `config.toml`' in text, path
+        assert re.findall(r'.?\.wuwei/verdicts/', text) == ['/.wuwei/verdicts/'], path  # no bare relative form left
+
+
 def test_agents_md_states_the_mutant_rule_for_the_vendored_copy():
     text = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text()
     assert ".claude/wuwei/cli/wuwei/" in text

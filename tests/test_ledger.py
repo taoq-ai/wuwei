@@ -330,6 +330,16 @@ def test_a_linked_worktree_resolves_to_its_main_checkouts_workspace(root, tmp_pa
     assert seen == [root] and ws.config(seen[0])['owner_paths'] == ['infra/**']
 
 
+def test_a_stray_folder_with_no_config_in_a_checkout_below_the_workspace_never_takes_it_over(root):
+    checkout = root / 'weft'
+    checkout.mkdir()
+    linked = _worktree(checkout, checkout / '.claude' / 'worktrees' / 'wt')
+    (checkout / ws.DIR / 'verdicts').mkdir(parents=True)  # a gate's verdict written relative to its cwd (2026-12-09)
+    assert ws.find(checkout) == ws.find(linked) == ws.find(linked / 'src') == root
+    ws.write_config(checkout, ws.DEFAULTS)  # a real nested workspace still wins
+    assert ws.find(checkout) == ws.find(linked) == ws.find(linked / 'src') == checkout
+
+
 def test_a_worktree_with_no_workspace_above_its_main_checkout_and_a_plain_folder_are_no_workspace(tmp_path_factory):
     main = tmp_path_factory.mktemp('bare-main')
     linked = _worktree(main, tmp_path_factory.mktemp('wt') / 'linked')
@@ -356,6 +366,7 @@ def test_a_redirect_to_a_main_checkout_with_no_workspace_keeps_the_enclosing_wor
 def test_the_nearest_worktree_names_the_workspace(root, tmp_path_factory):
     far = tmp_path_factory.mktemp('far')
     (far / ws.DIR).mkdir()
+    ws.write_config(far, ws.DEFAULTS)
     (far / '.git').mkdir()
     outer = tmp_path_factory.mktemp('outer')
     _forge(outer, outer / 'g', far / '.git')  # an outer worktree of another workspace
@@ -365,21 +376,21 @@ def test_the_nearest_worktree_names_the_workspace(root, tmp_path_factory):
 PLANTED = ['.git', 'commondir', 'root-commondir', 'root-.git', 'undecodable-root-commondir', 'nul-root-commondir', 'undecodable-root-.git']
 
 
-@pytest.mark.parametrize('target', ['empty', 'seat-made'])
+@pytest.mark.parametrize('target', ['empty', 'set-up'])
 @pytest.mark.parametrize('git, planted', [(g, p) for g in (True, False) for p in PLANTED if not (g and p.endswith('root-.git'))])
 def test_a_redirect_planted_above_or_at_a_workspace_never_moves_it(tmp_path_factory, target, git, planted):
     # the gates' layouts: T, T2, T3 (above), E (a commondir at the root), F (a .git file at a plain root), Z1, Z2
     top, aim = tmp_path_factory.mktemp('top'), tmp_path_factory.mktemp('aim')
     (aim / '.git').mkdir()
-    if target == 'seat-made':
+    if target == 'set-up':  # a redirect followed would land in a real workspace
         (aim / ws.DIR).mkdir()
+        ws.write_config(aim, ws.DEFAULTS)
     work = top / 'work'
     (work / 'sub').mkdir(parents=True)
     (work / ws.DIR).mkdir()
-    if git:  # the repository alone ends the look-ahead, config or not
+    ws.write_config(work, ws.DEFAULTS)  # a set-up workspace ends the look-ahead
+    if git:  # and a repository there ends it too
         subprocess.run(['git', 'init', '-q', str(work)], check=True, capture_output=True)
-    else:  # a set-up workspace alone ends it
-        ws.write_config(work, ws.DEFAULTS)
     if planted in ('.git', 'undecodable-root-commondir', 'nul-root-commondir', 'undecodable-root-.git'):
         _forge(top, top / 'g', aim / '.git')
     if planted == 'undecodable-root-.git':  # the read raises at the workspace, and the boundary still holds
@@ -401,7 +412,7 @@ def test_a_cwd_past_path_max_or_below_an_unreadable_workspace_folder_never_raise
     (root / 'sub' / ws.DIR).mkdir(parents=True)
     (root / 'sub' / ws.DIR).chmod(0)
     try:
-        assert ws.find(root / 'sub' / 'deeper') == root / 'sub'
+        assert ws.find(root / 'sub' / 'deeper') == root  # a config it cannot read is no workspace
     finally:
         (root / 'sub' / ws.DIR).chmod(0o755)
 
@@ -409,10 +420,12 @@ def test_a_cwd_past_path_max_or_below_an_unreadable_workspace_folder_never_raise
 def test_a_worktree_whose_common_dir_is_not_named_git_keeps_the_old_search(tmp_path_factory):
     bare = tmp_path_factory.mktemp('bare')
     (bare / ws.DIR).mkdir()
+    ws.write_config(bare, ws.DEFAULTS)
     (bare / 'repo.git').mkdir()
     linked = tmp_path_factory.mktemp('bwt') / 'linked'
     _forge(linked, linked / 'g', bare / 'repo.git')  # a bare repository's worktree
     (linked / ws.DIR).mkdir()
+    ws.write_config(linked, ws.DEFAULTS)
     assert ws.find(linked) == linked
 
 
