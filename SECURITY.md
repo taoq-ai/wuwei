@@ -20,6 +20,16 @@ any local file. The hard boundaries sit outside the owner's user account: the co
 host's protected refs, required checks and required reviews, and publication credentials
 kept out of seat environments.
 
+WUWEI defers default-branch pushes, direct writes and merges when it can verify that GitHub
+requires a PR for that branch with no bypass actors. It checks active branch rules and their
+ruleset details, with classic branch protection as a fallback. Proof is cached for 30 seconds.
+Unreadable proof retains the existing refusal. WUWEI still holds force pushes, protection writes,
+outbound secrets, ledger and verdict integrity, and gates before ready or reviewer requests.
+
+`wuwei init --rulesets` can only create a ruleset, and skips repositories that already have one.
+An empty repository can take a single non-force root commit to its default branch. The first
+push checks emptiness live. Run setup after that push.
+
 The Bash guards read a one-line command with `shlex`. They read the body of a loop, an if or a
 brace group, a `bash -c` body after combined flags (`-lc`, `-e -c`), the words `eval` runs
 (joined, as sh joins them, also behind `command`, `builtin`, `time` and the other wrappers), and the
@@ -226,16 +236,18 @@ value such as `-X=` or `--jq=` is a value, as in gh), the endpoint without a sch
 case, a leading `/` or a query and with gh's `{owner}/{repo}` filled from the origin remote, and
 the fields, reading `-F key=@file` and the `--input` file. A REST pull request create meets the
 create door and a REST merge or auto-merge meets the merge door. A REST write to `merges`,
-`git/refs/` or `contents/`, a repository delete, and a `gh api graphql` mutation that merges, opens
+`git/refs` or `contents/` is refused unless the write identifies the verified default branch
+and GitHub can enforce its PR rule. Repository deletes and `gh api graphql` mutations that merge, open
 a pull request, moves a ref, commits to a branch or changes protection are refused. A `gh api graphql`
 query WUWEI cannot read is refused: `--input -`, `-F query=@-`, a missing or empty file, or an
 `--input` or `-F query=@` file outside one plain `gh` call; an `--input` file WUWEI reads has its
 whole text, JSON escapes decoded, checked for those mutations. Any REST write on
 `repositories/<id>/...` is refused with the `repos/<owner>/<repo>` spelling to use. `gh pr merge`
-reads `--admin` and `--auto` the way pflag does: `--admin` with any true value is refused (with `allow = ["admin-merge"]` in `.wuwei/config.toml` it meets the merge door instead), the last
+reads `--admin` and `--auto` the way pflag does. When WUWEI cannot verify GitHub enforcement,
+`--admin` is refused unless the owner sets `allow = ["admin-merge"]` to use the evidence checks. The last
 `--auto` wins, and `--auto` read as another flag's value (`-t --auto`) does not count. The GitHub MCP
 tools `push_files`, `create_or_update_file` and `delete_file` are refused on the default branch or
-with no branch. A draft pull request create passes before its gates (`--draft`, a JSON `draft: true`
+with no branch, unless WUWEI can defer to GitHub. A draft pull request create passes before its gates (`--draft`, a JSON `draft: true`
 from `-F`, or from an `--input` file read only when gh is the whole command, with no wrapper and
 every word plain: letters, digits and `./=@:-`; the same plain-call rule now covers the graphql
 `--input` file and the `-F query=@` file); the ready door holds the flip to ready and reviewer requests on a
@@ -259,10 +271,10 @@ The doors and what they leave to the code host are in section 6 of the
   has none, in the workspace above the worktree. Only a `.git` file redirects, never one above
   the nearest repository or at or above a set-up workspace (one with `config.toml`). A door that cannot
   read its evidence stays shut; every other hook fails open and records why.
-- Runtime: Python 3.11+ standard library only, at most 3,800 lines.
+- Runtime: Python 3.11+ standard library only, at most 4,400 lines.
 - Integrity: a release ships `MANIFEST.sha256` signed with the key in `keys/`.
-- Network: the plugin reads the code host through `gh` with the owner's credentials and makes no
-  other network call. Telemetry is local traces only.
+- Network: the plugin uses `gh` for code host reads and explicitly requested setup writes.
+  Telemetry is local traces only.
 - Credentials: the plugin stores none, and traces redact secret shapes.
 
 ## How to report

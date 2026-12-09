@@ -2919,3 +2919,118 @@ def test_sed_in_place_in_any_spelling_is_a_write(root, repo, flag):
     assert 'the ledger is written only' in guards.pre_tool(root, bash(f'sed {flag} s/a/b/ .wuwei/ledger/x.jsonl'))['reason'], flag
     assert OWNER_ONLY in guards.pre_tool(root, {**bash(f'sed {flag} s/a/b/ .wuwei/plan.json'), 'agent_type': 'b'})['reason'], flag
     assert guards.pre_tool(root, bash(f'sed {flag} s/a/b/ src/x.py')) is None, flag
+
+
+@pytest.mark.parametrize('policy,allowed', [('strict', True), ('classic', True), ('admin', False),
+                                            ('hidden', False), ('classic-hidden', False), ('classic-bypass', False),
+                                            ('none', False), ('failure', False)])
+@pytest.mark.parametrize('command', ['git push origin main', 'gh api -X PUT repos/o/r/contents/a',
+                                      'gh api -X PATCH repos/o/r/git/refs/heads/main',
+                                      'gh pr merge 5 --repo o/r --admin', 'gh pr merge 5 --repo o/r'])
+def test_github_default_branch_policy(root, fake, monkeypatch, policy, allowed, command):
+    from wuwei import gh
+    fake.prs['5'] = make_pr(number=5, files=('src/app.py',))
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            if policy == 'failure':
+                raise gh.GhError('HTTP 503')
+            return [] if policy.startswith('classic') or policy == 'none' else [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'active': True} if policy == 'hidden' else {'enforcement': 'active', 'bypass_actors': [{'actor_type': 'RepositoryRole'}] if policy == 'admin' else []}
+        if endpoint == 'repos/o/r/branches/main/protection':
+            if not policy.startswith('classic'):
+                raise gh.GhError('HTTP 404')
+            reviews = {} if policy == 'classic-hidden' else {'bypass_pull_request_allowances': {
+                'users': ['admin'] if policy == 'classic-bypass' else []}}
+            return {'enforce_admins': {'enabled': True}, 'required_pull_request_reviews': reviews}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: {
+        ('remote', 'get-url', 'origin'): 'https://github.com/o/r.git',
+        ('remote', 'get-url', '--push', '--all', 'origin'): 'https://github.com/o/r.git',
+    }.get(args, ''))
+    assert (guards.bash(root, command, '.', 's1') is None) is allowed
+    if command.startswith('gh '):
+        assert 'a secret' in guards.bash(root, command + ' github_pat_' + 'a' * 24, '.', 's1')['reason']
+
+
+def test_empty_github_repo_allows_only_a_single_root_push(root, fake, monkeypatch):
+    from wuwei import gh
+    branches, parents = [], 'tree ' + 'c' * 40 + '\n\nroot commit'
+    def api(args):
+        path = args[1].split('?')[0]
+        if path == 'repos/o/r/branches':
+            return branches[:]
+        if path == 'repos/o/r/branches/main/protection':
+            raise gh.GhError('HTTP 404')
+        return fake(args)
+    def git(cwd, *args, **kw):
+        if 'cat-file' in args:
+            return parents
+        if args[:2] == ('remote', 'get-url'):
+            return 'https://github.com/o/r.git'
+        return ''
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', git)
+    assert guards.bash(root, 'git push origin main', '.', 's1') is None
+    parents = 'tree x\nparent y\n\nchild commit'
+    assert guards.bash(root, 'git push origin main', '.', 's1')['decision'] == 'deny'
+    parents = 'tree x\n\nroot commit'
+    branches.append({'name': 'main'})
+    assert guards.bash(root, 'git push origin main', '.', 's1')['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('command,allowed', [
+    ('git push -u origin main', True),
+    ('gh api -X POST repos/o/r/git/refs -f ref=refs/heads/main', True),
+    ('gh api -X POST repos/o/r/git/refs -f ref=refs/heads/other', False),
+    ('gh api -X DELETE repos/o/r/git/refs/heads/main', False),
+    ('gh api -X PUT repos/o/r/contents/a -f branch=other', False),
+    ('gh api -X PUT repos/o/r/contents/a --hostname other.test', False),
+    ('gh api -X PUT repos/o/r/branches/release/main/protection', False),
+    ('gh api -X PATCH repos/o/r/rulesets/9', False),
+    ('gh pr merge 5 --repo o/r --admin', False),
+])
+def test_github_delegation_binds_the_target_and_keeps_protection_edits(root, fake, monkeypatch, command, allowed):
+    from wuwei import gh
+    fake.prs['5'] = {**make_pr(number=5, files=('src/app.py',)), 'baseRefName': 'other'}
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            return [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'enforcement': 'active', 'bypass_actors': []}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: 'https://github.com/o/r.git' if args[:2] == ('remote', 'get-url') else '')
+    assert (guards.bash(root, command, '.', 's1') is None) is allowed
+
+
+@pytest.mark.parametrize('body,allowed', [
+    ({'message': 'update', 'branch': 'main'}, True),
+    ({'message': 'update'}, True),
+    ({'message': 'update', 'branch': 'other'}, False),
+    ({'message': 'github_pat_' + 'a' * 24, 'branch': 'main'}, False),
+])
+def test_github_contents_json_uses_the_body_target(root, fake, monkeypatch, body, allowed):
+    from wuwei import gh
+    (root / 'write.json').write_text(json.dumps(body))
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            return [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'enforcement': 'active', 'bypass_actors': []}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    result = guards.bash(root, 'gh api -X PUT repos/o/r/contents/a --input write.json', str(root), 's1')
+    assert (result is None) is allowed
+    if 'github_pat_' in body['message']:
+        assert 'a secret' in result['reason']

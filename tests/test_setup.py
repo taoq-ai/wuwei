@@ -390,3 +390,48 @@ def test_init_cloud_removes_the_retired_wuwei_skill_and_keeps_a_users_own(tmp_pa
     setup.init(tmp_path, cloud=True)
     assert not old.exists() and (mine / 'SKILL.md').is_file()
     assert (tmp_path / '.claude' / 'skills' / 'wuwei-rules' / 'SKILL.md').is_file()
+
+
+def test_init_rulesets_creates_once_and_preserves_checks(tmp_path, fake, monkeypatch):
+    from wuwei import gh
+    monkeypatch.setattr(setup.guards, 'origin', lambda cwd: 'o/r')
+    fake.protection['main'] = ['ci']
+    names = []
+    def api(args, **kw):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rulesets' and '--input' in args:
+            body = json.loads(kw['input'])
+            assert body['bypass_actors'] == [] and body['enforcement'] == 'active'
+            assert body['conditions']['ref_name']['include'] == ['~DEFAULT_BRANCH']
+            assert {r['type'] for r in body['rules']} == {'pull_request', 'required_status_checks'}
+            assert body['rules'][1]['parameters']['required_status_checks'] == [{'context': 'ci', 'integration_id': 15368}]
+            names.append({'id': 42})
+            return names[-1]
+        if endpoint == 'repos/o/r/rulesets':
+            return names[:]
+        if endpoint == 'repos/o/r/branches':
+            return [{'name': 'main'}]
+        return fake(args)
+    monkeypatch.setattr(gh, 'run', api)
+    setup.init(tmp_path, rulesets=True)
+    setup.init(tmp_path, rulesets=True)
+    assert len(names) == 1
+
+
+@pytest.mark.parametrize('state,expected', [('empty', 'first push'), ('existing', 'existing rulesets'),
+                                            ('denied', 'could not write ruleset with this token')])
+def test_init_rulesets_when_it_cannot_create(tmp_path, fake, monkeypatch, state, expected):
+    from wuwei import gh
+    monkeypatch.setattr(setup.guards, 'origin', lambda cwd: 'o/r')
+    def api(args, **kw):
+        if '--input' in args:
+            assert state == 'denied'
+            raise gh.GhError('HTTP 403')
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rulesets':
+            return [{'id': 42}] if state == 'existing' else []
+        if endpoint == 'repos/o/r/branches':
+            return [] if state == 'empty' else [{'name': 'main'}]
+        return fake(args)
+    monkeypatch.setattr(gh, 'run', api)
+    assert sum(expected in line for line in setup.init(tmp_path, rulesets=True)) == 1

@@ -11,19 +11,16 @@ import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
-
 def _root():
     if (root := ws.find()) is None:
         raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
-
 
 def _ref(text):
     repo, _, number = text.rpartition('#')
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
-
 
 def cmd_plan(args):
     root = _root()
@@ -84,12 +81,10 @@ def cmd_plan(args):
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
         print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
 
-
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
-
 
 def cmd_ask(args):
     """An owner question on GitHub (allow owner-on-github): on the item's open PR, else the issue it names, else one pinned workspace
@@ -107,7 +102,6 @@ def cmd_ask(args):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
             return print(f'already asked {args.key} at {url}; nothing posted')
         return _ask(root, args)
-
 
 def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
@@ -141,7 +135,6 @@ def _ask(root, args):
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
 
-
 def cmd_answers(args):
     """Each item-less wuwei ask question with the owner's recorded answer (the prompt row wuwei watch writes) or none: what other tools read,
     so the ledger rows stay internal."""
@@ -152,16 +145,13 @@ def cmd_answers(args):
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 
-
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
 
-
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
-
 
 def _answered(root):
     """gh-ask-in: a reply quoting an open question's id is recorded as a widget answer (hook._answers, with its URL, author and head) and restores
@@ -214,7 +204,6 @@ def _answered(root):
 
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
 
-
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
     if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
@@ -222,7 +211,6 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
-
 
 def _day(root):
     """day-end, only with WUWEI_DAY_END: an owner Extend answer to today's notice moves the end once; in the last 30 minutes one notice
@@ -322,11 +310,9 @@ def cmd_close(args):
     path = report.close(_root())
     print(f'checkpoint written: {path}\nlaunch the steward for the retro; plan again any time to reopen the day')
 
-
 def cmd_init(args):
-    for line in setup.init(args.directory, cloud=args.cloud, codex=args.codex):
+    for line in setup.init(args.directory, cloud=args.cloud, codex=args.codex, rulesets=args.rulesets):
         print(line)
-
 
 def cmd_sync(args):
     from wuwei import sync
@@ -414,6 +400,7 @@ def main(argv=None):
     p.add_argument('directory', nargs='?', default='.')
     p.add_argument('--cloud', action='store_true', help='also copy the plugin into .claude/ for cloud sessions')
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
+    p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
     p.set_defaults(func=cmd_init)
     sub.add_parser('sync', help='pull, then push .wuwei/ on the wuwei/state branch').set_defaults(func=cmd_sync)
     sub.add_parser('doctor', help='install, workspace and the strength of each door').set_defaults(func=cmd_doctor)

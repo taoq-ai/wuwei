@@ -9,11 +9,10 @@ from urllib.parse import quote
 class GhError(Exception):
     pass
 
-
-def run(args, timeout=30):
+def run(args, timeout=30, input=None):
     """gh <args>; parsed JSON when the output is JSON, else the text. Tests replace this function."""
     try:
-        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False, input=input)
     except (OSError, subprocess.SubprocessError) as exc:
         raise GhError(f'gh could not run: {exc}') from exc
     if done.returncode:
@@ -36,6 +35,8 @@ def pages(path, limit=30, stop=None):
     found, sep = [], '&' if '?' in path else '?'
     for number in range(1, limit + 1):
         batch = run(['api', f'{path}{sep}per_page=100&page={number}'])
+        if not isinstance(batch, list):
+            raise GhError('expected a list from GitHub')
         found += batch
         if len(batch) < 100 or stop and stop(batch[-1]):
             break
@@ -47,7 +48,6 @@ def _summary(pr):
             'headRefName': pr['head']['ref'], 'headRefOid': pr['head']['sha'], 'baseRefName': pr['base']['ref'],
             'baseRefOid': pr['base'].get('sha'), 'author': {'login': (pr.get('user') or {}).get('login', '')}, 'url': pr.get('html_url', ''),
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
-
 
 def check_runs(repo, head, state=None):
     """The check runs at head. A fine-grained token cannot hold the Checks permission (403): the head's Actions jobs, then."""
@@ -65,7 +65,6 @@ def check_runs(repo, head, state=None):
         jobs.append({'name': 'a check outside Actions (GitHub has not computed the PR state yet)', 'status': 'queued'})
     return jobs
 
-
 def pr(repo, number):
     """One PR in the shape evidence reads: files, checks, review requests and reviews included."""
     base = f'repos/{repo}/pulls/{number}'
@@ -82,25 +81,20 @@ def pr(repo, number):
             'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
                          'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
 
-
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
     found = run(['api', f'repos/{repo}/actions/runs{query}'])
     return sorted({r['path'] for r in found.get('workflow_runs', [found])})
 
-
 def open_prs(repo):
     return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
-
 
 def merged_prs(repo, since, limit=30):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: (p.get('updated_at') or '') < since)
     return [_summary(p) for p in found if p.get('merged_at') and p['merged_at'] >= since]
 
-
 def _author(comment):
     return ((comment or {}).get('user') or (comment or {}).get('author') or {}).get('login')
-
 
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
@@ -123,13 +117,11 @@ def unanswered_threads(repo, number, logins, since=''):
         count += not resolved and not (_author(end) in logins and (end.get('createdAt') or end.get('created_at') or '') >= since)
     return count
 
-
 def compare(repo, older, newer):
     """Status, commits and files (in the shape pr() gives) from older to newer, each a sha or a branch."""
     data = run(['api', f'repos/{repo}/compare/{older}...{newer}'])
     return {**data, 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                               'patch': f.get('patch')} for f in data.get('files') or ()]}
-
 
 def has_path(repo, path):
     try:
@@ -138,10 +130,8 @@ def has_path(repo, path):
     except GhError:
         return False
 
-
 def default_branch(repo):
     return run(['api', f'repos/{repo}', '--jq', '.default_branch'])
-
 
 def login():
     try:
@@ -149,28 +139,45 @@ def login():
     except GhError:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
 
-
 def edited(node):  # an issue comment's GraphQL lastEditedAt (gh-ask-in); GhError where GraphQL is refused, so no answer is read there
     return run(['api', 'graphql', '-f', 'query=query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}', '-f', f'id={node}'])['data']['node']['lastEditedAt']
-
 
 def deployments(repo, since):
     return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: (d.get('created_at') or '') < since) if (d.get('created_at') or '') >= since]
 
-
 def releases(repo, since):
     return pages(f'repos/{repo}/releases', stop=lambda r: (r.get('created_at') or '') < since)
-
 
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a
 
+def enforces_pr(repo, branch):
+    base = f'repos/{repo}'
+    for rule in rules(repo, branch):
+        if rule.get('type') == 'pull_request' and type(rule.get('ruleset_id')) is int:
+            detail = run(['api', f'{base}/rulesets/{rule["ruleset_id"]}'])
+            if detail.get('enforcement') == 'active' and detail.get('bypass_actors') == []:
+                return True
+    try:
+        protection = run(['api', f'{base}/branches/{quote(branch, safe="/")}/protection'])
+    except GhError as exc:
+        if 'HTTP 404' in str(exc):
+            return False
+        raise
+    bypass = (protection.get('required_pull_request_reviews') or {}).get('bypass_pull_request_allowances')
+    return (protection.get('enforce_admins', {}).get('enabled') is True and isinstance(bypass, dict)
+            and all(v == [] for v in bypass.values()))
 
-def required_checks(repo, branch):  # protection then rulesets, each once; the branch read needs read access only, no 404 when unprotected
-    found = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']['contexts']
-    return list(dict.fromkeys(found + [
-        c['context'] for r in rules(repo, branch) if r['type'] == 'required_status_checks' for c in r['parameters']['required_status_checks']]))
+def required_checks(repo, branch, details=False):  # the branch read needs read access only
+    status = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']
+    checks = {c['context']: {'context': c['context'], **({'integration_id': c['app_id']} if (c.get('app_id') or 0) > 0 else {})} for c in status.get('checks') or ()}
+    checks.update((c['context'], c) for r in rules(repo, branch) if r['type'] == 'required_status_checks'
+                  for c in r['parameters']['required_status_checks'])
+    found = {c: checks.get(c, {'context': c}) for c in status['contexts'] + list(checks)}
+    return list(found.values()) if details else list(found)
 
+def empty(repo):
+    return run(['api', f'repos/{repo}/branches?per_page=1']) == []
 
 def file(repo, path, ref=None):
     """A file's text on the default branch (or at ref), or GhError."""
@@ -179,7 +186,6 @@ def file(repo, path, ref=None):
     if not isinstance(data, dict) or data.get('encoding') != 'base64':
         raise GhError(f'{path} is not a file')
     return base64.b64decode(data['content']).decode('utf-8', 'replace')
-
 
 def listing(repo, path, ref):
     """The entries of a directory at ref, or [] when it does not exist."""

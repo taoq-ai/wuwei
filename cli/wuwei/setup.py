@@ -10,12 +10,11 @@ import sys
 from wuwei import gh, guards, ws
 
 ALLOW = ['Bash(git:*)', 'Bash(gh:*)', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
-DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)', 'Bash(gh pr merge --admin:*)', 'Bash(gh repo delete:*)',
+DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirror:*)', 'Bash(gh repo delete:*)',
         'Edit(.wuwei/ledger.jsonl)', 'Write(.wuwei/ledger.jsonl)', 'Edit(.wuwei/ledger/**)', 'Write(.wuwei/ledger/**)']
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
-denied = lambda root: [r for r in DENY if '--admin' not in r or 'admin-merge' not in ws.config(root)['allow']]  # noqa: E731 (#1290)
 GOALS = '''# Goals
 
 One block per goal. The plan's items each name the goal they serve.
@@ -28,13 +27,12 @@ Date:
 Priority: 1
 '''
 
-
 def merge_settings(directory, cloud=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
     path = Path(directory) / '.claude' / 'settings.json'
     data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     permissions = data.setdefault('permissions', {})
-    for key, rules in (('allow', ALLOW), ('deny', denied(directory)), ('ask', ASK)):
+    for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
         current = permissions.setdefault(key, [])
         current.extend(rule for rule in rules if rule not in current)
     for event in EVENTS if cloud else ():
@@ -48,7 +46,6 @@ def merge_settings(directory, cloud=False):
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
 IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a working branch.\n*\n'
-
 
 def vendor(directory):
     """Copy the plugin into the repository's .claude/ for cloud sessions, where a repository's
@@ -67,7 +64,6 @@ def vendor(directory):
         shutil.copy2(agent, claude / 'agents' / agent.name)
     return claude
 
-
 def codex_files(directory):
     """Codex loads agent roles and exec-policy rules from the project's .codex/, not from a plugin:
     WUWEI's roles go there, and its doors as rules (forbidden, or prompt for infrastructure)."""
@@ -76,13 +72,36 @@ def codex_files(directory):
     for role in agents.DESCRIPTIONS:
         ws.atomic_write(base / 'agents' / f'{role}.toml', agents.render_codex(ws.PLUGIN, role, ws.config(directory)['models']))
     pattern = lambda rule: json.dumps(rule[len('Bash('):-len(':*)')].split())  # noqa: E731
-    rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in denied(directory) if r.startswith('Bash(')]
+    rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in DENY if r.startswith('Bash(')]
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
     ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
     return base
 
+def apply_ruleset(repo):
+    path = f'repos/{repo}/rulesets'
+    try:
+        if gh.pages(path + '?includes_parents=true'):
+            return f'{repo}: existing rulesets kept'
+        if gh.empty(repo):
+            return f'{repo}: run setup after the first push'
+        checks = gh.required_checks(repo, gh.default_branch(repo), details=True)
+        rules = [{'type': 'pull_request', 'parameters': {'required_approving_review_count': 0,
+                  **dict.fromkeys(('dismiss_stale_reviews_on_push', 'require_code_owner_review', 'require_last_push_approval',
+                                   'required_review_thread_resolution'), False)}}]
+        if checks:
+            rules.append({'type': 'required_status_checks', 'parameters': {'required_status_checks': checks,
+                          'strict_required_status_checks_policy': False}})
+    except (gh.GhError, AttributeError, KeyError, TypeError):
+        return f'{repo}: rules or branch unreadable'
+    body = {'name': 'WUWEI default branch', 'target': 'branch', 'enforcement': 'active', 'bypass_actors': [],
+            'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}, 'rules': rules}
+    try:
+        gh.run(['api', path, '-X', 'POST', '--input', '-'], input=json.dumps(body))
+    except gh.GhError:
+        return f'{repo}: could not write ruleset with this token'
+    return f'{repo}: default-branch ruleset created'
 
-def init(directory, cloud=False, codex=False):
+def init(directory, cloud=False, codex=False, rulesets=False):
     directory = Path(directory).resolve()
     (base := directory / ws.DIR).mkdir(exist_ok=True)
     from wuwei import upgrade
@@ -103,15 +122,15 @@ def init(directory, cloud=False, codex=False):
         done.append(f'codex: role agents and door rules in {codex_files(directory)} (trust the WUWEI hooks once in Codex)')
     if cloud:
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
+    if rulesets:
+        done.extend(apply_ruleset(repo) for repo in ws.config(directory)['repos'])
     ws.record(directory, 'workspace.init', {'version': ws.version()})
     return done
-
 
 def _levels(rule_types):
     merge = 'wall + refused' if {'pull_request', 'required_status_checks'} <= rule_types else 'refused + detected'
     return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
             'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
-
 
 def doctor(root):
     rows = [('python', 'ok' if sys.version_info >= (3, 11) else 'fail', f'{sys.version.split()[0]} at {sys.executable}')]
@@ -138,7 +157,7 @@ def doctor(root):
         rows.append(('retired config', 'warn', ', '.join(gone) + ': run wuwei init to upgrade the workspace'))
     settings = Path(root) / '.claude' / 'settings.json'
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
-    missing = [r for r in denied(root) if r not in have.get('deny', [])]
+    missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
     seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
     under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''

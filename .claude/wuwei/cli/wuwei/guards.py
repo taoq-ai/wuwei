@@ -12,7 +12,7 @@ import re
 import shlex
 import subprocess
 from tempfile import gettempdir
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from wuwei import evidence, gh, plan, ws
 
@@ -40,8 +40,8 @@ SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.
 WRITE, REPO = ('POST', 'PUT', 'PATCH', 'DELETE'), r'repos/([^/]+/[^/]+)'
 API = ((REPO + '/pulls', ('POST',), 'create'), (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(merge|ccr/auto_merge)', ('PUT',), 'merge'),
        (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(ccr/ready_for_review|requested_reviewers)', ('POST',), 'ready'),  # 7abc, %207: PR 7
-       (REPO + '/(merges|git/refs/.+|contents/.+)', WRITE, 'push'), (REPO, ('DELETE',), 'delete'), (r'(.*/)?\.\.(/.*)?', WRITE, 'dots'),
-       (r'.*(/branches/[^/]+/protection|/rulesets|/statuses/|/collaborators|/hooks|/keys|/actions/secrets|/environments).*',
+       (REPO + '/(merges|git/refs(?:/.+)?|contents/.+)', WRITE, 'push'), (REPO, ('DELETE',), 'delete'), (r'(.*/)?\.\.(/.*)?', WRITE, 'dots'),
+       (r'.*(/branches/.+/protection|/rulesets|/statuses/|/collaborators|/hooks|/keys|/actions/secrets|/environments).*',
         WRITE, 'rules'))  # gh api routes to a door, matched on the whole endpoint
 API_VALUED = set('XfFHqtp') | {'method', 'raw-field', 'field', 'input', 'header', 'jq', 'template', 'preview', 'hostname', 'cache'}
 MUTATIONS = re.compile(r'\w*(mergePullRequest|enablePullRequestAutoMerge|createPullRequest|updateRef|deleteRef|createCommitOnBranch'
@@ -83,21 +83,17 @@ READER_ONLY = ('from a seat, a command naming .wuwei, its config, plan, ledger o
                "own code. The config and the plan change in only the owner's own session: ask the owner.")
 PR_STANDARD = ws.PLUGIN / 'charters' / '_pr.md'
 
-
 def records(path, below=LEDGER, cap=512, name=ws.DIR, bare=True):  # .wuwei (or name), or what lies below it (None: anything), as sh expands it
     win = windows(path)  # a backslash is / on Windows and a name character elsewhere: either reading that names it counts
     return win != path and _records(win, below, cap, name, bare) or _records(path, below, cap, name, bare)
-
 
 def windows(path):  # as Windows reads a path: \ is /, a drive-relative X: goes, and a name drops its :stream, trailing dots and spaces
     parts = re.sub(r'^[A-Za-z]:', '', path.replace('\\', '/')).split('/')
     return '/'.join(p if p in ('.', '..') else re.sub(r':.*', '', p).rstrip('. ') or p for p in parts)
 
-
 def named(n, p):  # p names n as sh globs it, in any case (macOS and Windows), or as a Windows 8.3 short name (WUWEI~1 for .wuwei)
     short = re.fullmatch(r'([^~.]{1,6})~[0-9]+(\.[^.]*)?', p)
     return fnmatchcase(n, p) or fnmatchcase(n, p.lower()) or bool(short) and n.replace('.', '').upper().startswith(short[1].upper())
-
 
 def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in a spelling with more than . * ? (a regex .* is no path)
     if m := re.search(r'\{(?:([^{},]*,[^{}]*)|(\w)\.\.(\w)(\.\.-?[0-9]+)?)\}', path):  # brace expansion, innermost first: {a,b}, {z..a..2}
@@ -108,21 +104,17 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
     return any((p[:1] == '.' or '~' in p) and named(name, p) and (below is None or (bare or bool(re.search(r'[^.*?]', p))) if i + 1 == len(parts) else below is None or any(  # * ? [..] skip a leading dot
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
 
-
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
     return records(path, ('sessions',), cap, '.codex') or records(path, ('projects',), cap, '.claude') and not (keep and re.fullmatch(r'([A-Za-z]:)?/[\w./@+-]*' if WINDOWS else r'/[\w./@+-]*', full) and (  # resolves, links read
         real := Path(realpath(full))).parent.name == 'memory' and real.parent.parent.parent == Path(realpath(ws.PROJECTS)))
 
-
 def progname(word):  # the program a word runs: macOS and Windows find it in any case, Windows by name.exe and a backslash path too
     return re.sub(r'\.exe$', '', PurePosixPath(word.replace('\\', '/')).name.lower())
 
-
 def deny(reason):
     return {'decision': 'deny', 'reason': reason}
-
 
 def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish in 5 s gives
     try:
@@ -130,11 +122,9 @@ def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish
     except (OSError, subprocess.SubprocessError):
         return failed
 
-
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
     match = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$', _git(cwd, 'remote', 'get-url', 'origin'))
     return match[1] if match else ''
-
 
 def current_branch(cwd):
     return _git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
@@ -143,7 +133,6 @@ def current_branch(cwd):
 EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executable`'  # a seat's wuwei, read from the file WUWEI wrote
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
 SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
-
 
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
@@ -173,7 +162,6 @@ def heredocs(command):
                 out[slot], i = '<<< ' + shlex.quote(command[i:end.start()].removesuffix('\n')), end.end()
             pending = []
     return ''.join(out)
-
 
 def segments(command, depth=0):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
@@ -207,7 +195,6 @@ def segments(command, depth=0):
     except ValueError:
         return None
 
-
 def _unwrap(tokens, depth=0):
     argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
@@ -238,7 +225,6 @@ def _unwrap(tokens, depth=0):
     return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
     # commands come from stdin or a file
 
-
 def _staged(parts):  # a file this command writes, then names to any program but git or a reader (a wrapper, cp, gh -F may run it)
     staged, name = set(), lambda w: PurePosixPath(re.sub('^[^=@]*[=@]', '', w)).name
     for argv, targets in parts:
@@ -250,13 +236,26 @@ def _staged(parts):  # a file this command writes, then names to any program but
             r'[^\s\'"(),;]*[./][^\s\'"(),;]*', ' '.join(argv[1:]))} if program in ('tee', 'dd') or program.startswith('python') else set())  # paths
     return False
 
+def _branch(root, repo):
+    return evidence._cached(root, 'default-' + repo.replace('/', '__'), lambda: gh.default_branch(repo), 30)
 
 def _default(root, repo):
     try:
-        return {evidence._cached(root, 'default-' + repo.replace('/', '__'), lambda: gh.default_branch(repo))} if repo else {'main', 'master'}
+        if repo and (branch := _branch(root, repo)):
+            return {branch}
     except gh.GhError:
-        return {'main', 'master'}
+        pass
+    return {'main', 'master'}
 
+def _delegated(root, repo):
+    if os.environ.get('GH_HOST', 'github.com') != 'github.com' or not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
+        return ''
+    try:
+        branch = _branch(root, repo)
+        return branch if branch and evidence._cached(root, 'policy-pr-' + repo.replace('/', '__') + '-' + quote(branch, safe=''),
+                                                     lambda: gh.enforces_pr(repo, branch), 30) else ''
+    except (gh.GhError, AttributeError, KeyError, TypeError):
+        return ''
 
 def _sources(cwd, words):  # each symbolic ref's final target, and the ref git resolves each word to; None if git did not finish
     listed = _git(cwd, 'for-each-ref', '--format=%(refname) %(symref)', failed=None)
@@ -266,8 +265,7 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
 
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
-
-def git_push(root, args, cwd, seat=False):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
+def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
     operands, named = [v for n, v in flags if not n], [n for n, v in flags if n]  # parse-options takes a unique prefix: --mirr is --mirror
     if any(a.startswith('--force') or re.match('-[^-]*f', a) for a in args) or any('mirror'.startswith(n) for n in named):  # git reads a cluster letter by letter: -4f, -qf6, -fo=x
@@ -291,13 +289,40 @@ def git_push(root, args, cwd, seat=False):  # git 2.43 (refspec.c): the last col
         if destination in ('', 'HEAD'):
             destination = '*' if ref == ':' else head  # : pushes each branch both sides hold
         targets.append(destination if '*' in destination else 'refs/heads/' + re.sub('^(refs/)?heads/', '', destination))  # a glob is whole
-    protected = [*_default(root, origin(cwd)), *['wuwei/state'] * seat]  # wuwei sync takes the plan and the config from it
+    protected = _default(root, remote or origin(cwd))  # wuwei sync takes the plan and the config from it
     states = [t for t in targets if seat and (re.fullmatch('refs/heads/wuwei/state-.+', t) or '*' in t and any(  # and every engineer's
         s.startswith(p) or p.startswith(s) for p in [t.partition('*')[0]] for s in STATES))]  # WUWEI_STATE_BRANCH, or a glob that may reach one
-    if hit := [b for b in protected for t in targets if t == 'refs/heads/' + b or '*' in t and fnmatchcase('refs/heads/' + b, t)] + states:
-        return deny(OWNER_ONLY.strip() if hit[0] == 'wuwei/state' or hit[0] in states else f'{"deleting" if deleting else "pushing to"} the default branch {hit[0]} ' + PUSHED)
+    if states or seat and 'refs/heads/wuwei/state' in targets:
+        return deny(OWNER_ONLY.strip())
+    if hit := [b for b in sorted(protected) for t in targets if t == 'refs/heads/' + b or '*' in t and fnmatchcase('refs/heads/' + b, t)]:
+        branch = hit[0]
+        if remote and not deleting and set(targets) == {'refs/heads/' + branch} and (
+                _delegated(root, remote) == branch or len(refspecs) == 1 and _first_push(remote, cwd, branch, refspecs[0])):
+            return None
+        return deny(f'{"deleting" if deleting else "pushing to"} the default branch {branch} ' + PUSHED)
     return None
 
+def _first_push(repo, cwd, branch, refspec):
+    source = refspec.split(':', 1)[0]
+    commit = _git(cwd, '--no-replace-objects', 'cat-file', '-p', source + '^{commit}')
+    try:
+        return (commit.startswith('tree ') and '\nparent ' not in commit.partition('\n\n')[0]
+                and gh.default_branch(repo) == branch and gh.empty(repo) and not gh.rules(repo, branch))
+    except gh.GhError:
+        return False
+
+def _push_repo(cwd, args, command):
+    # A single explicit push remote, after Git's configured URL rewrites.
+    words = [a for a in args if a not in ('-u', '--set-upstream')]
+    if len(words) < 2 or not re.fullmatch(r'git +push +[\w./=@:+-]+(?: +[\w./=@:+-]+)* *', command) or any(
+            a.startswith('-') for a in words):
+        return ''
+    remote = words[0]
+    if _git(cwd, 'config', '--get-regexp', rf'^remote\.{re.escape(remote)}\.(vcs|receivepack)$'):
+        return ''
+    url = _git(cwd, 'remote', 'get-url', '--push', '--all', remote)
+    match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?', url)
+    return match[1] if match else ''
 
 def scratch(cwd, opts, args, command):  # one plain git call pushing to git directories below TEMP: not the working one nor one holding .wuwei
     if not (args and args[0][:1] != '-' and re.fullmatch(r'[ \t]*git([ \t]+[\w./=@:+-]+)+[ \t]*', command) and not any(  # remote first, no cd,
@@ -314,7 +339,6 @@ def scratch(cwd, opts, args, command):  # one plain git call pushing to git dire
         h and own and (c := Path(realpath(h))) != Path(realpath(own)) and any(c.is_relative_to(realpath(t)) for t in TEMP or (gettempdir(), '/tmp'))
         and not any((p / ws.DIR).exists() for p in (c, *c.parents)) for h in homes)
 
-
 def _flags(args, valued, ends=('--',)):  # (name, value) per flag as pflag reads it (a value takes =x, the cluster's rest or the next word)
     out, words = [], iter(args)
     for word in words:
@@ -329,13 +353,11 @@ def _flags(args, valued, ends=('--',)):  # (name, value) per flag as pflag reads
                 rest = '' if rest[:1] == '=' or name in valued else rest
     return out
 
-
 def _repo_number(args, cwd, valued=VALUED | PR_VALUED):  # the last -R (or the URL's repository) and the first positional
     flags = _flags(args, valued)
     url = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)/?', word := next((v for n, v in flags if not n), ''))
     repo = url[1] if url else ([v for n, v in flags if n in ('R', 'repo') and v] or [''])[-1]
     return repo or origin(cwd), int(url[2]) if url else int(word) if word.isascii() and word.isdigit() else None
-
 
 def _draft(args):
     """gh pr create's --draft as pflag reads it (the last wins); a reviewer, --recover, a bad flag or value or a positional: no."""
@@ -343,10 +365,8 @@ def _draft(args):
     return not any(n not in VALUED | UNVALUED or n in VALUED and v is None or n in ('d', 'draft') and v not in (None, *TRUE, *FALSE)
                    for n, v in flags) and ([v in (None, *TRUE) for n, v in flags if n in ('d', 'draft')] or [False])[-1]
 
-
 def _read(cwd, path):
     return Path(cwd, path).read_text(encoding='utf-8') if path != '-' and Path(cwd, path).is_file() else ''  # gh reads - as stdin
-
 
 def _api(args, cwd, alone=True):
     """gh api's method, fields (-XPUT, --method=put, -fk=v, -F k=@file) and endpoint (//, %xx and . read as GitHub does)."""
@@ -354,26 +374,27 @@ def _api(args, cwd, alone=True):
     opts, rest = [('-' * min(len(n), 2) + n, v or '') for n, v in flags if n], [v for n, v in flags if not n]
     pairs = [(f, *kv.split('=', 1)) for f, kv in opts if f in ('-f', '--raw-field', '-F', '--field') and '=' in kv]
     fields = {k: _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v for f, k, v in pairs}
-    data = ''.join(_read(cwd, v) for f, v in opts if f == '--input')
+    files = [v for f, v in opts if f == '--input']
+    data = ''.join(_read(cwd, v) for v in files)
     fields |= dict(re.findall(r'"(head|base|body)"\s*:\s*"((?:\\.|[^"\\])*)"', data))  # the --input file's JSON
     fields |= {'query': fields.get('query', '') + data.encode().decode('unicode_escape', 'replace')} if alone and data else {}  # all of it, \u read
     unread = any(not (alone and _read(cwd, p)) for f, v in opts if (p := v if f == '--input' else v[7:] if f in ('-F', '--field')
                                                                      and v[:7] == 'query=@' else None) is not None)  # stdin, missing, cd
-    draft = (alone and (json.loads(data) if data.lstrip()[:1] == '{' else {}).get('draft') is True if '--input' in dict(opts)  # gh reads
+    body = json.loads(data) if files and alone and data.lstrip().startswith('{') else {}
+    draft = (body.get('draft') is True if files  # gh reads
              else ([f in ('-F', '--field') and v == 'true' for f, k, v in pairs if k == 'draft'] or [False])[-1])  # the file in its own cwd
     method = ([v.upper() for f, v in opts if f in ('-X', '--method')] or ['POST' if fields or '--input' in dict(opts) else 'GET'])[-1]
     endpoint = '/'.join(p for p in unquote(re.sub(r'(?i)^[a-z][\w+.-]*://[^/]*|[?#].*$', '', rest[0] if rest else '')).split('/') if p not in ('', '.'))
     owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
-    return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread
-
+    write = (body if len(files) == 1 and not unread and not pairs and data.lstrip().startswith('{') else None) if files else fields
+    return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write
 
 def gh_command(root, args, cwd, session, command=''):
     if args[:2] == ['pr', 'merge']:
         valued = (VALUED | PR_VALUED) - {'m', 'r'}  # merge's -m and -r are bools; the last --admin or --auto pflag reads wins
         on = lambda name: ([v in (None, *TRUE) for n, v in _flags(args[2:], valued) if n == name] or [False])[-1]  # noqa: E731
-        if on('admin') and 'admin-merge' not in ws.config(root)['allow']:  # the owner's allow key opens --admin to the door
-            return deny('--admin bypasses branch protection; WUWEI never merges around the repository rules.')
-        return merge_door(root, *_repo_number(args[2:], cwd, valued), auto=on('auto'))
+        return merge_door(root, *_repo_number(args[2:], cwd, valued), auto=on('auto'), admin=on('admin'),
+                          delegate=command == shlex.join(['gh', *args]) and not os.environ.get('GH_REPO'))
     if args[:2] == ['repo', 'delete']:
         return deny('deleting a repository is the owner\'s act, never an agent\'s.')
     flag = lambda *names: next((args[i + 1] for i, a in enumerate(args[:-1]) if a in names), '')  # noqa: E731
@@ -383,7 +404,7 @@ def gh_command(root, args, cwd, session, command=''):
     if args[:2] == ['pr', 'ready'] and not undo or args[:2] == ['pr', 'edit'] and any(a.startswith('--add-reviewer') for a in args):
         return ready_door(root, *_repo_number(args[2:], cwd))
     if args[:1] == ['api'] and len(args) > 1:
-        method, endpoint, fields, draft, unread = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
+        method, endpoint, fields, draft, unread, write = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
             re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
         if endpoint.lower() == 'graphql' and unread:
             return deny('a gh api graphql query WUWEI cannot read (stdin, a missing file, a file outside one plain gh call): pass -f query=...')
@@ -394,8 +415,23 @@ def gh_command(root, args, cwd, session, command=''):
                         'edit --add-reviewer (in a cloud session gh api -X POST repos/<o>/<r>/pulls[/<n>/ccr/ready_for_review]).')
         door, m = next(((d, m) for pattern, methods, d in API if method in methods and (m := re.fullmatch(pattern, endpoint, re.I))),
                        ('', None))
+        # Only a plain, explicit GitHub endpoint can use the policy read for this target.
+        explicit = command == shlex.join(['gh', *args]) and endpoint in args and '--hostname' not in args and not any(
+            a.startswith(('--hostname=', '--header', '-H')) for a in args)
         if door in ('merge', 'ready'):
-            return merge_door(root, m[1], int(m[2]), auto=m[3].lower() != 'merge') if door == 'merge' else ready_door(root, m[1], int(m[2]))
+            return merge_door(root, m[1], int(m[2]), auto=m[3].lower() != 'merge', delegate=explicit) if door == 'merge' else ready_door(root, m[1], int(m[2]))
+        if door == 'push' and explicit and write is not None:
+            resource = m[2].lower()
+            if resource.startswith('contents/'):
+                target = write.get('branch')
+            elif resource == 'merges':
+                target = write.get('base', '')
+            else:
+                ref = write.get('ref', '') if resource == 'git/refs' and method == 'POST' else m[2][4:]
+                target = ref.removeprefix('refs/heads/') if isinstance(ref, str) and ref.startswith('refs/heads/') else ''
+            if (not resource.startswith('git/') or method != 'DELETE' and write.get('force', False) in (False, 'false')) and (
+                    delegated := _delegated(root, m[1])) and target in (None, delegated):
+                return leak(root, json.dumps(write, ensure_ascii=False))
         if door in ('push', 'delete', 'rules', 'dots'):
             return deny({'push': f'gh api {method} {endpoint} writes a branch outside a pull request: like pushing to the '
                                  'default branch it is ' + PUSHED, 'dots': f'gh api {endpoint} has a .. segment: spell the '
@@ -409,7 +445,6 @@ def gh_command(root, args, cwd, session, command=''):
         if found or once(root, session, 'pr-standard'):
             return found or {'decision': 'note', 'reason': PR_STANDARD.read_text(encoding='utf-8').strip().replace('<version>', ws.version())}
     return None
-
 
 def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
     """Gates run on the pushed head before review (#1050): a PR opens ready, or a draft leaves draft, at a gated head."""
@@ -426,7 +461,6 @@ def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
                'WUWEI-Item line, passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
     return deny(f'{repo} {branch} {act}:\n' + '\n'.join('- ' + g['text'] for g in found)) if found else None
 
-
 def ready_door(root, repo, number):
     """The flip to ready and a reviewer request on a draft wait for the gates at the PR head: the create door on its head."""
     if not repo or number is None:
@@ -441,9 +475,16 @@ def ready_door(root, repo, number):
     return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in ci)) if ci \
         else create_door(root, repo, pr['headRefName'], pr['baseRefName'], pr['body'], READY, f'{repo}#{number}')
 
-
-def merge_door(root, repo, number, auto=False):
+def merge_door(root, repo, number, auto=False, admin=False, delegate=True):
     """Every merge route (gh pr merge, gh api PUT .../merge, an MCP merge tool) meets one evidence: safety gaps hold it, process fit is recorded."""
+    if repo and number is not None and delegate and (branch := _delegated(root, repo)):
+        try:
+            if gh.run(['api', f'repos/{repo}/pulls/{number}'])['base']['ref'] == branch:
+                return None
+        except (gh.GhError, KeyError, TypeError):
+            pass
+    if admin and 'admin-merge' not in ws.config(root)['allow']:
+        return deny('--admin bypasses branch protection; WUWEI never merges around the repository rules.')
     if not repo or number is None:
         return deny('name the PR by number or URL (and --repo when outside its checkout) so WUWEI can read '
                     'its evidence before the merge.')
@@ -455,7 +496,6 @@ def merge_door(root, repo, number, auto=False):
                                       'process': [g['text'] for g in found if g['kind'] == 'process']})
     return None
 
-
 def once(root, session, topic):
     seen = ws.cache_get(root, f'notes-{session}', 7 * 86400) or []
     if topic in seen:
@@ -463,11 +503,9 @@ def once(root, session, topic):
     ws.cache_put(root, f'notes-{session}', seen + [topic])
     return True
 
-
 def mask(text, canary=''):  # the canary first: a token glued to it would take its 'wuwei' start and leave the rest
     return mask(text.decode('utf-8', 'surrogateescape'), canary).encode('utf-8', 'surrogateescape') if isinstance(text, bytes) \
         else SECRETS.sub('***', text.replace(canary, '***') if canary else text)  # bytes (a verdict file) keep every byte that is no match
-
 
 def leak(root, text):
     canary_file = Path(root) / ws.DIR / 'canary'
@@ -478,11 +516,9 @@ def leak(root, text):
         return deny(f'a secret ({found[0][:6]}...) is in this outward call; remove it before sending.')
     return None
 
-
 def unquoted(text):  # quotes gone, then the escapes $'..' decodes that can spell a word (\x77, \167, \u0077), then backslashes
     return re.sub(r'\\', '', re.sub(r'\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3})', lambda e: chr(min(int(
         e[1].lstrip('xuU'), 8 if e[1][0] in '01234567' else 16), 0x10FFFF)), re.sub('\\$?[\'"]', '', text)))  # at any depth of quoting
-
 
 def bash(root, command, cwd, session, seat=False):  # seat: the payload names an agent_type, so OWNED is not its to write
     try:
@@ -538,7 +574,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(
                     not plain(w) for w in dirs + paths) or any(re.match(r'\.{0,2}(/|$)', normpath(p := join(top, w))) or records(p, None) for w in paths))):
                 return deny(LEDGER_DENIED)
-            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat)) and not scratch(cwd, rest[:i], rest[i + 1:], command):
+            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command))) and not scratch(cwd, rest[:i], rest[i + 1:], command):
                 return found
         found = gh_command(root, argv[1:], cwd, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
         if not found and program in INFRA and INFRA[program] & set(argv[1:]):
@@ -549,7 +585,6 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return found
         soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
     return soft
-
 
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
@@ -595,7 +630,7 @@ def pre_tool(root, payload):
     if tool.startswith('mcp__') and tool.endswith(DOORS['push']):
         branch = str(data.get('branch') or '').removeprefix('refs/heads/')
         return leak(root, json.dumps(data)) or (deny(OWNER_ONLY.strip()) if seat and re.fullmatch('wuwei/state(-.+)?', branch) else deny(
-            f'pushing to the default branch {branch or "(no branch named)"} ' + PUSHED) if not branch or branch in _default(root, repo) else None)
+            f'pushing to the default branch {branch or "(no branch named)"} ' + PUSHED) if (not branch or branch in _default(root, repo)) and not ((protected := _delegated(root, repo)) and branch in ('', protected)) else None)
     if tool.startswith('mcp__') and tool.endswith(DOORS['merge']):
         return leak(root, json.dumps(data)) or merge_door(root, repo, number, auto=tool.endswith('auto_merge'))
     if tool.startswith('mcp__') and tool.endswith(DOORS['create']) and not (data.get('draft') is True and not data.get('reviewers')):

@@ -244,6 +244,12 @@ after each green step, so a restart loses at most one step.
 
 ## 7. The doors
 
+GitHub handles a default-branch push, direct write or merge when WUWEI can verify that the
+branch requires a pull request with no bypass. The refusals below apply when that proof is
+missing. Force pushes, protection writes, and the requirements before ready or reviewer
+requests remain WUWEI doors. `wuwei init --rulesets` creates a ruleset where a configured
+repository has none, after the first commit in an empty repository.
+
 Refused: a merge with safety gaps by any route (`gh pr merge`, a REST PUT on `pulls/<n>/merge` or
 `ccr/auto_merge` in any spelling of method, path, host or `{owner}/{repo}`, a GitHub MCP merge
 tool; arming auto-merge passes while only pending review, permitted CI waits or GitHub's own merge hold remains); a PR
