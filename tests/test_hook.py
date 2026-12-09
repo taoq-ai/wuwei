@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -105,7 +106,8 @@ def reviewer_stop(root, message, active=False, agent='rev1', transcript='/t/agen
 
 
 def test_a_reviewer_must_name_its_verdict_file(root):
-    assert 'Verdict file:' in reviewer_stop(root, 'Looks fine to me.')['reason']
+    reason = reviewer_stop(root, 'Looks fine to me.')['reason']
+    assert 'Verdict file:' in reason and f' under {root.resolve().as_posix()}/.wuwei/verdicts/.' in reason  # never relative to its cwd
 
 
 def test_a_malformed_verdict_is_sent_back_with_the_format(root):
@@ -1143,6 +1145,21 @@ def test_a_verdict_written_in_a_worktree_is_copied_into_the_workspace_and_attest
     copy = root / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md'
     assert copy.read_bytes() == written.read_bytes()
     assert ws.rows(root, 'attest')[0]['data']['path'] == '.wuwei/verdicts/I-1/quality-aaaaaaa.md'
+
+
+def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_workspace(root, monkeypatch, capsys):
+    checkout = root / 'weft'
+    (checkout / '.git').mkdir(parents=True)
+    written = checkout / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md'  # the gate's cwd was the checkout
+    written.parent.mkdir(parents=True)
+    written.write_text(verdict_text())
+    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(launched({
+        'hook_event_name': 'SubagentStop', 'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
+        'last_assistant_message': f'Verdict file: {written}', 'agent_transcript_path': '/t/agent.jsonl', 'cwd': str(checkout)}))))
+    assert hook.main('SubagentStop') == 0 and capsys.readouterr().out == ''
+    assert (root / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md').read_bytes() == written.read_bytes()
+    assert ws.rows(root, 'attest')[0]['data']['path'] == '.wuwei/verdicts/I-1/quality-aaaaaaa.md'
+    assert sorted(p.name for p in (checkout / ws.DIR).iterdir()) == ['verdicts']  # no ledger in the stray folder
 
 
 def worktree_verdict(tmp_path_factory, rel='x/quality-abc1234.md'):

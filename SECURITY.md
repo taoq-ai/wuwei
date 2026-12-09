@@ -252,7 +252,8 @@ The doors and what they leave to the code host are in section 6 of the
 
 - Hooks: SessionStart, PreToolUse, PostToolUse, SubagentStop and Stop run `bin/wuwei hook`.
   PreToolUse answers with the harness's own deny or ask decision. They act only inside a
-  `.wuwei/` workspace; elsewhere they return at once. From a linked git worktree they act in the
+  `.wuwei/` workspace that holds `config.toml`; elsewhere they return at once, and a `.wuwei/`
+  with no `config.toml` (a verdict a seat wrote relative to its cwd) is skipped on the way up. From a linked git worktree they act in the
   workspace of its main checkout, never in a `.wuwei/` inside the worktree; when that checkout
   has none, in the workspace above the worktree. Only a `.git` file redirects, never one above
   the nearest repository or at or above a set-up workspace (one with `config.toml`). A door that cannot
