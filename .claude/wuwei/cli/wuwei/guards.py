@@ -35,7 +35,8 @@ DOOR_WORDS = ((r'\bgit\b', r'\bpush\b'), (r'\bgh\b', r'\b(pr|api|repo)\b'), (r'\
 SECRETS = re.compile(r'gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{22,}|sk-ant-[\w-]{20,}|sk-[A-Za-z0-9]{32,}'
                      r'|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{35}')
 LEDGER, CACHE, OWNED = ('ledger', 'ledger.jsonl', 'canary'), ('ledger', 'ledger.jsonl', 'canary', 'cache'), ('config.toml', 'plan.json', 'goals.md')  # below .wuwei: none, no seat
-SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*(config|plan|sync|ask|watch|init\b[^\n]*--r)\b',))  # door words for a seat only
+CLI = r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*'  # a wuwei call up to its first word, in an unreadable command's text
+SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (CLI + r'(config|plan|sync|ask|watch)\b',), (CLI + r'init\b', r'--r\w*'))  # door words for a seat only
 SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0)(--\0)?(config\0|ask\0|init\0([^\0]*\0)*--r(u(l(e(s(e(t(s)?)?)?)?)?)?)?(\0|$)|sync(\0|$)|watch(\0|$)|plan\0([\s\S]*\0)?(add|park|drop|done|restore|run|session|tier|approve)(\0|$))'  # a seat's wuwei calls that set a key, the plan or the day
 WRITE, REPO = ('POST', 'PUT', 'PATCH', 'DELETE'), r'repos/([^/]+/[^/]+)'
 API = ((r'(.*/)?\.\.(/.*)?', WRITE, 'dots'), (REPO + '/pulls', ('POST',), 'create'), (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(merge|ccr/auto_merge)', ('PUT',), 'merge'),
@@ -330,17 +331,12 @@ def _first_push(repo, cwd, branch, refspec):
         return False
 
 
-def _push_repo(cwd, args, command):
-    # A single explicit push remote, after Git's configured URL rewrites.
+def _push_repo(cwd, args, command):  # a single explicit push remote, after Git's URL rewrites; none with a helper or submodule recursion set
     words = [a for a in args if a not in ('-u', '--set-upstream')]
-    if len(words) < 2 or not re.fullmatch(r'git +push +[\w./=@:+-]+(?: +[\w./=@:+-]+)* *', command) or any(
-            a.startswith('-') for a in words):
+    if len(words) < 2 or not re.fullmatch(r'git +push +[\w./=@:+-]+(?: +[\w./=@:+-]+)* *', command) or any(a.startswith('-') for a in words) or _git(
+            cwd, 'config', '--get-regexp', rf'^(remote\.{re.escape(words[0])}\.(vcs|receivepack)|submodule\.recurse|push\.recursesubmodules)$', failed='?'):
         return ''
-    remote = words[0]
-    if _git(cwd, 'config', '--get-regexp', rf'^remote\.{re.escape(remote)}\.(vcs|receivepack)$'):
-        return ''
-    url = _git(cwd, 'remote', 'get-url', '--push', '--all', remote)
-    match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?', url)
+    match = re.fullmatch(r'(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?', _git(cwd, 'remote', 'get-url', '--push', '--all', words[0]))
     return match[1] if match else ''
 
 
@@ -415,7 +411,11 @@ def _api(args, cwd, alone=True):
 
 
 def gh_command(root, args, cwd, session, command=''):
-    plain = command == shlex.join(['gh', *args])
+    plain, i, path = command == shlex.join(['gh', *args]), 0, []
+    while i < len(args) and len(path) < 2 and args[i] != '--':  # gh's command words first, as cobra finds them: gh pr -R o/A merge 5
+        path += [i] if args[i][:1] not in ('', '-') else []
+        i += 2 if re.fullmatch(r'-[^-=]|--[^=]+', args[i]) and args[i] not in ('-h', '--help') else 1  # a flag with no value in it takes the next word
+    args = [args[j] for j in path] + [a for j, a in enumerate(args) if j not in path]
     if args[:2] == ['pr', 'merge']:
         valued = (VALUED | PR_VALUED) - {'m', 'r'}  # merge's -m and -r are bools; the last --admin or --auto pflag reads wins
         flags = _flags(args[2:], valued)
@@ -563,7 +563,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
                     'and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
-                        re.search(w, text, re.I) for (w,) in SEAT_WORDS * seat))  # #1117
+                        all(re.search(w, text, re.I) for w in d) for d in SEAT_WORDS * seat))  # #1117
     wd = {*re.findall(r'''(?:-C|--chdir|-D)[=\s]*['"]?([^\s'"]+)''', command)}  # env -C, sudo -D
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
