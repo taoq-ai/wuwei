@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.9.0](https://github.com/taoq-ai/wuwei/compare/v5.8.3...v5.9.0) (2026-12-10)
+
+
+### Features
+
+* defer default-branch enforcement to GitHub ([#1342](https://github.com/taoq-ai/wuwei/issues/1342)) ([f8b8616](https://github.com/taoq-ai/wuwei/commit/f8b86165dbb3c16cfa0e9043fba0ad19dbc75ce5))
+
 ## [5.8.3](https://github.com/taoq-ai/wuwei/compare/v5.8.2...v5.8.3) (2026-12-10)
 
 
