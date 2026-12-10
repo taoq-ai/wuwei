@@ -110,3 +110,10 @@ def test_an_unreadable_login_adopts_nothing_and_the_board_and_idle_still_run(roo
     assert not evidence.owner_approved(root, 'acme/app', fake.prs['42'])
     assert cli.main(['idle']) == 2 and capsys.readouterr().out.startswith('unknown:')  # no planner transcript: its normal rule
     assert ws.cache_get(root, 'login', 86400) is None  # a failure is never cached as a login
+
+
+def test_the_bot_login_is_never_the_owner_when_both_identity_reads_are_refused(root, fake, monkeypatch):
+    refuse(monkeypatch, fake, 'user', 'viewer')
+    monkeypatch.setenv('WUWEI_BOT_LOGIN', 'ci-app[bot]')  # WUWEI_OWNER unset: the bot's own approval must not count (#1344)
+    fake.prs['42'] = make_pr(reviews=(('ci-app[bot]', 'APPROVED'),))
+    assert evidence.owner_login(root) == '(unknown)' and not evidence.owner_approved(root, 'acme/app', fake.prs['42'])
