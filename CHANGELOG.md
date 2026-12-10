@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.8.3](https://github.com/taoq-ai/wuwei/compare/v5.8.2...v5.8.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **gh:** use the configured bot login when App identity reads are refused ([#1344](https://github.com/taoq-ai/wuwei/issues/1344)) ([c74a330](https://github.com/taoq-ai/wuwei/commit/c74a330ef0c2cc0b8f9e9b4abd806aed91caa3ae))
+
+
+### Tests
+
+* benchmark hook process latency in CI ([#1341](https://github.com/taoq-ai/wuwei/issues/1341)) ([e055c4f](https://github.com/taoq-ai/wuwei/commit/e055c4f1b04c9bd42de900d6879c1434e7ded2fa))
+
 ## [5.8.2](https://github.com/taoq-ai/wuwei/compare/v5.8.1...v5.8.2) (2026-12-09)
 
 
