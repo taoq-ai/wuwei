@@ -3151,6 +3151,12 @@ def test_github_delegation_reads_the_push_url(root, guarded_b, monkeypatch):
     assert 'pushing to the default branch' in guards.bash(root, 'git push origin main', '.', 's1')['reason']
 
 
+def test_github_delegation_needs_a_readable_git_config(root, delegated_github, monkeypatch):
+    url = 'https://github.com/o/A.git'  # git config times out: what it would send the push to is unknown
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: kw.get('failed', '') if args[:1] == ('config',) else url if args[:1] == ('remote',) else '')
+    assert 'pushing to the default branch' in guards.bash(root, 'git push origin main', '.', 's1')['reason']
+
+
 GIT = guards._git  # the real one: fixtures replace it
 
 
