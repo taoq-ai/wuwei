@@ -16,8 +16,7 @@ what you produced and says what is still missing (`wuwei status`, `wuwei evidenc
   under the WIP limit and the seat ceiling (`planner.md`, Running the work 1). When the queue runs dry, plan
   from the goals. Arm `/wuwei-watch` on a schedule at the start of the session.
 - WUWEI refuses only: force pushes and protection writes; default-branch pushes, direct writes and merges
-  when GitHub cannot be verified to require a PR with no bypass (merges with safety gaps and
-  admin merges without the owner's `allow = ["admin-merge"]`); secrets in outward
+  when GitHub policy cannot be verified for the target; admin merges in every repo; secrets in outward
   calls; ledger edits; forged hook calls; questions the process answers; a PR opened ready, marked
   ready or given reviewers before its gates pass.
 - With `auto-approve` in the owner's `allow`, the plan view and plan add approve items on an

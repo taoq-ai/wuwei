@@ -805,7 +805,7 @@ def test_a_malformed_verdict_denies_the_handback_with_its_shape_errors(root):
     write_verdict(root, verdict_text(verdict='FIX', findings='- [high] the retry loop never ends'))
     out = handback(root, f'Reviewed.\nVerdict file: {VERDICT_1067}')['hookSpecificOutput']
     assert out['permissionDecision'] == 'deny'
-    assert 'the retry loop never ends' in out['permissionDecisionReason'] and verdict.FORMAT in out['permissionDecisionReason']
+    assert 'the retry loop never ends' in out['permissionDecisionReason'] and verdict.format_guide() in out['permissionDecisionReason']
     assert not ws.rows(root, 'attest')
 
 

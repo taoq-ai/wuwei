@@ -36,12 +36,17 @@ capability spec and `tasks.md` all checked.
 
 WUWEI refuses: a merge with safety gaps; a PR opened ready, marked ready or given reviewers before
 its gates pass (a draft opens first); a force push, a push to or deletion of the default branch;
-admin merges (unless the config holds `allow = ["admin-merge"]`), protection, status and access writes through `gh api`; a secret or the workspace
+admin merges (`--admin` is always refused), protection, status and access writes through `gh api`; a secret or the workspace
 canary in an outward call; writes to the ledger (`.wuwei/ledger/`); a hand-made `wuwei hook` call;
 and a question to the owner that the process answers. Infrastructure commands ask the owner through
 the harness. With `owner-on-github` in `allow`, every owner question and infrastructure command is
 refused in the session instead: questions go to GitHub through `wuwei ask`, and an infrastructure
 step parks its item for the owner to run. Everything else passes and is recorded.
+
+Eligible default-branch pushes, direct writes and merges defer to GitHub when WUWEI verifies
+a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
+specify its repository with `-R` or `--repo` in a plain command.
+Seats cannot run `wuwei init --rulesets`.
 
 ## Andon
 

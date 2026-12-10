@@ -98,10 +98,3 @@ def render(root):
             '<title>WUWEI plan</title><style>body{margin:0;padding:16px;background:#F4FAF8}@media '
             f'(prefers-color-scheme: dark){{body{{background:#102622}}}}</style></head><body>{fragment}</body></html>')
     return page, '\n'.join(summary), line
-
-
-def write(root):
-    page, summary, line = render(root)
-    path = Path(root) / ws.DIR / 'plan.html'
-    ws.atomic_write(path, page)
-    return path, summary, line

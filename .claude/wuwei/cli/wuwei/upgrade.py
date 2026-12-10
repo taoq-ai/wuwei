@@ -35,7 +35,7 @@ def config(root):
     if not backup.exists():
         backup.write_text((Path(root) / ws.DIR / 'config.toml').read_text(encoding='utf-8'), encoding='utf-8')
     ws.write_config(root, ws.config(root))
-    return [f'config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
+    return ['config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
 
 
 def goals(root):
@@ -50,25 +50,13 @@ def goals(root):
     return [f'goals: copied from {found.relative_to(root)}']
 
 
-def _scores(row, framework):
-    score = row.get('score') if isinstance(row.get('score'), dict) else {}
-    try:
-        if framework == 'wsjf':
-            return {'value': score['value'], 'time': score['time_criticality'], 'risk': score['risk_reduction'], 'size': score['job_size']}
-        return {key: score[key] for key in ('reach', 'impact', 'confidence', 'effort')}
-    except KeyError:
-        return None
-
-
 def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
-    scores = _scores(row, framework)
+    keys = ('value', 'time_criticality', 'risk_reduction', 'job_size') if framework == 'wsjf' else plan.FIELDS['rice']
+    old = row.get('score') if isinstance(row.get('score'), dict) else {}
+    scores = dict(zip(plan.FIELDS.get(framework, plan.FIELDS['rice']), (old[k] for k in keys))) if old.keys() >= set(keys) else {}
     item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
             'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
-            'framework': framework, 'scores': scores or {}, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
-    try:
-        item['score'] = plan.score(framework, scores) if scores else 0
-    except ValueError:
-        item['score'] = 0
+            'framework': framework, 'scores': scores, 'score': 0, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
     plan.save(root, plan.items(root) + [item])
     ws.record(root, 'item.added', {'id': item_id, 'goal': item['goal'], 'repo': item['repo'], 'imported': True})
 

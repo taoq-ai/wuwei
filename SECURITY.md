@@ -243,8 +243,7 @@ query WUWEI cannot read is refused: `--input -`, `-F query=@-`, a missing or emp
 `--input` or `-F query=@` file outside one plain `gh` call; an `--input` file WUWEI reads has its
 whole text, JSON escapes decoded, checked for those mutations. Any REST write on
 `repositories/<id>/...` is refused with the `repos/<owner>/<repo>` spelling to use. `gh pr merge`
-reads `--admin` and `--auto` the way pflag does. When WUWEI cannot verify GitHub enforcement,
-`--admin` is refused unless the owner sets `allow = ["admin-merge"]` to use the evidence checks. The last
+reads `--admin` and `--auto` the way pflag does. WUWEI always refuses `--admin`. A CLI merge can defer only when a plain command names the PR by GitHub URL or names the repository with `-R` or `--repo`. The last
 `--auto` wins, and `--auto` read as another flag's value (`-t --auto`) does not count. The GitHub MCP
 tools `push_files`, `create_or_update_file` and `delete_file` are refused on the default branch or
 with no branch, unless WUWEI can defer to GitHub. A draft pull request create passes before its gates (`--draft`, a JSON `draft: true`

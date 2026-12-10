@@ -158,4 +158,3 @@ def restore(cwd):
         return Path(top)
     if not stray:
         shutil.rmtree(base)
-    return None

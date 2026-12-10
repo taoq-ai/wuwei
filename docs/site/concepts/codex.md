@@ -24,6 +24,11 @@ That writes what a Codex plugin cannot carry:
 - WUWEI's doors as exec-policy rules in `.codex/rules/wuwei.rules` (force pushes, admin merges and
   repository deletion forbidden; infrastructure applies and destroys prompted).
 
+WUWEI always refuses `gh pr merge --admin`. Eligible default-branch pushes, direct writes and
+merges defer to GitHub when WUWEI verifies
+a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
+specify its repository with `-R` or `--repo` in a plain command.
+
 Codex asks you to trust a new or changed hook before it runs: trust WUWEI's five hooks once, and again
 after an upgrade changes them. Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and
 Linux, and through `cmd.exe` on Windows, where it reads each hook's `commandWindows` entry:

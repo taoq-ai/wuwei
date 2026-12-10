@@ -247,8 +247,10 @@ after each green step, so a restart loses at most one step.
 GitHub handles a default-branch push, direct write or merge when WUWEI can verify that the
 branch requires a pull request with no bypass. The refusals below apply when that proof is
 missing. Force pushes, protection writes, and the requirements before ready or reviewer
-requests remain WUWEI doors. `wuwei init --rulesets` creates a ruleset where a configured
-repository has none, after the first commit in an empty repository.
+requests remain WUWEI doors. A CLI merge can defer only when a plain command names the PR by
+GitHub URL or names the repository with `-R` or `--repo`. In the owner's session,
+`wuwei init --rulesets` creates a ruleset where a configured repository has none, after the first
+commit in an empty repository.
 
 Refused: a merge with safety gaps by any route (`gh pr merge`, a REST PUT on `pulls/<n>/merge` or
 `ccr/auto_merge` in any spelling of method, path, host or `{owner}/{repo}`, a GitHub MCP merge
@@ -266,7 +268,7 @@ exact gap there; a review-triggered status is review evidence, never CI, and a r
 request is not read: gates start at push, in parallel with CI, and a red check found after they
 pass goes back to the builder, its fix a new head under the delta rule (#1221);
 `--admin` (and `--admin=true` in any spelling pflag reads as true; `--auto` counts only where pflag
-reads it as the flag), unless the config holds `allow = ["admin-merge"]`, when it meets the merge door; a `gh api` write to an endpoint under `repositories/<id>` (spell it
+reads it as the flag), in every repository; a `gh api` write to an endpoint under `repositories/<id>` (spell it
 `repos/<owner>/<repo>`); a `gh api graphql` query WUWEI cannot read (`--input -`, `-F query=@-`, a
 missing file, or a file outside one plain one-line `gh` call); `gh api` writes to protection, rulesets, statuses,
 collaborators, hooks, keys, secrets and environments; `gh api` writes to `merges`, `git/refs/` or
@@ -424,7 +426,7 @@ and a push leaves a branch copy changed since the last sync, so neither side ove
 plugin into a repository's `.claude/` for cloud sessions, where repository plugins do not load.
 
 The report: plan passes and checkpoints with the diff since the last, the board, merges through the
-check or as exceptions, the doors, owner prompts, seats and verdicts, learning (escapes traced to
+check, under GitHub's rules or as exceptions, the doors, owner prompts, seats and verdicts, learning (escapes traced to
 gates with confidence, change failure rate and raised tiers, unplanned PRs, gate yield, tokens by
 role, each seat by model and effort, open exceptions, the weekly sample), telemetry, ledger integrity. DORA comes from the code
 host alone. Day keys: the report and its folder (`wuwei report`, `wuwei close`), the retro, the ledger and

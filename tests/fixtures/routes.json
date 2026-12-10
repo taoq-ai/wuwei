@@ -43,6 +43,7 @@
     {"command": "git push origin main", "source": "docs/site/concepts/doors.md:11, skills/wuwei-rules/SKILL.md:41", "verdict": "push"},
     {"command": "git push origin --delete main", "source": "docs/site/concepts/doors.md:11", "verdict": "push"},
     {"command": "gh api -X PATCH repos/o/r/git/refs/heads/main -F force=true", "source": "item doors-by-rest acceptance 6", "verdict": "push"},
+    {"command": "gh api -X POST repos/o/r/git/refs -f ref=refs/heads/feature", "source": "item WUWEI-DEFER-TO-GITHUB REST branch creation", "verdict": "push"},
     {"command": "gh api -X PUT repos/o/r/contents/a.md -f branch=main", "source": "item doors-by-rest acceptance 6", "verdict": "push"},
     {"command": "gh api -X POST repos/o/r/merges", "source": "item doors-by-rest acceptance 6", "verdict": "push"},
     {"command": "gh api -q= -X PATCH repos/o/r/git/refs/heads/main", "source": "security gate doors-by-rest at bf5ae3a (gh 2.89.0 sent it; an empty attached value is a value)", "verdict": "push"},
