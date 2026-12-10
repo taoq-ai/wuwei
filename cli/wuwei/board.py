@@ -60,7 +60,8 @@ def adopted(root, repo, prs, keep):
         login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
     except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
-        return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
+        if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
+            return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 
