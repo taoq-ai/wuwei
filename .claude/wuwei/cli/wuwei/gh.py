@@ -1,6 +1,7 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
 import json
+import os
 import re
 import subprocess
 from urllib.parse import quote
@@ -146,8 +147,14 @@ def default_branch(repo):
 def login():
     try:
         return run(['api', 'user', '--jq', '.login'])
-    except GhError:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
-        return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
+    except GhError as exc:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
+        try:
+            return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
+        except GhError:
+            bot = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+            if bot.endswith('[bot]') and 'HTTP 403' in str(exc) and 'Resource not accessible by integration' in str(exc):
+                return bot  # cloud sessions can refuse GraphQL too (#1343)
+            raise
 
 
 def edited(node):  # an issue comment's GraphQL lastEditedAt (gh-ask-in); GhError where GraphQL is refused, so no answer is read there
