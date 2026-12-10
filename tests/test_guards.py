@@ -2914,7 +2914,8 @@ def test_sed_in_place_in_any_spelling_is_a_write(root, repo, flag):
 @pytest.mark.parametrize('policy,allowed', [('strict', True), ('classic', True), ('admin', False),
                                             ('hidden', False), ('classic-hidden', False), ('classic-bypass', False),
                                             ('none', False), ('failure', False), ('classic-off', False),
-                                            ('mixed-classic', False), ('mixed-rulesets', False), ('protection-403', False)])
+                                            ('mixed-classic', False), ('mixed-rulesets', False), ('protection-403', False),
+                                            ('classic-no-reviews', False), ('rulesets-no-pr', False)])
 @pytest.mark.parametrize('command', ['git push origin main', 'gh api -X PUT repos/o/r/contents/a',
                                       'gh api -X PATCH repos/o/r/git/refs/heads/main',
                                       'gh pr merge 5 --repo o/r --admin', 'gh pr merge 5 --repo o/r'])
@@ -2927,6 +2928,8 @@ def test_github_default_branch_policy(root, fake, monkeypatch, policy, allowed, 
         if endpoint == 'repos/o/r/rules/branches/main':
             if policy == 'failure':
                 raise gh.GhError('HTTP 503')
+            if policy == 'rulesets-no-pr':
+                return [{'type': 'non_fast_forward', 'ruleset_id': 9}, {'type': 'deletion', 'ruleset_id': 9}]
             return ([] if policy.startswith('classic') or policy == 'none' else [{'type': 'pull_request', 'ruleset_id': 9}]) + (
                 [{'type': 'required_status_checks', 'ruleset_id': 10}] if policy == 'mixed-rulesets' else [])
         if endpoint == 'repos/o/r/rulesets/9':
@@ -2940,6 +2943,8 @@ def test_github_default_branch_policy(root, fake, monkeypatch, policy, allowed, 
                 raise gh.GhError('HTTP 404')
             if policy == 'mixed-classic':
                 return {'enforce_admins': {'enabled': False}, 'required_status_checks': {'contexts': ['ci']}}
+            if policy == 'classic-no-reviews':
+                return {'enforce_admins': {'enabled': True}, 'required_status_checks': {'contexts': ['ci']}}
             reviews = {} if policy == 'classic-hidden' else {'bypass_pull_request_allowances': {
                 'users': ['admin'] if policy == 'classic-bypass' else []}}
             return {'enforce_admins': {'enabled': policy != 'classic-off'}, 'required_pull_request_reviews': reviews}
@@ -3086,7 +3091,9 @@ def test_github_delegation_records_merge_for_report(root, delegated_github):
     assert "o/A#5 merged under GitHub's rules" in report.day(root)
 
 
-@pytest.mark.parametrize('command', ['wuwei init --rulesets', 'wuwei init . --rulesets', "wuwei init '' --rulesets", 'python -m wuwei init --r'])
+@pytest.mark.parametrize('command', ['wuwei init --rulesets', 'wuwei init . --rulesets', "wuwei init '' --rulesets", 'python -m wuwei init --r',
+                                     "wuwei init $'--rulesets'", 'sh bin/wuwei init --rulesets', 'sh <<EOF\nwuwei init --rulesets\nEOF',
+                                     "bash <<< 'wuwei init --ru'", 'echo --rulesets | xargs wuwei init', "echo 'wuwei init --rulesets' | bash"])
 def test_init_rulesets_is_owner_only(root, command):
     assert OWNER_ONLY in guards.bash(root, command, '.', 's1', seat=True)['reason']
     assert guards.bash(root, command, '.', 's1') is None
@@ -3108,3 +3115,55 @@ def test_doctor_names_delegated_and_guarded_repos(root, delegated_github, monkey
     monkeypatch.setattr(gh, 'run', lambda args: [] if args[1].startswith('repos/o/B/rules/branches/') else run(args))
     rows = {name: detail for name, _, detail in setup.doctor(root)}
     assert rows['o/A'] == 'delegated' and rows['o/B'] == 'guarded'
+
+
+@pytest.fixture
+def guarded_b(delegated_github, monkeypatch):
+    """o/A delegated, o/B guarded (no rules on its default branch)."""
+    from wuwei import gh
+    run = gh.run
+    monkeypatch.setattr(gh, 'run', lambda args: [] if args[1].startswith('repos/o/B/rules/branches/') else run(args))
+    return delegated_github
+
+
+@pytest.mark.parametrize('command,reason', [
+    ('gh pr -R o/A merge 5 --admin', '--admin bypasses'), ('gh -R o/A pr merge 5 --admin', '--admin bypasses'),
+    ('gh pr --repo o/B merge 5', 'o/B#5 is not ready'), ('gh --repo=o/B pr merge 5', 'o/B#5 is not ready'),
+    ('gh -X PUT api repos/o/B/pulls/5/merge', 'o/B#5 is not ready'), ('gh pr merge 5 -R o/A $X', 'o/A#5 is not ready'),
+    ('GH_HOST=ghe.example gh pr merge 5 -R o/A', 'o/A#5 is not ready'), ('gh pr merge 5 -R o/A --repo=', 'o/A#5 is not ready'),
+    ('GH_HOST=ghe.example gh api -X PUT repos/o/A/pulls/5/merge', 'o/A#5 is not ready'),
+])
+def test_github_delegation_binds_every_merge_spelling(root, guarded_b, command, reason):
+    """A repo flag before the subcommand, a word gh may split ($X may hold -R o/B), another host or an empty last --repo meet the
+    merge door's evidence, and --admin is refused wherever it stands."""
+    assert reason in guards.bash(root, command, '.', 's1')['reason']
+    assert guards.bash(root, 'gh pr -R o/A merge 5', '.', 's1') is None
+
+
+def test_github_delegation_merges_only_into_the_delegated_branch(root, delegated_github):
+    delegated_github.prs['5']['baseRefName'] = 'release'
+    assert 'o/A#5 is not ready' in guards.bash(root, 'gh pr merge 5 -R o/A', '.', 's1')['reason']
+
+
+def test_github_delegation_reads_the_push_url(root, guarded_b, monkeypatch):
+    urls = {('remote', 'get-url', 'origin'): 'https://github.com/o/A.git', ('remote', 'get-url', '--push', '--all', 'origin'): 'https://github.com/o/B.git'}
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: urls.get(args, ''))
+    assert 'pushing to the default branch' in guards.bash(root, 'git push origin main', '.', 's1')['reason']
+
+
+GIT = guards._git  # the real one: fixtures replace it
+
+
+@pytest.mark.skipif(not shutil.which('git'), reason='needs git')
+@pytest.mark.parametrize('config', [(), ('submodule.recurse', 'true'), ('push.recurseSubmodules', 'on-demand'), ('push.recurseSubmodules', 'check')])
+def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github, monkeypatch, tmp_path_factory, config):
+    """git config that recurses a push into submodules reaches repositories whose policy WUWEI never read: the guarded path."""
+    clone = tmp_path_factory.mktemp('clone')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    for args in (('init', '-q', '-b', 'main'), ('commit', '-q', '--allow-empty', '-m', 'x'), ('remote', 'add', 'origin', 'https://github.com/o/A.git'),
+                 *[('config', *config)] * bool(config)):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=clone, check=True)
+    monkeypatch.setattr(guards, '_git', GIT)
+    result = guards.bash(root, 'git push origin main', str(clone), 's1')
+    assert (result is None) is (not config), result
