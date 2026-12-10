@@ -3,7 +3,7 @@ import datetime
 import pytest
 
 from conftest import answered, make_pr, write_plan
-from wuwei import evidence, report, ws
+from wuwei import __main__ as cli, evidence, gh, report, ws
 
 
 def test_the_report_lists_the_day_and_what_slipped(root, fake):
@@ -39,6 +39,23 @@ def test_close_is_a_checkpoint_the_next_pass_reopens(root, fake):
     path = report.close(root)
     assert path.is_file() and ws.rows(root, 'day.closed')
     assert report.close(root) == path
+
+
+def test_close_writes_the_report_with_the_github_app_pr(root, fake, monkeypatch):
+    def run(args):
+        if args[:2] == ['api', 'user']:
+            raise gh.GhError('gh: Resource not accessible by integration (HTTP 403)')
+        return fake(args)
+
+    fake.graphql = False
+    fake.prs['51'] = make_pr(number=51, body='App change', author='ci-app[bot]')
+    monkeypatch.setattr(gh, 'run', run)
+    monkeypatch.setenv('WUWEI_BOT_LOGIN', 'ci-app[bot]')
+    monkeypatch.chdir(root)
+    assert cli.main(['close']) == 0
+    path = root / '.wuwei' / 'days' / ws.local_day() / 'report.md'
+    board_text = path.read_text(encoding='utf-8').split('## Board\n', 1)[1].split('\n## Merges', 1)[0]
+    assert '(acme/app#51)' in board_text
 
 
 def merged(fake, number, title, at, created=None):
