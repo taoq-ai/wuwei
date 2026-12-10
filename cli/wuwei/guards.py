@@ -412,7 +412,7 @@ def _api(args, cwd, alone=True):
 
 def gh_command(root, args, cwd, session, command=''):
     plain, i, path = command == shlex.join(['gh', *args]), 0, []
-    while i < len(args) and len(path) < 2 and args[i] != '--':  # gh's command words first, as cobra finds them: gh pr -R o/A merge 5
+    while i < len(args) and len(path) < 2 and args[i] != '--' and [args[j] for j in path] != ['api']:  # gh's command words first, as cobra finds them: gh pr -R o/A merge 5 (api is a leaf)
         path += [i] if args[i][:1] not in ('', '-') else []
         i += 2 if re.fullmatch(r'-[^-=]|--[^=]+', args[i]) and args[i] not in ('-h', '--help') else 1  # a flag with no value in it takes the next word
     args = [args[j] for j in path] + [a for j, a in enumerate(args) if j not in path]
