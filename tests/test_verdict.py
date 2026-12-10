@@ -73,7 +73,7 @@ def test_a_verdict_written_before_the_pr_opens_names_only_the_repository():
 def test_the_pr_line_wording_says_gates_run_before_the_draft_pr_exists():
     errors = verdict.parse(verdict_text(pr='app#x'))['errors']
     assert any('<owner/repo> before its draft PR exists' in e for e in errors)
-    assert '<owner/repo> alone before its draft PR exists' in verdict.FORMAT
+    assert '<owner/repo> alone before its draft PR exists' in verdict.format_guide()
 
 
 @pytest.mark.parametrize('note', ['- [low] infra/README.md blocks: no. x', '- [low] research.md:R4 blocks: no. x',

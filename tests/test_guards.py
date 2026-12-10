@@ -1939,19 +1939,9 @@ def test_merge_reads_a_false_or_swallowed_admin_as_off(root, fake):
     assert guards.bash(root, 'gh pr merge 5 -R o/r --auto -t --admin', '/repo', 's1') is None  # -t's subject
 
 
-def test_admin_merge_meets_the_merge_door_only_when_the_owner_allows_it(root, fake, monkeypatch):
-    """#1290: allow = ["admin-merge"] in .wuwei/config.toml turns the --admin deny into the merge door; without it, as today."""
-    from test_evidence import attest
-    monkeypatch.setattr(guards, 'origin', lambda cwd: 'o/r')
-    write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'o/r', 'tier': 'light'}])
-    fake.prs['5'] = {**make_pr(number=5), 'mergeableState': 'blocked'}
-    attest(root, 'quality', pr='o/r#5')
-    assert '--admin' in guards.bash(root, 'gh pr merge 5 --admin', '/repo', 's1')['reason']
+def test_admin_merge_is_refused_even_with_admin_merge_in_allow(root):
     ws.set_config(root, 'allow', 'admin-merge')
-    assert guards.bash(root, 'gh pr merge 5 --admin', '/repo', 's1') is None
-    assert ws.rows(root, 'merge.checked')[-1]['data']['pr'] == 'o/r#5'
-    fake.prs['5']['statusCheckRollup'] = [{'name': 'test', 'conclusion': 'FAILURE', 'status': 'COMPLETED'}]
-    assert '- CI failing: test' in guards.bash(root, 'gh pr merge 5 --admin', '/repo', 's1')['reason']
+    assert '--admin' in guards.bash(root, 'gh pr merge 5 --admin', '/repo', 's1')['reason']
 
 
 MARK = {'query': 'mutation{markPullRequestReadyForReview(input:{pullRequestId:"X"}){clientMutationId}}'}
@@ -2919,3 +2909,267 @@ def test_sed_in_place_in_any_spelling_is_a_write(root, repo, flag):
     assert 'the ledger is written only' in guards.pre_tool(root, bash(f'sed {flag} s/a/b/ .wuwei/ledger/x.jsonl'))['reason'], flag
     assert OWNER_ONLY in guards.pre_tool(root, {**bash(f'sed {flag} s/a/b/ .wuwei/plan.json'), 'agent_type': 'b'})['reason'], flag
     assert guards.pre_tool(root, bash(f'sed {flag} s/a/b/ src/x.py')) is None, flag
+
+
+@pytest.mark.parametrize('policy,allowed', [('strict', True), ('classic', True), ('admin', False),
+                                            ('hidden', False), ('classic-hidden', False), ('classic-bypass', False),
+                                            ('none', False), ('failure', False), ('classic-off', False),
+                                            ('mixed-classic', False), ('mixed-rulesets', False), ('protection-403', False),
+                                            ('classic-no-reviews', False), ('rulesets-no-pr', False)])
+@pytest.mark.parametrize('command', ['git push origin main', 'gh api -X PUT repos/o/r/contents/a',
+                                      'gh api -X PATCH repos/o/r/git/refs/heads/main',
+                                      'gh pr merge 5 --repo o/r --admin', 'gh pr merge 5 --repo o/r'])
+def test_github_default_branch_policy(root, fake, monkeypatch, policy, allowed, command):
+    from wuwei import gh
+    fake.prs['5'] = make_pr(number=5, files=('src/app.py',))
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            if policy == 'failure':
+                raise gh.GhError('HTTP 503')
+            if policy == 'rulesets-no-pr':
+                return [{'type': 'non_fast_forward', 'ruleset_id': 9}, {'type': 'deletion', 'ruleset_id': 9}]
+            return ([] if policy.startswith('classic') or policy == 'none' else [{'type': 'pull_request', 'ruleset_id': 9}]) + (
+                [{'type': 'required_status_checks', 'ruleset_id': 10}] if policy == 'mixed-rulesets' else [])
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'enforcement': 'active'} if policy == 'hidden' else {'enforcement': 'active', 'bypass_actors': [{'actor_type': 'RepositoryRole'}] if policy == 'admin' else []}
+        if endpoint == 'repos/o/r/rulesets/10':
+            return {'enforcement': 'active', 'bypass_actors': [{'actor_type': 'RepositoryRole'}]}
+        if endpoint == 'repos/o/r/branches/main/protection':
+            if policy == 'protection-403':
+                raise gh.GhError('HTTP 403')
+            if not (policy.startswith('classic') or policy == 'mixed-classic'):
+                raise gh.GhError('HTTP 404')
+            if policy == 'mixed-classic':
+                return {'enforce_admins': {'enabled': False}, 'required_status_checks': {'contexts': ['ci']}}
+            if policy == 'classic-no-reviews':
+                return {'enforce_admins': {'enabled': True}, 'required_status_checks': {'contexts': ['ci']}}
+            reviews = {} if policy == 'classic-hidden' else {'bypass_pull_request_allowances': {
+                'users': ['admin'] if policy == 'classic-bypass' else []}}
+            return {'enforce_admins': {'enabled': policy != 'classic-off'}, 'required_pull_request_reviews': reviews}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: {
+        ('remote', 'get-url', 'origin'): 'https://github.com/o/r.git',
+        ('remote', 'get-url', '--push', '--all', 'origin'): 'https://github.com/o/r.git',
+    }.get(args, ''))
+    assert (guards.bash(root, command, '.', 's1') is None) is (allowed and '--admin' not in command)
+    if command.startswith('gh '):
+        assert 'a secret' in guards.bash(root, command + ' github_pat_' + 'a' * 24, '.', 's1')['reason']
+
+
+def test_empty_github_repo_allows_only_a_single_root_push(root, fake, monkeypatch):
+    from wuwei import gh
+    branches, parents = [], 'tree ' + 'c' * 40 + '\n\nroot commit'
+    def api(args):
+        path = args[1].split('?')[0]
+        if path == 'repos/o/r/branches':
+            return branches[:]
+        if path == 'repos/o/r/branches/main/protection':
+            raise gh.GhError('HTTP 404')
+        return fake(args)
+    def git(cwd, *args, **kw):
+        if 'cat-file' in args:
+            return parents
+        if args[:2] == ('remote', 'get-url'):
+            return 'https://github.com/o/r.git'
+        return ''
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', git)
+    assert guards.bash(root, 'git push origin main', '.', 's1') is None
+    parents = 'tree x\nparent y\n\nchild commit'
+    assert guards.bash(root, 'git push origin main', '.', 's1')['decision'] == 'deny'
+    parents = 'tree x\n\nroot commit'
+    branches.append({'name': 'main'})
+    assert guards.bash(root, 'git push origin main', '.', 's1')['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('command,allowed', [
+    ('git push -u origin main', True),
+    ('gh api -X POST repos/o/r/git/refs -f ref=refs/heads/main', True),
+    ('gh api -X POST repos/o/r/git/refs -f ref=refs/heads/other', False),
+    ('gh api -X DELETE repos/o/r/git/refs/heads/main', False),
+    ('gh api -X PUT repos/o/r/contents/a -f branch=other', False),
+    ('gh api -X PUT repos/o/r/contents/a --hostname other.test', False),
+    ('gh api -X PUT repos/o/r/branches/release/main/protection', False),
+    ('gh api -X PATCH repos/o/r/rulesets/9', False),
+    ('gh pr merge 5 --repo o/r --admin', False),
+])
+def test_github_delegation_binds_the_target_and_keeps_protection_edits(root, fake, monkeypatch, command, allowed):
+    from wuwei import gh
+    fake.prs['5'] = {**make_pr(number=5, files=('src/app.py',)), 'baseRefName': 'other'}
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            return [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'enforcement': 'active', 'bypass_actors': []}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: 'https://github.com/o/r.git' if args[:2] == ('remote', 'get-url') else '')
+    assert (guards.bash(root, command, '.', 's1') is None) is allowed
+
+
+@pytest.mark.parametrize('body,allowed', [
+    ({'message': 'update', 'branch': 'main'}, True),
+    ({'message': 'update'}, True),
+    ({'message': 'update', 'branch': 'other'}, False),
+    ({'message': 'github_pat_' + 'a' * 24, 'branch': 'main'}, False),
+])
+def test_github_contents_json_uses_the_body_target(root, fake, monkeypatch, body, allowed):
+    from wuwei import gh
+    (root / 'write.json').write_text(json.dumps(body))
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if endpoint == 'repos/o/r/rules/branches/main':
+            return [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint == 'repos/o/r/rulesets/9':
+            return {'enforcement': 'active', 'bypass_actors': []}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', api)
+    result = guards.bash(root, 'gh api -X PUT repos/o/r/contents/a --input write.json', str(root), 's1')
+    assert (result is None) is allowed
+    if 'github_pat_' in body['message']:
+        assert 'a secret' in result['reason']
+
+
+@pytest.fixture
+def delegated_github(fake, monkeypatch):
+    from wuwei import gh
+
+    def api(args):
+        endpoint = args[1].split('?')[0]
+        if '/rules/branches/' in endpoint:
+            return [{'type': 'pull_request', 'ruleset_id': 9}]
+        if endpoint.endswith('/rulesets/9'):
+            return {'enforcement': 'active', 'bypass_actors': []}
+        if endpoint.endswith('/protection'):
+            raise gh.GhError('HTTP 404')
+        return fake(args)
+
+    fake.prs['5'] = make_pr(number=5, files=('src/app.py',))
+    monkeypatch.setattr(gh, 'run', api)
+    monkeypatch.setattr(guards, 'origin', lambda cwd: 'o/A')
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: 'https://github.com/o/A.git'
+                        if args[:2] == ('remote', 'get-url') else '')
+    return fake
+
+
+@pytest.mark.parametrize('command,reason', [
+    ('gh api -X PUT repos/o/A/contents/../../B/contents/x', 'has a .. segment'),
+    ('gh api -X DELETE repos/o/A/contents/../../A', 'has a .. segment'),
+    ('gh api -X PUT \'repos/{owner}/{repo}/contents/a.md\' -f message=m -f content=YQ==', 'writes a branch'),
+    ('cd ../other && git push origin main', 'pushing to the default branch'),
+    ('git push origin main --recurse-submodules=on-demand', 'pushing to the default branch'),
+    ('gh pr merge 5', 'o/A#5 is not ready to merge'),
+    ('GH_REPO=o/other gh pr merge 5', 'o/A#5 is not ready to merge'),
+])
+def test_github_delegation_refuses_unbound_targets(root, delegated_github, command, reason):
+    assert reason in guards.bash(root, command, '.', 's1', seat=True)['reason']
+
+
+def test_github_delegation_requires_readable_pr(root, delegated_github):
+    delegated_github.prs.clear()
+    result = guards.bash(root, 'gh pr merge 5 --repo o/A', '.', 's1')
+    assert result['decision'] == 'deny' and 'evidence unreadable' in result['reason']
+
+
+def test_github_delegation_records_merge_for_report(root, delegated_github):
+    from wuwei import report
+
+    ws.set_config(root, 'repos', 'o/A')
+    assert guards.bash(root, 'gh pr merge https://github.com/o/A/pull/5', '.', 's1') is None
+    assert ws.rows(root, 'merge.checked')[-1]['data']['pr'] == 'o/A#5'
+    pr = delegated_github.prs['5']
+    pr.update(state='MERGED', mergedAt=ws.now().isoformat())
+    assert "o/A#5 merged under GitHub's rules" in report.day(root)
+
+
+@pytest.mark.parametrize('command', ['wuwei init --rulesets', 'wuwei init . --rulesets', "wuwei init '' --rulesets", 'python -m wuwei init --r',
+                                     "wuwei init $'--rulesets'", 'sh bin/wuwei init --rulesets', 'sh <<EOF\nwuwei init --rulesets\nEOF',
+                                     "bash <<< 'wuwei init --ru'", 'echo --rulesets | xargs wuwei init', "echo 'wuwei init --rulesets' | bash"])
+def test_init_rulesets_is_owner_only(root, command):
+    assert OWNER_ONLY in guards.bash(root, command, '.', 's1', seat=True)['reason']
+    assert guards.bash(root, command, '.', 's1') is None
+
+
+def test_github_delegation_cache_distinguishes_repo_and_branch(root, monkeypatch):
+    from wuwei import gh
+    monkeypatch.setattr(gh, 'default_branch', lambda repo: 'y' if repo == 'o/r-x' else 'x-y')
+    monkeypatch.setattr(gh, 'enforces_pr', lambda repo, branch: repo == 'o/r-x')
+    assert guards._delegated(root, 'o/r-x') == 'y'
+    assert guards._delegated(root, 'o/r') == ''
+
+
+def test_doctor_names_delegated_and_guarded_repos(root, delegated_github, monkeypatch):
+    from wuwei import gh, setup
+
+    ws.set_config(root, 'repos', 'o/A, o/B')
+    run = gh.run
+    monkeypatch.setattr(gh, 'run', lambda args: [] if args[1].startswith('repos/o/B/rules/branches/') else run(args))
+    rows = {name: detail for name, _, detail in setup.doctor(root)}
+    assert rows['o/A'] == 'delegated' and rows['o/B'] == 'guarded'
+
+
+@pytest.fixture
+def guarded_b(delegated_github, monkeypatch):
+    """o/A delegated, o/B guarded (no rules on its default branch)."""
+    from wuwei import gh
+    run = gh.run
+    monkeypatch.setattr(gh, 'run', lambda args: [] if args[1].startswith('repos/o/B/rules/branches/') else run(args))
+    return delegated_github
+
+
+@pytest.mark.parametrize('command,reason', [
+    ('gh pr -R o/A merge 5 --admin', '--admin bypasses'), ('gh -R o/A pr merge 5 --admin', '--admin bypasses'),
+    ('gh pr --repo o/B merge 5', 'o/B#5 is not ready'), ('gh --repo=o/B pr merge 5', 'o/B#5 is not ready'),
+    ('gh -X PUT api repos/o/B/pulls/5/merge', 'o/B#5 is not ready'), ('gh pr merge 5 -R o/A $X', 'o/A#5 is not ready'),
+    ('GH_HOST=ghe.example gh pr merge 5 -R o/A', 'o/A#5 is not ready'), ('gh pr merge 5 -R o/A --repo=', 'o/A#5 is not ready'),
+    ('GH_HOST=ghe.example gh api -X PUT repos/o/A/pulls/5/merge', 'o/A#5 is not ready'),
+])
+def test_github_delegation_binds_every_merge_spelling(root, guarded_b, command, reason):
+    """A repo flag before the subcommand, a word gh may split ($X may hold -R o/B), another host or an empty last --repo meet the
+    merge door's evidence, and --admin is refused wherever it stands."""
+    assert reason in guards.bash(root, command, '.', 's1')['reason']
+    assert guards.bash(root, 'gh pr -R o/A merge 5', '.', 's1') is None
+
+
+def test_github_delegation_merges_only_into_the_delegated_branch(root, delegated_github):
+    delegated_github.prs['5']['baseRefName'] = 'release'
+    assert 'o/A#5 is not ready' in guards.bash(root, 'gh pr merge 5 -R o/A', '.', 's1')['reason']
+
+
+def test_github_delegation_reads_the_push_url(root, guarded_b, monkeypatch):
+    urls = {('remote', 'get-url', 'origin'): 'https://github.com/o/A.git', ('remote', 'get-url', '--push', '--all', 'origin'): 'https://github.com/o/B.git'}
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: urls.get(args, ''))
+    assert 'pushing to the default branch' in guards.bash(root, 'git push origin main', '.', 's1')['reason']
+
+
+def test_github_delegation_needs_a_readable_git_config(root, delegated_github, monkeypatch):
+    url = 'https://github.com/o/A.git'  # git config times out: what it would send the push to is unknown
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: kw.get('failed', '') if args[:1] == ('config',) else url if args[:1] == ('remote',) else '')
+    assert 'pushing to the default branch' in guards.bash(root, 'git push origin main', '.', 's1')['reason']
+
+
+GIT = guards._git  # the real one: fixtures replace it
+
+
+@pytest.mark.skipif(not shutil.which('git'), reason='needs git')
+@pytest.mark.parametrize('config', [(), ('submodule.recurse', 'true'), ('push.recurseSubmodules', 'on-demand'), ('push.recurseSubmodules', 'check')])
+def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github, monkeypatch, tmp_path_factory, config):
+    """git config that recurses a push into submodules reaches repositories whose policy WUWEI never read: the guarded path."""
+    clone = tmp_path_factory.mktemp('clone')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    for args in (('init', '-q', '-b', 'main'), ('commit', '-q', '--allow-empty', '-m', 'x'), ('remote', 'add', 'origin', 'https://github.com/o/A.git'),
+                 *[('config', *config)] * bool(config)):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=clone, check=True)
+    monkeypatch.setattr(guards, '_git', GIT)
+    result = guards.bash(root, 'git push origin main', str(clone), 's1')
+    assert (result is None) is (not config), result

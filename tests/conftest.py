@@ -243,6 +243,10 @@ class FakeGh:
             raise gh.GhError('Not Found')
         if args[:2] == ['auth', 'status']:
             return 'Logged in'
+        if args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+/branches', path):
+            return [{'name': self.default}]
+        if args[0] == 'api' and re.fullmatch(r'repos/[^/]+/[^/]+/branches/.+/protection', path):
+            raise gh.GhError('HTTP 404')
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/branches/(.+)', path)):
             found = self.protection.get(m[1])
             if isinstance(found, Exception):

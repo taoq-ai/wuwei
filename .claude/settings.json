@@ -13,7 +13,6 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(git push --mirror:*)",
-      "Bash(gh pr merge --admin:*)",
       "Bash(gh repo delete:*)",
       "Edit(.wuwei/ledger.jsonl)",
       "Write(.wuwei/ledger.jsonl)",

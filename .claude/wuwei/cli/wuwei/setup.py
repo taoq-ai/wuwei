@@ -15,7 +15,6 @@ DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirr
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
-denied = lambda root: [r for r in DENY if '--admin' not in r or 'admin-merge' not in ws.config(root)['allow']]  # noqa: E731 (#1290)
 GOALS = '''# Goals
 
 One block per goal. The plan's items each name the goal they serve.
@@ -34,7 +33,7 @@ def merge_settings(directory, cloud=False):
     path = Path(directory) / '.claude' / 'settings.json'
     data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     permissions = data.setdefault('permissions', {})
-    for key, rules in (('allow', ALLOW), ('deny', denied(directory)), ('ask', ASK)):
+    for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
         current = permissions.setdefault(key, [])
         current.extend(rule for rule in rules if rule not in current)
     for event in EVENTS if cloud else ():
@@ -47,6 +46,7 @@ def merge_settings(directory, cloud=False):
 
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
+GUARDED = '; WUWEI keeps guarding: no verified no-bypass PR rule'
 IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a working branch.\n*\n'
 
 
@@ -60,8 +60,7 @@ def vendor(directory):
     ws.atomic_write(claude / 'wuwei' / '.gitignore', '__pycache__/\n')
     if (old := claude / 'skills' / 'wuwei' / 'SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
         shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules; a repository's own skills stay
-    for skill in (ws.PLUGIN / 'skills').iterdir():
-        shutil.copytree(skill, claude / 'skills' / skill.name, dirs_exist_ok=True)
+    shutil.copytree(ws.PLUGIN / 'skills', claude / 'skills', dirs_exist_ok=True)
     (claude / 'agents').mkdir(exist_ok=True)
     for agent in (ws.PLUGIN / 'agents').glob('*.md'):
         shutil.copy2(agent, claude / 'agents' / agent.name)
@@ -76,13 +75,38 @@ def codex_files(directory):
     for role in agents.DESCRIPTIONS:
         ws.atomic_write(base / 'agents' / f'{role}.toml', agents.render_codex(ws.PLUGIN, role, ws.config(directory)['models']))
     pattern = lambda rule: json.dumps(rule[len('Bash('):-len(':*)')].split())  # noqa: E731
-    rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in denied(directory) if r.startswith('Bash(')]
+    rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in DENY if r.startswith('Bash(')]
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
     ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
     return base
 
 
-def init(directory, cloud=False, codex=False):
+def apply_ruleset(root, repo):
+    path = f'repos/{repo}/rulesets'
+    try:
+        if gh.pages(path + '?includes_parents=true'):
+            return f'{repo}: existing rulesets kept' + ('' if guards._delegated(root, repo) else GUARDED)
+        if gh.empty(repo):
+            return f'{repo}: run setup after the first push'
+        checks = gh.required_checks(repo, gh.default_branch(repo), details=True)
+        rules = [{'type': 'pull_request', 'parameters': {'required_approving_review_count': 0,
+                  **dict.fromkeys(('dismiss_stale_reviews_on_push', 'require_code_owner_review', 'require_last_push_approval',
+                                   'required_review_thread_resolution'), False)}}]
+        if checks:
+            rules.append({'type': 'required_status_checks', 'parameters': {'required_status_checks': checks,
+                          'strict_required_status_checks_policy': False}})
+    except (gh.GhError, AttributeError, KeyError, TypeError):
+        return f'{repo}: rules or branch unreadable'
+    body = {'name': 'WUWEI default branch', 'target': 'branch', 'enforcement': 'active', 'bypass_actors': [],
+            'conditions': {'ref_name': {'include': ['~DEFAULT_BRANCH'], 'exclude': []}}, 'rules': rules}
+    try:
+        gh.run(['api', path, '-X', 'POST', '--input', '-'], input=json.dumps(body))
+    except gh.GhError:
+        return f'{repo}: could not write ruleset with this token'
+    return f'{repo}: default-branch ruleset created' + ('' if guards._delegated(root, repo) else GUARDED)
+
+
+def init(directory, cloud=False, codex=False, rulesets=False):
     directory = Path(directory).resolve()
     (base := directory / ws.DIR).mkdir(exist_ok=True)
     from wuwei import upgrade
@@ -91,26 +115,20 @@ def init(directory, cloud=False, codex=False):
         repo = guards.origin(str(directory))
         ws.write_config(directory, {**ws.DEFAULTS, 'repos': [repo] if repo else []})
         done.append(f'config: {base / "config.toml"} (repos: {repo or "none found; wuwei config repos owner/name"})')
-    if not (base / 'goals.md').is_file():
-        ws.atomic_write(base / 'goals.md', GOALS)
-        done.append('goals: .wuwei/goals.md (fill G-1, or let the first plan pass propose goals)')
-    if not (base / '.gitignore').is_file():
-        ws.atomic_write(base / '.gitignore', IGNORE)
-    if not (base / 'canary').is_file():
-        ws.atomic_write(base / 'canary', f'wuwei-canary-{os.urandom(12).hex()}\n')
+    for name, template in (('goals.md', GOALS), ('.gitignore', IGNORE), ('canary', None)):
+        if not (path := base / name).is_file():
+            ws.atomic_write(path, template if template is not None else f'wuwei-canary-{os.urandom(12).hex()}\n')
+            if name == 'goals.md':
+                done.append('goals: .wuwei/goals.md (fill G-1, or let the first plan pass propose goals)')
     done.append(f'permissions: {merge_settings(directory, cloud)} (allow everyday work, deny the doors, ask for infrastructure)')
     if codex:
         done.append(f'codex: role agents and door rules in {codex_files(directory)} (trust the WUWEI hooks once in Codex)')
     if cloud:
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
+    if rulesets:
+        done.extend(apply_ruleset(directory, repo) for repo in ws.config(directory)['repos'])
     ws.record(directory, 'workspace.init', {'version': ws.version()})
     return done
-
-
-def _levels(rule_types):
-    merge = 'wall + refused' if {'pull_request', 'required_status_checks'} <= rule_types else 'refused + detected'
-    return {'merge with gaps': merge, 'force push': 'wall + refused' if 'non_fast_forward' in rule_types else 'refused',
-            'default branch deletion': 'wall + refused' if 'deletion' in rule_types else 'refused'}
 
 
 def doctor(root):
@@ -138,19 +156,22 @@ def doctor(root):
         rows.append(('retired config', 'warn', ', '.join(gone) + ': run wuwei init to upgrade the workspace'))
     settings = Path(root) / '.claude' / 'settings.json'
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
-    missing = [r for r in denied(root) if r not in have.get('deny', [])]
+    missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
     seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
     under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
     rows.append(('hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}') if isinstance(seen, (int, float))
                 else ('hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off'))
-    for repo in config['repos']:
+    for repo in repos:
+        delegated = guards._delegated(root, repo)
         try:
-            branch = gh.default_branch(repo)
-            types = {rule.get('type') for rule in gh.rules(repo, branch)}
+            types = {rule.get('type') for rule in gh.rules(repo, delegated or guards._branch(root, repo))}
         except gh.GhError as exc:
-            rows.append((repo, 'warn', f'rules unreadable ({exc}): every door is refused + detected only'))
+            rows.append((repo, 'warn', f'guarded, rules unreadable ({exc}): every door is refused + detected only'))
             continue
-        for door, level in _levels(types).items():
-            rows.append((f'{repo} {door}', 'ok' if level.startswith('wall') else 'warn', level))
+        rows.extend([(repo, 'ok', 'delegated' if delegated else 'guarded'),
+                     (f'{repo} merge with gaps', 'ok' if delegated else 'warn', 'delegated' if delegated else 'refused + detected')])
+        for door, rule in (('force push', 'non_fast_forward'), ('default branch deletion', 'deletion')):
+            wall = rule in types
+            rows.append((f'{repo} {door}', 'ok' if wall else 'warn', 'wall + refused' if wall else 'refused'))
     return rows

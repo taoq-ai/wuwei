@@ -5,6 +5,7 @@ import contextlib
 import datetime
 import json
 import os
+from pathlib import Path
 import re
 import sys
 import uuid
@@ -28,16 +29,17 @@ def _ref(text):
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
-    if args.action == 'add' and args.source:
-        for item in plan.add_from(root, args.source):
+    if args.action == 'add':
+        if args.source:
+            added = plan.add_from(root, args.source)
+        else:
+            scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
+            scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
+            prs = [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else ()
+            added = [plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
+                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host)]
+        for item in added:
             print(f'{item["id"]} added with score {item["score"]}')
-    elif args.action == 'add':
-        scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
-        scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
-        item = plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
-                        args.promise or '', args.accept or (), [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else (),
-                        args.domain or '', args.in_doubt, args.cls, args.after or (), args.host)
-        print(f'{item["id"]} added with score {item["score"]}')
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
         if (item := plan.find(root, args.id)) and (item.get('host') != 'session' or item.get('status', 'open') != 'open' or not args.title):
             raise ValueError(f'plan session needs <id> <session id> for an open item added with --host session ({item["id"]}: host {item.get("host", "agent")}, {item.get("status", "open")}); nothing recorded')
@@ -48,10 +50,11 @@ def cmd_plan(args):
         print(f'{args.id} {status}')
     elif args.action == 'view':
         ids = auto and plan.approve(root, 'auto-approve', view.render(root)[2], auto)
-        path, summary, line = view.write(root)
+        page, summary, line = view.render(root)
+        path = Path(root) / ws.DIR / 'plan.html'
+        ws.atomic_write(path, page)
         if args.html:
-            print(view.render(root)[0])
-            return 0
+            return print(page)
         wait = not auto or any(not i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')
         print(f'{summary}\n\nPage: {path}' + (f'\nAuto-approved (allow holds auto-approve): {", ".join(ids)}' if ids else '')
               + (f'\nAsk: plan: approve this plan? {line}' if wait else '\nEvery open item is approved: ask no plan: question.'))
@@ -74,8 +77,7 @@ def cmd_plan(args):
     else:
         rows = plan.items(root)
         if args.json:
-            print(json.dumps(rows, indent=1))
-            return 0
+            return print(json.dumps(rows, indent=1))
         for item in rows:
             print(f'{item["score"]:>7}  {item["id"]:<10} {item.get("status") or "open":<8} {item.get("tier") or "":<9} '
                   f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}')  # a null field prints blank (#1209)
@@ -177,6 +179,7 @@ def _answered(root):
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
+    edited = 'query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}'
     for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if owner and guards.GITHUB(root) else ():
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
         if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
@@ -194,7 +197,7 @@ def _answered(root):
                 why = (f'from {who}, the login gh writes as here' if who == me else f'from {who}, not the owner' if who not in allowed else 'older than the question' if when <= asked
                        else (f'at {str(c["commit_id"])[:7]}, not the asked head {bound[:7]}' if c['commit_id'] != bound else '') if 'commit_id' in c
                        else 'edited' if c.get('updated_at') != when else f'{cls} takes an approving review at {bound[:7]}, not a comment' if bound
-                       else 'not exactly one offered label and the question id' if not label else 'edited' if gh.edited(c['node_id']) else '')
+                       else 'not exactly one offered label and the question id' if not label else 'edited' if gh.run(['api', 'graphql', '-f', f'query={edited}', '-f', f'id={c["node_id"]}'])['data']['node']['lastEditedAt'] else '')
                 head = not why and at[1] == 'pull' and tip(repo, n)
                 why = why or next((f'{r}#{m} moved from {h[:7]} to {now[:7]}: ask again at the new head' for r, m, h in [(repo, n, bound)] * bool(bound)
                                    + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if (head or (r, m) != (repo, n))  # the asking issue has no head
@@ -313,21 +316,6 @@ def cmd_sent(args):
     print(f'recorded: {args.pr} was posted at {args.link}')
 
 
-def cmd_report(args):
-    root = _root()
-    print(json.dumps(report.dora(root, args.window), indent=1) if args.dora else report.day(root, args.day))
-
-
-def cmd_close(args):
-    path = report.close(_root())
-    print(f'checkpoint written: {path}\nlaunch the steward for the retro; plan again any time to reopen the day')
-
-
-def cmd_init(args):
-    for line in setup.init(args.directory, cloud=args.cloud, codex=args.codex):
-        print(line)
-
-
 def cmd_sync(args):
     from wuwei import sync
     root = _root()
@@ -346,18 +334,6 @@ def cmd_doctor(args):
     return 2 if any(s == 'fail' for _, s, _ in rows) else 1 if any(s == 'warn' for _, s, _ in rows) else 0
 
 
-def cmd_config(args):
-    root = _root()
-    data = ws.set_config(root, args.key, args.value) if args.key else ws.config(root)
-    print('\n'.join(f'{k} = {json.dumps(v)}' for k, v in data.items()))
-
-
-def cmd_verify(args):
-    broken = ws.verify(_root())
-    print('ledger intact' if not broken else f'ledger broken at {", ".join(broken)}')
-    return 1 if broken else 0
-
-
 def cmd_agents(args):
     if args.action == 'build':
         agents.build(ws.PLUGIN)
@@ -372,11 +348,20 @@ def main(argv=None):
         return 0
     parser = argparse.ArgumentParser(prog='wuwei', description=f'WUWEI {ws.version()}')
     sub = parser.add_subparsers(dest='command', required=True)
+    def command(name, func, *arguments, switches=(), **kwargs):
+        subparser = sub.add_parser(name, **kwargs)
+        for argument in arguments:
+            subparser.add_argument(argument)
+        for flag in switches:
+            subparser.add_argument(flag, action='store_true')
+        subparser.set_defaults(func=func)
+        return subparser
+
     actions = {'show': '[id]: the ranked plan, or one item as JSON', 'add': '<id> "<title>" | --from <file>',
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = sub.add_parser('plan', help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = command('plan', cmd_plan, help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
                        description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
@@ -394,74 +379,67 @@ def main(argv=None):
         p.add_argument(f'--{name}', type=float)
     for name in ('--json', '--html'):  # --html with view: print the page for a widget
         p.add_argument(name, action='store_true')
-    p.set_defaults(func=cmd_plan)
-    p = sub.add_parser('status', help='the board: what each open item still lacks')
-    p.add_argument('--json', action='store_true')
+    p = command('status', cmd_status, switches=('--json',), help='the board: what each open item still lacks')
     p.add_argument('--all', action='store_true', help='include process gaps (for the watch)')
-    p.set_defaults(func=cmd_status)
-    p = sub.add_parser('evidence', help='the gaps of one PR, owner/repo#number')
-    p.add_argument('pr')
+    p = command('evidence', cmd_evidence, 'pr', help='the gaps of one PR, owner/repo#number')
     p.add_argument('--record', metavar='DIR', help='save the case for a replay test')
     p.add_argument('--json', action='store_true')
-    p.set_defaults(func=cmd_evidence)
-    p = sub.add_parser('report', help='the day report, or --dora')
-    p.add_argument('--day')
+    p = command('report', lambda args: print(json.dumps(report.dora(_root(), args.window), indent=1)
+                                           if args.dora else report.day(_root(), args.day)), '--day', help='the day report, or --dora')
     p.add_argument('--dora', action='store_true')
     p.add_argument('--window', type=int, default=28)
-    p.set_defaults(func=cmd_report)
-    sub.add_parser('close', help='checkpoint the day: write the report').set_defaults(func=cmd_close)
-    p = sub.add_parser('init', help='create the workspace and merge the harness rules')
+    command('close', lambda _: print(f'checkpoint written: {report.close(_root())}\n'
+                                     'launch the steward for the retro; plan again any time to reopen the day'),
+            help='checkpoint the day: write the report')
+    p = command('init', lambda args: print('\n'.join(setup.init(
+        args.directory, cloud=args.cloud, codex=args.codex, rulesets=args.rulesets))), help='create the workspace and merge the harness rules')
     p.add_argument('directory', nargs='?', default='.')
     p.add_argument('--cloud', action='store_true', help='also copy the plugin into .claude/ for cloud sessions')
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
-    p.set_defaults(func=cmd_init)
-    sub.add_parser('sync', help='pull, then push .wuwei/ on the wuwei/state branch').set_defaults(func=cmd_sync)
-    sub.add_parser('doctor', help='install, workspace and the strength of each door').set_defaults(func=cmd_doctor)
-    p = sub.add_parser('config', help='show, or set one of the seven keys')
+    p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
+    command('sync', cmd_sync, help='pull, then push .wuwei/ on the wuwei/state branch')
+    command('doctor', cmd_doctor, help='install, workspace and the strength of each door')
+    def config(args):
+        root = _root()
+        data = ws.set_config(root, args.key, args.value) if args.key else ws.config(root)
+        print('\n'.join(f'{k} = {json.dumps(v)}' for k, v in data.items()))
+
+    p = command('config', config, help='show, or set one of the seven keys')
     for name in ('key', 'value'):
         p.add_argument(name, nargs='?')
-    p.set_defaults(func=cmd_config)
-    sub.add_parser('verify', help='check the ledger hash chain').set_defaults(func=cmd_verify)
-    p = sub.add_parser('sent', help='record a review request posted outside the session, with its link')
+
+    def verify(_):
+        broken = ws.verify(_root())
+        print(f'ledger broken at {", ".join(broken)}' if broken else 'ledger intact')
+        return bool(broken)
+
+    command('verify', verify, help='check the ledger hash chain')
+    p = command('sent', cmd_sent, help='record a review request posted outside the session, with its link')
     p.add_argument('pr', help='owner/repo#number')
     p.add_argument('link')
-    p.set_defaults(func=cmd_sent)
-    p = sub.add_parser('ask', help='post an owner question on GitHub and park its item (allow owner-on-github)')
+    p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (allow owner-on-github)')
     p.add_argument('item', help='the plan item, or the question when none (plan:, goal met)')
     p.add_argument('question', nargs='?', help='"<class: question>"')
     p.add_argument('--option', action='append', help='an exact answer label; repeat for each')
     p.add_argument('--recommend', required=True, help='the label you recommend')
     p.add_argument('--repo', help='with no item: the configured repository to ask on, instead of the first in repos')
     p.add_argument('--key', help='post at most once per key; a repeat prints the first URL')
-    p.set_defaults(func=cmd_ask)
-    p = sub.add_parser('answers', help="each question asked with no item, with the owner's answer or none")
-    p.add_argument('--key')
-    p.add_argument('--json', action='store_true')
-    p.set_defaults(func=cmd_answers)
-    p = sub.add_parser('owe', help='record a reply someone is waiting for')
+    command('answers', cmd_answers, '--key', switches=('--json',), help="each question asked with no item, with the owner's answer or none")
+    p = command('owe', cmd_owe, help='record a reply someone is waiting for')
     p.add_argument('where', help='the thread link or id')
     p.add_argument('what')
     p.add_argument('--who', required=True)
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')
-    p.set_defaults(func=cmd_owe)
-    p = sub.add_parser('watch', help='the last watch pass and replies owed; --record notes a pass')
+    p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')
     p.add_argument('--record', metavar='SUMMARY')
     p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
     p.add_argument('--source', help='with --extend: where and when the owner said it')
-    p.set_defaults(func=cmd_watch)
-    sub.add_parser('idle', help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes').set_defaults(func=cmd_idle)
-    p = sub.add_parser('andon', help='pull the cord on one repository: no new builds there until cleared')
-    p.add_argument('repo')
-    p.add_argument('--reason')
-    p.add_argument('--clear', action='store_true')
-    p.set_defaults(func=cmd_andon)
-    p = sub.add_parser('agents', help='check or build the role agents from the charters')
+    command('idle', cmd_idle, help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes')
+    command('andon', cmd_andon, 'repo', '--reason', switches=('--clear',), help='pull the cord on one repository: no new builds there until cleared')
+    p = command('agents', cmd_agents, help='check or build the role agents from the charters')
     p.add_argument('action', nargs='?', default='check', choices=('check', 'build'))
-    p.set_defaults(func=cmd_agents)
-    p = sub.add_parser('hook', help='called by the harness only')
-    p.add_argument('event')
-    p.set_defaults(func=lambda args: hook.main(args.event))
+    command('hook', lambda args: hook.main(args.event), 'event', help='called by the harness only')
     args = parser.parse_args(argv)
     try:
         return args.func(args) or 0  # a command that returns nothing succeeded

@@ -110,8 +110,8 @@ The acceptance scenarios, restated:
   `requested%5Freviewers` and `pulls/5//merge` meet their doors. The security gate measured that
   GitHub routes those spellings (read-only GETs).
 - Q (fix round at 76a738a): Which dot segments count? A: `.` segments drop, as GitHub reads them
-  (measured with read-only GETs). GitHub refuses `..` with 403 "path contains traversal sequence",
-  so a write through `..` is refused outright and names the plain spelling; a read passes.
+  (measured with read-only GETs). GitHub resolves `..` on reads, including reads that cross into another repository. WUWEI
+  refuses writes through `..` and names the plain spelling. Reads pass.
 - Q (fix round at 76a738a): When is an `--input` file the one gh reads? A: Only when gh is the
   command's first word (no wrapper such as `env -C`, `env --chdir=` or `sudo -D`), the command is
   one segment, and (since the fix round at f1ca82b) every word is plain: letters, digits and

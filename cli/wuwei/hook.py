@@ -231,7 +231,6 @@ def _native_report(payload, supplied):
             return found, meta['agent_path'], {f'recorded_{k}': v if isinstance(v := turn.get(k), str) and v.strip() else 'unmeasured' for k in ('model', 'effort')}
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         pass
-    return None
 
 
 def seat_identity(value, canary=''):
@@ -269,7 +268,6 @@ def _report(root, payload, text):
         why = f'the payload of {role} {agent} replays an earlier report, not its last' if text in said else \
             f'the transcript of {role} {agent} does not hold the report its payload carries'
     ws.record(root, 'seat.unconfirmed', {'role': role, 'agent': agent, 'session': payload.get('session_id'), 'reason': why})
-    return None
 
 
 def _kept_report(path, folder):
@@ -370,7 +368,7 @@ def _verdict_problem(root, payload, role):
     parsed = verdict.parse(body.decode('utf-8', 'replace'), strict=True)
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
-                + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.FORMAT)
+                + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.format_guide())
     gate = role.removeprefix('sentinel-')
     if parsed['gate'] != gate:
         return f'you are {role}; your verdict must say Gate: {gate}.'
@@ -381,7 +379,6 @@ def _verdict_problem(root, payload, role):
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
                                'transcript': payload.get('agent_transcript_path'), 'model': seat.get('model', 'unrecorded'),
                                'effort': seat.get('effort', 'unrecorded'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload}, 'blocking': sum(1 for f in parsed['findings'] if f['blocks'])})
-    return None
 
 
 def post_tool(root, payload):
@@ -436,7 +433,6 @@ def post_tool(root, payload):
             ws.cache_put(root, 'board', None)
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
-    return None
 
 
 def _replied(root, tool, sent):
@@ -455,7 +451,6 @@ def _replied(root, tool, sent):
     if closed:
         ws.cache_put(root, 'board', None)
         return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.')
-    return None
 
 
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
