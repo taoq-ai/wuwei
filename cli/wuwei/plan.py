@@ -36,7 +36,7 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
         return
     if (path := ws._cached(root, 'plan', '.lock')) is None:
         raise ValueError(f'{Path(root) / ws.DIR / "cache"} is a link; nothing written')
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
 

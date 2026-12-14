@@ -405,10 +405,13 @@ def test_a_second_expedite_is_refused_naming_the_holder_and_the_commands_that_fr
     assert plan.find(root, 'E-2') is None
 
 
-def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch):  # #1351: a park and an owed reply, in turn
+@pytest.mark.parametrize('writer', ['owe', 'merge', 'approve', 'upgrade'])
+def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch, writer):  # #1351: a park and a second writer, in turn
     import threading
     import time
+    from wuwei import upgrade
     plan.add(root, 'I-1', 'a', 'G-1', 'acme/app', 'light', scores())
+    plan.add(root, 'I-2', 'b', 'G-1', 'acme/app', 'light', scores())
     write, slow = ws.atomic_write, threading.Event()
 
     def held(path, data, *rest):  # the park holds its read rows a while before it replaces the file
@@ -418,10 +421,20 @@ def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch):  # #
     park = threading.Thread(target=plan.mark, args=(root, 'I-1', 'parked', 'later'), name='park')
     park.start()
     assert slow.wait(5)
-    reply = plan.owe(root, 'https://example.com/t/1', 'a question', 'owner')
+    second = {'owe': lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
+              'merge': lambda: plan.merge(root, json.dumps({'items': [{'id': 'I-9', 'title': 'theirs', 'status': 'open'}]})),
+              'approve': lambda: plan.approve(root, 'yes'), 'upgrade': lambda: upgrade._add(root, 'I-3', 't', {}, 'wsjf', 'why')}
+    second[writer]()
     park.join(5)
-    assert {r['id']: r['status'] for r in plan.items(root)} == {'I-1': 'parked', reply['id']: 'open'}
-    assert ws.rows(root, 'item.parked') and ws.rows(root, 'reply.owed')
+    found = {r['id']: r for r in plan.items(root)}
+    assert found['I-1']['status'] == 'parked' and ws.rows(root, 'item.parked')
+    assert {'owe': lambda: found['R-1']['status'] == 'open' and ws.rows(root, 'reply.owed'), 'merge': lambda: 'I-9' in found,
+            'approve': lambda: found['I-2']['approved'], 'upgrade': lambda: 'I-3' in found}[writer]()
+
+
+def test_a_followup_is_approved(root):
+    item = plan.followup(root, 'close it', 'acme/app', 'G-1', 'why')
+    assert plan.find(root, item['id'])['approved'] is True
 
 
 @pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'[]', b'\xff\xfe'])
