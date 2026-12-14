@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 import os
@@ -1695,7 +1696,10 @@ def notified(agent, text, session='s1', operation='enqueue', escape=True, at=Non
     """The harness's task notification for a seat's stop, as Claude Code 2.1.299 enqueues it in the session transcript
     (2026-10-20): the result escaped for &, < and >, the row stamped in UTC milliseconds (at; '' leaves it unstamped). A queue
     that is cleared (operation remove, reason cleared_on_cancel) keeps the row but never shows it to the planner."""
-    at = ws.now().isoformat(timespec='milliseconds')[:23] + 'Z' if at is None else at
+    if at is None:  # the file system's clock, as the report's mtime: on Windows Python 3.12 datetime.now() can lag it a tick
+        (clock := ws.PROJECTS / '-repo' / '.clock').parent.mkdir(parents=True, exist_ok=True)
+        clock.write_text(str(ws.now()))
+        at = datetime.datetime.fromtimestamp(clock.stat().st_mtime, datetime.timezone.utc).isoformat(timespec='milliseconds')[:23] + 'Z'
     result = text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;') if escape else text
     with (ws.PROJECTS / '-repo' / f'{session}.jsonl').open('a', encoding='utf-8') as out:
         out.write(json.dumps({'type': 'queue-operation', 'operation': operation, 'sessionId': session, 'content':
