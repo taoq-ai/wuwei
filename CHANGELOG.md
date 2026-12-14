@@ -1,5 +1,15 @@
 # Changelog
 
+## [5.9.1](https://github.com/taoq-ai/wuwei/compare/v5.9.0...v5.9.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **hook:** attest a seat whose stop names the remote-control copy ([#1359](https://github.com/taoq-ai/wuwei/issues/1359)) ([dfa2456](https://github.com/taoq-ai/wuwei/commit/dfa245604b951b1bea5a87649cdce1234a23af1f))
+* **hook:** read owner answers by exact label, so Met counts and a condition approves nothing ([#1358](https://github.com/taoq-ai/wuwei/issues/1358)) ([0c53246](https://github.com/taoq-ai/wuwei/commit/0c53246509bde35273c077a3759cba8ae028ccd7))
+* **plan:** plan writers take one local lock and never replace an unreadable plan ([#1357](https://github.com/taoq-ai/wuwei/issues/1357)) ([c82c43c](https://github.com/taoq-ai/wuwei/commit/c82c43c5135a2baf9c35e920a7bd82254505944e))
+* **sync:** fail when origin cannot be read instead of treating it as a first sync ([#1356](https://github.com/taoq-ai/wuwei/issues/1356)) ([b0b09f8](https://github.com/taoq-ai/wuwei/commit/b0b09f8feacf0e4b61c1d620121913c9a5e49523)), refs [#1352](https://github.com/taoq-ai/wuwei/issues/1352)
+
 ## [5.9.0](https://github.com/taoq-ai/wuwei/compare/v5.8.3...v5.9.0) (2026-12-14)
 
 
