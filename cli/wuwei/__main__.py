@@ -361,7 +361,7 @@ def main(argv=None):
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = command('plan', cmd_plan, help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = command('plan', cmd_plan, switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
                        description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
@@ -377,16 +377,12 @@ def main(argv=None):
     p.add_argument('--host', choices=plan.HOSTS, default='agent', help="with add: where the builder runs; gates stay in this session")
     for name in ('value', 'time', 'risk', 'size', 'reach', 'impact', 'confidence', 'effort'):
         p.add_argument(f'--{name}', type=float)
-    for name in ('--json', '--html'):  # --html with view: print the page for a widget
-        p.add_argument(name, action='store_true')
     p = command('status', cmd_status, switches=('--json',), help='the board: what each open item still lacks')
     p.add_argument('--all', action='store_true', help='include process gaps (for the watch)')
-    p = command('evidence', cmd_evidence, 'pr', help='the gaps of one PR, owner/repo#number')
+    p = command('evidence', cmd_evidence, 'pr', switches=('--json',), help='the gaps of one PR, owner/repo#number')
     p.add_argument('--record', metavar='DIR', help='save the case for a replay test')
-    p.add_argument('--json', action='store_true')
     p = command('report', lambda args: print(json.dumps(report.dora(_root(), args.window), indent=1)
-                                           if args.dora else report.day(_root(), args.day)), '--day', help='the day report, or --dora')
-    p.add_argument('--dora', action='store_true')
+                                           if args.dora else report.day(_root(), args.day)), '--day', switches=('--dora',), help='the day report, or --dora')
     p.add_argument('--window', type=int, default=28)
     command('close', lambda _: print(f'checkpoint written: {report.close(_root())}\n'
                                      'launch the steward for the retro; plan again any time to reopen the day'),
@@ -414,9 +410,7 @@ def main(argv=None):
         return bool(broken)
 
     command('verify', verify, help='check the ledger hash chain')
-    p = command('sent', cmd_sent, help='record a review request posted outside the session, with its link')
-    p.add_argument('pr', help='owner/repo#number')
-    p.add_argument('link')
+    command('sent', cmd_sent, 'pr', 'link', help='record a review request (pr: owner/repo#number) posted outside the session, with its link')
     p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (allow owner-on-github)')
     p.add_argument('item', help='the plan item, or the question when none (plan:, goal met)')
     p.add_argument('question', nargs='?', help='"<class: question>"')
@@ -425,9 +419,7 @@ def main(argv=None):
     p.add_argument('--repo', help='with no item: the configured repository to ask on, instead of the first in repos')
     p.add_argument('--key', help='post at most once per key; a repeat prints the first URL')
     command('answers', cmd_answers, '--key', switches=('--json',), help="each question asked with no item, with the owner's answer or none")
-    p = command('owe', cmd_owe, help='record a reply someone is waiting for')
-    p.add_argument('where', help='the thread link or id')
-    p.add_argument('what')
+    p = command('owe', cmd_owe, 'where', 'what', help='record a reply someone is waiting for at where (the thread link or id)')
     p.add_argument('--who', required=True)
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')

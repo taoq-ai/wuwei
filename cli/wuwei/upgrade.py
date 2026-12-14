@@ -57,7 +57,8 @@ def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
     item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
             'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
             'framework': framework, 'scores': scores, 'score': 0, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
-    plan.save(root, plan.items(root) + [item])
+    with plan.lock(root) as rows:
+        plan.save(root, rows + [item])
     ws.record(root, 'item.added', {'id': item_id, 'goal': item['goal'], 'repo': item['repo'], 'imported': True})
 
 
