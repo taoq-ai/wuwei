@@ -37,6 +37,9 @@ ignores everything, so a PR never carries it by accident).
   the clone has none.
 - When a cloud session stops, the Stop hook pushes what changed.
 - Anywhere, `wuwei sync` pulls then pushes; `/wuwei-close` runs it.
+- A missing `wuwei/state` branch means a first sync: it publishes the state. An origin that cannot
+  be read fails `wuwei sync` with the failed read named; the SessionStart hook names it on stderr
+  and the session starts anyway.
 
 Each clone appends only to its own ledger file, `.wuwei/ledger/<clone>.jsonl`, with its own hash
 chain, and pushes only that file. Two sessions working at once never drop each other's records.

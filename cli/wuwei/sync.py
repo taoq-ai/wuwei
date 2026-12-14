@@ -41,12 +41,13 @@ def _top(path):
 
 
 def _fetch(top, branch):
-    """The state branch's commit after a fetch, or None when it does not exist (or cannot be read)."""
+    """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
     try:
         _git(top, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
         return _text(top, 'rev-parse', f'refs/remotes/origin/{branch}')
-    except RuntimeError:
-        return None
+    except RuntimeError as exc:  # ls-remote exits 2 for a missing ref, 128 for an origin it cannot reach
+        if subprocess.run(['git', 'ls-remote', '--exit-code', 'origin', f'refs/heads/{branch}'], cwd=top, capture_output=True, timeout=60).returncode != 2:
+            raise RuntimeError(f'cannot read {branch} from origin: {exc}') from exc
 
 
 def files(root):
@@ -110,12 +111,8 @@ def push(root):
     note = f'; held {", ".join(held)} (a token or the canary in it)' if held else ''
     if prior == (want := {**{name: prior[name] for name in held if name in prior}, **_digests(here)}):  # a held file stays as the branch has it
         return 'state already pushed' + note
-    try:
-        _text(top, 'config', 'user.email')
-        ident = {}
-    except RuntimeError:
-        ident = {f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER')
-                 for what, value in (('NAME', 'wuwei'), ('EMAIL', 'wuwei@localhost'))}
+    ident = {} if not subprocess.run(['git', 'config', 'user.email'], cwd=top, capture_output=True).returncode else {
+        f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER') for what, value in (('NAME', 'wuwei'), ('EMAIL', 'wuwei@localhost'))}
     for attempt in (1, 2):
         parent = _fetch(top, state)
         names = set(_text(top, 'ls-tree', '-r', '--name-only', parent).splitlines()) if parent else set()
@@ -154,7 +151,9 @@ def restore(cwd):
         return None
     base, stray = Path(top) / ws.DIR, (Path(top) / ws.DIR).is_dir()  # a folder with no config.toml: set up by the pull, never removed
     base.mkdir(exist_ok=True)
-    if pull(top).startswith('pulled') and (base / 'config.toml').is_file():  # a branch with no config.toml restores no workspace, as find says
-        return Path(top)
-    if not stray:
-        shutil.rmtree(base)
+    try:
+        if pull(top).startswith('pulled') and (base / 'config.toml').is_file():  # a branch with no config.toml restores no workspace, as find says
+            return Path(top)
+    finally:  # a failed read leaves no folder either
+        if not stray and not (base / 'config.toml').is_file():
+            shutil.rmtree(base)
