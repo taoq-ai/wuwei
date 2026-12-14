@@ -1,9 +1,9 @@
-"""The hooks: teach at the moment, hold the few doors, remind once, and record. A hook that fails
-lets the work go on and records why; a door call it fails on is refused."""
+"""Teach, guard, remind and record. A failing hook records why and refuses door calls."""
 
 import datetime
 import hashlib
 import html
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -16,11 +16,10 @@ from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
 
 
 def transcript(payload):
-    """The seat's last report, its input plus output tokens, whether a hand-back ended its run, and every report it wrote,
-    read from its protected transcript ('', None, False and [] when unreadable)."""
+    """The Claude seat's last report, its tokens, whether a hand-back ended its run, and every report it wrote."""
     found, total, ended, said = '', None, False, []
     try:
-        for row in transcript_rows(payload.get('agent_transcript_path'), '') or ():
+        for row in transcript_rows(payload.get('agent_transcript_path'), '', ws.PROJECTS) or ():
             if usage := row.get('message', {}).get('usage') or {}:
                 total = (total or 0) + usage.get('input_tokens', 0) + usage.get('output_tokens', 0)
             content = row.get('message', {}).get('content', [])
@@ -38,10 +37,6 @@ def transcript(payload):
     return found, total, bool(ended), said
 
 
-def last_text(payload):
-    return text if isinstance(text := payload.get('last_assistant_message'), str) and text.strip() else transcript(payload)[0]
-
-
 def context(event, text):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
 
@@ -55,7 +50,7 @@ def pre_tool(root, payload):
     role = str(payload.get('agent_type', '')).rsplit(':', 1)[-1]  # the harness's, never the message's
     report = payload.get('tool_name') == 'SubagentHandback' and role.startswith('sentinel-') and _report(
         root, payload, str((payload.get('tool_input') or {}).get('message', '')))
-    problem = isinstance(report, str) and _verdict_problem(root, {**payload, 'last_assistant_message': report}, role)
+    problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     item = payload.get('tool_name') in ('Agent', 'Task') and asked(payload.get('tool_input') or {})[0]  # as seat.started records it: so here, not in guards
     held = next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
@@ -172,11 +167,11 @@ def stop(root, payload):
         'one line why each waits, then stop.'}
 
 
-def transcript_rows(path, key):  # the rows naming key in a regular file under an account transcript root, links resolved (None: not one)
+def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     try:  # split on newlines only: a JSON string may hold U+2028 and kin raw, and str.splitlines() splits there
         real = Path(path).resolve(strict=True)
-        return [json.loads(line) for line in real.read_bytes().splitlines() if key.encode() in line] if real.is_file() and (
-            real.is_relative_to(ws.PROJECTS.resolve()) or real.is_relative_to(ws.SESSIONS.resolve())) else None
+        return [json.loads(line) for line in real.read_bytes().splitlines() if key.encode() in line] if any(
+            real.is_relative_to(root.resolve()) for root in roots or (ws.PROJECTS, ws.SESSIONS)) and real.is_file() else None
     except (OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError: a key that is no string
         return None
 
@@ -237,37 +232,43 @@ def seat_identity(value, canary=''):
     return 'sha256-' + hashlib.sha256(value.encode()).hexdigest() if guards.SECRETS.search(value) or canary and canary in value else value
 
 
-def _report(root, payload, text):
-    """The seat's report as its own transcript holds it (#962): the text the payload carries, else its last. The transcript is
-    read only when the harness shows the launch: the meta file beside it names the seat's type and an Agent tool_use the
-    session transcript holds. One the harness may still be writing is reread (about 2 s). Else seat.unconfirmed, and None."""
+def _report(root, payload, text):  # read the launched seat's last report (#962), retrying while the harness writes it
     agent, role, text = payload.get('agent_id'), str(payload.get('agent_type', '')).rsplit(':', 1)[-1], text if text.strip() else ''
-    path = str(payload.get('agent_transcript_path') or  # a PreToolUse payload names the session's: the seat's lies beside it
-               Path(str(payload.get('transcript_path')).removesuffix('.jsonl'), 'subagents', f'agent-{agent}.jsonl'))
-    if Path(path).is_relative_to(ws.SESSIONS):
-        canary = ws.canary(root)
+    parent, given, session = payload.get('transcript_path'), payload.get('agent_transcript_path'), payload.get('session_id')
+    path = Path(str(given)) if given else Path(str(parent).removesuffix('.jsonl'), 'subagents', f'agent-{agent}.jsonl')
+    canary = ws.canary(root)
+    if path.is_relative_to(ws.SESSIONS):
         for _ in range(9):
             if found := _native_report(payload, text):
                 payload.update(agent_id=seat_identity(found[1], canary), **{k: guards.mask(v, canary) for k, v in found[2].items()})
                 return found[0]
             time.sleep(0.25)
-        ws.record(root, 'seat.unconfirmed', {'role': role, 'agent': seat_identity(str(agent or ''), canary), 'session': payload.get('session_id'), 'reason': 'native parent, role, identity or latest final report did not match the stop'})
-        return None
-    meta = (transcript_rows(path.removesuffix('.jsonl') + '.meta.json', 'toolUseId') or [{}])[0] if Path(path).name == f'agent-{agent}.jsonl' else {}
-    use = meta.get('toolUseId') if str(meta.get('agentType')).rsplit(':', 1)[-1] == role else None
-    why = f'the session transcript shows no {role} launch for agent {agent}'
-    if use and any(p.get('id') == use and p.get('name') in ('Agent', 'Task')
-                   for p in parts(transcript_rows(payload.get('transcript_path'), use) or [], 'tool_use')):
-        for _ in range(9):
-            found, _, _, said = transcript({'agent_transcript_path': path})
-            if (text == found if text else found.strip()) or not Path(path).is_file():
-                break
-            time.sleep(0.25)
-        if not text or text == found:  # only the seat's last report: an earlier one replayed would attest what it named then
-            return text or found
-        why = f'the payload of {role} {agent} replays an earlier report, not its last' if text in said else \
-            f'the transcript of {role} {agent} does not hold the report its payload carries'
-    ws.record(root, 'seat.unconfirmed', {'role': role, 'agent': agent, 'session': payload.get('session_id'), 'reason': why})
+        why = 'native parent, role, identity or latest final report did not match the stop'
+    else:
+        why = f'the session transcript shows no {role} launch for agent {agent}'
+        projects = ws.PROJECTS.glob(f'*/{session}.jsonl') if isinstance(session, str) and re.fullmatch(r'[\w-]+', session, re.A) else ()
+        for candidate in chain((parent,), (str(p) for p in projects if str(p) != payload.get('transcript_path'))):
+            seat = path if given else Path(str(candidate).removesuffix('.jsonl'), 'subagents', path.name)
+            meta = (transcript_rows(seat.with_suffix('.meta.json'), 'toolUseId', ws.PROJECTS) or [None])[0] if seat.name == f'agent-{agent}.jsonl' else None
+            if not isinstance(meta, dict) or str(meta.get('agentType')).rsplit(':', 1)[-1] != role or not isinstance(use := meta.get('toolUseId'), str) or not use:
+                continue
+            parent, path = candidate, seat
+            rows = (r for r in transcript_rows(candidate, use, ws.PROJECTS) or () if isinstance(r, dict) and r.get('type') == 'assistant' and r.get('isSidechain') is False)
+            if not any(p.get('id') == use and p.get('name') in ('Agent', 'Task') for p in parts(rows, 'tool_use')):
+                continue
+            for _ in range(9):
+                found, _, _, said = transcript({'agent_transcript_path': seat})
+                if (text == found if text else found.strip()) or not seat.is_file():
+                    break
+                time.sleep(0.25)
+            if not text or text == found:  # an earlier report replayed would attest what it named then
+                payload['agent_transcript_path'] = str(seat)
+                return text or found
+            why = f'the payload of {role} {agent} replays an earlier report, not its last' if text in said else f'the transcript of {role} {agent} does not hold the report its payload carries'
+            break
+    data = {'role': role, 'agent': seat_identity(str(agent), canary) if agent is not None else None, 'session': session, 'reason': why,
+            'transcript_path': parent, 'agent_transcript_path': str(path)}
+    ws.record(root, 'seat.unconfirmed', {k: guards.mask(v, canary) if isinstance(v, str) else None for k, v in data.items()})
 
 
 def _kept_report(path, folder):
@@ -284,19 +285,17 @@ def _kept_report(path, folder):
 
 
 def subagent_stop(root, payload):
-    """A stop counts only when the seat's own transcript holds its report (_report); else seat.unconfirmed, and nothing more."""
     payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort')}
     role, text = str(payload.get('agent_type', '')).rsplit(':', 1)[-1], payload.get('last_assistant_message')
     if (report := _report(root, payload, text if isinstance(text, str) else '')) is None:
         return None
-    payload = {**payload, 'last_assistant_message': report}
     _, tokens, ended, _ = transcript(payload)
-    out = _seat_stop(root, payload, role, tokens, ended)
-    if out is None and not ended and role in agents.TABLE and payload['last_assistant_message'].strip():  # keep what the harness drops
+    out = _seat_stop(root, payload, role, report, tokens, ended)
+    if out is None and not ended and role in agents.TABLE and report.strip():  # keep what the harness drops
         agent = hashlib.sha256(payload['agent_id'].encode()).hexdigest() if 'recorded_model' in payload else payload.get('agent_id')
         name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), agent, role))
         folder, canary = Path(root) / ws.DIR / 'reports', ws.canary(root)
-        masked = guards.mask(payload['last_assistant_message'], canary)  # reports sync to wuwei/state
+        masked = guards.mask(report, canary)  # reports sync to wuwei/state
         kept = max((r for d in (folder / 'pending', folder) for p in d.glob(f'{name}--*.md') if (r := _kept_report(p, folder))),
                    key=lambda r: int(r[0].stem.rsplit('--', 1)[-1]), default=None)
         if kept is None or kept[1] != masked:  # only the latest valid version can repeat
@@ -304,8 +303,8 @@ def subagent_stop(root, payload):
     return out
 
 
-def _seat_stop(root, payload, role, tokens, ended):
-    text, canary = last_text(payload), ws.canary(root)
+def _seat_stop(root, payload, role, text, tokens, ended):
+    canary = ws.canary(root)
     clean = lambda v: ' '.join(re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', guards.mask(v, canary)).split())[:200]  # masked before the cut
     kept = {k.lower(): [v for v in map(clean, re.findall(rf'^{k}:(.*)', text, re.M)[-(k != 'Feedback'):]) if v and not re.fullmatch(r'none\W*', v, re.I)][:10] for k in ('Feedback', 'Gap', 'Change')}  # the last Gap and Change
     ws.record(root, 'seat.stopped', {'role': role, 'agent': payload.get('agent_id'), 'tokens': tokens,
@@ -313,14 +312,14 @@ def _seat_stop(root, payload, role, tokens, ended):
                                      'session': payload.get('session_id'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload},
                                      **{k: v if k == 'feedback' else v[-1] for k, v in kept.items() if v}})
     if not role.startswith('sentinel-'):
-        if payload['last_assistant_message'].strip():
+        if text.strip():
             return None
         if payload.get('stop_hook_active'):
             ws.record(root, 'seat.silent', {'role': role, 'agent': payload.get('agent_id')})
             return None
         return {'decision': 'block', 'reason': 'WUWEI: you ended without a report. End with it as plain text '
                 '(what you did, Blocked:, Gap:); when SubagentHandback is refused, the last message is the report.'}
-    if (problem := _verdict_problem(root, payload, role)) is None:
+    if (problem := _verdict_problem(root, payload, role, text)) is None:
         return None
     if payload.get('stop_hook_active') or ended:  # a block after either reaches no one: record it instead
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
@@ -328,8 +327,8 @@ def _seat_stop(root, payload, role, tokens, ended):
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
 
 
-def _verdict_problem(root, payload, role):
-    if (match := re.search(r'^Verdict file:\s*(\S+)\s*$', last_text(payload), re.M)) is None:
+def _verdict_problem(root, payload, role, text):
+    if (match := re.search(r'^Verdict file:\s*(\S+)\s*$', text, re.M)) is None:
         return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
     path = Path(match[1]) if Path(match[1]).is_absolute() else Path(root) / match[1]
     verdicts, canary = Path(root) / ws.DIR / 'verdicts', ws.canary(root)
@@ -377,7 +376,7 @@ def _verdict_problem(root, payload, role):
     ws.record(root, 'attest', {'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
                                'pr': f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo'], 'verdict': parsed['verdict'],
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
-                               'transcript': payload.get('agent_transcript_path'), 'model': seat.get('model', 'unrecorded'),
+                               'transcript': guards.mask(p, canary) if isinstance(p := payload.get('agent_transcript_path'), str) else None, 'model': seat.get('model', 'unrecorded'),
                                'effort': seat.get('effort', 'unrecorded'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload}, 'blocking': sum(1 for f in parsed['findings'] if f['blocks'])})
 
 
@@ -403,7 +402,8 @@ def post_tool(root, payload):
                 'session': payload.get('session_id'), 'agent': seat_identity(response['agentId'], canary), 'model': str(response.get('resolvedModel') or 'unmeasured'),
                 'asked': str(requested({**data, 'prompt': prompt}) or 'unrecorded'), 'effort': effort or 'unrecorded', 'reason': reason, 'item': item, 'departed': departed,
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
-                    'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {})}
+                    'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {}),
+                **({k: p if isinstance(p := payload.get(k), str) else None for k in ('transcript_path', 'agent_transcript_path')} if tool == 'codex_spawn_unconfirmed' else {})}
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})
         return context('PostToolUse', 'WUWEI: ' + reason) if tool == 'codex_spawn_unconfirmed' else None
