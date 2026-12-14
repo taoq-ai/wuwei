@@ -1,0 +1,17 @@
+{
+  "session_id": "3c3b5210-f1f3-5623-83c3-a701461b643a",
+  "transcript_path": "~/.claude/projects/-repo/3c3b5210-f1f3-5623-83c3-a701461b643a/remote-control/3c3b5210-f1f3-5623-83c3-a701461b643a.jsonl",
+  "cwd": "/repo",
+  "prompt_id": "91081e66-d478-405d-9029-d667249455ac",
+  "permission_mode": "auto",
+  "agent_id": "a03dc7ca27072549b",
+  "agent_type": "wuwei:sentinel-arch",
+  "effort": {"level": "medium"},
+  "model": "claude-opus-5-5",
+  "context_window": {"context_window_size": 1000000},
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "~/.claude/projects/-repo/3c3b5210-f1f3-5623-83c3-a701461b643a/remote-control/3c3b5210-f1f3-5623-83c3-a701461b643a/subagents/agent-a03dc7ca27072549b.jsonl",
+  "background_tasks": [{"id": "a03dc7ca27072549b", "type": "subagent", "status": "running", "description": "Arch gate I-1", "agent_type": "wuwei:sentinel-arch"}],
+  "session_crons": []
+}

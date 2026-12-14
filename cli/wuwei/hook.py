@@ -247,8 +247,8 @@ def _report(root, payload, text):  # read the launched seat's last report (#962)
     else:
         why = f'the session transcript shows no {role} launch for agent {agent}'
         projects = ws.PROJECTS.glob(f'*/{session}.jsonl') if isinstance(session, str) and re.fullmatch(r'[\w-]+', session, re.A) else ()
-        for candidate in chain((parent,), (str(p) for p in projects if str(p) != payload.get('transcript_path'))):
-            seat = path if given else Path(str(candidate).removesuffix('.jsonl'), 'subagents', path.name)
+        for candidate, seat in ((c, s) for c in chain((parent,), (str(p) for p in projects if str(p) != payload.get('transcript_path')))  # given seat, then the
+                                for s in dict.fromkeys((path,) * bool(given) + (Path(str(c).removesuffix('.jsonl'), 'subagents', path.name),))):  # session's: 2.1.346 names a remote-control copy, no meta
             meta = (transcript_rows(seat.with_suffix('.meta.json'), 'toolUseId', ws.PROJECTS) or [None])[0] if seat.name == f'agent-{agent}.jsonl' else None
             if not isinstance(meta, dict) or str(meta.get('agentType')).rsplit(':', 1)[-1] != role or not isinstance(use := meta.get('toolUseId'), str) or not use:
                 continue

@@ -1092,8 +1092,10 @@ def test_the_fail_closed_check_reads_the_doors_from_the_guards_table(monkeypatch
 PAYLOADS = Path(__file__).resolve().parent / 'fixtures' / 'payloads'
 STARTED = {'claude-agent-post-accepted.json': ['a3c1962f47bd20e43'], 'claude-agent-post-model-effort.json': ['a5d4687477f9bdfaa'],
            'codex-spawn-agent-post.json': ['019a7c3e-5b1d']}
-STOPPED = {'claude-seat-stop.json': ['a0130a2652c480942'], 'claude-sentinel-stop.json': ['a03dc7ca27072549b']}
-ATTESTED = {'claude-sentinel-handback-pre.json': ['a03dc7ca27072549b'], 'claude-sentinel-stop.json': ['a03dc7ca27072549b']}
+STOPPED = {'claude-seat-stop.json': ['a0130a2652c480942'], 'claude-sentinel-stop.json': ['a03dc7ca27072549b'],
+           'claude-sentinel-stop-remote-control.json': ['a03dc7ca27072549b']}
+ATTESTED = {'claude-sentinel-handback-pre.json': ['a03dc7ca27072549b'], 'claude-sentinel-stop.json': ['a03dc7ca27072549b'],
+            'claude-sentinel-stop-remote-control.json': ['a03dc7ca27072549b']}
 ARCH = '.wuwei/verdicts/I-1/arch-aaaaaaa.md'  # the verdict the sentinel fixture's hand-back names
 UNCONFIRMED = {'claude-subagent-stop.json': ['a0c989a635b251810']}  # its launch is in no transcript fixture
 RULED = {'claude-ask-post.json': ['acme/app#42']}
@@ -1164,6 +1166,40 @@ def test_the_real_gate_flow_with_a_line_separator_in_its_transcript_attests_once
     assert [(r['data']['gate'], r['data']['agent'], r['data']['path']) for r in ws.rows(root, 'attest')] == [('security', 'adc67fc6fbcf3d857', SECURITY)]
     assert [r['data']['agent'] for r in ws.rows(root, 'seat.stopped')] == ['adc67fc6fbcf3d857'] and not ws.rows(root, 'seat.unconfirmed')
     assert not ws.rows(root, 'verdict.missing') and not ws.rows(root, 'hook.error')
+
+
+REMOTE = json.loads((PAYLOADS / 'claude-sentinel-stop-remote-control.json').read_text())
+
+
+def mirrored(payload, rows=None):
+    """Claude Code 2.1.346 under Remote Control: the payload names a copy of the session under <session>/remote-control,
+    whose subagents folder holds no meta file; the session's own transcript and meta file stay where they were."""
+    payload = installed(payload, rows)
+    for given in ('transcript_path', 'agent_transcript_path'):
+        source = Path(payload[given].replace(f'/remote-control/{payload["session_id"]}', '').replace('/remote-control', '', 1))
+        Path(payload[given]).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, payload[given])
+    return payload
+
+
+@pytest.mark.parametrize('remote', [True, False])
+def test_a_2_1_346_stop_attests_its_gate_whether_the_payload_names_the_remote_control_copy_or_not(root, remote):
+    """WUWEI-ATTEST-2146: the meta file that names the launch lies only beside the session's own seat transcript."""
+    write_verdict(root, verdict_text(gate='arch'), ARCH)
+    payload = mirrored(REMOTE) if remote else installed({k: v.replace(f'/remote-control/{REMOTE["session_id"]}', '').replace(
+        '/remote-control', '', 1) if isinstance(v, str) else v for k, v in REMOTE.items()})
+    assert ('/remote-control/' in payload['agent_transcript_path']) is remote
+    assert hook.handle(root, 'SubagentStop', payload) is None
+    assert [(r['data']['gate'], r['data']['agent'], r['data']['path']) for r in ws.rows(root, 'attest')] == [('arch', 'a03dc7ca27072549b', ARCH)]
+    assert [r['data']['agent'] for r in ws.rows(root, 'seat.stopped')] == ['a03dc7ca27072549b'] and not ws.rows(root, 'seat.unconfirmed')
+
+
+def test_a_remote_control_stop_with_no_launch_in_the_session_stays_unconfirmed(root):
+    write_verdict(root, verdict_text(gate='arch'), ARCH)
+    payload = mirrored(REMOTE, rows=[])  # the session transcript holds no Agent tool_use for the seat
+    assert hook.handle(root, 'SubagentStop', payload) is None
+    assert ws.rows(root, 'attest') == [] and ws.rows(root, 'seat.stopped') == []
+    assert 'shows no sentinel-arch launch' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
 
 
 @pytest.mark.parametrize('field', ['last_assistant_message', 'tool_input'])
