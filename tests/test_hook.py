@@ -366,13 +366,16 @@ def test_an_accepted_exception_becomes_a_follow_up_item(root):
 
 
 @pytest.mark.parametrize('said, yes', [('Approve only after the remaining tests pass', False), ('Yes, but fix the lint first', False),
-                                       ('Approve (Recommended)', True), ('Yes.', True), ('accept', True), ('Proceed', True)])
+                                       ('Met', False), ('Met (Recommended)', False), ('Approve (Recommended)', True), ('Yes.', True),
+                                       (' Yes! ', True), ('accept', True), ('Proceed', True)])
 @pytest.mark.parametrize('question', ['plan: approve this plan? 1 item', 'exception: acme/app#42 at aaaaaaa: no test in the diff. Merge without a test?',
-                                      'owner review: acme/app#42 at aaaaaaa. Merge it?'])
+                                      'owner review: acme/app#42 at aaaaaaa. Merge it?', 'breaking: acme/app#42 at aaaaaaa: drops v1. Announced at https://x.test/a. Proceed?'])
 def test_only_an_exact_affirmative_label_approves_and_a_condition_is_kept_as_the_answer(root, question, said, yes):
-    """#1350: a plan, exception or owner-review answer approves on an offered label alone; added text approves and waives nothing."""
+    """#1350: a plan, exception, owner review or breaking Proceed answer approves on an offered label alone; added text (or Met) approves
+    and waives nothing, and the session is told so it can re-ask with an offered label."""
     plan_one(root)
-    answer(root, question, said)
+    note = str(answer(root, question, said))
+    assert ('approved nothing' in note) == (not yes and not question.startswith('plan:'))
     kind = question.split(':')[0]
     assert ws.rows(root, 'prompt')[0]['data']['answers'] == {question: said}
     assert bool(ws.rows(root, 'plan.approved')) == bool(plan.find(root, 'I-1').get('approved')) == (yes and kind == 'plan')

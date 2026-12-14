@@ -35,8 +35,11 @@ exact offered label (`_label`) or `Approve` for an approving review.
 
 - A channel sends a label with a suffix the regex does not allow (for example a trailing space
   inside the parentheses), so approvals stall. Both channels are tested with every offered label.
-- An owner typing a natural yes (`Yes, proceed`) in free text now waits for a re-ask instead of
-  approving. That is the intended fail-closed side; the plan note asks for the change and a re-ask.
+- An owner typing a natural yes (`Yes, proceed`) in free text, or a model offering its own label
+  (`Accept the gap`), now waits instead of approving. That is the intended fail-closed side. The
+  planner and shepherd charters name the four labels, a `plan:` answer gets the change note, and an
+  exception, owner review or breaking Proceed answer that approves nothing gets a note saying so, so
+  the session re-asks in new words (the guard refuses the same words as already answered).
 - WUWEI-1349 changes the same `plan:` branch next; a merge conflict there could drop the exact
   match. Its tests run on top of these.
 

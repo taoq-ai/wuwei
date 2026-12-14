@@ -18,3 +18,9 @@
 
 - [x] T009 docs/design.md states the rule
 - [x] T010 Re-vendor .claude/ with setup.vendor('.')
+
+## Phase 4: Gate round 1
+
+- [x] T011 Met, Met (Recommended) and ` Yes! ` on plan, exception, owner review and breaking Proceed (tests/test_hook.py)
+- [x] T012 A non-approving exception, owner review or breaking Proceed answer says it approved nothing (cli/wuwei/hook.py)
+- [x] T013 The planner and shepherd charters name the labels; agents rebuilt; .claude/ re-vendored

@@ -105,6 +105,11 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
 Only decisions in `_common.md` Decisions 2, each once with your recommendation, batched when
 there are several. Everything else you decide, record and show in the report.
 
+An answer approves only as one lone label: `Yes`, `Approve`, `Accept` or `Proceed` (and `Met` for
+goal met), case, a ` (Recommended)` and an end mark aside. Offer one of those to approve and `No`,
+`Change`, `Fix` or `Hold` to decline. Any other answer, a condition included, approves and waives
+nothing: act on it, or ask again in new words with those labels.
+
 With `owner-on-github` in the owner's `allow`, no question reaches the session: the question tool
 is refused. Post each with `wuwei ask <item> "<class: question>" --option <label> ...
 --recommend <label>` (no item for `plan:` and goal met). It lands on the item's open PR, else its

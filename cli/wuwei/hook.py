@@ -521,13 +521,13 @@ def _answers(root, kept):
                 ws.record(root, 'ruling', {'kind': 'exception', 'pr': ref, 'head': head, 'gap': gap_text,
                                            'approved': yes, 'question': question, 'answer': answer})
                 if yes:
-                    item = plan.followup(root, f'Close the exception on {ref}: {gap_text}', repo,
-                                         _goal(root, ref, repo), f'owner accepted it at {head}')
+                    item = plan.followup(root, f'Close the exception on {ref}: {gap_text}', repo, _goal(root, ref, repo), f'owner accepted it at {head}')
                     notes.append(f'WUWEI: exception recorded on {ref}; {item["id"]} in the plan closes it later.')
+        notes += [f'WUWEI: {answer[:80]!r} approved nothing (only a lone Yes, Approve, Accept or Proceed does): act on it, or re-ask in new words with those labels.'] * bool(
+            answer and not yes and (refs and gap_text or found and found[2] and data == {}))  # an exception, owner review or breaking Proceed
         if question.lower().startswith('plan:') and answer:
             if yes:
-                plan.approve(root, answer)
-                ws.cache_put(root, 'board', None)
+                plan.approve(root, answer)  # which drops the cached board
                 notes.append('WUWEI: plan approved; start the work, highest score first.')
             else:
                 ws.record(root, 'plan.change', {'answer': answer})
