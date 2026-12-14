@@ -80,7 +80,7 @@ def launched(payload):
     seats.mkdir(parents=True, exist_ok=True)
     (seats / f'agent-{agent}.meta.json').write_text(json.dumps({'agentType': payload.get('agent_type'), 'toolUseId': use}))
     with (seats.parent.parent / f'{session}.jsonl').open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'id': use, 'name': 'Agent',
+        out.write(json.dumps({'type': 'assistant', 'isSidechain': False, 'message': {'content': [{'type': 'tool_use', 'id': use, 'name': 'Agent',
                                                                            'input': {'subagent_type': payload.get('agent_type')}}]}}) + '\n')
     seat = seats / f'agent-{agent}.jsonl'
     if (given := payload.get('agent_transcript_path')) and Path(given).is_file():

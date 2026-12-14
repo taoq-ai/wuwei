@@ -718,6 +718,80 @@ def test_a_forged_handback_naming_a_pass_verdict_attests_nothing_and_evidence_do
     assert row['data']['agent'] == 'rev1' and 'launch' in row['data']['reason']
 
 
+@pytest.mark.parametrize('event, tool', [('PreToolUse', 'Agent'), ('SubagentStop', 'Task')])
+def test_a_bridge_handback_finds_the_launch_in_the_worktree_project(root, event, tool):
+    write_verdict(root, verdict_text())
+    message = f'Verdict file: {VERDICT_1067}'
+    payload = launched({'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality', 'cwd': str(root),
+                        'last_assistant_message': message})
+    project = ws.PROJECTS / '-repo--claude-worktrees-fix'
+    (ws.PROJECTS / '-repo').rename(project)
+    parent = project / 's1.jsonl'
+    parent.write_text(parent.read_text().replace('"Agent"', json.dumps(tool)))
+    wrong = write(ws.PROJECTS / '-repo' / 's1.jsonl', [])
+    payload.update(transcript_path=str(wrong), tool_name='SubagentHandback', tool_input={'message': message})
+    if event == 'PreToolUse':
+        payload.pop('agent_transcript_path')
+    else:
+        payload['agent_transcript_path'] = str(project / 's1' / 'subagents' / 'agent-rev1.jsonl')
+    assert hook.handle(root, event, payload) is None
+    assert [r['data']['path'] for r in ws.rows(root, 'attest')] == [VERDICT_1067]
+    assert not ws.rows(root, 'seat.unconfirmed')
+
+
+@pytest.mark.parametrize('row_fields, tool_fields', [
+    pytest.param(None, {}, id='missing'),
+    pytest.param({'type': 'user'}, {}, id='user'),
+    pytest.param({'isSidechain': True}, {}, id='sidechain'),
+    pytest.param({'isSidechain': None}, {}, id='null sidechain marker'),
+    pytest.param({}, {'id': 'toolu_other'}, id='other id'),
+    pytest.param({}, {'name': 'Bash'}, id='other tool'),
+])
+def test_a_bridge_handback_without_launch_proof_records_both_paths(root, row_fields, tool_fields):
+    write_verdict(root, verdict_text())
+    payload = launched({'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality', 'cwd': str(root)})
+    parent, seat = Path(payload['transcript_path']), Path(payload.pop('agent_transcript_path'))
+    message = f'Verdict file: {VERDICT_1067}'
+    write(seat, [handed(message)])
+    row = json.loads(parent.read_text())
+    row['message']['content'][0].update(tool_fields)
+    write(parent, [] if row_fields is None else [json.dumps({**row, **row_fields})])
+    wrong = write(ws.PROJECTS / '-repo--claude-worktrees-other' / 'other.jsonl', [])
+    assert hook.handle(root, 'PreToolUse', {**payload, 'transcript_path': str(wrong), 'tool_name': 'SubagentHandback',
+                                           'tool_input': {'message': message}}) is None
+    assert not ws.rows(root, 'attest') and not ws.rows(root, 'hook.error')
+    [row] = ws.rows(root, 'seat.unconfirmed')
+    assert 'launch' in row['data']['reason']
+    assert row['data']['transcript_path'] == str(parent) and row['data']['agent_transcript_path'] == str(seat)
+
+
+@pytest.mark.parametrize('codex_root', [False, True])
+def test_a_bridge_handback_never_reads_a_session_transcript_outside_projects(root, monkeypatch, codex_root):
+    write_verdict(root, verdict_text())
+    payload = launched({'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality', 'cwd': str(root)})
+    parent, seat = Path(payload['transcript_path']), Path(payload.pop('agent_transcript_path'))
+    message = f'Verdict file: {VERDICT_1067}'
+    write(seat, [handed(message)])
+    sessions = root / 'codex-sessions'
+    sessions.mkdir()
+    monkeypatch.setattr(ws, 'SESSIONS', sessions)
+    outside = parent.rename((sessions if codex_root else root) / parent.name).resolve()
+    parent.symlink_to(outside)
+    wrong = write(ws.PROJECTS / '-repo--claude-worktrees-other' / 'other.jsonl', []) if codex_root else parent
+    reads, read = [], Path.read_bytes
+
+    def checked(path):
+        reads.append(path.resolve())
+        return read(path)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked)
+    assert hook.handle(root, 'PreToolUse', {**payload, 'transcript_path': str(wrong), 'tool_name': 'SubagentHandback',
+                                           'tool_input': {'message': message}}) is None
+    assert outside not in reads and not ws.rows(root, 'attest') and not ws.rows(root, 'hook.error')
+    [row] = ws.rows(root, 'seat.unconfirmed')
+    assert row['data']['transcript_path'] == str(parent) and row['data']['agent_transcript_path'] == str(seat)
+
+
 HELD = {  # what the launched gate's transcript holds in place of the hand-back its payload carries
     'another report': lambda tmp_path: [handed('Nothing to gate yet.\nBlocked: no PR')],
     'no hand-back': lambda tmp_path: [json.dumps({'type': 'user', 'message': {'content': 'review it'}})],
@@ -2473,7 +2547,7 @@ FORGED_STOPS = {  # what the forged SubagentStop changes in the real launch's pa
     'another type than the launch': lambda root: {},
     'a real meta file for another agent id': lambda root: {'agent_id': 'aforged', 'agent_type': STOP['agent_type']},
     'a session transcript without the launch': lambda root: {'agent_type': STOP['agent_type'], 'transcript_path': str(
-        write(ws.PROJECTS / '-repo' / 'x.jsonl', ASK_FLOW))},
+        write(ws.PROJECTS / '-repo' / f"{STOP['session_id']}.jsonl", ASK_FLOW))},
     'a meta file whose tool_use id is no string': lambda root: {'agent_type': STOP['agent_type'], 'meta': write(
         ws.PROJECTS / '-repo' / STOP['session_id'] / 'subagents' / 'agent-a0130a2652c480942.meta.json', [json.dumps(
             {'agentType': STOP['agent_type'], 'toolUseId': 7})])}}
