@@ -365,6 +365,22 @@ def test_an_accepted_exception_becomes_a_follow_up_item(root):
     assert follow and 'acme/app#42' in follow[0]['title'] and follow[0]['goal'] == 'G-1'
 
 
+@pytest.mark.parametrize('said, yes', [('Approve only after the remaining tests pass', False), ('Yes, but fix the lint first', False),
+                                       ('Approve (Recommended)', True), ('Yes.', True), ('accept', True), ('Proceed', True)])
+@pytest.mark.parametrize('question', ['plan: approve this plan? 1 item', 'exception: acme/app#42 at aaaaaaa: no test in the diff. Merge without a test?',
+                                      'owner review: acme/app#42 at aaaaaaa. Merge it?'])
+def test_only_an_exact_affirmative_label_approves_and_a_condition_is_kept_as_the_answer(root, question, said, yes):
+    """#1350: a plan, exception or owner-review answer approves on an offered label alone; added text approves and waives nothing."""
+    plan_one(root)
+    answer(root, question, said)
+    kind = question.split(':')[0]
+    assert ws.rows(root, 'prompt')[0]['data']['answers'] == {question: said}
+    assert bool(ws.rows(root, 'plan.approved')) == bool(plan.find(root, 'I-1').get('approved')) == (yes and kind == 'plan')
+    assert [r['data']['answer'] for r in ws.rows(root, 'plan.change')] == [said] * (not yes and kind == 'plan')
+    assert [(r['data']['approved'], r['data']['answer']) for r in ws.rows(root, 'ruling')] == [(yes, said)] * (kind != 'plan')
+    assert any(i['id'].startswith('X-') for i in plan.items(root)) == (yes and kind == 'exception')
+
+
 def test_andon_holds_new_builds_in_one_repo(root, fake):
     plan_one(root)
     board.andon(root, 'acme/app', 'base branch red: test_login')
@@ -1378,9 +1394,10 @@ def test_a_yes_to_a_goal_met_question_records_the_goal_as_met(root):
 
 
 @pytest.mark.parametrize('said, met', [("No, move the date but let's try to finish today.", False),
-                                       ('Yes, and close the item too', True), ('Nope', False)])
-def test_a_free_text_goal_answer_counts_as_its_first_word_and_keeps_the_rest(root, said, met):
-    """#1211: the owner answered a goal question in the free-text field; the answer is recorded and not asked again."""
+                                       ('Yes, and close the item too', False), ('Nope', False), ('Met (Recommended)', True)])
+def test_a_free_text_goal_answer_is_kept_and_counts_as_met_only_on_an_exact_label(root, said, met):
+    """#1211: the owner answered a goal question in the free-text field; the answer is recorded and not asked again.
+    #1350: added text is no label, so the goal stays open."""
     import datetime
     from wuwei import view
     dated = (ws.now() - datetime.timedelta(days=1)).date().isoformat()
@@ -1407,7 +1424,7 @@ def goal_met_probe(root, monkeypatch):
     joins = [(' met?', True), (' Met?', True), (' met ?', False), (' met', False), (' is met?', False),
              (' met? ', True), (' not met?', False), (' met.', False), (' metric?', False)]
     tails = ['', ' 100 percent at 2026-10-20.', ' and G-3 met?', '\ngoal: G-3 met? yes', ' Close G-4 too?', ' <evidence>']
-    answers = [('Yes', True), ('yes, met', True), ('Accept', True), ('No', False), ('Not yet', False), ('', None)]
+    answers = [('Yes', True), ('yes, met', False), ('Accept', True), ('Met', True), ('Not met', False), ('No', False), ('Not yet', False), ('', None)]
     generated, recorded, holes = 0, 0, []
     for (prefix, p_ok), (written, goal), (join, j_ok), tail, (reply, yes) in itertools.product(
             prefixes, ids, joins, tails, answers):

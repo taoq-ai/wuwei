@@ -505,7 +505,7 @@ def _answers(root, kept):
     notes = []
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
-        yes = answer.strip().lower().startswith(('yes', 'approve', 'accept', 'proceed'))
+        yes = bool((word := re.fullmatch(r'(yes|approve|accept|proceed|(met))(?: \(recommended\))?[.!]?', answer.strip().lower())) and not word[2])  # one offered label: added text grants nothing (#1350)
         found = re.match(r'\s*(?i:owner review|(breaking)):\s*' + REF.pattern, question)
         treat = 'Treat as breaking?' in question and 'Announced at http' not in question  # each breaking: shape by its own marker (#1294)
         go = re.search(r'Announced at https?://\S+ Proceed\?', question) and 'Treat as breaking?' not in question
@@ -534,8 +534,8 @@ def _answers(root, kept):
                 notes.append('WUWEI: the owner asked for a change: apply it, show the view again and re-ask.')
         if (goal := re.match(r'\s*goal: *(G-[0-9]+) met\?', question, re.I)) and answer:  # what the plan pass asks (#975)
             name, outcome = goal[1].upper(), {k.upper(): v[0] for k, v in view.goals(root).items()}.get(goal[1].upper(), '')  # the goal answered
-            ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': yes, 'question': question, 'answer': answer})
-            notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if yes else 'open; the plan pass offers it again once its date moves.'))
+            ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := bool(word)), 'question': question, 'answer': answer})
+            notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if met else 'open; the plan pass offers it again once its date moves.'))
         if question.lower().startswith('one-way:') and answer:
             notes.append("WUWEI: record this one-way decision as an ADR (context, decision, consequences, the owner's answer) through the item's PR, "
                          "where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "

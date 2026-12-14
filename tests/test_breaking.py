@@ -95,9 +95,10 @@ def test_the_breaking_question_reaches_the_owner_and_is_recorded(root):
     payload = {'tool_name': 'AskUserQuestion', 'cwd': str(root), 'session_id': 's1',
                'tool_input': {'questions': [{'question': question}]}}
     assert guards.pre_tool(root, payload) is None
-    hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'Yes, proceed'}))
-    assert ws.rows(root, 'ruling')[-1]['data'] == {'kind': 'breaking', 'pr': 'acme/app#42', 'head': 'aaaaaaa',
-                                                   'approved': True, 'question': question, 'answer': 'Yes, proceed'}
+    for said, yes in (('Yes, proceed once the notes land', False), ('Proceed', True)):  # #1350: added text confirms nothing
+        hook.handle(root, 'PostToolUse', answered(root, [question], {question: said}))
+        assert ws.rows(root, 'ruling')[-1]['data'] == {'kind': 'breaking', 'pr': 'acme/app#42', 'head': 'aaaaaaa',
+                                                       'approved': yes, 'question': question, 'answer': said}
 
 
 

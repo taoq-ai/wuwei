@@ -115,6 +115,20 @@ def test_auto_approve_approves_each_added_item_with_a_goal_but_not_one_without(r
     assert gaps['I-2'] == 'no pull request yet' and gaps['I-4'] == gaps['I-5'] == gaps['I-11'] == 'awaiting plan approval'
 
 
+@pytest.mark.parametrize('said, met', [('Met', True), ('Met (Recommended)', True), ('met.', True), ('Yes', True),
+                                       ('Not met', False), ('Met, but keep it open for the docs', False)])
+def test_a_goal_answered_met_is_met_and_its_new_items_wait_for_the_owner(root, fake, monkeypatch, said, met):
+    """#1350: plan pass offers Met and Not met; Met counts as met, so auto-approve skips the goal's new items."""
+    from wuwei import __main__ as cli, view
+    monkeypatch.chdir(root)
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nOutcome: ship\n')
+    ws.set_config(root, 'allow', 'auto-approve')
+    answer_goal(root, 'goal: G-1 met? 3 of 3 merged.', said)
+    assert view.goal_status(root)[1] == ['G-1'] * met
+    assert cli.main(['plan', 'add', 'I-1', 'x', '--goal', 'G-1', '--repo', 'acme/app', '--value', '5', '--time', '3', '--risk', '2', '--size', '2']) == 0
+    assert plan.find(root, 'I-1')['approved'] is not met
+
+
 def test_auto_approve_matches_no_heading_for_a_missing_goal_and_fails_closed_on_an_unreadable_goals_file(root, fake, monkeypatch, capsys):
     """1291 round 2: a `## None` heading never matches an item with no goal; a goals.md that is not UTF-8 approves nothing, crashing nothing."""
     from wuwei import __main__ as cli
