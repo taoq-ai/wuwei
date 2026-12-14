@@ -51,6 +51,15 @@ def test_a_fresh_clone_starts_where_the_last_session_stopped(remote, tmp_path):
     assert git(b, 'log', '--format=%s', 'main') == 'init'  # the working branch never carries the state
 
 
+def test_a_clone_with_no_git_identity_commits_the_state_as_wuwei(remote, tmp_path, monkeypatch):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    git(a, 'config', '--unset', 'user.email')
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(tmp_path / 'none'))
+    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    assert sync.push(a).startswith('pushed')
+    assert git(a, 'log', '-1', '--format=%an <%ae>', 'origin/wuwei/state') == 'wuwei <wuwei@localhost>'
+
+
 def test_a_binary_file_on_the_branch_pulls_byte_for_byte(remote, tmp_path):  # a PNG artifact once stopped every pull (0x89)
     png = b'\x89PNG\r\n\x1a\n\x00\xff binary'
     a = workspace(clone(remote, tmp_path / 'a'))
@@ -181,6 +190,17 @@ def test_a_pull_never_writes_through_a_link_planted_under_the_workspace(remote, 
     assert sorted(p.name for p in (b / ws.DIR / 'ledger').iterdir()) == [f'{ws.clone(b)}.jsonl']
 
 
+def test_an_unreachable_origin_fails_the_sync_and_names_the_read(remote, tmp_path, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    a = workspace(clone(remote, tmp_path / 'a'))
+    sync.push(a)
+    remote.rename(tmp_path / 'gone.git')  # unchanged local state, origin gone: never 'state already pushed'
+    monkeypatch.chdir(a)
+    assert cli.main(['sync']) == 1
+    out, err = capsys.readouterr()
+    assert 'already pushed' not in out and err.startswith('wuwei sync: cannot read wuwei/state from origin')
+
+
 SCORES = {'value': 1, 'time': 1, 'risk': 1, 'size': 1}
 
 
@@ -287,6 +307,24 @@ def test_a_fresh_host_clone_is_restored_at_session_start(remote, tmp_path, monke
     monkeypatch.setenv('WUWEI_SYNC', '1')
     hook_run(monkeypatch, 'SessionStart', b)
     assert [i['id'] for i in plan.items(b)] == [i['id'] for i in plan.items(a)] == ['I-1']
+
+
+def test_a_failed_fetch_of_a_branch_origin_holds_still_fails_the_pull(remote, tmp_path, monkeypatch):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    sync.push(a)
+    real = sync._git
+    monkeypatch.setattr(sync, '_git', lambda cwd, *args, **kw: (_ for _ in ()).throw(RuntimeError('fetch broke')) if args[0] == 'fetch' else real(cwd, *args, **kw))
+    with pytest.raises(RuntimeError, match='cannot read wuwei/state from origin: fetch broke'):
+        sync.pull(a)  # ls-remote exits 0 here: only its exit 2 (no such branch) means a first publication
+
+
+def test_a_host_session_start_names_an_unreachable_origin_and_fails_open(remote, tmp_path, monkeypatch, capsys):
+    b = clone(remote, tmp_path / 'b')
+    remote.rename(tmp_path / 'gone.git')
+    monkeypatch.delenv('CLAUDE_CODE_REMOTE', raising=False)
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    assert hook_run(monkeypatch, 'SessionStart', b) == 0
+    assert 'cannot read wuwei/state from origin' in capsys.readouterr().err and not (b / ws.DIR).exists()
 
 
 @pytest.mark.parametrize('name', ['goals.md', 'standards.md'])
