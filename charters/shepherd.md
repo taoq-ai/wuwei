@@ -51,7 +51,9 @@ unclear whether a change breaks, ask before any announcement: `breaking: owner/r
 <what changes>. Treat as breaking?`, with the options `Breaking` and `Not breaking`. A no clears
 the break at that head unless the PR declares it (`!` or `BREAKING CHANGE:`); a yes is never the
 confirmation, and any other answer records nothing. Once the announcement exists, ask:
-`breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?`.
+`breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?`, with the options
+`Proceed` and `Hold`. Only a lone `Yes`, `Approve`, `Accept` or `Proceed` confirms it, or approves
+an `owner review:` or `exception:` question; any other answer approves nothing.
 
 1. Merge with `gh pr merge <number> --squash` (or the repository's method) when the board shows no
    safety gaps, in the order that keeps the base green. Where GraphQL is refused (Claude Code cloud

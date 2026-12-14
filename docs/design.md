@@ -54,8 +54,8 @@ role's lines of `.wuwei/standards.md`.
   `wuwei plan add` approve each open item on an open goal (a `goals.md` heading not ruled met) instead, record a `plan.approved` row
   with `auto: true` and the view line (the report lists them), and print no `Ask:` line once
   nothing waits. Any other goal label still waits for the owner; every other class still asks.
-- A plan pass offers each goal past its date with no ruling as `goal: G-n met? <evidence>`. A yes
-  records the goal as met (the report lists it, and it gets no new items); a no waits until its
+- A plan pass offers each goal past its date with no ruling as `goal: G-n met? <evidence>`. A Met
+  records the goal as met (the report lists it, and it gets no new items); any other answer waits until its
   date moves. A ruling holds while the goal keeps the Outcome it answered, so a goal rewritten in
   place is asked again. `goals.md` changes only by the owner.
 - A plan pass (`/wuwei-run`, `wuwei plan pass`) adds, drops or re-ranks items in a running queue.
@@ -112,7 +112,10 @@ Owner questions start with their class: `one-way:`, `scope:`, `goal:`, `trust:`,
 `owner review: owner/repo#n at <sha7>`, `exception: owner/repo#n at <sha7>: <gap>`, `plan:`,
 `breaking: owner/repo#n at <sha7>: <what changes>. Treat as breaking?` (a classification) and
 `breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?`. Any other
-question is refused back to the model. A `one-way:` answer becomes an ADR in the repository. An
+question is refused back to the model. An answer approves only as one offered label, case aside, with
+an optional ` (Recommended)` and end mark: Yes, Approve, Accept or Proceed, and for a goal met question
+also Met. Added text, such as a condition, is recorded as the answer and approves, waives and meets
+nothing (#1350). A `one-way:` answer becomes an ADR in the repository. An
 accepted exception drops that gap at that head and adds a follow-up item that closes it. The
 accepted gap must equal the printed gap text (case, spacing, end marks and a printed `[waiting]`
 aside), or equal the gates a gate gap names (`security` for `gates missing at head <sha7>:

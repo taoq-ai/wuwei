@@ -181,6 +181,16 @@ def test_a_goal_answerer_answers_only_a_goal_met_question(root, parked, monkeypa
     assert [r['data']['reason'] for r in ws.rows(root, 'ask.ignored')] == ['from paperclip, not the owner'] * (not answered)
 
 
+def test_an_owner_met_reply_records_the_goal_as_met(root, parked):
+    """#1350: the label plan pass offers for a goal, answered on GitHub, ends in the met list."""
+    from wuwei import view
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nOutcome: ship\n')
+    ask(root, parked, 'goal: G-1 met? shipped on 2026-11-30', labels=('Met', 'Not met'), item=None, number=7)
+    parked.issue_comments['7'].append(comment(101, 'the-owner', 'Met q1', number=7))
+    assert cli.main(['watch']) == 0
+    assert view.goal_status(root)[1] == ['G-1']
+
+
 def test_a_question_on_an_issue_naming_that_issue_at_a_sha_is_still_answered(root, parked):
     question = 'scope: fold acme/app#7 at abcdef1 into A?'
     ask(root, parked, question, item=None, number=7)
