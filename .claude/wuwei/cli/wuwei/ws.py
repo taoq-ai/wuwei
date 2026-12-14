@@ -190,9 +190,7 @@ def retired(root):
     return sorted(set(data) - set(DEFAULTS)) + sorted(f'{key} (0.34 shape)' for key in shapes)
 
 
-def _toml(value):
-    if isinstance(value, bool):
-        return 'true' if value else 'false'
+def _toml(value):  # a bool, string or number is the same in JSON
     if isinstance(value, list):
         return '[' + ', '.join(_toml(item) for item in value) + ']'
     if isinstance(value, dict):

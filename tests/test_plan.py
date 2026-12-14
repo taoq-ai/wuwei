@@ -403,3 +403,60 @@ def test_a_second_expedite_is_refused_naming_the_holder_and_the_commands_that_fr
     assert str(refused.value).startswith('E-1 is already expedite')
     assert 'wuwei plan done E-1 --reason' in str(refused.value) and 'wuwei plan park E-1 --reason' in str(refused.value)
     assert plan.find(root, 'E-2') is None
+
+
+def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch):  # #1351: a park and an owed reply, in turn
+    import threading
+    import time
+    plan.add(root, 'I-1', 'a', 'G-1', 'acme/app', 'light', scores())
+    write, slow = ws.atomic_write, threading.Event()
+
+    def held(path, data, *rest):  # the park holds its read rows a while before it replaces the file
+        threading.current_thread().name == 'park' and (slow.set(), time.sleep(0.3))
+        return write(path, data, *rest)
+    monkeypatch.setattr(ws, 'atomic_write', held)
+    park = threading.Thread(target=plan.mark, args=(root, 'I-1', 'parked', 'later'), name='park')
+    park.start()
+    assert slow.wait(5)
+    reply = plan.owe(root, 'https://example.com/t/1', 'a question', 'owner')
+    park.join(5)
+    assert {r['id']: r['status'] for r in plan.items(root)} == {'I-1': 'parked', reply['id']: 'open'}
+    assert ws.rows(root, 'item.parked') and ws.rows(root, 'reply.owed')
+
+
+@pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'[]', b'\xff\xfe'])
+def test_a_plan_that_cannot_be_read_is_never_replaced(root, bad):
+    from wuwei import upgrade
+    path = root / ws.DIR / 'plan.json'
+    path.write_bytes(bad)
+    writers = [lambda: plan.add(root, 'I-1', 'a', 'G-1', 'acme/app', 'light', scores()),
+               lambda: plan.mark(root, 'I-1', 'parked', 'later'), lambda: plan.approve(root, 'yes'),
+               lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
+               lambda: plan.followup(root, 'close it', 'acme/app', 'G-1', 'why'),
+               lambda: upgrade._add(root, 'I-2', 't', {}, 'wsjf', 'why')]
+    for writer in writers:
+        with pytest.raises(ValueError, match='not a readable plan'):
+            writer()
+        assert path.read_bytes() == bad
+    assert not plan.merge(root, json.dumps({'items': [{'id': 'I-9', 'title': 'theirs'}]})) and path.read_bytes() == bad  # sync keeps or takes it whole
+    assert not ws.rows(root, 'item.added') and not ws.rows(root, 'reply.owed')
+
+
+def test_a_missing_plan_starts_empty(root):
+    assert plan.owe(root, 'https://example.com/t/1', 'a question', 'owner')['id'] == 'R-1'
+
+
+def test_a_slow_sync_fetch_never_holds_up_a_mark(root, monkeypatch):
+    import threading
+    from wuwei import sync
+    plan.add(root, 'I-1', 'a', 'G-1', 'acme/app', 'light', scores())
+    done = []
+
+    def fetch(top, state):  # another session marks while this sync waits on the network
+        other = threading.Thread(target=lambda: done.append(plan.mark(root, 'I-1', 'parked', 'later')))
+        other.start()
+        other.join(5)
+    monkeypatch.setattr(sync, '_top', lambda root: root)
+    monkeypatch.setattr(sync, '_fetch', fetch)
+    sync.pull(root)
+    assert done and plan.find(root, 'I-1')['status'] == 'parked'
