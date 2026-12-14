@@ -367,15 +367,12 @@ def _cached(root, name, suffix='.json'):
         same = folder.resolve() == Path(root).resolve() / DIR / 'cache' and not folder.is_symlink()  # resolve sees a junction
         if same and path.parent == folder and not path.is_symlink():
             return path
-    return None
 
 
 def cache_get(root, name, max_age):
-    path = _cached(root, name)
     with contextlib.suppress(OSError, ValueError):
-        if path and path.is_file() and now().timestamp() - path.stat().st_mtime <= max_age:
-            return json.loads(path.read_text(encoding='utf-8'))
-    return None
+        if (path := _cached(root, name)) and path.is_file() and now().timestamp() - path.stat().st_mtime <= max_age:
+            return read_json(path)
 
 
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth

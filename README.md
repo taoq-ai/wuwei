@@ -25,8 +25,8 @@ doors that do not reopen, and asks you only what is yours.</p>
 
 A plugin for Claude Code (and Codex) that turns your session into a team: a lead plans, builders
 write code test first, reviewers check each change, a shepherd takes pull requests to merge. You
-set goals and approve the plan. WUWEI checks each PR's evidence (test, reviews, green CI), refuses
-what cannot be undone (merging with gaps, force pushes, leaking secrets), and only asks you what is
+set goals and approve the plan. WUWEI checks each PR's evidence and defers default-branch writes and merges to GitHub when
+GitHub requires a PR with no bypass. It guards force pushes and outbound secrets, and only asks you what is
 yours.
 
 ## Quickstart
@@ -64,8 +64,14 @@ moving while you are away.
 
 - **Fewer questions.** Only hard-to-undo, scope, goal, trust and infrastructure decisions reach you,
   each tagged with its kind (`one-way:`, `scope:` ...).
-- **No direct pushes to `main`.** Everything goes through a PR; force pushes are refused.
+- **Changes go through a PR.** WUWEI defers to verified GitHub branch rules and guards the default branch when it cannot verify them. Force pushes are refused.
 - **A refusal is not an error.** It lists what is missing, and the team closes the gap.
+
+Run `wuwei init --rulesets` to create a no-bypass PR ruleset on the default branch of each
+configured GitHub repository that has no rulesets. Setup includes the branch's existing
+required checks. For an empty repository, push a single root commit to its default branch
+first, then run setup. Setup uses the active `gh` token and reports when the token cannot
+write a ruleset.
 
 ## For agents installing WUWEI
 

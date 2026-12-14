@@ -14,45 +14,42 @@ def _repos(root):
     return sorted(set(ws.config(root)['repos']) | {i['repo'] for i in plan.items(root) if i.get('repo')})
 
 
-def _count(rows, key):
-    return Counter(str(r['data'].get(key, '')).splitlines()[0][:100] if r['data'].get(key) else '?' for r in rows)
-
-
 def day(root, date=None):
     date = date or ws.local_day()  # the day wuwei close names (day-end)
     out = [f'# WUWEI report {date}', '']
     rows = lambda kind: ws.rows(root, kind, date)  # noqa: E731
-    passes, closes = rows('plan.pass'), rows('day.closed')
-    done, parked = rows('item.done'), rows('item.parked')
-    out += ['## Plan', f'Plan passes: {len(passes)}. Checkpoints: {len(closes)}. ' f'Done today: {len(done)}. Parked today: {len(parked)}.']
+    done = rows('item.done')
+    out += ['## Plan', f'Plan passes: {len(rows("plan.pass"))}. Checkpoints: {len(rows("day.closed"))}. '
+            f'Done today: {len(done)}. Parked today: {len(parked := rows("item.parked"))}.']
     out += [f'- parked {r["data"]["id"]}: {r["data"].get("reason", "")}' for r in parked]
     out += [f'Met goals: {", ".join(view.goal_status(root)[1]) or "none"}.']
     out += since_checkpoint(root, date)
     out += ['', '## Board', board.text(board.compute(root), root), '', '## Merges']
-    checked = {r['data'].get('pr') for r in ws.rows(root, 'merge.checked')}
+    checked = {r['data'].get('pr'): r['data'].get('delegated', False) for r in ws.rows(root, 'merge.checked')}
+    start = datetime.datetime.fromisoformat(date).astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # local midnight
     for repo in _repos(root):
         try:
-            start = datetime.datetime.fromisoformat(date).astimezone().astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # local midnight
             merged = [pr for pr in gh.merged_prs(repo, start) if ws.day_of(pr.get('mergedAt')) == date]
         except gh.GhError as exc:
             out.append(f'- {repo}: unmeasured ({exc})')
             continue
         for pr in merged:
             ref = f'{repo}#{pr["number"]}'
-            out.append(f'- {ref} merged through WUWEI\'s check' if ref in checked else f'- {ref} merged without WUWEI reading its evidence (an exception for the retro)')
+            out.append(f"- {ref} merged under GitHub's rules" if checked.get(ref) else f'- {ref} merged through WUWEI\'s check' if ref in checked else f'- {ref} merged without WUWEI reading its evidence (an exception for the retro)')
     for r in rows('merge.checked'):  # an owner path the gates carried is its own line (owner-review-scope)
         carried = [t for t in r['data'].get('process') or () if t.startswith('owner_paths carried by the gates')]
         rest = [t for t in r['data'].get('process') or () if t not in carried]
         out += [f'- {r["data"]["pr"]} merged on {t}' for t in carried] + ([f'- {r["data"]["pr"]} merged with process gaps: {"; ".join(rest)}'] if rest else [])
     refused = rows('refused')
-    questions = [r for r in refused if r['data'].get('tool') == 'AskUserQuestion']
-    out += ['', '## Doors', f'Refused: {len(refused)} (questions sent back to the model: {len(questions)}). '
+    out += ['', '## Doors', f'Refused: {len(refused)} (questions sent back to the model: '
+            f'{sum(r["data"].get("tool") == "AskUserQuestion" for r in refused)}). '
             f'Asked the owner (infrastructure): {len(rows("asked"))}. Notes: {len(rows("note"))}. ' f'Stop reminders: {len(rows("stop.reminded"))}.']
-    out += [f'- {n} x {reason}' for reason, n in _count(refused, 'reason').most_common(8)]
+    reasons = Counter(str(r['data'].get('reason') or '?').splitlines()[0][:100] for r in refused)
+    out += [f'- {n} x {reason}' for reason, n in reasons.most_common(8)]
     replies = [i for i in plan.items(root) if i.get('kind') == 'reply']
     now = ws.now().isoformat(timespec='seconds')
     still = [i for i in replies if i.get('status') == 'open']
-    took = sorted(_hours(r['ts'], d['ts']) * 60 for r in rows('reply.owed') for d in rows('item.done') if d['data'].get('id') == r['data']['id'])
+    took = sorted(_hours(r['ts'], d['ts']) * 60 for r in rows('reply.owed') for d in done if d['data'].get('id') == r['data']['id'])
     out += ['', '## Replies', f'Replies: {len(rows("reply.owed"))} owed today, {len(took)} closed, {len(still)} open, '
             f'{sum(1 for i in still if i["due"] < now)} overdue' + (f'; median response {statistics.median(took):.0f} min.' if took else '.')]
     prompts = rows('prompt')
@@ -94,7 +91,7 @@ def learning(root):
     week = (ws.now() - datetime.timedelta(days=7)).isoformat()
     for repo in _repos(root):
         try:
-            merged = [pr for pr in gh.merged_prs(repo, since) if pr.get('mergedAt')]
+            merged = gh.merged_prs(repo, since)
             unplanned = [pr for pr in gh.open_prs(repo) if evidence.item_for(root, pr, repo) is None]
         except gh.GhError as exc:
             out.append(f'- {repo}: unmeasured ({exc})')
@@ -160,8 +157,7 @@ def close(root):
 
 
 def _hours(start, end):
-    parse = lambda text: datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))  # noqa: E731
-    return (parse(end) - parse(start)).total_seconds() / 3600
+    return (datetime.datetime.fromisoformat(end) - datetime.datetime.fromisoformat(start)).total_seconds() / 3600
 
 
 def dora(root, window=28, today=None):
@@ -170,9 +166,11 @@ def dora(root, window=28, today=None):
     table = {}
     for repo in _repos(root):
         try:
-            merged = [pr for pr in gh.merged_prs(repo, since) if pr.get('mergedAt')]
+            merged = gh.merged_prs(repo, since)
             deploys = gh.deployments(repo, since)
-            source, deploys = ('deployments', deploys) if deploys else ('releases', [r for r in gh.releases(repo, since) if (r.get('published_at') or '') >= since])
+            source = 'deployments' if deploys else 'releases'
+            deploys = deploys or [r for r in gh.pages(f'repos/{repo}/releases', stop=lambda r: (r.get('created_at') or '') < since)
+                                  if (r.get('published_at') or '') >= since]
             failed, restored = evidence.failures(repo, merged, deploys)
         except gh.GhError as exc:
             table[repo] = {'unmeasured': str(exc)}

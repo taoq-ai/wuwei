@@ -10,10 +10,10 @@ class GhError(Exception):
     pass
 
 
-def run(args, timeout=30):
+def run(args, timeout=30, input=None):
     """gh <args>; parsed JSON when the output is JSON, else the text. Tests replace this function."""
     try:
-        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False)
+        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False, input=input)
     except (OSError, subprocess.SubprocessError) as exc:
         raise GhError(f'gh could not run: {exc}') from exc
     if done.returncode:
@@ -36,10 +36,13 @@ def pages(path, limit=30, stop=None):
     found, sep = [], '&' if '?' in path else '?'
     for number in range(1, limit + 1):
         batch = run(['api', f'{path}{sep}per_page=100&page={number}'])
+        if not isinstance(batch, list):
+            raise GhError('expected a list from GitHub')
         found += batch
         if len(batch) < 100 or stop and stop(batch[-1]):
             break
     return found
+
 
 def _summary(pr):
     return {'number': pr['number'], 'title': pr.get('title') or '', 'body': pr.get('body') or '',
@@ -98,10 +101,6 @@ def merged_prs(repo, since, limit=30):
     return [_summary(p) for p in found if p.get('merged_at') and p['merged_at'] >= since]
 
 
-def _author(comment):
-    return ((comment or {}).get('user') or (comment or {}).get('author') or {}).get('login')
-
-
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
@@ -119,8 +118,8 @@ def unanswered_threads(repo, number, logins, since=''):
             threads = [(False, [c]) for c in last.values()]
     count = 0
     for resolved, comments in threads:
-        end = ((comments.get('nodes') if isinstance(comments, dict) else comments) or [{}])[-1]
-        count += not resolved and not (_author(end) in logins and (end.get('createdAt') or end.get('created_at') or '') >= since)
+        end = ((comments.get('nodes') if isinstance(comments, dict) else comments) or [{}])[-1] or {}
+        count += not resolved and not ((end.get('user') or end.get('author') or {}).get('login') in logins and (end.get('createdAt') or end.get('created_at') or '') >= since)
     return count
 
 
@@ -150,26 +149,47 @@ def login():
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
 
 
-def edited(node):  # an issue comment's GraphQL lastEditedAt (gh-ask-in); GhError where GraphQL is refused, so no answer is read there
-    return run(['api', 'graphql', '-f', 'query=query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}', '-f', f'id={node}'])['data']['node']['lastEditedAt']
-
-
 def deployments(repo, since):
     return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: (d.get('created_at') or '') < since) if (d.get('created_at') or '') >= since]
-
-
-def releases(repo, since):
-    return pages(f'repos/{repo}/releases', stop=lambda r: (r.get('created_at') or '') < since)
 
 
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a
 
 
-def required_checks(repo, branch):  # protection then rulesets, each once; the branch read needs read access only, no 404 when unprotected
-    found = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']['contexts']
-    return list(dict.fromkeys(found + [
-        c['context'] for r in rules(repo, branch) if r['type'] == 'required_status_checks' for c in r['parameters']['required_status_checks']]))
+def enforces_pr(repo, branch):
+    base = f'repos/{repo}'
+    applied = rules(repo, branch)
+    for rule_id in {rule.get('ruleset_id') for rule in applied}:
+        if type(rule_id) is not int:
+            return False
+        detail = run(['api', f'{base}/rulesets/{rule_id}'])
+        if detail.get('enforcement') != 'active' or detail.get('bypass_actors') != []:
+            return False
+    requires_pr = any(rule.get('type') == 'pull_request' for rule in applied)
+    try:
+        protection = run(['api', f'{base}/branches/{quote(branch, safe="/")}/protection'])
+    except GhError as exc:
+        if re.search(r'\bHTTP 404\b', str(exc)):
+            return requires_pr
+        raise
+    reviews = protection.get('required_pull_request_reviews')
+    bypass = (reviews or {}).get('bypass_pull_request_allowances')
+    return protection.get('enforce_admins', {}).get('enabled') is True and (
+        requires_pr if reviews is None else isinstance(bypass, dict) and all(v == [] for v in bypass.values()))
+
+
+def required_checks(repo, branch, details=False):  # the branch read needs read access only
+    status = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']
+    checks = {c['context']: {'context': c['context'], **({'integration_id': c['app_id']} if (c.get('app_id') or 0) > 0 else {})} for c in status.get('checks') or ()}
+    checks.update((c['context'], c) for r in rules(repo, branch) if r['type'] == 'required_status_checks'
+                  for c in r['parameters']['required_status_checks'])
+    found = {c: checks.get(c, {'context': c}) for c in status['contexts'] + list(checks)}
+    return list(found.values()) if details else list(found)
+
+
+def empty(repo):
+    return run(['api', f'repos/{repo}/branches?per_page=1']) == []
 
 
 def file(repo, path, ref=None):
