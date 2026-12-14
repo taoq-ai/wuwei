@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.9.0](https://github.com/taoq-ai/wuwei/compare/v5.8.3...v5.9.0) (2026-12-14)
+
+
+### Features
+
+* defer default-branch enforcement to GitHub ([#1342](https://github.com/taoq-ai/wuwei/issues/1342)) ([f8b8616](https://github.com/taoq-ai/wuwei/commit/f8b86165dbb3c16cfa0e9043fba0ad19dbc75ce5))
+
+
+### Bug Fixes
+
+* **hook:** gate verdicts attest in worktree and bridge sessions; unconfirmed rows name the transcripts read ([#1348](https://github.com/taoq-ai/wuwei/issues/1348)) ([651a8c7](https://github.com/taoq-ai/wuwei/commit/651a8c732ca04b29d86051305e38ffda9918abae))
+
 ## [5.8.3](https://github.com/taoq-ai/wuwei/compare/v5.8.2...v5.8.3) (2026-12-10)
 
 
