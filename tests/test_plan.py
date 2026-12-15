@@ -185,6 +185,16 @@ def test_a_changed_promise_or_acceptance_needs_approval_again(root, fake):
     assert not plan.find(root, 'A')['approved']
 
 
+@pytest.mark.parametrize('change', [{'repo': 'acme/other'}, {'goal': 'G-2'}])
+def test_a_changed_repo_or_goal_needs_approval_again(root, change):
+    """#1349: with auto-approve off, an approved item moved to another repository or goal waits for the owner again."""
+    item = {'item_id': 'A', 'title': 'a', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'scores': scores(), 'promise': 'one route'}
+    plan.add(root, **item)
+    plan.approve(root, 'Approve')
+    plan.add(root, **{**item, **change})
+    assert not plan.find(root, 'A')['approved']
+
+
 def test_plan_run_refuses_without_a_reason(root, monkeypatch, capsys):
     from wuwei import __main__ as cli
     monkeypatch.chdir(root)

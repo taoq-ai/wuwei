@@ -526,9 +526,9 @@ def _answers(root, kept):
         notes += [f'WUWEI: {answer[:80]!r} approved nothing (only a lone Yes, Approve, Accept or Proceed does): act on it, or re-ask in new words with those labels.'] * bool(
             answer and not yes and (refs and gap_text or found and found[2] and data == {}))  # an exception, owner review or breaking Proceed
         if question.lower().startswith('plan:') and answer:
-            if yes:
-                plan.approve(root, answer)  # which drops the cached board
-                notes.append('WUWEI: plan approved; start the work, highest score first.')
+            if yes:  # bound to the items its question showed (#1349); an approval drops the cached board
+                notes.append('WUWEI: plan approved; start the work, highest score first.' if plan.approve(root, answer, shown=''.join(re.findall(r'\bdigest ([0-9a-f]{12})\b', question))) is not None
+                             else 'WUWEI: the plan changed after this question showed it, or it holds no digest: nothing approved. Run wuwei plan view and ask its Ask line.')
             else:
                 ws.record(root, 'plan.change', {'answer': answer})
                 notes.append('WUWEI: the owner asked for a change: apply it, show the view again and re-ask.')

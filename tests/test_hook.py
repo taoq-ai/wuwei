@@ -9,7 +9,7 @@ import shutil
 import pytest
 
 from conftest import HEAD, answered, launched, make_pr, verdict_text, write_plan
-from wuwei import board, evidence, guards, hook, plan, report, verdict, ws
+from wuwei import board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
 def plan_one(root, tier='light'):
@@ -375,6 +375,7 @@ def test_only_an_exact_affirmative_label_approves_and_a_condition_is_kept_as_the
     """#1350: a plan, exception, owner review or breaking Proceed answer approves on an offered label alone; added text (or Met) approves
     and waives nothing, and the session is told so it can re-ask with an offered label."""
     plan_one(root)
+    question += f' {view.render(root)[2]}' * question.startswith('plan:')  # the digest of the items it shows (#1349)
     note = str(answer(root, question, said))
     assert ('approved nothing' in note) == (not yes and not question.startswith('plan:'))
     kind = question.split(':')[0]
@@ -1119,7 +1120,7 @@ ATTESTED = {'claude-sentinel-handback-pre.json': ['a03dc7ca27072549b'], 'claude-
 ARCH = '.wuwei/verdicts/I-1/arch-aaaaaaa.md'  # the verdict the sentinel fixture's hand-back names
 UNCONFIRMED = {'claude-subagent-stop.json': ['a0c989a635b251810']}  # its launch is in no transcript fixture
 RULED = {'claude-ask-post.json': ['acme/app#42']}
-NOTED = {'claude-ask-post-plan.json': 'plan approved', 'claude-ask-post-free-text.json': 'holds no AskUserQuestion tool_use'}
+NOTED = {'claude-ask-post-plan.json': 'nothing approved', 'claude-ask-post-free-text.json': 'holds no AskUserQuestion tool_use'}
 QUIET = {'claude-agent-pre-accepted.json', 'claude-agent-pre-rejected.json', 'claude-agent-post-rejected.json',
          'claude-subagent-pre-tool.json', 'claude-ask-post-plan.json', 'claude-ask-post-free-text.json', 'claude-sentinel-handback-pre.json',
          *UNCONFIRMED, *RULED}
@@ -2725,8 +2726,8 @@ def test_an_answer_is_recorded_before_the_merge_door_that_is_the_next_call(root,
 
 
 def test_the_notes_of_an_answer_recorded_on_a_refused_call_reach_the_planner_in_the_refusal(root):
-    write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', 'score': 1}])
-    question = 'plan: approve I-1?'
+    write_plan(root, OPEN)
+    question = 'plan: approve I-1? digest ba2e5887e70f'
     payload = installed({**ASK, 'tool_input': {'questions': [{'question': question}]}, 'tool_response': {'answers': {question: 'Yes'}}},
                         ASK_FLOW[:1])
     hook.handle(root, 'PostToolUse', payload)
@@ -2750,7 +2751,7 @@ def test_a_pending_answer_leaves_its_row_when_the_session_never_calls_again(root
 def test_an_error_while_recording_an_answer_is_a_hook_error_after_its_pending_row(root, monkeypatch):
     write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', 'score': 1}])
 
-    def full(root, answer):
+    def full(root, answer, shown):
         raise OSError(28, 'No space left on device')
     monkeypatch.setattr(plan, 'approve', full)
     hook.handle(root, 'PostToolUse', answered(root, ['plan: approve I-1?'], {'plan: approve I-1?': 'Yes'}))
@@ -3251,10 +3252,10 @@ def test_a_question_that_quotes_or_extends_an_answered_one_reaches_the_owner(roo
 def test_a_plan_question_after_new_items_reaches_the_owner(root):
     write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', 'score': 1},
                       {'id': 'I-0', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'done', 'approved': False}])
-    hook.handle(root, 'PostToolUse', answered(root, ['plan: approve the plan as shown?'], {'plan: approve the plan as shown?': 'Yes'}))
-    assert ask_again(root, 'plan: approve the plan as shown?')['decision'] == 'deny'
+    hook.handle(root, 'PostToolUse', answered(root, ['plan: approve the plan as shown? digest ba2e5887e70f'], {'plan: approve the plan as shown? digest ba2e5887e70f': 'Yes'}))
+    assert ask_again(root, 'plan: approve the plan as shown? digest ba2e5887e70f')['decision'] == 'deny'
     plan.add(root, 'I-2', 'new', 'G-1', 'acme/app', 'light', {'value': 1, 'time': 1, 'risk': 1, 'size': 1})
-    assert ask_again(root, 'plan: approve the plan as shown?') is None
+    assert ask_again(root, 'plan: approve the plan as shown? digest ba2e5887e70f') is None
 
 
 def test_an_answer_on_one_head_never_answers_a_new_head(root):

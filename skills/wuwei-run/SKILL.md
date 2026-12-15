@@ -47,7 +47,8 @@ queue; this pass adds, drops or re-ranks.
    summary and the path of `.wuwei/plan.html`, which the owner can open in a browser.
 9. Ask once, with the harness's question tool (AskUserQuestion; `request_user_input` in Codex):
    `plan: approve this plan? <the line wuwei plan view prints>`, options `Approve` and `Change`. On
-   Approve, WUWEI marks the items approved. On Change, apply what the owner said, show the view
+   Approve, WUWEI marks the items approved when the line's digest still matches the plan; after
+   another item is added or a shown one changes, it approves nothing: view and ask again. On Change, apply what the owner said, show the view
    again and re-ask. The answer is recorded only from that question tool. Work outside the goals
    sits in the view under unplanned; the same question covers it. When the view prints no `Ask:`
    line (the owner put `auto-approve` in `allow`), every open item is approved: ask nothing.
