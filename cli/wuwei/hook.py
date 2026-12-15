@@ -399,20 +399,19 @@ def _launched(payload, job, brief):
                         if file.is_absolute() and file.is_file() and file.read_bytes().rstrip(b'\n') == brief.encode():
                             return (brief,)  # Bash strips trailing newlines. Match the resulting argument exactly.
 
-CLAUDE = re.compile(r'(?:claude -p --agent (?:wuwei:)?(?P<agent>sentinel-[a-z]+) --session-id |test -s ~/\.claude/projects/\*/)'
+CLAUDE = re.compile(r'(?:claude -p --agent wuwei:(?P<agent>sentinel-[a-z]+) --session-id |test -s ~/\.claude/projects/\*/)'
                     r'(?P<job>[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?(agent) |\.jsonl\Z)')
 
-def _claude(payload, launch, job):
+def _claude(root, payload, launch, job):
     _, rows = native_rows(transcript_rows(payload['transcript_path'], '', ws.SESSIONS), payload.get('session_id') or '')
     path, = ws.PROJECTS.glob(f'*/{job}.jsonl')
-    turns = [r for r in transcript_rows(path, '', ws.PROJECTS) if r['type'] in ('user', 'assistant')]
+    transcript = transcript_rows(path, '', ws.PROJECTS)
+    turns = [r for r in transcript if r['type'] in ('user', 'assistant')]
     first, final = turns[0], turns[-1]
     brief, answer = first['message']['content'], final['message']
-    if first['type'] != 'user' or final['type'] != 'assistant' or answer['content'][-1]['type'] != 'text' or any(
-            r['sessionId'] != job or r['isSidechain'] is not False or r['message']['role'] != r['type'] for r in turns):
-        raise ValueError
     start, end = (datetime.datetime.fromisoformat(row['timestamp']) for row in (first, final))
-    if not start.tzinfo or end < start:
+    if not start.tzinfo or end < start or first['type'] != 'user' or final['type'] != 'assistant' or answer['content'][-1]['type'] != 'text' or any(
+            r['cwd'] != str(root) or r['sessionId'] != job or r['isSidechain'] is not False or r['message']['role'] != r['type'] for r in turns):
         raise ValueError
     if launch['agent']:
         call, = (r for r in rows if r['type'] == 'response_item' and r['payload'].get('type') == 'function_call'
@@ -430,21 +429,22 @@ def _claude(payload, launch, job):
                 event['started_at_ms'] <= start.timestamp() * 1000 <= end.timestamp() * 1000 <= event['completed_at_ms']):
             raise ValueError
     recorded = CLAUDE.match(command)
-    if not recorded['agent'] or recorded['job'] != job or command[recorded.end():] != shlex.quote(brief) or launch['agent'] and command != launch.string:
+    if not recorded['agent'] or recorded['job'] != job or command[recorded.end():] != shlex.quote(brief) or launch['agent'] and command != launch.string or any(
+            r['agentSetting'] != 'wuwei:' + recorded['agent'] for r in transcript if r['type'] == 'agent-setting'):
         raise ValueError
     return brief, path, answer['content'][-1]['text'], _settings([], final, answer), recorded['agent']
 
 def _external_gate(root, payload, launch, job):
     source = 'companion' if launch.re is READ else 'claude'
     canary, session, role = ws.canary(root), payload.get('session_id'), None
-    why = 'check the standalone claude -p launch, session, brief and final answer, then run the test -s transcript check'
+    why = 'check the standalone claude -p launch, wuwei: agent, workspace root, session, brief and final answer, then run the test -s transcript check'
     try:
         if source == 'claude':
             if not Path(payload['transcript_path']).resolve().is_relative_to(ws.SESSIONS.resolve()):
                 return None
             if launch.re is not CLAUDE:
                 raise ValueError
-            brief, path, report, settings, agent = _claude(payload, launch, job)
+            brief, path, report, settings, agent = _claude(root, payload, launch, job)
         else:
             why = 'missing or inconsistent companion job, session or completion'
             state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'

@@ -25,6 +25,8 @@ def claude_gate(root, monkeypatch, fault='', *, direct=False):
         brief += f' Mention --session-id {THREAD} here.'
     job = '99999999-2222-3333-4444-555555555555' if fault == 'embedded session' else THREAD
     command = f'claude -p --agent wuwei:{role} --session-id {job} {shlex.quote(brief)}'
+    if fault == 'unprefixed':
+        command = command.replace('wuwei:', '')
     if fault == 'suffix':
         command += ' && true'
     planner = ws.SESSIONS / 'rollout-planner.jsonl'
@@ -78,11 +80,16 @@ def claude_gate(root, monkeypatch, fault='', *, direct=False):
     if fault == 'unfinished':
         turns.append(('user', 'More work'))
     with transcript.open('w') as stream:
+        if fault != 'no setting':
+            setting = 'sentinel-quality' if fault == 'setting' else f'wuwei:{role}'
+            print(json.dumps(dict(type='agent-setting', agentSetting=setting, sessionId=THREAD)), file=stream)
         for kind, body in turns:
             content = body if kind == 'user' else [dict(type='text', text=body)]
             row = dict(type=kind, sessionId='other' if fault == kind else THREAD, isSidechain=fault == 'side',
                        timestamp='2026-12-15T09:00:00Z' if fault == 'old' else '2026-12-15T10:00:01Z',
                        message=dict(role=kind, content=content, model='claude-test'))
+            if fault != 'missing cwd':
+                row['cwd'] = str(root / 'worktree' if fault == f'{kind} cwd' else root)
             if fault == 'naive':
                 row['timestamp'] = row['timestamp'].rstrip('Z')
             if fault == 'reversed' and kind == 'assistant':
@@ -125,7 +132,8 @@ def test_gate_matrix(root, monkeypatch, request, pair, forged):
             assert data['source'] == 'claude' and data['agent'] == THREAD and data['recorded_model'] == 'claude-test'
 
 
-@pytest.mark.parametrize('fault', ['launch', 'session', 'child', 'embedded session', 'before', 'after', 'reversed', 'naive',
+@pytest.mark.parametrize('fault', ['unprefixed', 'user cwd', 'assistant cwd', 'missing cwd', 'setting',
+                                   'launch', 'session', 'child', 'embedded session', 'before', 'after', 'reversed', 'naive',
                                    'failed', 'status', 'extra', 'other shell', 'spoof', 'twice', 'agent', 'suffix', 'inline', 'indent',
                                    'duplicate', 'brief', 'user', 'assistant', 'side', 'later', 'unfinished', 'old', 'item', 'masked'])
 def test_unconfirmed_claude_gate(root, monkeypatch, fault):
@@ -139,7 +147,7 @@ def test_unconfirmed_claude_gate(root, monkeypatch, fault):
     assert ws.canary(root) not in note
 
 
-@pytest.mark.parametrize('fault', ['', 'call', 'tool', 'namespace', 'payload', 'old'])
+@pytest.mark.parametrize('fault', ['', 'unprefixed', 'setting', 'assistant cwd', 'call', 'tool', 'namespace', 'payload', 'old'])
 def test_direct_exec_command(root, monkeypatch, fault):
     payload, _ = claude_gate(root, monkeypatch, fault, direct=True)
     hook.handle(root, 'PostToolUse', payload)
@@ -200,6 +208,12 @@ def test_claude_gate_needs_both_account_records(root, monkeypatch, fault):
     hook.handle(root, 'PostToolUse', payload)
     assert not ws.rows(root, 'attest') and not ws.rows(root, 'hook.error')
     assert bool(ws.rows(root, 'seat.unconfirmed')) == (fault not in ('seat', 'outside'))
+
+
+def test_agent_setting_is_optional(root, monkeypatch):
+    payload, _ = claude_gate(root, monkeypatch, 'no setting')
+    hook.handle(root, 'PostToolUse', payload)
+    assert ws.rows(root, 'attest')
 
 
 def test_claude_verdict_closes_evidence_until_rewritten(root, monkeypatch, fake, capsys):

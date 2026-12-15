@@ -411,16 +411,18 @@ end with a verdict path for that gate and item. A verified read keeps the report
 `source` as `companion`. Failed proof records `seat.unconfirmed` with the masked reason.
 A running status poll waits silently.
 
-A Codex planner can launch a Claude gate with `claude -p --agent` and an explicit
+A Codex planner can launch a Claude gate from the workspace root with
+`claude -p --agent wuwei:sentinel-quality` (for quality) and an explicit
 `--session-id`. The root rollout must show the exact command, either in the matching
 `exec_command` call or, on a later transcript check, in one successful Bash execution.
 The launch must precede the Claude brief. For a completed execution the final answer
 must also fall within the run. One main Claude transcript under the account's projects
-folder must identify that session throughout. Its first user turn supplies the brief,
-with one column-one sentinel role matching the agent and an item. Its final assistant
-text ends with the verdict path. Both directions use the same gate, item, head, hash,
-rewrite and report checks. This direction records `source` as `claude` and returns
-the same masked note on failed proof.
+folder must identify that session and the workspace root on every user and assistant
+turn. Any `agent-setting` row must name the launched plugin agent. The first user turn
+supplies the brief, with one column-one sentinel role matching the agent and an item.
+The final assistant text ends with the verdict path. Both directions use the same gate,
+item, head, hash, rewrite and report checks. This direction records `source` as `claude`
+and returns the same masked note on failed proof.
 
 Codex owner answers, moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).

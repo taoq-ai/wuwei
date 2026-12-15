@@ -233,6 +233,17 @@ A process that replaces the records consistently can forge the proof. The
 records establish what ran and what it reported. They cannot establish review
 quality or detect a verdict replaced before its first attested read.
 
+Claude gates launched from Codex require a plugin-qualified agent such as `wuwei:sentinel-quality`.
+Every user and assistant turn must record the workspace root as its `cwd`,
+and any `agent-setting` row must match the launch. This keeps a worktree's
+project agent from supplying the gate prompt.
+
+Any root Codex session, including a companion builder, can launch a genuine
+sentinel with its own brief and earn credit. As in #1371, the brief can omit
+the review entirely. The hook records `plan.session` for any Bash output
+starting with `plan pass recorded`, so `planner()` is weak evidence of who
+launched the gate.
+
 A multi-line command, or one the reader cannot parse, that names a door program is refused
 whatever its shape. The text of an unreadable `sh -c` body inside a readable command meets only
 that door-word rule; the leak scan does not read it. A shell (`sh`, `bash`, `zsh`, `dash`) with no

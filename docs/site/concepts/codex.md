@@ -98,7 +98,7 @@ inside an `event_msg` of type `item_completed`. The second call asks WUWEI to
 check that record.
 
 Choose a fresh lowercase UUID and replace the example UUID in both commands.
-Run the launch from the review directory. Codex's `workspace-write` sandbox
+Run the launch from the WUWEI workspace root. Codex's `workspace-write` sandbox
 may block writes to `~/.claude` or network access. If so, the planner runs
 this command with approved escalation or from a Codex session outside the
 sandbox. Keep the launch in the planner's rollout. Claude's own permissions
@@ -110,7 +110,10 @@ Item: I-1
 Review the draft at its head. Write the verdict and end with Verdict file: <path>.'
 ```
 
-Use exactly this flag order and spacing. Omit `wuwei:` for a project agent.
+Use exactly this flag order and spacing. Keep the `wuwei:` prefix
+so Claude loads the plugin sentinel. Every user and assistant turn must record
+the workspace root as its `cwd`. Any `agent-setting` row must name that same
+qualified sentinel.
 Pass one inline brief quoted with Python's `shlex.quote`, with one column-one
 `Role:` matching the agent and an `Item:` line. Set the working directory on
 the shell tool. A `cd … &&` prefix, `timeout`, extra flags, substitutions or
