@@ -12,7 +12,6 @@ from wuwei import evidence, gh, plan, view, ws
 
 TTL, STALE_HOURS = 60, 4
 
-
 def andons(root):
     """Repositories where a seat pulled the cord: no new builds there until it is cleared."""
     active = {}
@@ -23,11 +22,9 @@ def andons(root):
             active.pop(row['data']['repo'], None)
     return active
 
-
 def andon(root, repo, reason='', clear=False):
     ws.record(root, 'andon.cleared' if clear else 'andon.raised', {'repo': repo, 'reason': reason})
     ws.cache_put(root, 'board', None)
-
 
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
     try:
@@ -35,7 +32,6 @@ def answered(root, prs, since):  # each PR has an unresolved review thread, each
                    for repo, n in (p.split('#') for p in prs))
     except (gh.GhError, TypeError):  # an unreadable host keeps the owe
         return False
-
 
 def replies(root):
     out, now = [], ws.now().isoformat(timespec='seconds')
@@ -49,9 +45,7 @@ def replies(root):
             out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
 
-
 ADOPT_DAYS = 7
-
 
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
@@ -65,10 +59,8 @@ def adopted(root, repo, prs, keep):
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 
-
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
-
 
 def running(root, hours=6, hosted=False):
     """Live seats started within hours, unmatched by a stop for that session and identity. Sessionless stops close only non-path legacy ids; stale seats hold nothing (1180-probe).
@@ -78,11 +70,9 @@ def running(root, hours=6, hosted=False):
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 
-
 def names(root, pr, repo, item_id):
     named = {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
     return item_id.lower() in named
-
 
 def compute(root, everything=False):
     out, answers = [], replies(root)
@@ -141,14 +131,12 @@ def compute(root, everything=False):
     return [{'item': 'team', 'title': 'seats', 'pr': None, 'gaps': duties}] * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
         evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
 
-
 def limit(root, name, default):  # the owner's last '<name>: <n>' line in .wuwei/standards.md, a date before it allowed, else the planner's default
     try:
         text = (Path(root) / ws.DIR / 'standards.md').read_text(encoding='utf-8', errors='replace')
     except OSError:  # missing or unreadable: the defaults hold
         text = ''
     return int(([default] + re.findall(rf'(?im)^[-*\s]*(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ \t]+)?{name}:[ \t]*([0-9]{{1,4}})\b', text))[-1])
-
 
 def queue(root, out, items):
     """Finish before starting: an open item is in progress with an open PR, a live builder seat under STALE_HOURS or a running
@@ -165,14 +153,12 @@ def queue(root, out, items):
                            *(dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
 
-
 def when(text):  # an ISO time or date as UTC; None when it is not one
     try:
         found = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
     except ValueError:
         return None
     return found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
-
 
 def flow(root, out):
     """Kanban flow policy: class of service, stale first in its class, then right to left, then age (oldest first).
@@ -206,17 +192,14 @@ def flow(root, out):
     return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
                                       r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
 
-
 def job(root, path):  # only the Codex companion job file the planner registered with plan run --job; no plugin folder is scanned (#1201)
     found = next((d for _ in range(3) if isinstance(d := ws.read_json(os.path.join(root, path)), dict) or time.sleep(0.2)), {})  # mid-write: again (#1212)
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
 
-
 def rows(root):
     return evidence._cached(root, 'board', lambda: [r for r in compute(root) if not notice(r)], TTL)
-
 
 def text(found, root=None):
     held = andons(root) if root is not None else {}
