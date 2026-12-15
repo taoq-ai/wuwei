@@ -1,5 +1,21 @@
 # Changelog
 
+## [5.9.2](https://github.com/taoq-ai/wuwei/compare/v5.9.1...v5.9.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **evidence:** read every review thread before reporting none unanswered ([#1367](https://github.com/taoq-ai/wuwei/issues/1367)) ([5306594](https://github.com/taoq-ai/wuwei/commit/53065944c4578128cbcfdeafb4357450b17a3e6e))
+* **hook:** close an owed reply only when the send result shows it landed ([#1365](https://github.com/taoq-ai/wuwei/issues/1365)) ([fd5c7d2](https://github.com/taoq-ai/wuwei/commit/fd5c7d21f6aa18990a4a51ab972bf48fca6fa760))
+* **plan:** bind an owner's plan answer to the items its question showed ([#1370](https://github.com/taoq-ai/wuwei/issues/1370)) ([3eddbd7](https://github.com/taoq-ai/wuwei/commit/3eddbd7f961489058fed2c99ac89c7eb660bba52)), refs [#1349](https://github.com/taoq-ai/wuwei/issues/1349)
+* **plan:** owed replies and follow-ups take random numeric ids ([#1366](https://github.com/taoq-ai/wuwei/issues/1366)) ([1402142](https://github.com/taoq-ai/wuwei/commit/14021420886ba08e020d61823f6da1c16f7f5dc1))
+* **view:** render an item whose repo, tier or score is null ([#1369](https://github.com/taoq-ai/wuwei/issues/1369)) ([8119d97](https://github.com/taoq-ai/wuwei/commit/8119d97329e0a18644f17e690c7ecab69ca91ae8))
+
+
+### Documentation
+
+* **charters:** lead Ready needs no acceptance line its promise rules out ([#1361](https://github.com/taoq-ai/wuwei/issues/1361)) ([d6c147a](https://github.com/taoq-ai/wuwei/commit/d6c147aec8b6d27328f8d43db31ed23dd50401e8))
+
 ## [5.9.1](https://github.com/taoq-ai/wuwei/compare/v5.9.0...v5.9.1) (2026-12-14)
 
 
