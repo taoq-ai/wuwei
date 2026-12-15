@@ -33,7 +33,8 @@ def test_a_send_naming_the_pr_meets_the_duty(root, fake):
     planned(root)
     fake.prs['42'] = make_pr()
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'cwd': str(root), 'tool_name': 'mcp__slack__slack_send_message',
-                                      'tool_input': {'channel_id': 'C1', 'text': 'Review please: https://github.com/acme/app/pull/42'}})
+                                      'tool_input': {'channel_id': 'C1', 'text': 'Review please: https://github.com/acme/app/pull/42'},
+                                      'tool_response': {'ok': True, 'ts': '1700000000.000100'}})
     assert duty(root) == []
 
 
