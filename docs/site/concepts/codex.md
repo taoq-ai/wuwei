@@ -92,6 +92,56 @@ Child `recorded_model` and `recorded_effort` come from its own `turn_context` af
 before its report. These fields appear on the stop and attestation; they describe recorded child
 settings, not provider resolution. Missing settings remain `unmeasured`.
 
+A Codex planner using code-mode `exec` runs a Claude Code sentinel in two
+Bash calls. Codex records the shell launch as a completed `CommandExecution`
+inside an `event_msg` of type `item_completed`. The second call asks WUWEI to
+check that record.
+
+Choose a fresh lowercase UUID and replace the example UUID in both commands.
+Run the launch from the WUWEI workspace root. Codex's `workspace-write` sandbox
+may block writes to `~/.claude` or network access. If so, the planner runs
+this command with approved escalation or from a Codex session outside the
+sandbox. Keep the launch in the planner's rollout. Claude's own permissions
+must allow the review and the verdict write.
+
+```sh
+claude -p --agent wuwei:sentinel-quality --session-id 11111111-2222-4333-8444-555555555555 'Role: sentinel-quality
+Item: I-1
+Review the draft at its head. Write the verdict and end with Verdict file: <path>.'
+```
+
+Use exactly this flag order and spacing. Keep the `wuwei:` prefix
+so Claude loads the plugin sentinel. Every user and assistant turn must record
+the workspace root as its `cwd`. Any `agent-setting` row must name that same
+qualified sentinel.
+Pass one inline brief quoted with Python's `shlex.quote`, with one column-one
+`Role:` matching the agent and an `Item:` line. Set the working directory on
+the shell tool. A `cd … &&` prefix, `timeout`, extra flags, substitutions or
+trailing commands leave the launch unconfirmed.
+
+Wait for Claude to finish. In a separate Bash call from the same planner, run
+
+```sh
+test -s ~/.claude/projects/*/11111111-2222-4333-8444-555555555555.jsonl
+```
+
+The launch itself can give an unconfirmed note on code-mode hosts.
+The check triggers a fresh read of the rollout. WUWEI requires exactly
+one successful `CommandExecution` for `/bin/bash -lc` with that launch.
+Its time window must contain the Claude turns. If the check ran early,
+repeat it after completion.
+
+On hosts that record an `exec_command` function call directly, the launch's
+Bash PostToolUse hook can attest from the matching call ID and exact command
+without the second call.
+
+For either record, the account must have one matching Claude transcript. The
+first user message must equal the brief and the last assistant text must end
+with `Verdict file: <path>`. WUWEI checks the verdict against the role and item,
+records the reviewed head and hash with `source` set to `claude`, and keeps
+the report. A mismatch gives the planner a masked one-line reason. Run a fresh
+gate if the host omitted the launch or transcript.
+
 A Claude planner can also run a companion gate. Launch it with Bash. Use exactly one
 `Role: sentinel-<gate>` line starting in column one and an `Item: <id>` line. Include the gate instructions in that brief.
 For example, the command can start like this, with the instructions in the same argument.

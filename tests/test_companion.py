@@ -146,7 +146,14 @@ def test_broken_proof_stays_unconfirmed(root, monkeypatch, fault):
     payload, _ = records(root, monkeypatch, fault)
     hook.handle(root, 'PostToolUse', payload)
     assert not ws.rows(root, 'attest') and not ws.rows(root, 'hook.error')
-    assert ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    assert reason
+    if fault == 'unpaired':
+        assert 'planner launch' in reason
+    if fault == 'edited':
+        assert 'first user brief' in reason
+    if fault == 'commentary':
+        assert 'verdict path' in reason
 
 
 def test_only_planner_read_triggers_proof(root, monkeypatch):
