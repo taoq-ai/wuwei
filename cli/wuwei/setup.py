@@ -1,5 +1,4 @@
-"""init writes the workspace and merges WUWEI's few rules into the harness's own permissions;
-doctor says how strongly each rule holds in each repository."""
+"""Set up workspace permissions and report the strength of each door."""
 
 import json
 import os
@@ -15,17 +14,6 @@ DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirr
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
-GOALS = '''# Goals
-
-One block per goal. The plan's items each name the goal they serve.
-
-## G-1
-Outcome:
-Measure:
-Target:
-Date:
-Priority: 1
-'''
 
 
 def merge_settings(directory, cloud=False):
@@ -51,8 +39,7 @@ IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a
 
 
 def vendor(directory):
-    """Copy the plugin into the repository's .claude/ for cloud sessions, where a repository's
-    plugins do not load but its settings, skills and agents do."""
+    """Install the plugin, skills and agents under .claude for cloud sessions."""
     claude = Path(directory) / '.claude'
     shutil.rmtree(claude / 'wuwei', ignore_errors=True)
     for name in ('bin', 'cli', 'charters', '.claude-plugin'):
@@ -68,8 +55,7 @@ def vendor(directory):
 
 
 def codex_files(directory):
-    """Codex loads agent roles and exec-policy rules from the project's .codex/, not from a plugin:
-    WUWEI's roles go there, and its doors as rules (forbidden, or prompt for infrastructure)."""
+    """Write project role agents and exec-policy rules under .codex."""
     from wuwei import agents
     base = Path(directory) / '.codex'
     for role in agents.DESCRIPTIONS:
@@ -115,7 +101,8 @@ def init(directory, cloud=False, codex=False, rulesets=False):
         repo = guards.origin(str(directory))
         ws.write_config(directory, {**ws.DEFAULTS, 'repos': [repo] if repo else []})
         done.append(f'config: {base / "config.toml"} (repos: {repo or "none found; wuwei config repos owner/name"})')
-    for name, template in (('goals.md', GOALS), ('.gitignore', IGNORE), ('canary', None)):
+    goals = Path(__file__).with_name('goals.md').read_text(encoding='utf-8')
+    for name, template in (('goals.md', goals), ('.gitignore', IGNORE), ('canary', None)):
         if not (path := base / name).is_file():
             ws.atomic_write(path, template if template is not None else f'wuwei-canary-{os.urandom(12).hex()}\n')
             if name == 'goals.md':

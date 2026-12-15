@@ -224,6 +224,15 @@ For a file brief it compares the file's current Bash argument with both records.
 argument prevents attestation. These comparisons cannot detect a same-user writer that
 replaces the records consistently.
 
+For a Codex planner running a Claude Code gate, WUWEI trusts the planner's root
+rollout under `~/.codex/sessions/` and the Claude run's own transcript under
+`~/.claude/projects/*/<session-id>.jsonl`. It matches the recorded command,
+agent, session, timing, brief and final verdict path. Shell output alone cannot
+supply any of them. As with companion jobs, these files are same-user writable.
+A process that replaces the records consistently can forge the proof. The
+records establish what ran and what it reported. They cannot establish review
+quality or detect a verdict replaced before its first attested read.
+
 A multi-line command, or one the reader cannot parse, that names a door program is refused
 whatever its shape. The text of an unreadable `sh -c` body inside a readable command meets only
 that door-word rule; the leak scan does not read it. A shell (`sh`, `bash`, `zsh`, `dash`) with no

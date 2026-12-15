@@ -4,26 +4,11 @@ import datetime
 from html import escape
 from pathlib import Path
 import re
+from string import Template
 
 from wuwei import plan, ws
 
 FORMULA = {'wsjf': 'WSJF: (value + time + risk) / size', 'rice': 'RICE: reach x impact x confidence / effort'}
-STYLE = '''<style>
-.wv{--bg:#F4FAF8;--panel:#FFFFFF;--text:#183B37;--muted:#42615C;--accent:#00735F;--line:#D5E6E1;
-font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:var(--text);
-background:var(--bg);padding:16px;border-radius:14px;max-width:960px}
-@media (prefers-color-scheme: dark){.wv{--bg:#102622;--panel:#193B35;--text:#ECF8F5;--muted:#B1CBC4;
---accent:#00C9A7;--line:#2B4F48}}
-.wv h2{margin:0 0 12px;font-size:20px}.wv .tiles{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.wv .tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
-.wv .tile b{display:block;font-size:18px;color:var(--accent)}.wv .tile span{font-size:12px;color:var(--muted)}
-.wv .goal{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
-.wv .goal h3{margin:0 0 6px;font-size:15px}.wv .goal small{color:var(--muted)}
-.wv table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
-.wv col.id{width:12%}.wv col.t{width:44%}.wv col.n{width:10%}.wv col.r{width:14%}
-@media (max-width:560px){.wv .opt{display:none}.wv table{table-layout:auto}}.wv td,.wv th{text-align:left;padding:4px 6px;
-border-top:1px solid var(--line)}.wv th{color:var(--muted);font-weight:600}
-</style>'''
 
 
 def goals(root):
@@ -93,8 +78,5 @@ def render(root):
     if len(summary) > 30:
         summary = summary[:29] + [f'and {len(summary) - 29} more lines in .wuwei/plan.html']
     body = ''.join(f'<div class="tile"><b>{escape(value)}</b><span>{escape(label)}</span></div>' for value, label in tiles)
-    fragment = f'{STYLE}<div class="wv"><h2>Plan</h2><div class="tiles">{body}</div>{"".join(cards)}</div>'
-    page = (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-            '<title>WUWEI plan</title><style>body{margin:0;padding:16px;background:#F4FAF8}@media '
-            f'(prefers-color-scheme: dark){{body{{background:#102622}}}}</style></head><body>{fragment}</body></html>')
-    return page, '\n'.join(summary), line
+    page = Template(Path(__file__).with_name('plan.html').read_text(encoding='utf-8'))
+    return page.substitute(tiles=body, cards=''.join(cards)), '\n'.join(summary), line

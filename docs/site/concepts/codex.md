@@ -92,6 +92,41 @@ Child `recorded_model` and `recorded_effort` come from its own `turn_context` af
 before its report. These fields appear on the stop and attestation; they describe recorded child
 settings, not provider resolution. Missing settings remain `unmeasured`.
 
+A Codex planner can run a Claude Code sentinel from Bash. Use a fresh lowercase UUID
+for each run. Replace the example UUID in both commands. Use the installed plugin
+agent name, or omit `wuwei:` for a project agent.
+
+```sh
+claude -p --agent wuwei:sentinel-quality --session-id 11111111-2222-4333-8444-555555555555 'Role: sentinel-quality
+Item: I-1
+Review the draft at its head. Write the verdict and end with Verdict file: <path>.'
+```
+
+Keep that flag order and use a single inline argument quoted as Python's
+`shlex.quote` would quote it. Include the review instructions, one column-one
+`Role:` line matching the agent and an `Item:` line. The launch must stand alone.
+On a direct Codex `exec_command` call the Bash PostToolUse hook looks up the
+matching call ID and command in the planner's rollout.
+
+If your host records completed shell commands instead, wait for Claude to finish
+and check its transcript from the same planner in a separate Bash call.
+
+```sh
+test -s ~/.claude/projects/*/11111111-2222-4333-8444-555555555555.jsonl
+```
+
+This check triggers a fresh read of the rollout. WUWEI requires one successful
+`CommandExecution` for `/bin/bash -lc` with that launch. Its time window must
+contain the Claude turns. A check while the job is running can return an
+unconfirmed note. Repeat the check after completion.
+
+For either record, the account must have one matching Claude transcript. The
+first user message must equal the brief and the last assistant text must end
+with `Verdict file: <path>`. WUWEI checks the verdict against the role and item,
+records the reviewed head and hash with `source` set to `claude`, and keeps
+the report. A mismatch gives the planner a masked one-line reason. Run a fresh
+gate if the host omitted the launch or transcript.
+
 A Claude planner can also run a companion gate. Launch it with Bash. Use exactly one
 `Role: sentinel-<gate>` line starting in column one and an `Item: <id>` line. Include the gate instructions in that brief.
 For example, the command can start like this, with the instructions in the same argument.

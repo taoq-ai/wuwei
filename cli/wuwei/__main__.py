@@ -94,9 +94,7 @@ def cmd_status(args):
 
 
 def cmd_ask(args):
-    """An owner question on GitHub (allow owner-on-github): on the item's open PR, else the issue it names, else one pinned workspace
-    issue, posted with whatever identity gh holds; the item parks. Answers are read elsewhere (gh-ask-in): nothing here trusts GitHub.
-    With --key, the lookup and the post run in turn under one lock: a key already asked prints its URL and posts nothing."""
+    """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
     root = _root()
     if args.key is not None and not args.key.strip():
         raise ValueError('--key is blank; nothing posted')
@@ -145,8 +143,7 @@ def _ask(root, args):
 
 
 def cmd_answers(args):
-    """Each item-less wuwei ask question with the owner's recorded answer (the prompt row wuwei watch writes) or none: what other tools read,
-    so the ledger rows stay internal."""
+    """List item-less questions with the answers recorded by watch, keeping ledger details private."""
     root = _root()
     said = {r['data'].get('id'): r for r in ws.rows(root, 'prompt')}
     out = [{'id': d['id'], 'key': d.get('key'), 'question': d['question'], 'url': d['url'], 'repo': d['repo'], 'options': d['labels'], 'recommendation': d.get('recommend'),
@@ -166,10 +163,7 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
 
 
 def _answered(root):
-    """gh-ask-in: a reply quoting an open question's id is recorded as a widget answer (hook._answers, with its URL, author and head) and restores
-    the item only from the owner's login (or the class's answerer: plan:, goal met, scope: on an open goal), never gh's own, after the question,
-    unedited, exactly one offered label; one-way:, trust: and owner review: only by an approval at the asked head. The rest are ask.ignored rows.
-    No reply text is kept or printed."""
+    """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
     owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
     try:
         me = owner and guards.GITHUB(root) and gh.login()  # once per pass
@@ -228,8 +222,7 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
 
 
 def _day(root):
-    """day-end, only with WUWEI_DAY_END: an owner Extend answer to today's notice moves the end once; in the last 30 minutes one notice
-    goes to the owner through wuwei ask; past the end, no new seats."""
+    """Notify the owner 30 minutes before day end and apply at most one extension per day."""
     if not (end := ws.day_end(root)):
         return [f'WUWEI_DAY_END={raw} is not HH:MM: the time-based close is off' for raw in [os.environ.get('WUWEI_DAY_END', '').strip()] if raw]
     out, today, now = [], ws.local_day(), ws.now()
@@ -252,8 +245,7 @@ def _day(root):
 
 
 def cmd_idle(args):
-    """day-end: 0 when no seat runs, no item moves (a seat, a job or CI on it) and no owner message in a planner session for 20 minutes;
-    2 (unknown) when only that message is unmeasured, with no planner transcript readable."""
+    """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
