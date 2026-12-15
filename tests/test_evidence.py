@@ -835,6 +835,43 @@ def test_a_thread_whose_last_comment_is_the_owners_is_answered_though_unresolved
     assert texts(evidence.gaps(root, 'acme/app', 42)) == ['2 review threads unanswered']
 
 
+def test_threads_page_to_the_end_before_none_is_unanswered(root, fake):
+    light(root)
+    fake.prs['42'] = make_pr()
+    fake.threads['42'] = [{'isResolved': True, 'comments': {'nodes': [{'author': {'login': 'alice'}}]}}] * 100 + \
+        [{'isResolved': False, 'comments': {'nodes': [{'author': {'login': 'alice'}}]}}]
+    attest(root, 'quality')
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == ['1 review thread unanswered']
+
+
+def test_a_failed_thread_continuation_is_unreadable_and_cached_nowhere(root, fake, monkeypatch):
+    light(root)
+    fake.prs['42'] = make_pr()
+    fake.threads['42'] = [{'isResolved': True, 'comments': {'nodes': [{'author': {'login': 'alice'}}]}}] * 101
+    original = fake.__call__
+
+    def broken(args, timeout=30):
+        if any(a.startswith('after=') for a in args) or args[1].split('?')[0].endswith('/comments'):
+            raise evidence.gh.GhError('HTTP 502: Bad Gateway')
+        return original(args, timeout)
+    monkeypatch.setattr(evidence.gh, 'run', broken)
+    attest(root, 'quality')
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == ['evidence unreadable: HTTP 502: Bad Gateway']
+    assert not list((root / ws.DIR / 'cache').glob('pr-acme__app-42*.json'))
+
+
+def test_review_comments_page_and_past_the_page_limit_are_unreadable(fake, monkeypatch):
+    original = fake.__call__
+    monkeypatch.setattr(evidence.gh, 'run', lambda args, timeout=30: original(args, timeout) if 'ccr' not in args[1] else
+                        (_ for _ in ()).throw(evidence.gh.GhError('HTTP 404: Not Found')))
+    fake.graphql = False
+    fake.comments['42'] = [{'id': n, 'user': {'login': 'owner'}} for n in range(150)] + [{'id': 150, 'user': {'login': 'alice'}}]
+    assert evidence.gh.unanswered_threads('acme/app', 42, ('owner',)) == 1
+    fake.comments['42'] = [{'id': n, 'user': {'login': 'alice'}} for n in range(3000)]
+    with pytest.raises(evidence.gh.GhError, match='3,000'):
+        evidence.gh.unanswered_threads('acme/app', 42, ())
+
+
 def test_in_a_cloud_session_threads_come_from_the_ccr_route(root, fake):
     light(root)
     fake.graphql = False

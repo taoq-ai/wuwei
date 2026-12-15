@@ -164,7 +164,10 @@ class FakeGh:
             if node := next((a.split('=', 1)[1] for a in args if a.startswith('id=')), None):
                 return {'data': {'node': {'lastEditedAt': self.edits.get(node)}}}
             number = next(a.split('=', 1)[1] for a in args if a.startswith('number='))
-            return {'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': self.threads.get(number, [])}}}}}
+            start = int(next((a.split('=', 1)[1] for a in args if a.startswith('after=')), 0))
+            nodes = self.threads.get(number, [])
+            return {'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': nodes[start:start + 100], 'pageInfo': {
+                'hasNextPage': start + 100 < len(nodes), 'endCursor': str(start + 100)}}}}}}
         path, _, query = (args[1].partition('?') if len(args) > 1 else ('', '', ''))
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/pulls/(\d+)', path)):
             return self.rest(self.pr(m[1]))
@@ -181,7 +184,7 @@ class FakeGh:
                 raise gh.GhError('HTTP 404: Not Found')
             return self.ccr.get(m[1], [])
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/pulls/(\d+)/comments', path)):
-            return self.comments.get(m[1], [])
+            return self.page(query, self.comments.get(m[1], []))
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/commits/(\w+)/(check-runs|status)', path)):
             rollup = next((pr['statusCheckRollup'] for pr in self.prs.values() if pr['headRefOid'] == m[1]), [])
             if m[2] == 'check-runs' and self.checks:
