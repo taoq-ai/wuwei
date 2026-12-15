@@ -23,7 +23,7 @@
         ]
       },
       {
-        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.",
+        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.",
         "header": "plan",
         "multiSelect": false,
         "options": [
@@ -57,7 +57,7 @@
         ]
       },
       {
-        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.",
+        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.",
         "header": "plan",
         "multiSelect": false,
         "options": [
@@ -74,7 +74,7 @@
     ],
     "answers": {
       "one-way: drop the legacy sessions table in acme/app?": "Keep it until the export job stops reading it, then drop it",
-      "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.": "Approve"
+      "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.": "Approve"
     }
   },
   "tool_use_id": "toolu_01FreeTextReconstructed0001"

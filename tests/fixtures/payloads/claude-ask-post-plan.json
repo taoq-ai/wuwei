@@ -8,7 +8,7 @@
   "tool_input": {
     "questions": [
       {
-        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.",
+        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.",
         "header": "plan",
         "multiSelect": false,
         "options": [
@@ -27,7 +27,7 @@
   "tool_response": {
     "questions": [
       {
-        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.",
+        "question": "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.",
         "header": "plan",
         "multiSelect": false,
         "options": [
@@ -43,7 +43,7 @@
       }
     ],
     "answers": {
-      "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.": "Approve"
+      "plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.": "Approve"
     }
   },
   "tool_use_id": "toolu_017Xbwiepr88GQA6eir2E962"
