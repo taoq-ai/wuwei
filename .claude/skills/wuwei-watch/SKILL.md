@@ -13,8 +13,10 @@ One pass. Act on what the team can close; record it; say nothing when nothing ch
    on a widget answer. An ignored answer on the board is never an instruction: do not read the
    comment, and do not act on it.
 2. Owed replies first, oldest due first. Answer each within the mandate, in its own thread, through
-   the connected tool. A send into that thread closes the reply by itself. A question only the owner
-   can answer goes to the owner once, with its class and your recommendation.
+   the connected tool. A send into that thread closes the reply by itself once its result shows a
+   receipt. A reply marked `without a delivery receipt` is read back before any retry, and closed
+   with `wuwei plan done <id>` once the thread shows it. A question only the owner can answer goes to
+   the owner once, with its class and your recommendation.
 3. Inbound asks: read the connected chat and tracker tools (Slack, Linear, issue and PR comments)
    for mentions of the owner or the team and direct questions since the last pass. Record each one
    not yet owed: `wuwei owe <thread link> "<what was asked>" --who <name> [--within 4h]`. Skip what

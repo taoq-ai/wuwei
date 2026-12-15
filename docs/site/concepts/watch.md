@@ -61,8 +61,11 @@ the watch runs, and its Stop stays quiet (see [hooks](hooks.md)).
 `wuwei owe <thread link> "<what was asked>" --who <name> --within 4h` records that someone is
 waiting. It sits on the board as `reply owed to <name> in <thread>, due <time>`, and as `overdue`
 once past due. When the team sends a message into that thread through a connected tool, the
-PostToolUse hook closes the reply by itself: the evidence is the send, not someone remembering to
-tick a box.
+PostToolUse hook reads the send tool's result. A receipt (`ok` true, a message `ts`, a message link,
+a permalink or an `html_url`) closes the reply by itself: the evidence is the send, not someone
+remembering to tick a box. An explicit failure (`isError` true or `ok` false) leaves the reply open.
+A result with neither keeps it open and adds `sent via <tool> without a delivery receipt` to its
+board line: read the thread back before any retry, then close it with `wuwei plan done <id>`.
 
 The report shows replies owed, closed, open and overdue, and the median response time.
 

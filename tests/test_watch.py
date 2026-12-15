@@ -34,6 +34,48 @@ def test_a_send_into_the_thread_closes_the_reply_by_itself(root, fake):
     assert 'R-1' in out['hookSpecificOutput']['additionalContext']
 
 
+SLACK_RECEIPT = [{'type': 'text', 'text': json.dumps({'message_link': THREAD, 'message_context': {'channel_id': 'C0123ABC', 'message_ts': '1760510001.000300'}})}]
+
+
+def _post(root, response, text='Yes, it ships. https://github.com/acme/app/pull/7'):
+    return hook.handle(root, 'PostToolUse', {
+        'session_id': 's1', 'tool_name': 'mcp__slack__slack_send_message', 'cwd': str(root),
+        'tool_input': {'channel_id': 'C0123ABC', 'thread_ts': '1760510000.000200', 'text': text}, 'tool_response': response})
+
+
+@pytest.mark.parametrize('response', [{'ok': False, 'error': 'channel_not_found'}, {'isError': True, 'content': [{'type': 'text', 'text': 'rate limited'}]},
+                                      [{'type': 'text', 'text': '{"ok":false,"error":"not_in_channel"}'}], [{'type': 'text', 'text': '{ "ok" : false }'}]],
+                         ids=['ok-false', 'isError', 'text-block', 'spaced'])
+def test_a_failed_send_writes_no_delivery_record_and_the_reply_stays_owed(root, fake, response):
+    plan.owe(root, THREAD, 'filter question', 'Dade')
+    plan.owe(root, 'acme/app#7', 'review ping for #7', 'Ana')
+    out = _post(root, response)
+    assert [plan.find(root, i)['status'] for i in ('R-1', 'R-2')] == ['open', 'open']
+    assert ws.rows(root, 'sent') == [] and ws.rows(root, 'reply.sent') == []
+    assert {'R-1', 'R-2'} <= {r['item'] for r in board.compute(root)}
+    assert out is None  # the session reads the tool's own error
+
+
+@pytest.mark.parametrize('response', [None, {}, [{'type': 'text', 'text': 'Message queued.'}]], ids=['none', 'empty', 'text'])
+def test_a_send_without_a_receipt_asks_for_readback_and_closes_only_on_confirmed_delivery(root, fake, response):
+    plan.owe(root, THREAD, 'filter question', 'Dade')
+    out = _post(root, response)
+    assert plan.find(root, 'R-1')['status'] == 'open' and ws.rows(root, 'sent') == [] and ws.rows(root, 'reply.sent') == []
+    assert 'read back' in out['hookSpecificOutput']['additionalContext']
+    gap = next(r for r in board.compute(root) if r['item'] == 'R-1')['gaps'][0]['text']
+    assert 'without a delivery receipt: read it back' in gap and 'plan done R-1' in gap
+    _post(root, SLACK_RECEIPT)
+    assert plan.find(root, 'R-1')['status'] == 'done'
+
+
+def test_a_send_with_the_slack_mcp_receipt_closes_the_reply_and_records_the_send(root, fake):
+    plan.owe(root, THREAD, 'filter question', 'Dade')
+    plan.owe(root, 'acme/app#7', 'review ping for #7', 'Ana')
+    _post(root, SLACK_RECEIPT)
+    assert plan.find(root, 'R-1')['status'] == 'done' and ws.rows(root, 'sent')[0]['data']['refs'] == ['acme/app#7']
+    assert 'R-2' not in {r['item'] for r in board.compute(root)} and plan.find(root, 'R-2')['status'] == 'done'
+
+
 IN_THREAD = 'https://x.slack.com/archives/C1/p1729590000123456?thread_ts=1729580000.000100&cid=C1'
 
 

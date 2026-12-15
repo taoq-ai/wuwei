@@ -419,10 +419,11 @@ def post_tool(root, payload):
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) \
             and not re.search(r'read|get|list|search|fetch', tool.lower()):
-        if named := sorted(evidence.refs(json.dumps(data))):
+        text = json.dumps(payload.get('tool_response')).replace('\\"', '"')  # the JSON body of an MCP text block reads as JSON
+        landed = False if re.search(r'"(isError|is_error)"\s*:\s*true|"ok"\s*:\s*false', text) else bool(re.search(r'"ok"\s*:\s*true|"(ts|message_ts|message_link|permalink|html_url)"\s*:\s*"', text)) or None
+        if landed and (named := sorted(evidence.refs(json.dumps(data)))):  # True: a receipt; None: no receipt, read it back; False: it failed
             ws.record(root, 'sent', {'tool': tool, 'refs': named})
-            ws.cache_put(root, 'board', None)
-        return _replied(root, tool, json.dumps(data))
+        return _replied(root, tool, json.dumps(data), landed)
     if tool == 'Bash' and (str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '').startswith('plan pass recorded')
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id')})  # the CLI cannot see the session id; its reply covers $W plan pass
@@ -435,22 +436,22 @@ def post_tool(root, payload):
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 
 
-def _replied(root, tool, sent):
-    """Close every owed reply whose place this send landed in: a Slack link closes when the send names its channel and
-    its message ts, or the thread_ts it sits in, each as a whole JSON value, never text; any other place must appear as given."""
+def _replied(root, tool, sent, landed):
+    """Close every owed reply whose place a send with a receipt (landed) reached; with none (None) mark it for readback, after a failure leave it. A Slack link
+    matches when the send names its channel and its message ts, or the thread_ts it sits in, each as a whole JSON value, never text; any other place as given."""
     closed = []
     for item in plan.items(root):
         if item.get('kind') != 'reply' or item.get('status') != 'open':
             continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
-        if any(all(key in sent for key in place) for place in keys):
-            plan.mark(root, item['id'], 'done', f'replied via {tool}')
-            ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+        if landed is not False and any(all(key in sent for key in place) for place in keys):
+            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', readback=not landed and tool)
+            landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
             closed.append(item['id'])
-    if closed:
+    if closed or landed:  # a receipt's 'sent' row may close an owe keyed to a PR it names (board.replies)
         ws.cache_put(root, 'board', None)
-        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.')
+        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.') if closed else None
 
 
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
