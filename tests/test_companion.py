@@ -13,7 +13,7 @@ THREAD = '11111111-2222-3333-4444-555555555555'
 NODE = 'cd /work && node /plugin/scripts/codex-companion.mjs'
 
 
-def records(root, monkeypatch, fault='', action='result'):
+def records(root, monkeypatch, fault='', action='result', *, file=False, flags='--background --write'):
     monkeypatch.setattr(ws, 'SESSIONS', root / '.codex/sessions')
     path = root / ws.DIR / 'verdicts/I-1/quality-aaaaaaa.md'
     path.parent.mkdir(parents=True)
@@ -27,12 +27,28 @@ def records(root, monkeypatch, fault='', action='result'):
     if fault == 'no item':
         brief = brief.splitlines()[0]
     if fault == 'ambiguous':
-        brief += ' or sentinel-goal'
+        brief += '\nRole: sentinel-goal'
+    if fault == 'fix round':
+        brief = 'You are the builder. Fix the sentinel-quality findings.\nItem: I-1'
+    if fault == 'two roles':
+        brief = 'Role: builder\n' + brief
+    if fault == 'duplicate':
+        brief += '\nRole: sentinel-quality'
+    if fault == 'mentions':
+        brief += '\nCheck the sentinel-arch report.'
     if action == 'status':
         brief += '\n'
-    command = f'{NODE} task --background --write "{brief}"'
-    if action == 'status':
-        command = f"{NODE} task --background --write '{brief}'"
+    prompt = f"'{brief}'" if action == 'status' else f'"{brief}"'
+    if file:
+        source = root / 'brief+gate.md'
+        source.write_bytes((brief + (' changed' if fault == 'changed' else '') + '\n').encode())
+        prompt = f'"$(cat {source.as_posix()})"'
+        if fault == 'relative':
+            monkeypatch.chdir(root)
+            prompt = f'"$(cat {source.name})"'
+        if fault == 'extra':
+            prompt = prompt[:-1] + ' suffix"'
+    command = f'{NODE} task {flags} {prompt}'
     if fault == 'split command':
         command = command.replace('--write ', '--write\n')
     if fault == 'fake command':
@@ -51,6 +67,11 @@ def records(root, monkeypatch, fault='', action='result'):
                request=dict(prompt=brief + (' extra' if fault == 'request' else ''), jobId=JOB))
     if fault in job and fault != 'request':
         job[fault] = 'other'
+    if fault == 'running':
+        job['status'] = 'running'
+        del job['threadId']
+    if fault == 'settings':
+        job['request'].update(effort='high', model='requested')
     if fault == 'nested thread':
         job['result'] = dict(threadId='different')
     if fault != 'missing job':
@@ -65,6 +86,8 @@ def records(root, monkeypatch, fault='', action='result'):
             message('user', '<environment_context>test</environment_context>'),
             message('user', 'other' if fault == 'edited' else brief.rstrip('\n')),
             message('assistant', report, phase='final_answer')]
+    if fault == 'settings':
+        rows.insert(-1, dict(type='turn_context', payload=dict(model='gpt-child')))
     if fault == 'later answer':
         rows.append(message('assistant', 'No verdict.', phase='final_answer'))
     if fault == 'trailing text':
@@ -111,7 +134,7 @@ def test_planner_read_counts_once(root, fake, monkeypatch, action, capsys):
                                    'fake command', 'unpaired', 'sidechain', 'id prefix', 'no item', 'builder',
                                    'missing rollout', 'metadata', 'child', 'edited', 'earlier user',
                                    'later answer', 'trailing text', 'gate', 'item', 'nested thread',
-                                   'ambiguous', 'session metadata', 'wrong content', 'split command', 'wrong role'])
+                                   'fix round', 'two roles', 'duplicate', 'ambiguous', 'session metadata', 'wrong content', 'split command', 'wrong role'])
 def test_broken_proof_stays_unconfirmed(root, monkeypatch, fault):
     payload, _ = records(root, monkeypatch, fault)
     hook.handle(root, 'PostToolUse', payload)
@@ -125,3 +148,58 @@ def test_only_planner_read_triggers_proof(root, monkeypatch):
     hook.handle(root, 'PostToolUse', dict(payload, tool_input={'command': 'echo ' + payload['tool_input']['command']}))
     hook.handle(root, 'PreToolUse', payload)
     assert not ws.rows(root, 'attest') and not ws.rows(root, 'seat.unconfirmed')
+
+
+@pytest.mark.parametrize('fault', ['', 'changed', 'request', 'edited', 'extra', 'relative'])
+def test_cat_brief_must_match_job_and_rollout(root, monkeypatch, fault):
+    payload, _ = records(root, monkeypatch, fault, file=True)
+    hook.handle(root, 'PostToolUse', payload)
+    assert bool(ws.rows(root, 'attest')) == (not fault)
+    assert bool(ws.rows(root, 'seat.unconfirmed')) == bool(fault)
+
+
+@pytest.mark.parametrize('flags', ['--model gpt-5.5 --write --effort high --background',
+                                   '--effort high --background --model gpt-5.5 --write'])
+def test_flag_order_and_other_gate_mentions(root, monkeypatch, flags):
+    payload, _ = records(root, monkeypatch, 'mentions', flags=flags)
+    hook.handle(root, 'PostToolUse', payload)
+    row, = ws.rows(root, 'attest')
+    assert row['data']['role'] == 'sentinel-quality'
+
+
+def test_companion_settings_prefer_rollout_and_fill_from_request(root, monkeypatch):
+    payload, _ = records(root, monkeypatch, 'settings')
+    hook.handle(root, 'PostToolUse', payload)
+    row, = ws.rows(root, 'attest')
+    assert row['data']['recorded_model'] == 'gpt-child'
+    assert row['data']['recorded_effort'] == 'high'
+
+
+def test_running_status_waits_quietly(root, monkeypatch):
+    payload, _ = records(root, monkeypatch, 'running', action='status')
+    assert hook.handle(root, 'PostToolUse', payload) is None
+    assert not any(ws.rows(root, kind) for kind in ('seat.unconfirmed', 'attest', 'hook.error'))
+
+
+def test_planner_gets_one_masked_line(root, monkeypatch):
+    payload, path = records(root, monkeypatch)
+    path.write_text('broken verdict')
+    (root / ws.DIR / 'canary').write_text('ESCALATE')
+    out = hook.handle(root, 'PostToolUse', payload)
+    note = out['hookSpecificOutput']['additionalContext']
+    reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    assert reason in note and len(note.splitlines()) == 1
+    assert '***' in note and 'ESCALATE' not in note
+
+
+@pytest.mark.parametrize('command', [
+    f'{NODE} result {JOB} 2>&1 | tail -40',
+    f'{NODE} status {JOB} --json',
+    f'C=/plugin/scripts/codex-companion.mjs; (cd /work && node $C result {JOB} 2>&1 | tail -25)',
+])
+def test_planner_read_forms(root, monkeypatch, command):
+    payload, _ = records(root, monkeypatch, file=True)
+    payload['tool_input']['command'] = command
+    hook.handle(root, 'PostToolUse', payload)
+    row, = ws.rows(root, 'attest')
+    assert row['data']['agent'] == JOB

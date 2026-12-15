@@ -14,3 +14,10 @@
 
 - [x] T005 Update docs/site/concepts/codex.md and charters/planner.md, rebuild agents and mirror .claude/wuwei/
 - [x] T006 [US3] Run unchanged stop tests, compare tests/fixtures/routes.json on both revisions and run the suite
+
+## Phase 4: Fix round 1
+
+- [x] T007 [US2] Reproduce the builder and duplicate role cases and require one structured gate role in hook.py
+- [x] T008 [US1] Test the owner's file prompt, reordered flags, piped and variable reads and job settings in test_companion.py
+- [x] T009 [US2] Check file, job and rollout agreement, mask failure notes and ignore running status polls
+- [x] T010 [US3] Align design, trust notes, Codex guide and planner charter and recheck the merged runtime and routes

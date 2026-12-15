@@ -17,6 +17,21 @@ and the verdict. A job id alone proves nothing.
    reason in `seat.unconfirmed` and grants no credit.
 3. Given native Codex and Claude seats, their existing stop proofs still work.
 
+## Clarifications
+
+### Session 2026-12-15
+
+- Q: Which role counts? A: Exactly one `Role: sentinel-<gate>` line at column one.
+  A builder may quote findings from any gate without taking that role.
+- Q: What proves a file brief? A: The transcript must show exactly
+  `"$(cat /absolute/path)"` as the prompt. After Bash removes trailing newlines,
+  the current file must equal both the job request and the first rollout task.
+- Q: Which reads count? A: The planner can pipe output to tail, use a local script
+  variable or request JSON. A running status poll records nothing. Other failed
+  proofs give the planner the masked reason recorded on the unconfirmed row.
+- Q: Where do settings come from? A: Use each available model and effort from
+  the last turn context before the final answer, then the job request or record.
+
 ## Requirements and success criteria
 
 Only a planner Bash PostToolUse can trigger this proof. Match the launch and
@@ -35,12 +50,12 @@ account records remains outside this audit's protection.
 
 ## Assumptions
 
-- The planner runs node directly, optionally after cd, with a literal inline
-  brief naming one sentinel and an Item field. Shell substitutions such as
-  reading a mutable file cannot prove launch text.
+- The planner runs node directly, optionally after cd, with a quoted inline
+  brief or the exact file form above. Require `--background` and accept
+  `--write`, `--model x` and `--effort x` in any order before the prompt.
 - The account's default companion and Codex stores each have one matching
   record. A root rollout can start with harness instructions and environment
-  context before the first task. The task text must match the request
+  context before the first task. For inline briefs the task text must match the request
   except for a single final newline that Codex can drop. Eight of nine sampled
   completed jobs showed this difference. The launch still matches the full request.
 - The verdict supplies the reviewed head. Evidence decides whether it counts

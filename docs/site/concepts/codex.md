@@ -92,8 +92,8 @@ Child `recorded_model` and `recorded_effort` come from its own `turn_context` af
 before its report. These fields appear on the stop and attestation; they describe recorded child
 settings, not provider resolution. Missing settings remain `unmeasured`.
 
-A Claude planner can also run a companion gate. Launch it with Bash, using a literal quoted
-brief that names one sentinel role and the item. Include the gate instructions in that brief.
+A Claude planner can also run a companion gate. Launch it with Bash. Use exactly one
+`Role: sentinel-<gate>` line starting in column one and an `Item: <id>` line. Include the gate instructions in that brief.
 For example, the command can start like this, with the instructions in the same argument.
 
 ```sh
@@ -102,9 +102,18 @@ Item: I-1
 Review the current draft and end your report with the Verdict file line.'
 ```
 
+You can replace the quoted brief with `"$(cat /absolute/path/brief.md)"`. Use a plain
+absolute path and keep the file unchanged through the read. WUWEI reads the current file
+without executing shell code and removes trailing newlines as Bash does. The resulting text
+must match both the job request and the first task in the rollout exactly. For inline briefs
+only, Codex may omit one final newline. The launch takes `--background` and optional
+`--write`, `--model <name>` and `--effort <level>` in any order before the prompt.
+
 In that same planner session, run `node /plugin/scripts/codex-companion.mjs result <job-id>`
 or `status <job-id>` through Bash. Use the installed script path. Both calls can start with
-`cd <worktree> &&`. The PostToolUse hook matches the launch to the job id in its Bash result.
+`cd <worktree> &&`. Reads can use `--json`, pipe through `2>&1 | tail -40` or use
+`C=/plugin/scripts/codex-companion.mjs; (cd /work && node $C result <job-id> 2>&1 | tail -25)`.
+The PostToolUse hook matches the launch to the job id in its Bash result.
 It checks the completed task, session, request and thread in the account's
 `.claude/plugins/data/codex-openai-codex/state` and reads the matching rollout under
 `.codex/sessions`. After any initial harness context the first user message must be the brief.
@@ -112,9 +121,11 @@ The last assistant final answer must end with `Verdict file: <path>`. The verdic
 the gate and item and pass the usual shape, head and rewrite checks. The attestation records
 `source` as `companion` and WUWEI keeps the report.
 
-A subagent read cannot attest. Another session's job, a builder, a brief supplied through
-`$(cat file)`, incomplete or mismatched records and unsupported roots stay unconfirmed.
-Read again after completion if the job was still running.
+The attestation takes `recorded_model` and `recorded_effort` from the last turn context
+before the report, falling back per field to the job request and then the job record.
+A subagent read cannot attest. Another session's job, a builder mentioning a gate, an edited
+brief or missing proof stays unconfirmed. The planner sees a masked reason on one line.
+A running job's status poll is silent. Read again after completion.
 
 Native reports reuse the existing latest-valid report store and atomic claims. Ordinary canonical
 IDs stay unchanged. Credential/canary-bearing IDs use a stable SHA256 key at launch and verified

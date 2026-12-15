@@ -209,8 +209,9 @@ same environment. A deployment is production when GitHub flags its environment a
 when the environment name holds prod or production as a word not led by pre or non. Only the newest
 100 production deployments in the window are read, one status read each. When the deployments cannot
 be read, the reverts alone count. Time to restore runs from the first failed deployment of a run to
-the green one. Verdicts count only when attested at
-the sentinel's stop (shape linted, hash, gate, item, head, confidence, agent recorded). A seat
+the green one. Verdicts count only when attested at the sentinel's hand-back or stop, or on the
+planner's read of a completed companion gate (shape linted, hash, gate, item, head, confidence,
+agent recorded). A seat
 attests a path once: a later version of a file it attested records `verdict.rewritten`, no
 attestation, and is sent back to write a new file. A gate's
 verdicts are read oldest first, and only at an ancestor of the PR head. A pass counts only for this
@@ -240,9 +241,8 @@ it with `wuwei plan session <id> <session id>`, refused for a closed item. That 
 subagent hook, so the board counts it as a live seat from the record while the item is open and
 names its session; with no PR and no event for four hours its row shows stale. The planner reads
 `get_session` then, answers a blocked session with `send_message`, replaces a failed one, sends
-fix rounds with `send_message`, and archives the session once the item closes. Its gates still run
-as Agent-tool seats in the planner's session, where their transcripts attest each verdict, so
-attestation is unchanged. Every builder commits and pushes
+fix rounds with `send_message`, and archives the session once the item closes. The planner runs gates in its own session
+as Agent-tool seats or Codex companion jobs. Section 8 describes the proof for each. Every builder commits and pushes
 after each green step, so a restart loses at most one step.
 
 ## 7. The doors
@@ -369,7 +369,7 @@ flow.
 |---|---|
 | SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, the owner's answers of the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; any other session gets the andon lines and one line, `<n> open items; wuwei status lists them.` |
 | PreToolUse | the doors; an owner question answered in the last 7 days (same class and text, case and spacing aside) sent back with its answer and date, unless it is `plan:` and the plan has an unapproved item; the PR standard with a ready body once per session; a gate's verdict lint and attestation at its hand-back, the file masked for `guards.SECRETS` and the canary first, and the refused row masked too; outside auto mode a hand-back, which the harness refuses, is answered with the plain-text report rule so the seat ends instead of retrying; a note, never a refusal, on a launch that takes this session's live seats over the seat ceiling |
-| PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output starts with the CLI's `plan pass recorded` reply (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below) |
+| PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output starts with the CLI's `plan pass recorded` reply (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason |
 | SubagentStop | seat stops with tokens and confidence; verdict lint and attestation of the file masked for `guards.SECRETS` and the canary, or a masked `verdict.missing` when a block can no longer reach the seat; all only when the session transcript shows the seat's launch, else `seat.unconfirmed`; outside auto mode a seat's report is kept for the planner, with `guards.SECRETS` and the canary masked, once per text, and given once on its next call or stop; one the seat's own task notification enqueued after it was kept gave (or its hand-back), and no cleared queue dropped, is a pointer on a call and never blocks a Stop |
 | Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order (an item waiting on another is left out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour, or to plan from the goals when the queue is empty; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close, and no other reminder past that end; never a loop |
 
@@ -400,8 +400,18 @@ so the hook reads the one beside the session's). Else `seat.unconfirmed`, with n
 role, native UUID and canonical task path must match the last own final report. The real
 SubagentStop supplies completion; any later available task_complete must agree. Child recorded
 model/effort comes from its own turn_context and does not claim provider resolution. Reports reuse
-the existing store and exact native notification proof. Codex owner answers, companion jobs,
-moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
+the existing store and exact native notification proof.
+
+A Claude planner's companion gate has no SubagentStop. The planner transcript must pair its
+background task with the Bash result naming the job. The completed job must name that session
+and a root Codex thread. The brief has one `Role: sentinel-<gate>` line and an item. The launch
+text, job request and first task in the rollout must agree. For `"$(cat /absolute/path)"`, the
+hook reads the current file with Bash's trailing newlines removed. The last final answer must
+end with a verdict path for that gate and item. A verified read keeps the report and records
+`source` as `companion`. Failed proof records `seat.unconfirmed` with the masked reason.
+A running status poll waits silently.
+
+Codex owner answers, moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).
 
 ## 9. Learning

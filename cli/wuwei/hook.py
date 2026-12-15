@@ -183,6 +183,10 @@ def native_rows(rows):
 def native_text(row):
     return '\n'.join(p['text'] for p in row['payload']['content'] if p['type'] in ('output_text', 'input_text'))
 
+def _settings(rows, final, *fallbacks):
+    turn = next((r['payload'] for r in reversed(rows) if r['type'] == 'turn_context' and r['ordinal'] < final['ordinal']), {})
+    return {f'recorded_{k}': next((v for data in (turn, *fallbacks) if isinstance(v := data.get(k), str) and v.strip()), 'unmeasured') for k in ('model', 'effort')}
+
 def _native_report(payload, supplied):
     try:
         if any(not Path(payload[k]).resolve().is_relative_to(ws.SESSIONS.resolve()) for k in ('transcript_path', 'agent_transcript_path')):
@@ -208,8 +212,7 @@ def _native_report(payload, supplied):
         found = native_text(final)
         done = [r for r in own if r['payload'].get('type') == 'task_complete' and r['ordinal'] > final['ordinal']]
         if found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done):
-            turn = next((r['payload'] for r in reversed(own) if r['type'] == 'turn_context' and r['ordinal'] < final['ordinal']), {})
-            return found, meta['agent_path'], {f'recorded_{k}': v if isinstance(v := turn.get(k), str) and v.strip() else 'unmeasured' for k in ('model', 'effort')}
+            return found, meta['agent_path'], _settings(own, final)
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         pass
 
@@ -310,7 +313,7 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
 
-def _verdict_problem(root, payload, role, text, item=None):
+def _verdict_problem(root, payload, role, text, item=None, source=None):
     if (match := re.search(r'^Verdict file:\s*(\S+)\s*$', text, re.M)) is None:
         return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
     path = Path(match[1]) if Path(match[1]).is_absolute() else Path(root) / match[1]
@@ -358,46 +361,60 @@ def _verdict_problem(root, payload, role, text, item=None):
         return f'you are {role}; your verdict must say Gate: {gate}.'
     seat = next((r['data'] for r in reversed(ws.rows(root, 'seat.started')) if r['data'].get('agent') == payload.get('agent_id') and (
                  'recorded_model' not in payload or r['data'].get('session') == payload.get('session_id'))), {})
-    ws.record(root, 'attest', {**({'source': 'companion'} if item else {}), 'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
+    ws.record(root, 'attest', {**({'source': source} if source else {}), 'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
                                'pr': f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo'], 'verdict': parsed['verdict'],
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
                                'transcript': guards.mask(p, canary) if isinstance(p := payload.get('agent_transcript_path'), str) else None, 'model': seat.get('model', 'unrecorded'),
                                'effort': seat.get('effort', 'unrecorded'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload}, 'blocking': sum(1 for f in parsed['findings'] if f['blocks'])})
 
-COMPANION = r'\s*(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+(?:[\w./~-]+/)?codex-companion\.mjs[ \t]+'
+SCRIPT = r'(?:[\w./~-]+/)?codex-companion\.mjs'
+NODE = r'(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+'
+READ = re.compile(r'\s*(?:([A-Za-z_]\w*)=' + SCRIPT + r';\s*)?(?:\(\s*)?' + NODE + r'(?(1)\$\1|' + SCRIPT + r')[ \t]+(status|result)[ \t]+(task-[a-z0-9-]+)(?=$|[\s)|>])')
 
 def _launched(payload, job, brief):
     session, path = payload['session_id'], Path(payload['transcript_path'])
     if path.stem != session or not session:
         return False
-    launches = set()
+    launches = {}
+    flags = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
     for row in transcript_rows(path, 'tool_use', ws.PROJECTS) or ():
         if row.get('isSidechain') is not False or row.get('sessionId') != session:
             continue
         if row.get('type') == 'assistant':
-            for use in parts([row], 'tool_use'):
-                if use.get('name') == 'Bash' and use.get('id') and (call := re.fullmatch(
-                        COMPANION + r'task[ \t]+--background[ \t]+(?:--write[ \t]+)?(?:--effort[ \t]+\w+[ \t]+)?(.*)', use['input']['command'], re.S)):
-                    if call[1].rstrip() in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
-                        launches.add(use['id'])
-        if row.get('type') == 'user' and any(r.get('tool_use_id') in launches and not r.get('is_error') and re.match(
-                rf'Codex Task started in the background as {job}(?:\.|\s|$)', r['content']) for r in parts([row], 'tool_result')):
-            return True
+            launches.update((u['id'], u['input']['command']) for u in parts([row], 'tool_use') if u.get('name') == 'Bash' and u.get('id'))
+        if row.get('type') == 'user':
+            for result in parts([row], 'tool_result'):
+                if result.get('is_error') or not re.match(rf'Codex Task started in the background as {job}(?:\.|\s|$)', str(result.get('content'))):
+                    continue
+                call = re.fullmatch(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + flags + '(.*)', launches.get(result.get('tool_use_id'), ''), re.S)
+                if call and '--background' in call[1].split():
+                    prompt = call[2].rstrip()
+                    if prompt in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
+                        return brief, brief.removesuffix('\n')
+                    if cat := re.fullmatch(r'"\$\(cat ((?:[A-Za-z]:)?/[\w./+@-]+)\)"', prompt):
+                        file = Path(cat[1])
+                        if file.is_absolute() and file.is_file() and file.read_bytes().rstrip(b'\n') == brief.encode():
+                            return (brief,)  # Bash strips trailing newlines. Match the resulting argument exactly.
 
-def _companion(root, payload, job):
-    session, role, why = payload.get('session_id'), None, 'missing or inconsistent companion job, session or completion'
+def _companion(root, payload, action, job):
+    canary, session, role, why = ws.canary(root), payload.get('session_id'), None, 'missing or inconsistent companion job, session or completion'
     try:
         state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
         file, = state.glob(f'*/jobs/{job}.json')
         record = ws.read_json(file) if file.resolve().is_relative_to(state.resolve()) and file.is_file() else None
+        if (record['id'], record['kind'], record['sessionId']) != (job, 'task', session):
+            raise ValueError
+        if action == 'status' and record['status'] == 'running':
+            return None
         thread, request = record['threadId'], record['request']
-        if (record['id'], record['kind'], record['sessionId'], record['status'], request.get('jobId', job)) != (
-                job, 'task', session, 'completed', job) or not re.fullmatch('[a-f0-9-]+', thread) or record.get('result', {}).get('threadId', thread) != thread:
+        if record['status'] != 'completed' or request.get('jobId', job) != job or not re.fullmatch('[a-f0-9-]+', thread) or record.get('result', {}).get('threadId', thread) != thread:
             raise ValueError
         why, brief = 'no matching planner launch, sentinel role or item', request['prompt']
-        role, = set(re.findall(r'(?<![\w-])sentinel-(?:quality|security|arch|goal)(?![\w-])', brief))
-        item = asked(request)[0]
-        if not item or not _launched(payload, job, brief):
+        name, = re.findall(r'^Role:(.*)$', brief, re.M)
+        if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES}:
+            raise ValueError
+        role, item = name.strip(), asked(request)[0]
+        if not item or not (expected := _launched(payload, job, brief)):
             raise ValueError
         why = 'missing or inconsistent companion thread or first user brief'
         path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{thread}.jsonl')
@@ -410,7 +427,7 @@ def _companion(root, payload, job):
         first = next(users)
         if re.fullmatch(r'(?:# AGENTS\.md instructions for .*?</INSTRUCTIONS>\s*)?<environment_context>.*?</environment_context>\s*', native_text(first), re.S):
             first = next(users)
-        if native_text(first) not in (brief, brief.removesuffix('\n')) or any(p['type'] != 'input_text' for p in first['payload']['content']):
+        if native_text(first) not in expected or any(p['type'] != 'input_text' for p in first['payload']['content']):
             raise ValueError
         why = 'last companion final answer did not end with a verdict path'
         final = next(r for r in reversed(messages) if r['ordinal'] > first['ordinal'] and r['payload']['role'] == 'assistant'
@@ -420,14 +437,16 @@ def _companion(root, payload, job):
         if any(p['type'] != 'output_text' for p in final['payload']['content']) or not re.fullmatch(r'Verdict file:[ \t]+\S+', last):
             raise ValueError
         seat = dict(session_id=session, agent_id=job, agent_transcript_path=str(path))
-        problem = _verdict_problem(root, seat, role, last, item)
+        settings = {k: guards.mask(v, canary) for k, v in _settings(rows, final, request, record).items()}
+        problem = _verdict_problem(root, {**seat, **settings}, role, last, item, source='companion')
         if not problem:
             return _keep_report(root, seat, role, report)
         why = problem
     except (OSError, RuntimeError, KeyError, StopIteration, IndexError, TypeError, ValueError, AttributeError):
         pass
-    ws.record(root, 'seat.unconfirmed', {'source': 'companion', 'agent': job, 'session': session, 'role': role,
-                                         'reason': guards.mask(why, ws.canary(root))[:300]})
+    reason = ' '.join(guards.mask(why, canary).split())[:300]
+    ws.record(root, 'seat.unconfirmed', dict(source='companion', agent=job, session=session, role=role, reason=reason))
+    return context('PostToolUse', f'WUWEI: {job} unconfirmed. {reason}')
 
 def post_tool(root, payload):
     tool, data = payload.get('tool_name', ''), payload.get('tool_input') or {}
@@ -437,9 +456,8 @@ def post_tool(root, payload):
                         'role': str(payload.get('agent_type', '')).rsplit(':', 1)[-1],
                         'target': guards.SECRETS.sub('***', str(target))[:160],
                         'duration_ms': payload.get('duration_ms')})
-    if tool == 'Bash' and not payload.get('agent_id') and not payload.get('agent_type') and (read := re.fullmatch(
-            COMPANION + r'(?:status|result)[ \t]+(task-[a-z0-9-]+)\s*', str(data.get('command', '')))):
-        _companion(root, payload, read[1])
+    if tool == 'Bash' and not payload.get('agent_id') and not payload.get('agent_type') and (read := READ.match(str(data.get('command', '')))):
+        return _companion(root, payload, read[2], read[3])
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
@@ -588,7 +606,6 @@ def _answers(root, kept):
                          'When the answer re-confirms an existing ADR, amend that ADR instead of adding a file.')
     return notes
 
-
 REF = re.compile(r'(?:([\w.-]+/[\w.-]+))?#([0-9]+) at ([0-9a-f]{7,40})\b')
 SESSION_CAP = 10000  # Claude Code's additionalContext cap; a longer one reaches the session as a file path
 WAIT, BOUND = 1.5, 600  # seconds a Stop rereads a transcript the harness may still be writing, and an answer waits for its row
@@ -647,10 +664,8 @@ def session_start(root, payload):
         parts.append(f'Answers or board unreadable: {exc}')
     return context('SessionStart', '\n\n'.join(parts)[:SESSION_CAP])  # only a board with no item left to drop reaches the cut
 
-
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
             'SessionStart': session_start}
-
 
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
 
@@ -774,7 +789,6 @@ def door(payload):
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or tool == 'Bash' and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(
         network, command, re.I))  # a seat's config and plan words too
-
 
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 

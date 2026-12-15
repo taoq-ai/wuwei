@@ -68,7 +68,8 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    is refused, so SubagentStop alone attests. Native Codex gates count only with protected
    parent/child proof of launch, role, identity, fork boundary and latest own final report.
    For a companion gate, run `node <plugin>/scripts/codex-companion.mjs task --background --write`
-   with one literal quoted brief naming one sentinel role and `Item: <id>`. Read `result <job-id>`
+   with one quoted brief or `"$(cat /absolute/path/brief.md)"`. Keep the file unchanged.
+   Give the brief one `Role: sentinel-<gate>` line and `Item: <id>`. Read `result <job-id>`
    or `status <job-id>` with the same script in this session's Bash. The launch and result,
    completed job, thread's first brief and final answer ending in `Verdict file: <path>` must
    agree with the verdict. Missing proof stays `seat.unconfirmed`. `wuwei evidence` names each
