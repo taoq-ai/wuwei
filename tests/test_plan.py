@@ -452,6 +452,16 @@ def test_a_followup_is_approved(root):
     assert plan.find(root, item['id'])['approved'] is True
 
 
+def test_a_drawn_id_already_in_the_plan_is_drawn_again(root, monkeypatch):  # #1353: a repeat would be lost at the merge by id
+    import types
+    draws, bounds = iter([7, 7, 8, 5, 5, 9]), set()
+    monkeypatch.setattr(plan, 'random', types.SimpleNamespace(randrange=lambda a, b: bounds.add((a, b)) or next(draws)))
+    made = [plan.owe(root, 'https://x/1', 'q', 'Ana')['id'], plan.owe(root, 'https://x/2', 'q', 'Bo')['id'],
+            plan.followup(root, 'one', 'acme/app', 'G-1', 'why')['id'], plan.followup(root, 'two', 'acme/app', 'G-1', 'why')['id']]
+    assert made == ['R-7', 'R-8', 'X-5', 'X-9'] and sorted(r['id'] for r in plan.items(root)) == sorted(made)
+    assert bounds == {(1, 10 ** 6)}
+
+
 @pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'[]', b'\xff\xfe'])
 def test_a_plan_that_cannot_be_read_is_never_replaced(root, bad):
     from wuwei import upgrade
