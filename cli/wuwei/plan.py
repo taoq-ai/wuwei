@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import random
 import re
 import threading
 from pathlib import Path
@@ -162,15 +163,16 @@ def mark(root, item_id, status, reason='', **fields):
         return item
 
 
+def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
+    return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})
+
+
 def followup(root, title, repo, goal, why):
     """A small item the process owes itself, such as closing an accepted exception."""
     with lock(root) as rows:
-        taken = {item['id'] for item in rows}
-        item_id = next(f'X-{n}' for n in range(1, len(taken) + 2) if f'X-{n}' not in taken)
-        scores = ({'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf'
-                  else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5})
-        item = add(root, item_id, title, goal, repo, 'light', scores, why)
-        save(root, [{**r, 'approved': True} if r['id'] == item_id else r for r in items(root, strict=True)])  # the owner accepted the exception
+        scores = {'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf' else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5}
+        item = add(root, _fresh('X', rows), title, goal, repo, 'light', scores, why)
+        save(root, [{**r, 'approved': True} if r['id'] == item['id'] else r for r in items(root, strict=True)])  # the owner accepted the exception
         return item
 
 
@@ -196,8 +198,7 @@ def owe(root, where, what, who, within='4h', due=None):
         if due is None:
             unit = {'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]
             due = (ws.now() + datetime.timedelta(**{unit: int(within[:-1])})).isoformat(timespec='seconds')
-        taken = {row['id'] for row in rows}
-        item = {'id': next(f'R-{n}' for n in range(1, len(taken) + 2) if f'R-{n}' not in taken), 'kind': 'reply',
+        item = {'id': _fresh('R', rows), 'kind': 'reply',
                 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])

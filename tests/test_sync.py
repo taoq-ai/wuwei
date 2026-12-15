@@ -1,5 +1,6 @@
 import datetime
 import json
+import re
 import subprocess
 
 import pytest
@@ -220,6 +221,33 @@ def test_two_clones_that_each_add_an_item_both_keep_both(remote, tmp_path):
     assert plan.find(a, 'I-1')['status'] == 'parked'
     shown = json.loads(git(a, 'show', 'origin/' + ws.state_branch() + ':plan.json'))['items']
     assert {i['id'] for i in shown} == {'I-1', 'A-2', 'B-2'}
+
+
+@pytest.mark.parametrize('first', ['a', 'b'])
+def test_replies_and_follow_ups_made_in_two_clones_keep_distinct_ids(remote, tmp_path, first):  # #1353
+    a = workspace(clone(remote, tmp_path / 'a'))
+    sync.push(a)
+    b = sync.restore(clone(remote, tmp_path / 'b'))
+    made = [plan.owe(a, 'https://x/a', 'from a', 'Ana')['id'], plan.followup(a, 'close a', 'acme/app', 'G-1', 'a')['id'],
+            plan.owe(b, 'https://x/b', 'from b', 'Bo')['id'], plan.followup(b, 'close b', 'acme/app', 'G-1', 'b')['id']]
+    assert all(re.fullmatch(r'[RX]-[0-9]+', i) for i in made)  # the patterns weft parses
+    clones = {'a': a, 'b': b}
+    sync.push(clones[first])
+    sync.push(clones['b' if first == 'a' else 'a'])
+    sync.pull(clones[first])
+    assert sorted(i['id'] for i in plan.items(a)) == sorted(i['id'] for i in plan.items(b)) == sorted(made)
+
+
+def test_a_numbered_reply_done_in_another_clone_keeps_its_id_and_completion(remote, tmp_path):
+    from conftest import write_plan
+    a = workspace(clone(remote, tmp_path / 'a'))
+    write_plan(a, [{'id': 'R-1', 'kind': 'reply', 'title': 'q', 'where': 'https://x/1', 'who': 'Ana', 'status': 'open'}])
+    sync.push(a)
+    b = sync.restore(clone(remote, tmp_path / 'b'))
+    plan.mark(b, 'R-1', 'done', 'replied')
+    sync.push(b)
+    sync.pull(a)
+    assert [(i['id'], i['status']) for i in plan.items(a)] == [('R-1', 'done')]
 
 
 def test_the_newest_change_to_an_item_wins_whichever_clone_syncs_last(remote, tmp_path, monkeypatch):
