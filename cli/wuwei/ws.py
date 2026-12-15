@@ -35,8 +35,7 @@ except (KeyError, OSError):  # no account entry: nothing lies under /dev/null, s
 SESSIONS = PROJECTS.parent.parent / '.codex' / 'sessions'
 
 def find(start=None):
-    """The directory whose .wuwei/ holds config.toml, searching upward from start, or None; a linked git worktree defers to its main
-    checkout. A .wuwei/ with no config.toml (a verdict a seat wrote relative to its cwd) is no workspace and never takes over."""
+    """Find the enclosing workspace by config.toml. Linked worktrees defer to the main checkout."""
     path, read = Path(start or os.getcwd()).resolve(), lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''  # never a FIFO
     # a .wuwei/ it cannot search (mode 000) still counts, so the hooks fail closed there
     real = lambda c: os.path.isfile(c / DIR / 'config.toml') or os.path.isdir(c / DIR) and not os.access(c / DIR, os.X_OK)  # noqa: E731
@@ -147,8 +146,7 @@ def raw_config(root):
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
 
 def config(root):
-    """The seven keys, read from the 1.0 shape or a 0.34 one ([[repos]] tables, a [prioritisation]
-    table, [merge] owner paths, a [telemetry] table)."""
+    """Read the seven keys from current or 0.34 config tables."""
     data = raw_config(root)
     out = {**DEFAULTS, **{key: value for key, value in data.items() if key in DEFAULTS}}
     out['repos'] = [r['name'] if isinstance(r, dict) else r for r in out['repos'] if isinstance(r, (str, dict))
@@ -210,8 +208,7 @@ def state_branch():
     return name
 
 def clone(root):
-    """This clone's id. Each clone appends only to its own ledger file, so two sessions syncing
-    through git never edit the same rows."""
+    """Each clone appends to a separate ledger file so concurrent syncs preserve both histories."""
     if (path := _cached(root, 'clone', '')) is None:  # the id names the ledger file: never read through a link
         raise OSError(f'{Path(root) / DIR / "cache"} or its clone entry is a link; remove the link so WUWEI can record')
     if not path.is_file() or not path.read_text(encoding='utf-8').strip().isalnum():  # a planted ../ is replaced, never followed
@@ -300,8 +297,7 @@ def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
 
 def answers(root, days=7):
-    """({question, case and spacing aside: (ts, question, answer)}, context lines) for the owner's answers of the last days.
-    The lines put the unrecorded first (pending, or unconfirmed with its reason), then the answers newest first."""
+    """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done = {}, [], set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     recent = [(r.get('kind'), r.get('data') or {}, r.get('ts', '')) for r in ledger(root) if r.get('ts', '') >= since]
