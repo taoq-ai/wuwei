@@ -92,9 +92,17 @@ Child `recorded_model` and `recorded_effort` come from its own `turn_context` af
 before its report. These fields appear on the stop and attestation; they describe recorded child
 settings, not provider resolution. Missing settings remain `unmeasured`.
 
-A Codex planner can run a Claude Code sentinel from Bash. Use a fresh lowercase UUID
-for each run. Replace the example UUID in both commands. Use the installed plugin
-agent name, or omit `wuwei:` for a project agent.
+A Codex planner using code-mode `exec` runs a Claude Code sentinel in two
+Bash calls. Codex records the shell launch as a completed `CommandExecution`
+inside an `event_msg` of type `item_completed`. The second call asks WUWEI to
+check that record.
+
+Choose a fresh lowercase UUID and replace the example UUID in both commands.
+Run the launch from the review directory. Codex's `workspace-write` sandbox
+may block writes to `~/.claude` or network access. If so, the planner runs
+this command with approved escalation or from a Codex session outside the
+sandbox. Keep the launch in the planner's rollout. Claude's own permissions
+must allow the review and the verdict write.
 
 ```sh
 claude -p --agent wuwei:sentinel-quality --session-id 11111111-2222-4333-8444-555555555555 'Role: sentinel-quality
@@ -102,23 +110,27 @@ Item: I-1
 Review the draft at its head. Write the verdict and end with Verdict file: <path>.'
 ```
 
-Keep that flag order and use a single inline argument quoted as Python's
-`shlex.quote` would quote it. Include the review instructions, one column-one
-`Role:` line matching the agent and an `Item:` line. The launch must stand alone.
-On a direct Codex `exec_command` call the Bash PostToolUse hook looks up the
-matching call ID and command in the planner's rollout.
+Use exactly this flag order and spacing. Omit `wuwei:` for a project agent.
+Pass one inline brief quoted with Python's `shlex.quote`, with one column-one
+`Role:` matching the agent and an `Item:` line. Set the working directory on
+the shell tool. A `cd … &&` prefix, `timeout`, extra flags, substitutions or
+trailing commands leave the launch unconfirmed.
 
-If your host records completed shell commands instead, wait for Claude to finish
-and check its transcript from the same planner in a separate Bash call.
+Wait for Claude to finish. In a separate Bash call from the same planner, run
 
 ```sh
 test -s ~/.claude/projects/*/11111111-2222-4333-8444-555555555555.jsonl
 ```
 
-This check triggers a fresh read of the rollout. WUWEI requires one successful
-`CommandExecution` for `/bin/bash -lc` with that launch. Its time window must
-contain the Claude turns. A check while the job is running can return an
-unconfirmed note. Repeat the check after completion.
+The launch itself can give an unconfirmed note on code-mode hosts.
+The check triggers a fresh read of the rollout. WUWEI requires exactly
+one successful `CommandExecution` for `/bin/bash -lc` with that launch.
+Its time window must contain the Claude turns. If the check ran early,
+repeat it after completion.
+
+On hosts that record an `exec_command` function call directly, the launch's
+Bash PostToolUse hook can attest from the matching call ID and exact command
+without the second call.
 
 For either record, the account must have one matching Claude transcript. The
 first user message must equal the brief and the last assistant text must end
