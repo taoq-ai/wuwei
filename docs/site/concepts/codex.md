@@ -111,7 +111,9 @@ only, Codex may omit one final newline. The launch takes `--background` and opti
 
 In that same planner session, run `node /plugin/scripts/codex-companion.mjs result <job-id>`
 or `status <job-id>` through Bash. Use the installed script path. Both calls can start with
-`cd <worktree> &&`. Reads can use `--json`, pipe through `2>&1 | tail -40` or use
+`cd <worktree> &&`. After the launch prompt, you can add `2>&1`, pipe to `tail` (with
+`-N` or `-n N` for a line count), or combine them as `2>&1 | tail -1`.
+Reads can use `--json`, pipe through `2>&1 | tail -40` or use
 `C=/plugin/scripts/codex-companion.mjs; (cd /work && node $C result <job-id> 2>&1 | tail -25)`.
 The PostToolUse hook matches the launch to the job id in its Bash result.
 It checks the completed task, session, request and thread in the account's

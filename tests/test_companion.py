@@ -13,7 +13,7 @@ THREAD = '11111111-2222-3333-4444-555555555555'
 NODE = 'cd /work && node /plugin/scripts/codex-companion.mjs'
 
 
-def records(root, monkeypatch, fault='', action='result', *, file=False, flags='--background --write'):
+def records(root, monkeypatch, fault='', action='result', *, file=False, flags='--background --write', suffix=''):
     monkeypatch.setattr(ws, 'SESSIONS', root / '.codex/sessions')
     path = root / ws.DIR / 'verdicts/I-1/quality-aaaaaaa.md'
     path.parent.mkdir(parents=True)
@@ -48,7 +48,7 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
             prompt = f'"$(cat {source.name})"'
         if fault == 'extra':
             prompt = prompt[:-1] + ' suffix"'
-    command = f'{NODE} task {flags} {prompt}'
+    command = f'{NODE} task {flags} {prompt}{suffix}'
     if fault == 'split command':
         command = command.replace('--write ', '--write\n')
     if fault == 'fake command':
@@ -88,8 +88,10 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
             message('assistant', report, phase='final_answer')]
     if fault == 'settings':
         rows.insert(-1, dict(type='turn_context', payload=dict(model='gpt-child')))
-    if fault == 'later answer':
+    if fault in ('later answer', 'commentary'):
         rows.append(message('assistant', 'No verdict.', phase='final_answer'))
+    if fault == 'commentary':
+        rows.append(message('assistant', report, phase='commentary'))
     if fault == 'trailing text':
         rows.append(message('assistant', report + 'more', phase='final_answer'))
     if fault == 'earlier user':
@@ -133,7 +135,7 @@ def test_planner_read_counts_once(root, fake, monkeypatch, action, capsys):
 @pytest.mark.parametrize('fault', ['missing job', 'id', 'kind', 'sessionId', 'status', 'threadId', 'request',
                                    'fake command', 'unpaired', 'sidechain', 'id prefix', 'no item', 'builder',
                                    'missing rollout', 'metadata', 'child', 'edited', 'earlier user',
-                                   'later answer', 'trailing text', 'gate', 'item', 'nested thread',
+                                   'later answer', 'commentary', 'trailing text', 'gate', 'item', 'nested thread',
                                    'fix round', 'two roles', 'duplicate', 'ambiguous', 'session metadata', 'wrong content', 'split command', 'wrong role'])
 def test_broken_proof_stays_unconfirmed(root, monkeypatch, fault):
     payload, _ = records(root, monkeypatch, fault)
@@ -156,6 +158,14 @@ def test_cat_brief_must_match_job_and_rollout(root, monkeypatch, fault):
     hook.handle(root, 'PostToolUse', payload)
     assert bool(ws.rows(root, 'attest')) == (not fault)
     assert bool(ws.rows(root, 'seat.unconfirmed')) == bool(fault)
+
+
+@pytest.mark.parametrize('suffix', [' 2>&1 | tail -1', ' 2>&1', ' | tail', ' | tail -22', ' | tail -n 5', ' | sh'])
+def test_planner_launch_suffix(root, monkeypatch, suffix):
+    payload, _ = records(root, monkeypatch, file=True, flags='--background --write --effort high', suffix=suffix)
+    hook.handle(root, 'PostToolUse', payload)
+    assert bool(ws.rows(root, 'attest')) == (suffix != ' | sh')
+    assert bool(ws.rows(root, 'seat.unconfirmed')) == (suffix == ' | sh')
 
 
 @pytest.mark.parametrize('flags', ['--model gpt-5.5 --write --effort high --background',

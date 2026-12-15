@@ -377,6 +377,7 @@ def _launched(payload, job, brief):
         return False
     launches = {}
     flags = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
+    prompt_arg = r"""(.*['"])(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
     for row in transcript_rows(path, 'tool_use', ws.PROJECTS) or ():
         if row.get('isSidechain') is not False or row.get('sessionId') != session:
             continue
@@ -386,9 +387,9 @@ def _launched(payload, job, brief):
             for result in parts([row], 'tool_result'):
                 if result.get('is_error') or not re.match(rf'Codex Task started in the background as {job}(?:\.|\s|$)', str(result.get('content'))):
                     continue
-                call = re.fullmatch(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + flags + '(.*)', launches.get(result.get('tool_use_id'), ''), re.S)
+                call = re.fullmatch(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + flags + prompt_arg, launches.get(result.get('tool_use_id'), ''), re.S)
                 if call and '--background' in call[1].split():
-                    prompt = call[2].rstrip()
+                    prompt = call[2]
                     if prompt in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
                         return brief, brief.removesuffix('\n')
                     if cat := re.fullmatch(r'"\$\(cat ((?:[A-Za-z]:)?/[\w./+@-]+)\)"', prompt):
