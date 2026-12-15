@@ -214,7 +214,15 @@ The stop UUID maps to that path only after proof. Persisted identity keeps ordin
 report; a later available task_complete must agree. The trusted SubagentStop itself supplies
 completion when that later row has not been written yet. Child turn_context model/effort is recorded
 separately from requested, parent and provider-resolved settings. This does not authenticate ordinary
-owner replies or companion jobs. All process, dynamic-path and unseen-link limits above still apply.
+owner replies. All process, dynamic-path and unseen-link limits above still apply.
+
+Companion gates also trust the codex-companion plugin's job file under
+`~/.claude/plugins/data/codex-openai-codex/state/*/jobs/` and the root Codex rollout under
+`~/.codex/sessions/`. Both stores, like Claude transcripts, are writable by processes running
+as the same user. The hook checks them against the planner's recorded Bash launch and job id.
+For a file brief it compares the file's current Bash argument with both records. A changed
+argument prevents attestation. These comparisons cannot detect a same-user writer that
+replaces the records consistently.
 
 A multi-line command, or one the reader cannot parse, that names a door program is refused
 whatever its shape. The text of an unreadable `sh -c` body inside a readable command meets only
