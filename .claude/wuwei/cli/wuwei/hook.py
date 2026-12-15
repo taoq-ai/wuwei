@@ -445,8 +445,8 @@ def _replied(root, tool, sent, landed):
             continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
-        if landed is not False and any(all(key in sent for key in place) for place in keys):
-            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', readback=not landed and tool)
+        if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
+            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
             landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
             closed.append(item['id'])
     if closed or landed:  # a receipt's 'sent' row may close an owe keyed to a PR it names (board.replies)

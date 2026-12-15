@@ -44,8 +44,8 @@ def _post(root, response, text='Yes, it ships. https://github.com/acme/app/pull/
 
 
 @pytest.mark.parametrize('response', [{'ok': False, 'error': 'channel_not_found'}, {'isError': True, 'content': [{'type': 'text', 'text': 'rate limited'}]},
-                                      [{'type': 'text', 'text': '{"ok":false,"error":"not_in_channel"}'}], [{'type': 'text', 'text': '{ "ok" : false }'}]],
-                         ids=['ok-false', 'isError', 'text-block', 'spaced'])
+                                      [{'type': 'text', 'text': '{"ok":false,"error":"not_in_channel"}'}], [{'type': 'text', 'text': '{ "ok" : false }'}],
+                                      {'is_error': True, 'message_link': THREAD}], ids=['ok-false', 'isError', 'text-block', 'spaced', 'is_error'])
 def test_a_failed_send_writes_no_delivery_record_and_the_reply_stays_owed(root, fake, response):
     plan.owe(root, THREAD, 'filter question', 'Dade')
     plan.owe(root, 'acme/app#7', 'review ping for #7', 'Ana')
@@ -59,13 +59,16 @@ def test_a_failed_send_writes_no_delivery_record_and_the_reply_stays_owed(root, 
 @pytest.mark.parametrize('response', [None, {}, [{'type': 'text', 'text': 'Message queued.'}]], ids=['none', 'empty', 'text'])
 def test_a_send_without_a_receipt_asks_for_readback_and_closes_only_on_confirmed_delivery(root, fake, response):
     plan.owe(root, THREAD, 'filter question', 'Dade')
+    plan.owe(root, 'acme/app#7', 'review ping for #7', 'Ana')  # keyed to the PR the send names, not to its thread
     out = _post(root, response)
-    assert plan.find(root, 'R-1')['status'] == 'open' and ws.rows(root, 'sent') == [] and ws.rows(root, 'reply.sent') == []
-    assert 'read back' in out['hookSpecificOutput']['additionalContext']
-    gap = next(r for r in board.compute(root) if r['item'] == 'R-1')['gaps'][0]['text']
-    assert 'without a delivery receipt: read it back' in gap and 'plan done R-1' in gap
+    assert [plan.find(root, i)['status'] for i in ('R-1', 'R-2')] == ['open', 'open'] and ws.rows(root, 'sent') == [] and ws.rows(root, 'reply.sent') == []
+    assert 'R-1, R-2 stays open' in out['hookSpecificOutput']['additionalContext'] and 'read back' in out['hookSpecificOutput']['additionalContext']
+    for item in ('R-1', 'R-2'):
+        gap = next(r for r in board.compute(root) if r['item'] == item)['gaps'][0]['text']
+        assert 'without a delivery receipt: read it back' in gap and f'plan done {item}' in gap
     _post(root, SLACK_RECEIPT)
-    assert plan.find(root, 'R-1')['status'] == 'done'
+    assert [plan.find(root, i)['status'] for i in ('R-1', 'R-2')] == ['done', 'open']
+    assert 'R-2' not in {r['item'] for r in board.compute(root)}
 
 
 def test_a_send_with_the_slack_mcp_receipt_closes_the_reply_and_records_the_send(root, fake):
@@ -74,6 +77,21 @@ def test_a_send_with_the_slack_mcp_receipt_closes_the_reply_and_records_the_send
     _post(root, SLACK_RECEIPT)
     assert plan.find(root, 'R-1')['status'] == 'done' and ws.rows(root, 'sent')[0]['data']['refs'] == ['acme/app#7']
     assert 'R-2' not in {r['item'] for r in board.compute(root)} and plan.find(root, 'R-2')['status'] == 'done'
+    assert 'readback' not in plan.find(root, 'R-1')
+
+
+@pytest.mark.parametrize('key', ['ts', 'message_ts', 'message_link', 'permalink', 'html_url'])
+def test_each_receipt_key_alone_closes_the_reply(root, fake, key):
+    plan.owe(root, THREAD, 'filter question', 'Dade')
+    _post(root, [{'type': 'text', 'text': json.dumps({key: '1760510001.000300'})}])
+    assert plan.find(root, 'R-1')['status'] == 'done'
+
+
+def test_a_receipt_naming_an_owed_pr_drops_the_cached_board(root, fake):
+    plan.owe(root, 'acme/app#7', 'review ping for #7', 'Ana')
+    assert any(r['item'] == 'R-1' for r in board.rows(root))  # cached for board.TTL
+    _post(root, {'ok': True}, text='Merged: https://github.com/acme/app/pull/7')
+    assert not any(r['item'] == 'R-1' for r in board.rows(root))
 
 
 IN_THREAD = 'https://x.slack.com/archives/C1/p1729590000123456?thread_ts=1729580000.000100&cid=C1'
