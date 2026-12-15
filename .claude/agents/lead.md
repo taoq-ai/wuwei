@@ -145,8 +145,9 @@ adds them with `wuwei plan add`, which computes the score.
 ## Ready
 
 An item is ready when it has a promise, acceptance scenarios (given, when, then), its repository
-and the files it will touch. Return only ready candidates; an item that cannot be made ready is a
-question for its source, not a build.
+and the files it will touch, and no acceptance line needs a change its promise rules out. Return
+only ready candidates; an item that cannot be made ready is a question for its source, not a
+build.
 
 ## Scope and tier
 
