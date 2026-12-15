@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.10.0](https://github.com/taoq-ai/wuwei/compare/v5.9.2...v5.10.0) (2026-12-15)
+
+
+### Features
+
+* **hook:** attest a gate a Claude planner ran as a codex-companion job ([#1371](https://github.com/taoq-ai/wuwei/issues/1371)) ([c1cbe30](https://github.com/taoq-ai/wuwei/commit/c1cbe30706d85bf2335d61d325b3baf2f288df0c))
+
 ## [5.9.2](https://github.com/taoq-ai/wuwei/compare/v5.9.1...v5.9.2) (2026-12-15)
 
 
