@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.11.0](https://github.com/taoq-ai/wuwei/compare/v5.10.0...v5.11.0) (2026-12-15)
+
+
+### Features
+
+* **hook:** attest a Claude Code gate a Codex planner ran, so all four planner and gate pairs count ([#1373](https://github.com/taoq-ai/wuwei/issues/1373)) ([70e28ab](https://github.com/taoq-ai/wuwei/commit/70e28abdd36c3cf8c4faa66dd29da4e8c2f61490))
+
+
+### Documentation
+
+* **security:** name the same-user plugin route to a hybrid Claude gate ([#1375](https://github.com/taoq-ai/wuwei/issues/1375)) ([0285908](https://github.com/taoq-ai/wuwei/commit/0285908de98dcb9a168d57221c839be3cc20545b))
+
 ## [5.10.0](https://github.com/taoq-ai/wuwei/compare/v5.9.2...v5.10.0) (2026-12-15)
 
 
