@@ -417,8 +417,7 @@ def post_tool(root, payload):
         name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), kept['id']))  # no \ in an f-string on 3.11
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
-    if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) \
-            and not re.search(r'read|get|list|search|fetch', tool.lower()):
+    if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
         text = json.dumps(payload.get('tool_response')).replace('\\"', '"')  # the JSON body of an MCP text block reads as JSON
         landed = False if re.search(r'"(isError|is_error)"\s*:\s*true|"ok"\s*:\s*false', text) else bool(re.search(r'"ok"\s*:\s*true|"(ts|message_ts|message_link|permalink|html_url)"\s*:\s*"', text)) or None
         if landed and (named := sorted(evidence.refs(json.dumps(data)))):  # True: a receipt; None: no receipt, read it back; False: it failed
@@ -437,8 +436,7 @@ def post_tool(root, payload):
 
 
 def _replied(root, tool, sent, landed):
-    """Close every owed reply whose place a send with a receipt (landed) reached; with none (None) mark it for readback, after a failure leave it. A Slack link
-    matches when the send names its channel and its message ts, or the thread_ts it sits in, each as a whole JSON value, never text; any other place as given."""
+    """Close matching replies on receipt, flag missing receipts for readback, and leave failures open."""
     closed = []
     for item in plan.items(root):
         if item.get('kind') != 'reply' or item.get('status') != 'open':
