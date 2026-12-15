@@ -73,11 +73,11 @@ def render(root):
     effort = sum(_size(i) for i in open_items)
     unit = 'build hours (1 size point = 1 h)' if framework == 'wsjf' else 'seat-days of effort'
     line = (f'{len(open_items)} items on {len(planned)} goals' + (f' and {len(groups["unplanned"])} unplanned' if 'unplanned' in groups else '')
-            + f', about {effort:g} {unit}; the plan is shown above.')
+            + f', about {effort:g} {unit}; the plan is shown above, digest {plan.digest(open_items)}.')
     ai = _ai(root, effort)
     tiles = [(FORMULA[framework], 'ranking'), (f'{effort:g}', unit), (ai[0], f'AI estimate ({ai[1]})'), (str(len(open_items)), 'open items'),
              (str(sum(1 for i in open_items if not i.get('approved'))), 'awaiting approval')]
-    cards, summary = [], [f'**Plan** ({FORMULA[framework]}): {line[:-len("; the plan is shown above.")]}', f'AI estimate: {ai[0]} ({ai[1]})', '']
+    cards, summary = [], [f'**Plan** ({FORMULA[framework]}): {line.split("; the plan")[0]}', f'AI estimate: {ai[0]} ({ai[1]})', '']
     for goal in sorted(groups, key=lambda g: (g == 'unplanned', g)):
         outcome, date = known.get(goal, ('', ''))
         rows = sorted(groups[goal], key=lambda i: -(i.get('score') or 0))

@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 SESSION = '00000000-0000-4000-8000-000000001211'
-PLAN = {'question': 'plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above.',
+PLAN = {'question': 'plan: approve this plan? 2 items on 1 goal, about 3 build hours; the plan is shown above, digest ba2e5887e70f.',
         'header': 'plan', 'multiSelect': False,
         'options': [{'label': 'Approve', 'description': 'Start the 2 items.'},
                     {'label': 'Change', 'description': 'Say what to change; the planner applies it and re-asks.'}]}

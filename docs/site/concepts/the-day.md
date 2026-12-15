@@ -22,7 +22,10 @@ Each plan pass ends with the plan as a picture: `wuwei plan view` writes `.wuwei
 and dark, readable on a phone) with the ranking formula, the estimated build hours (one WSJF size
 point is one hour), and a card per goal with its items by score. Then one question: approve or
 change. New items wait on the board as `awaiting plan approval` until you approve; work you already
-approved keeps running.
+approved keeps running. The question carries a digest of the items it shows: when another item is
+added, or a shown item changes, before you answer, your Approve approves nothing and the planner
+shows you the plan again. An approved item whose repository, goal, tier, title, promise or
+acceptance changes waits for your approval again.
 
 **Why:** you own the direction and the trade-offs, and you should see them at a glance, not in a
 two-kilobyte paragraph. One picture, one answer.

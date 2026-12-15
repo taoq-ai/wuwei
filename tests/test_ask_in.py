@@ -5,7 +5,7 @@ import pytest
 
 from conftest import HEAD, OLD, footer, make_pr, write_plan
 from wuwei import __main__ as cli
-from wuwei import board, gh, guards, hook, plan, ws
+from wuwei import board, gh, guards, hook, plan, view, ws
 
 URL = 'https://github.com/acme/app/{}/{}#issuecomment-{}'
 ASKED, LATER = '2026-12-01T10:00:00Z', '2026-12-01T10:05:00Z'
@@ -109,7 +109,7 @@ def test_a_one_way_question_takes_only_the_owners_approval_at_the_asked_head(roo
 
 
 def test_an_answerer_login_answers_plan_questions_only_when_set(root, parked, monkeypatch):
-    ask(root, parked, 'plan: approve this plan?', item=None, number=7)
+    ask(root, parked, f'plan: approve this plan? {view.render(root)[2]}', item=None, number=7)
     parked.issue_comments['7'].append(comment(101, 'paperclip', 'Approve q1', number=7))
     ask(root, parked, f'exception: acme/app#42 at {HEAD[:7]}: no test. Accept?', item=None, number=7, qid='q2')
     parked.issue_comments['7'].append(comment(102, 'paperclip', 'Approve q2', number=7))
@@ -119,6 +119,17 @@ def test_an_answerer_login_answers_plan_questions_only_when_set(root, parked, mo
     assert [r['data']['id'] for r in ws.rows(root, 'prompt')] == ['q1'] and ws.rows(root, 'plan.approved')
     assert {r['data']['id']: r['data']['reason'] for r in ws.rows(root, 'ask.ignored')}['q2'] == 'from paperclip, not the owner'
     assert ignored(root, 'owner') == [f'ignored answer {URL.format("issues", 7, 102)} by paperclip: from paperclip, not the owner']  # q1 answered: off the board
+
+
+def test_a_github_answer_approves_only_the_items_its_question_showed(root, parked):
+    """#1349: another session adds C after the owner was asked about the plan with B; the owner's Approve approves neither."""
+    plan.add(root, 'B', 'b', 'G-1', 'acme/app', 'light', {'value': 3, 'time': 3, 'risk': 3, 'size': 1})
+    ask(root, parked, f'plan: approve this plan? {view.render(root)[2]}', item=None, number=7)
+    plan.add(root, 'C', 'c', 'G-1', 'acme/app', 'light', {'value': 3, 'time': 3, 'risk': 3, 'size': 1})
+    parked.issue_comments['7'].append(comment(101, 'the-owner', 'Approve q1', number=7))
+    assert cli.main(['watch']) == 0
+    assert [r['data']['id'] for r in ws.rows(root, 'prompt')] == ['q1'] and not ws.rows(root, 'plan.approved')
+    assert [i['id'] for i in plan.items(root) if i['approved']] == ['A']
 
 
 def test_without_owner_on_github_watch_reads_no_comments(root, parked):
