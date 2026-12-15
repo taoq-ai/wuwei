@@ -1,6 +1,7 @@
 """The plan as a view to approve (#990): one picture, one short question."""
 
 import datetime
+import json
 
 from conftest import answered
 from wuwei import board, hook, plan, view, ws
@@ -104,3 +105,13 @@ def test_auto_approve_approves_items_with_a_goal_and_asks_nothing_until_one_with
     plan.mark(root, 'I-3', 'dropped', 'out of scope')
     assert cli.main(['plan', 'view']) == 0 and 'Ask: plan:' not in capsys.readouterr().out
     assert len(ws.rows(root, 'plan.approved')) == 1  # nothing new approved, no row
+
+
+def test_an_item_with_null_optional_fields_renders(root):  # an operations item is stored with "repo": null (#1368)
+    plan.add(root, 'I-1', 'Reply to Ana', 'unplanned', 'acme/app', 'light', scores())
+    path = root / ws.DIR / 'plan.json'
+    data = json.loads(path.read_text())
+    data['items'][0].update(repo=None, tier=None, score=None)
+    path.write_text(json.dumps(data))
+    page, summary, line = view.render(root)
+    assert 'Reply to Ana' in page and '| I-1 |' in summary and line.startswith('1 items')

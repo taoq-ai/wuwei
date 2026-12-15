@@ -38,32 +38,6 @@
   }
  ],
  "gh": {
-  "[\"api\", \"graphql\", \"-f\", \"query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\\npullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}\", \"-F\", \"owner=acme\", \"-F\", \"name=app\", \"-F\", \"number=57\"]": {
-   "out": {
-    "data": {
-     "repository": {
-      "pullRequest": {
-       "reviewThreads": {
-        "nodes": [
-         {
-          "comments": {
-           "nodes": [
-            {
-             "author": {
-              "login": "alice"
-             }
-            }
-           ]
-          },
-          "isResolved": false
-         }
-        ]
-       }
-      }
-     }
-    }
-   }
-  },
   "[\"api\", \"repos/acme/app/branches/main\"]": {
    "out": {
     "name": "main",
@@ -173,6 +147,36 @@
   },
   "[\"api\", \"user\", \"--jq\", \".login\"]": {
    "out": "owner"
+  },
+  "[\"api\", \"graphql\", \"-f\", \"query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){\\nreviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}\", \"-F\", \"owner=acme\", \"-F\", \"name=app\", \"-F\", \"number=57\"]": {
+   "out": {
+    "data": {
+     "repository": {
+      "pullRequest": {
+       "reviewThreads": {
+        "nodes": [
+         {
+          "comments": {
+           "nodes": [
+            {
+             "author": {
+              "login": "alice"
+             }
+            }
+           ]
+          },
+          "isResolved": false
+         }
+        ],
+        "pageInfo": {
+         "hasNextPage": false,
+         "endCursor": null
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "now": "2026-10-15T07:02:43.685749+00:00",

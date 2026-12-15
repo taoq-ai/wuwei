@@ -11,6 +11,13 @@ from wuwei import board, evidence, gh, hook, plan, report, ws
 THREAD = 'https://acme.slack.com/archives/C0123ABC/p1760510000000200'
 
 
+@pytest.fixture(autouse=True)
+def numbered(monkeypatch):  # replies here number from R-1 as they are owed; test_sync holds the random ids (#1353)
+    import itertools
+    import types
+    monkeypatch.setattr(plan, 'random', types.SimpleNamespace(randrange=lambda a, b, n=itertools.count(1): next(n)))
+
+
 def test_an_owed_reply_is_on_the_board_and_overdue_once_past_due(root, fake):
     item = plan.owe(root, THREAD, 'Dade asks whether the workspace filter ships today', 'Dade', within='2h')
     assert item['id'] == 'R-1' and item['kind'] == 'reply'

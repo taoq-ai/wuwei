@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -442,13 +443,23 @@ def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch, write
     park.join(5)
     found = {r['id']: r for r in plan.items(root)}
     assert found['I-1']['status'] == 'parked' and ws.rows(root, 'item.parked')
-    assert {'owe': lambda: found['R-1']['status'] == 'open' and ws.rows(root, 'reply.owed'), 'merge': lambda: 'I-9' in found,
+    assert {'owe': lambda: [r['status'] for r in found.values() if r.get('kind') == 'reply'] == ['open'] and ws.rows(root, 'reply.owed'), 'merge': lambda: 'I-9' in found,
             'approve': lambda: found['I-2']['approved'], 'upgrade': lambda: 'I-3' in found}[writer]()
 
 
 def test_a_followup_is_approved(root):
     item = plan.followup(root, 'close it', 'acme/app', 'G-1', 'why')
     assert plan.find(root, item['id'])['approved'] is True
+
+
+def test_a_drawn_id_already_in_the_plan_is_drawn_again(root, monkeypatch):  # #1353: a repeat would be lost at the merge by id
+    import types
+    draws, bounds = iter([7, 7, 8, 5, 5, 9]), set()
+    monkeypatch.setattr(plan, 'random', types.SimpleNamespace(randrange=lambda a, b: bounds.add((a, b)) or next(draws)))
+    made = [plan.owe(root, 'https://x/1', 'q', 'Ana')['id'], plan.owe(root, 'https://x/2', 'q', 'Bo')['id'],
+            plan.followup(root, 'one', 'acme/app', 'G-1', 'why')['id'], plan.followup(root, 'two', 'acme/app', 'G-1', 'why')['id']]
+    assert made == ['R-7', 'R-8', 'X-5', 'X-9'] and sorted(r['id'] for r in plan.items(root)) == sorted(made)
+    assert bounds == {(1, 10 ** 6)}
 
 
 @pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'[]', b'\xff\xfe'])
@@ -470,7 +481,8 @@ def test_a_plan_that_cannot_be_read_is_never_replaced(root, bad):
 
 
 def test_a_missing_plan_starts_empty(root):
-    assert plan.owe(root, 'https://example.com/t/1', 'a question', 'owner')['id'] == 'R-1'
+    item = plan.owe(root, 'https://example.com/t/1', 'a question', 'owner')
+    assert [r['id'] for r in plan.items(root)] == [item['id']] and re.fullmatch(r'R-[0-9]+', item['id'])
 
 
 def test_a_slow_sync_fetch_never_holds_up_a_mark(root, monkeypatch):
