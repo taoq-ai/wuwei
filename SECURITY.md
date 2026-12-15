@@ -237,6 +237,10 @@ Claude gates launched from Codex require a plugin-qualified agent such as `wuwei
 Every user and assistant turn must record the workspace root as its `cwd`,
 and any `agent-setting` row must match the launch. This keeps a worktree's
 project agent from supplying the gate prompt.
+The `wuwei:` prefix only names a plugin, though. A same-user writer can enable a
+plugin called `wuwei` from a directory marketplace in `~/.claude/settings.json`,
+and Claude Code then resolves `wuwei:sentinel-quality` to that plugin's agent. This
+needs the same write to `~/.claude` as the other same-user routes above.
 
 Any root Codex session, including a companion builder, can launch a genuine
 sentinel with its own brief and earn credit. As in #1371, the brief can omit
