@@ -78,7 +78,7 @@ WUWEI policy, with delivery outcomes still unmeasured.
 
 ## Gates on Codex
 
-A gate counts only when WUWEI attests its verdict from the seat's own hand-back or SubagentStop.
+A gate counts only when WUWEI attests its verdict. Claude Agent seats use hand-back or SubagentStop.
 Native Codex gates count only with protected parent/child proof from the account's default
 `.codex/sessions` root. The first child metadata, its fork boundary, the parent's matching
 `collaboration.spawn_agent` call and result, requested role, native UUID and canonical task path
@@ -92,9 +92,29 @@ Child `recorded_model` and `recorded_effort` come from its own `turn_context` af
 before its report. These fields appear on the stop and attestation; they describe recorded child
 settings, not provider resolution. Missing settings remain `unmeasured`.
 
-A `codex-companion` task job started from another session has no native SubagentStop, so its
-verdict file stays unattested. A job id cannot supply launch or report proof. Moved native roots
-(`CODEX_HOME`), unsupported schemas and unavailable account records are unsupported sources.
+A Claude planner can also run a companion gate. Launch it with Bash, using a literal quoted
+brief that names one sentinel role and the item. Include the gate instructions in that brief.
+For example, the command can start like this, with the instructions in the same argument.
+
+```sh
+node /plugin/scripts/codex-companion.mjs task --background --write 'Role: sentinel-quality
+Item: I-1
+Review the current draft and end your report with the Verdict file line.'
+```
+
+In that same planner session, run `node /plugin/scripts/codex-companion.mjs result <job-id>`
+or `status <job-id>` through Bash. Use the installed script path. Both calls can start with
+`cd <worktree> &&`. The PostToolUse hook matches the launch to the job id in its Bash result.
+It checks the completed task, session, request and thread in the account's
+`.claude/plugins/data/codex-openai-codex/state` and reads the matching rollout under
+`.codex/sessions`. After any initial harness context the first user message must be the brief.
+The last assistant final answer must end with `Verdict file: <path>`. The verdict must match
+the gate and item and pass the usual shape, head and rewrite checks. The attestation records
+`source` as `companion` and WUWEI keeps the report.
+
+A subagent read cannot attest. Another session's job, a builder, a brief supplied through
+`$(cat file)`, incomplete or mismatched records and unsupported roots stay unconfirmed.
+Read again after completion if the job was still running.
 
 Native reports reuse the existing latest-valid report store and atomic claims. Ordinary canonical
 IDs stay unchanged. Credential/canary-bearing IDs use a stable SHA256 key at launch and verified

@@ -8,12 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 from stat import S_ISREG
 import sys
 import time
 
 from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
-
 
 def transcript(payload):
     """The Claude seat's last report, its tokens, whether a hand-back ended its run, and every report it wrote."""
@@ -36,10 +36,8 @@ def transcript(payload):
         pass
     return found, total, bool(ended), said
 
-
 def context(event, text):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
-
 
 def pre_tool(root, payload):
     try:  # the doctor's hooks row reads it; a failed stamp never changes the guards' decision
@@ -69,7 +67,6 @@ def pre_tool(root, payload):
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': found['decision'],
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason']}}
 
-
 def asked(data):
     """The item the brief names (its first Item: line, list or bold too, else its first Item:), the effort asked for (the call's, else the brief's Model: line) and its Model reason: line."""
     item, line, reason = (re.search(p, str(data.get('prompt', '')), re.M) for p in (
@@ -78,16 +75,13 @@ def asked(data):
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item and item[1].rstrip('.'), str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
 
-
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
-
 
 def crowded(root, payload):  # advice on a launch past the seat ceiling, never a door
     seats, ceiling = [s['session'] for s in board.running(root)].count(payload.get('session_id')), board.limit(root, 'Seat ceiling', 8)
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
-
 
 def advise(root, data, note='', check=False):
     """A note on a launch that departs from agents.TABLE or the owner's models rows, after the seat ceiling's note; never a refusal or a rewrite. With check, whether it departs: yes, no, or unmeasured off the table, with no brief, or on Codex."""
@@ -116,17 +110,14 @@ def advise(root, data, note='', check=False):
                        " Haiku 5.5 never runs a gate on risky, owner or contract paths, and neither a reason nor a models row "
                        "covers that: it is an exception: for the owner." if floor else ''))
 
-
 def closed(root):
     marks = [row['kind'] for row in ws.ledger(root)
              if row.get('kind') in ('day.closed', 'plan.pass') and ws.day_of(row.get('ts')) == ws.local_day()]
     return bool(marks) and marks[-1] == 'day.closed'
 
-
 def planner(root, session):  # a session that ran a plan pass or launched a seat for an item; open items reach only it (#1276)
     return bool(session) and any((d := r.get('data') or {}).get('session') == session and (r.get('kind') == 'plan.session' or d.get('item'))
                                  for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
-
 
 def stop(root, payload):
     if payload.get('stop_hook_active') or not planner(root, payload.get('session_id')) or any(s['session'] == payload.get('session_id') for s in board.running(root)):
@@ -166,7 +157,6 @@ def stop(root, payload):
             '\nThe plan is your mandate: do not ask the owner whether to continue. Close these, or say in '
         'one line why each waits, then stop.'}
 
-
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     try:  # split on newlines only: a JSON string may hold U+2028 and kin raw, and str.splitlines() splits there
         real = Path(path).resolve(strict=True)
@@ -175,10 +165,8 @@ def transcript_rows(path, key, *roots):  # rows naming key in a regular file und
     except (OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError: a key that is no string
         return None
 
-
 def parts(rows, kind):
     return [p for r in rows for p in (r.get('message') or {}).get('content') or () if isinstance(p, dict) and p.get('type') == kind]
-
 
 def native_rows(rows):
     if not rows or rows[0].get('type') != 'session_meta' or rows[0]['ordinal'] != 0:
@@ -192,10 +180,8 @@ def native_rows(rows):
         raise ValueError('invalid native fork boundary')
     return meta, [r for r in rows[1:] if r['ordinal'] > boundary]
 
-
 def native_text(row):
     return '\n'.join(p['text'] for p in row['payload']['content'] if p['type'] in ('output_text', 'input_text'))
-
 
 def _native_report(payload, supplied):
     try:
@@ -227,10 +213,8 @@ def _native_report(payload, supplied):
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         pass
 
-
 def seat_identity(value, canary=''):
     return 'sha256-' + hashlib.sha256(value.encode()).hexdigest() if guards.SECRETS.search(value) or canary and canary in value else value
-
 
 def _report(root, payload, text):  # read the launched seat's last report (#962), retrying while the harness writes it
     agent, role, text = payload.get('agent_id'), str(payload.get('agent_type', '')).rsplit(':', 1)[-1], text if text.strip() else ''
@@ -270,7 +254,6 @@ def _report(root, payload, text):  # read the launched seat's last report (#962)
             'transcript_path': parent, 'agent_transcript_path': str(path)}
     ws.record(root, 'seat.unconfirmed', {k: guards.mask(v, canary) if isinstance(v, str) else None for k, v in data.items()})
 
-
 def _kept_report(path, folder):
     try:
         if path.name.count('--') != 3 or not re.fullmatch(
@@ -283,7 +266,6 @@ def _kept_report(path, folder):
     except (OSError, UnicodeError):
         return None
 
-
 def subagent_stop(root, payload):
     payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort')}
     role, text = str(payload.get('agent_type', '')).rsplit(':', 1)[-1], payload.get('last_assistant_message')
@@ -292,16 +274,18 @@ def subagent_stop(root, payload):
     _, tokens, ended, _ = transcript(payload)
     out = _seat_stop(root, payload, role, report, tokens, ended)
     if out is None and not ended and role in agents.TABLE and report.strip():  # keep what the harness drops
-        agent = hashlib.sha256(payload['agent_id'].encode()).hexdigest() if 'recorded_model' in payload else payload.get('agent_id')
-        name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), agent, role))
-        folder, canary = Path(root) / ws.DIR / 'reports', ws.canary(root)
-        masked = guards.mask(report, canary)  # reports sync to wuwei/state
-        kept = max((r for d in (folder / 'pending', folder) for p in d.glob(f'{name}--*.md') if (r := _kept_report(p, folder))),
-                   key=lambda r: int(r[0].stem.rsplit('--', 1)[-1]), default=None)
-        if kept is None or kept[1] != masked:  # only the latest valid version can repeat
-            ws.atomic_write(folder / 'pending' / f'{name}--{time.time_ns()}.md', masked, Path(root))
+        _keep_report(root, payload, role, report)
     return out
 
+def _keep_report(root, payload, role, report):
+    agent = hashlib.sha256(payload['agent_id'].encode()).hexdigest() if 'recorded_model' in payload else payload.get('agent_id')
+    name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), agent, role))
+    folder, canary = Path(root) / ws.DIR / 'reports', ws.canary(root)
+    masked = guards.mask(report, canary)  # reports sync to wuwei/state
+    kept = max((r for d in (folder / 'pending', folder) for p in d.glob(f'{name}--*.md') if (r := _kept_report(p, folder))),
+               key=lambda r: int(r[0].stem.rsplit('--', 1)[-1]), default=None)
+    if kept is None or kept[1] != masked:  # only the latest valid version can repeat
+        ws.atomic_write(folder / 'pending' / f'{name}--{time.time_ns()}.md', masked, Path(root))
 
 def _seat_stop(root, payload, role, text, tokens, ended):
     canary = ws.canary(root)
@@ -326,8 +310,7 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
 
-
-def _verdict_problem(root, payload, role, text):
+def _verdict_problem(root, payload, role, text, item=None):
     if (match := re.search(r'^Verdict file:\s*(\S+)\s*$', text, re.M)) is None:
         return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
     path = Path(match[1]) if Path(match[1]).is_absolute() else Path(root) / match[1]
@@ -355,7 +338,7 @@ def _verdict_problem(root, payload, role, text):
         return f'the verdict must be a readable file under {verdicts.as_posix()}/ (got {match[1]}).'
     rel, sha = path.relative_to(Path(root).resolve()).as_posix(), hashlib.sha256(body).hexdigest()  # / on every OS
     earlier = [row['data'] for row in ws.rows(root, 'attest') if row['data'].get('path') == rel]
-    if any(row.get('sha256') == sha for row in earlier):
+    if any(row.get('sha256') == sha and (not item or (row.get('role'), row.get('item')) == (role, item)) for row in earlier):
         return None
     if mine := [row for row in earlier if payload.get('agent_id') and row.get('agent') == payload.get('agent_id')]:  # its first sha binds it
         ws.record(root, 'verdict.rewritten', {'path': rel, 'sha256': sha, 'first': mine[0].get('sha256'), 'role': role, 'agent': payload.get('agent_id')})
@@ -368,17 +351,83 @@ def _verdict_problem(root, payload, role, text):
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
                 + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.format_guide())
+    if item and parsed['item'] != item:
+        return 'the verdict item differs from the companion launch'
     gate = role.removeprefix('sentinel-')
     if parsed['gate'] != gate:
         return f'you are {role}; your verdict must say Gate: {gate}.'
     seat = next((r['data'] for r in reversed(ws.rows(root, 'seat.started')) if r['data'].get('agent') == payload.get('agent_id') and (
                  'recorded_model' not in payload or r['data'].get('session') == payload.get('session_id'))), {})
-    ws.record(root, 'attest', {'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
+    ws.record(root, 'attest', {**({'source': 'companion'} if item else {}), 'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
                                'pr': f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo'], 'verdict': parsed['verdict'],
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
                                'transcript': guards.mask(p, canary) if isinstance(p := payload.get('agent_transcript_path'), str) else None, 'model': seat.get('model', 'unrecorded'),
                                'effort': seat.get('effort', 'unrecorded'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload}, 'blocking': sum(1 for f in parsed['findings'] if f['blocks'])})
 
+COMPANION = r'\s*(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+(?:[\w./~-]+/)?codex-companion\.mjs[ \t]+'
+
+def _launched(payload, job, brief):
+    session, path = payload['session_id'], Path(payload['transcript_path'])
+    if path.stem != session or not session:
+        return False
+    launches = set()
+    for row in transcript_rows(path, 'tool_use', ws.PROJECTS) or ():
+        if row.get('isSidechain') is not False or row.get('sessionId') != session:
+            continue
+        if row.get('type') == 'assistant':
+            for use in parts([row], 'tool_use'):
+                if use.get('name') == 'Bash' and use.get('id') and (call := re.fullmatch(
+                        COMPANION + r'task[ \t]+--background[ \t]+(?:--write[ \t]+)?(?:--effort[ \t]+\w+[ \t]+)?(.*)', use['input']['command'], re.S)):
+                    if call[1].rstrip() in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
+                        launches.add(use['id'])
+        if row.get('type') == 'user' and any(r.get('tool_use_id') in launches and not r.get('is_error') and re.match(
+                rf'Codex Task started in the background as {job}(?:\.|\s|$)', r['content']) for r in parts([row], 'tool_result')):
+            return True
+
+def _companion(root, payload, job):
+    session, role, why = payload.get('session_id'), None, 'missing or inconsistent companion job, session or completion'
+    try:
+        state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
+        file, = state.glob(f'*/jobs/{job}.json')
+        record = ws.read_json(file) if file.resolve().is_relative_to(state.resolve()) and file.is_file() else None
+        thread, request = record['threadId'], record['request']
+        if (record['id'], record['kind'], record['sessionId'], record['status'], request.get('jobId', job)) != (
+                job, 'task', session, 'completed', job) or not re.fullmatch('[a-f0-9-]+', thread) or record.get('result', {}).get('threadId', thread) != thread:
+            raise ValueError
+        why, brief = 'no matching planner launch, sentinel role or item', request['prompt']
+        role, = set(re.findall(r'(?<![\w-])sentinel-(?:quality|security|arch|goal)(?![\w-])', brief))
+        item = asked(request)[0]
+        if not item or not _launched(payload, job, brief):
+            raise ValueError
+        why = 'missing or inconsistent companion thread or first user brief'
+        path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{thread}.jsonl')
+        meta, rows = native_rows(transcript_rows(path, '', ws.SESSIONS))
+        if meta['id'] != thread or meta.get('session_id', thread) != thread or 'parent_thread_id' in meta or (
+                'subagent_history_start_ordinal' in meta or meta.get('thread_source') == 'subagent'):
+            raise ValueError
+        messages = [r for r in rows if r['type'] == 'response_item' and r['payload'].get('type') == 'message']
+        users = iter(r for r in messages if r['payload']['role'] == 'user')
+        first = next(users)
+        if re.fullmatch(r'(?:# AGENTS\.md instructions for .*?</INSTRUCTIONS>\s*)?<environment_context>.*?</environment_context>\s*', native_text(first), re.S):
+            first = next(users)
+        if native_text(first) not in (brief, brief.removesuffix('\n')) or any(p['type'] != 'input_text' for p in first['payload']['content']):
+            raise ValueError
+        why = 'last companion final answer did not end with a verdict path'
+        final = next(r for r in reversed(messages) if r['ordinal'] > first['ordinal'] and r['payload']['role'] == 'assistant'
+                     and r['payload'].get('phase') == 'final_answer')
+        report = native_text(final)
+        last = report.rstrip().split('\n')[-1]
+        if any(p['type'] != 'output_text' for p in final['payload']['content']) or not re.fullmatch(r'Verdict file:[ \t]+\S+', last):
+            raise ValueError
+        seat = dict(session_id=session, agent_id=job, agent_transcript_path=str(path))
+        problem = _verdict_problem(root, seat, role, last, item)
+        if not problem:
+            return _keep_report(root, seat, role, report)
+        why = problem
+    except (OSError, RuntimeError, KeyError, StopIteration, IndexError, TypeError, ValueError, AttributeError):
+        pass
+    ws.record(root, 'seat.unconfirmed', {'source': 'companion', 'agent': job, 'session': session, 'role': role,
+                                         'reason': guards.mask(why, ws.canary(root))[:300]})
 
 def post_tool(root, payload):
     tool, data = payload.get('tool_name', ''), payload.get('tool_input') or {}
@@ -388,6 +437,9 @@ def post_tool(root, payload):
                         'role': str(payload.get('agent_type', '')).rsplit(':', 1)[-1],
                         'target': guards.SECRETS.sub('***', str(target))[:160],
                         'duration_ms': payload.get('duration_ms')})
+    if tool == 'Bash' and not payload.get('agent_id') and not payload.get('agent_type') and (read := re.fullmatch(
+            COMPANION + r'(?:status|result)[ \t]+(task-[a-z0-9-]+)\s*', str(data.get('command', '')))):
+        _companion(root, payload, read[1])
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
@@ -434,7 +486,6 @@ def post_tool(root, payload):
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 
-
 def _replied(root, tool, sent):
     """Close every owed reply whose place this send landed in: a Slack link closes when the send names its channel and
     its message ts, or the thread_ts it sits in, each as a whole JSON value, never text; any other place must appear as given."""
@@ -452,7 +503,6 @@ def _replied(root, tool, sent):
         ws.cache_put(root, 'board', None)
         return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.')
 
-
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
     if (rows := transcript_rows(kept.get('path'), tid := str(kept.get('id') or '\0'))) is None:
         return {}, f'{kept.get("path")} is not a transcript under {ws.PROJECTS}'
@@ -468,11 +518,9 @@ def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion 
     why = '; '.join(f'the transcript answers {q[:60]!r} with {str(said.get(q))[:60]!r}, not {str(a)[:60]!r}' for q, a in mine.items() if q not in same)
     return same, why or ('' if same else 'the payload holds no answer')
 
-
 def _unconfirmed(root, kept, why, same=()):
     ws.record(root, 'answer.unconfirmed', {**kept, 'questions': (left := [q for q in kept.get('questions') or () if q not in same]), 'reason': why[:600]})
     return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
-
 
 def _confirm(root, payload, final):
     """Notes for the answers this session asked, each recorded once the transcript shows it (the harness writes the row after
@@ -496,7 +544,6 @@ def _confirm(root, payload, final):
         if same and all(r['data'].get('id') != kept['id'] for r in ws.rows(root, 'prompt')):  # a replayed answer records nothing more
             notes += _answers(root, {**kept, 'answers': same, 'questions': [q for q in kept.get('questions') or () if q in same]})
     return notes
-
 
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
@@ -550,7 +597,6 @@ HANDED = 'This agent\'s report was delivered to you as a message from "{}" (its 
 AWAY = ('This session is not in auto mode, so the harness refuses SubagentHandback: do not call it again. End now with your '
         'report as plain text; WUWEI keeps it and passes it on, and your stop attests a verdict file it names.')
 
-
 def exception_refs(question):
     """([(repo, number, head)], gap) from "exception: owner/repo#n at <sha> [and #m at <sha>]: <gap>. ..."; a gap that holds a
     finding row (": |") runs to the row's end, its last | before a ". ", "?" or the end, so a | in the question is not the row's."""
@@ -567,12 +613,10 @@ def exception_refs(question):
     cut = max((m.end() for m in re.finditer(r'\|(?=\s*(?:[.?]|$))', tail)), default=0) if ': |' in first else 0
     return refs, (tail[:cut] + re.split(r'\.\s|\?', tail[cut:], maxsplit=1)[0]).strip().rstrip('.')
 
-
 def _goal(root, ref, repo):
     item_ids = {row['data'].get('item') for row in ws.rows(root, 'attest') if row['data'].get('pr') == ref}
     found = [i for i in plan.items(root) if i['id'] in item_ids] or [i for i in plan.items(root) if i.get('repo') == repo]
     return found[0]['goal'] if found else 'unplanned'
-
 
 def session_start(root, payload):
     """Orientation under Claude Code's 10,000-character additionalContext cap; what does not fit is named, not inlined."""
@@ -611,7 +655,6 @@ HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'Sub
 
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
 
-
 def codex(payload, event='PostToolUse'):
     """Codex's tool payloads in the shapes the guards read: apply_patch as an edit of the files it
     names, spawn_agent as a seat launch, request_user_input as an owner question."""
@@ -638,7 +681,6 @@ def codex(payload, event='PostToolUse'):
         return {**payload, 'tool_name': 'AskUserQuestion', 'tool_response': response}
     return payload
 
-
 def _native_told(path, agent, text, at, canary=''):
     try:
         meta, rows = native_rows(transcript_rows(path, ''))
@@ -648,7 +690,6 @@ def _native_told(path, agent, text, at, canary=''):
                    and guards.mask(native_text(r), canary) == guards.mask(f'Message Type: FINAL_ANSWER\nTask name: {meta.get("agent_path", "/root")}\nSender: {author}\nPayload:\n' + text, canary) for r in rows)
     except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         return False
-
 
 def deliver(root, event, payload, out, said):
     """Seat reports the harness kept from the planner and owner answers' notes (said), once on its next call or stop (#1160)."""
@@ -693,7 +734,6 @@ def deliver(root, event, payload, out, said):
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
 
-
 def handle(root, event, payload):
     if (handler := HANDLERS.get(event)) is None:
         return None
@@ -717,7 +757,6 @@ def handle(root, event, payload):
         print(f'wuwei hook {event}: report delivery failed: {exc}'[:300], file=sys.stderr)
         return out
 
-
 def _failed(root, event, exc):  # fail open: work goes on, the audit records why
     message = f'{type(exc).__name__}: {exc}'[:300]
     print(f'wuwei hook {event}: {message}', file=sys.stderr)
@@ -726,7 +765,6 @@ def _failed(root, event, exc):  # fail open: work goes on, the audit records why
     except Exception:
         pass
     return message
-
 
 def door(payload):
     """An edit (guards.DOORS, or a Codex apply_patch), any MCP tool (the leak check), or a Bash command naming a door
@@ -741,7 +779,6 @@ def door(payload):
 
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 
-
 def _sync(step, arg):
     try:
         if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
@@ -750,7 +787,6 @@ def _sync(step, arg):
     except Exception as exc:  # the state sync fails open; the next Stop tries again
         print(f'wuwei sync: {exc}'[:300], file=sys.stderr)
         return None
-
 
 def main(event):
     if VENDORED and not sync.remote():

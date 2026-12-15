@@ -50,7 +50,7 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    `get_session`: answer a blocked one with `send_message`; replace a failed one, or one completed
    with no draft PR, and record the new id. Send its fix rounds with `send_message`, and
    `archive_session` it once the item merges, parks or drops. Never launch a gate in that session:
-   every gate runs here as an Agent-tool seat, where its transcript attests the verdict.
+   every gate runs here as an Agent-tool seat or a companion job launched by this planner.
 2. When a builder hands back its pushed branch and draft PR, launch the gates the diff needs at
    that head at once, in parallel, while CI runs: do not wait for CI. Green CI still holds ready
    and merge: `gh pr ready` waits for green CI and the gates, and names what is still missing.
@@ -64,12 +64,16 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    gate `wuwei evidence` names.
    A seat report that missed its hand-back comes as a WUWEI note on your next tool call or stop;
    do not message the seat for it (a message refused that way carried work: send it again).
-   A gate counts only when its seat's SubagentStop (or its hand-back) attests the verdict; outside
-   auto mode the hand-back is refused, so the SubagentStop alone attests, and `wuwei evidence`
-   names each verdict file that did not count and why. Native Codex gates count only with protected
-   parent/child proof: correlated launch, role, identity, fork boundary and latest own final report.
-   A `codex-companion` task never attests: it has no native SubagentStop. Unsupported records remain
-   `seat.unconfirmed`; builders and fix rounds may go to Codex. A brief for a seat on Codex
+   A Claude Agent gate attests at hand-back or SubagentStop. Outside auto mode the hand-back
+   is refused, so SubagentStop alone attests. Native Codex gates count only with protected
+   parent/child proof of launch, role, identity, fork boundary and latest own final report.
+   For a companion gate, run `node <plugin>/scripts/codex-companion.mjs task --background --write`
+   with one literal quoted brief naming one sentinel role and `Item: <id>`. Read `result <job-id>`
+   or `status <job-id>` with the same script in this session's Bash. The launch and result,
+   completed job, thread's first brief and final answer ending in `Verdict file: <path>` must
+   agree with the verdict. Missing proof stays `seat.unconfirmed`. `wuwei evidence` names each
+   verdict that did not count and why. As before, builders and fix rounds may go to Codex.
+   A brief for a seat on Codex
    tells it not to use MCP tools: Codex can deny an MCP call without asking, and a denied call
    blocks the seat (`_common.md` Boundaries 3).
 3. When the code is judged correct and only test findings remain after the second round, the
