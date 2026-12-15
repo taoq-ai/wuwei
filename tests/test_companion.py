@@ -30,6 +30,10 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
         brief += '\nRole: sentinel-goal'
     if fault == 'fix round':
         brief = 'You are the builder. Fix the sentinel-quality findings.\nItem: I-1'
+    if fault == 'inline role':
+        brief = 'Item: I-1\nYou are the builder. Keep the line Role: sentinel-quality\nFix and hand back.'
+    if fault == 'indented role':
+        brief = 'Item: I-1\nYou are the builder. Keep this line:\n Role: sentinel-quality\nFix and hand back.'
     if fault == 'two roles':
         brief = 'Role: builder\n' + brief
     if fault == 'duplicate':
@@ -136,7 +140,8 @@ def test_planner_read_counts_once(root, fake, monkeypatch, action, capsys):
                                    'fake command', 'unpaired', 'sidechain', 'id prefix', 'no item', 'builder',
                                    'missing rollout', 'metadata', 'child', 'edited', 'earlier user',
                                    'later answer', 'commentary', 'trailing text', 'gate', 'item', 'nested thread',
-                                   'fix round', 'two roles', 'duplicate', 'ambiguous', 'session metadata', 'wrong content', 'split command', 'wrong role'])
+                                   'fix round', 'inline role', 'indented role', 'two roles', 'duplicate', 'ambiguous',
+                                   'session metadata', 'wrong content', 'split command', 'wrong role'])
 def test_broken_proof_stays_unconfirmed(root, monkeypatch, fault):
     payload, _ = records(root, monkeypatch, fault)
     hook.handle(root, 'PostToolUse', payload)
