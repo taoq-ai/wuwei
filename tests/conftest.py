@@ -140,12 +140,10 @@ class FakeGh:
 
     @staticmethod
     def page(query, items):
-        """The slice GitHub answers for a paged read (page and per_page in the query); a read without a page gets all."""
+        """The slice GitHub answers for a paged read: page 1 and 30 per page unless the query asks otherwise."""
         import urllib.parse
         asked = dict(urllib.parse.parse_qsl(query))
-        if 'page' not in asked:
-            return items
-        size, number = int(asked.get('per_page', 30)), int(asked['page'])
+        size, number = int(asked.get('per_page', 30)), int(asked.get('page', 1))
         return items[(number - 1) * size:number * size]
 
     def pr(self, number):

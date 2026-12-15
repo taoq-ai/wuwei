@@ -104,13 +104,16 @@ def merged_prs(repo, since, limit=30):
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
-    (owner, name), threads, after = repo.split('/', 1), [], ''
-    try:  # every page, or GhError: a partial read never counts as none unanswered
-        while after is not None:
-            page = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={number}',
-                        *(['-f', f'after={after}'] if after else [])])['data']['repository']['pullRequest']['reviewThreads']
+    (owner, name), threads, after = repo.split('/', 1), [], []
+    try:  # every page to 30, or GhError: a partial read never counts as none unanswered
+        for n in range(1, 31):
+            page = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={number}', *after])['data']['repository']['pullRequest']['reviewThreads']
             threads += [(t['isResolved'], t['comments']) for t in page['nodes']]
-            after = page['pageInfo']['endCursor'] if page['pageInfo']['hasNextPage'] else None
+            if not (info := page['pageInfo'])['hasNextPage']:
+                break
+            if n == 30 or not info.get('endCursor') or after[-1:] == [f'after={info["endCursor"]}']:
+                raise GhError(f'review threads unread past page {n}')
+            after = ['-f', f'after={info["endCursor"]}']
     except GhError:
         try:
             data = run(['api', f'repos/{repo}/pulls/{number}/ccr/review_threads'])

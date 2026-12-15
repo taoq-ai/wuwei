@@ -872,6 +872,24 @@ def test_review_comments_page_and_past_the_page_limit_are_unreadable(fake, monke
         evidence.gh.unanswered_threads('acme/app', 42, ())
 
 
+@pytest.mark.parametrize('cursor', [None, '', 'same', 'fresh'])
+def test_a_thread_cursor_that_does_not_advance_is_unreadable(cursor, monkeypatch):
+    calls = []
+
+    def stuck(args, timeout=30):  # GraphQL claims another page but gives no new cursor; CCR and REST are refused
+        calls.append(args)
+        if args[1] != 'graphql':
+            raise evidence.gh.GhError('HTTP 404: Not Found')
+        nodes = [{'isResolved': True, 'comments': {'nodes': []}}]
+        end = f'c{len(calls)}' if cursor == 'fresh' else cursor  # 'fresh' advances every page, so only the cap stops it
+        return {'data': {'repository': {'pullRequest': {'reviewThreads': {'nodes': nodes, 'pageInfo': {'hasNextPage': True, 'endCursor': end}}}}}}
+    monkeypatch.setattr(evidence.gh, 'run', stuck)
+    with pytest.raises(evidence.gh.GhError):
+        evidence.gh.unanswered_threads('acme/app', 42, ())
+    graphql = sum(c[1] == 'graphql' for c in calls)
+    assert graphql == {None: 1, '': 1, 'same': 2, 'fresh': 30}[cursor]
+
+
 def test_in_a_cloud_session_threads_come_from_the_ccr_route(root, fake):
     light(root)
     fake.graphql = False
