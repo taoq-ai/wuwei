@@ -530,10 +530,8 @@ def gaps(root, repo, number, listed=None):
         threads = hit['threads'] if 'threads' in hit else gh.unanswered_threads(repo, number, (author, owner_login(root)))
         if sig and not hit and rollup and settled:  # written on a miss only, so its age is the read's; CI settled
             ws.cache_put(root, name, {'sig': sig, 'pr': pr, 'threads': threads})
-        if threads:
-            found.append(gap(f'{threads} review thread{"s" if threads > 1 else ""} unanswered'))
-        if not pr.get('reviewRequests') and all((r.get('author') or {}).get('login') == author for r in pr.get('reviews') or ()):
-            found.append(gap('no reviewer requested'))
+        found += [gap(f'{threads} review thread{"s" if threads > 1 else ""} unanswered')] if threads else []
+        found += [gap('no reviewer requested')] if not pr.get('reviewRequests') and all((r.get('author') or {}).get('login') == author for r in pr.get('reviews') or ()) else []
         found += review_duty(root, f'{repo}#{number}', pr)
         approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED' and (r.get('author') or {}).get('login') != author]
         if approvals and not any(head.startswith(r.get('commit') or '-') for r in approvals) and \
@@ -546,8 +544,7 @@ def gaps(root, repo, number, listed=None):
         elif owners and not due:  # the merge records it and the day report lists it with its gates
             found.append(gap(f'owner_paths carried by the gates ({", ".join(gates)}): {", ".join(owners[:3])}'))
         age = (ws.now() - datetime.datetime.fromisoformat(pr['createdAt'].replace('Z', '+00:00'))).days
-        if age >= STALE_DAYS and pr.get('state', 'OPEN') == 'OPEN':
-            found.append(gap(f'open {age} days: finish, rebase or close'))
+        found += [gap(f'open {age} days: finish, rebase or close')] if age >= STALE_DAYS and pr.get('state', 'OPEN') == 'OPEN' else []
         if pr.get('mergeableState') == 'blocked' and not blocking(found) and 'admin-merge' not in ws.config(root)['allow']:  # a hold no gap names, or the owner's bypass
             found.append(gap('GitHub reports the merge blocked for a reason WUWEI cannot name: read the merge box on the PR', False))
         if pr.get('state') == 'MERGED':  # what it lacked when it merged is an escape for the retro (#1050)

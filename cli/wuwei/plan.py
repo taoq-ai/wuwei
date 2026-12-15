@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import random
 import re
 import threading
 from pathlib import Path
@@ -12,6 +13,7 @@ FIB = (1, 2, 3, 5, 8, 13, 20)
 FIELDS = {'wsjf': ('value', 'time', 'risk', 'size'), 'rice': ('reach', 'impact', 'confidence', 'effort')}
 TIERS = ('light', 'smart', 'standard', 'full')
 CLASSES = ('expedite', 'fixed-date', 'standard', 'intangible')  # Kanban classes of service, most urgent first
+SHOWN = ('title', 'goal', 'repo', 'tier', 'promise', 'acceptance')  # what an owner approves of an item: a change to one asks again (#1349)
 HOSTS = ('agent', 'session')  # where an item's builder runs: an Agent-tool seat here, or its own session; gates always here
 _held = threading.local()  # the handle this thread holds the plan lock with (lock); closed once it lets go
 
@@ -102,8 +104,7 @@ ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_crit
 
 
 def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent'):
-    """Add an item, or update it in place when its id is already in the plan (a parked or dropped
-    item reopens). The promise and acceptance travel with it, so every seat reads them here."""
+    """Add an item, or update it in place when its id is already in the plan (a parked or dropped item reopens); every seat reads its promise and acceptance here."""
     with lock(root) as rows:
         if tier not in TIERS or cls not in (None, *CLASSES):
             raise ValueError(f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
@@ -121,16 +122,13 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
             raise ValueError(f'{", ".join(missing)} is not in the plan, or is this item or waits on it: a wait never closes a cycle')
         framework = ws.config(root)['prioritisation']
         scores = {ALIASES.get(k, k): v for k, v in scores.items()}
-        fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores,
-                  'score': score(framework, scores), 'why': why, 'promise': promise, 'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt),
-                  'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host}
+        fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores, 'score': score(framework, scores), 'why': why, 'promise': promise,
+                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host}
         item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
         kind = 'item.updated' if item is not None else 'item.added'
         if item is not None:
-            if any(fields[k] and fields[k] != item.get(k) for k in ('promise', 'acceptance')):
-                item['approved'] = False  # the owner approved the old contract, not this one
-            item.update({k: v for k, v in fields.items() if v or k in ('scores', 'score', 'tier')}, status='open',
-                        prs=list(dict.fromkeys(item.get('prs', []) + fields['prs'])))  # a re-add keeps the PRs linked before
+            item['approved'] = bool(item.get('approved')) and not any(fields[k] and fields[k] != item.get(k) for k in SHOWN)  # approved as shown, not as changed
+            item.update({k: v for k, v in fields.items() if v or k in ('scores', 'score', 'tier')}, status='open', prs=list(dict.fromkeys(item.get('prs', []) + fields['prs'])))  # PRs linked before stay
         else:
             item = {'id': item_id, **fields, 'status': 'open', 'added': ws.today(), 'approved': False}
             rows.append(item)
@@ -162,21 +160,28 @@ def mark(root, item_id, status, reason='', **fields):
         return item
 
 
+def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
+    return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})
+
+
 def followup(root, title, repo, goal, why):
     """A small item the process owes itself, such as closing an accepted exception."""
     with lock(root) as rows:
-        taken = {item['id'] for item in rows}
-        item_id = next(f'X-{n}' for n in range(1, len(taken) + 2) if f'X-{n}' not in taken)
-        scores = ({'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf'
-                  else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5})
-        item = add(root, item_id, title, goal, repo, 'light', scores, why)
-        save(root, [{**r, 'approved': True} if r['id'] == item_id else r for r in items(root, strict=True)])  # the owner accepted the exception
+        scores = {'value': 3, 'time': 3, 'risk': 5, 'size': 1} if ws.config(root)['prioritisation'] == 'wsjf' else {'reach': 1, 'impact': 1, 'confidence': 1, 'effort': 0.5}
+        item = add(root, _fresh('X', rows), title, goal, repo, 'light', scores, why)
+        save(root, [{**r, 'approved': True} if r['id'] == item['id'] else r for r in items(root, strict=True)])  # the owner accepted the exception
         return item
 
 
-def approve(root, answer, line='', goals=()):
-    """The owner approved every open item; with the view line, auto-approve did, for waiting items on goals (#1291)."""
+def digest(rows):  # the open items an Approve would approve, as a plan question shows them (#1349)
+    return ws._digest({'shown': {str(r.get('id')): [r.get(k) for k in SHOWN] for r in rows if r.get('status', 'open') == 'open' and not r.get('approved')}})[:12]
+
+
+def approve(root, answer, line='', goals=(), shown=None):
+    """The owner approved every open item, None when shown (its question's digest) is no longer the plan's; with the view line, auto-approve did, for waiting items on goals (#1291)."""
     with lock(root) as rows:
+        if shown not in (None, digest(rows)):
+            return None
         ids = [row['id'] for row in rows if row.get('status', 'open') == 'open' and not (line and (row.get('approved') or str(row.get('goal') or '').upper() not in goals))]
         [row.update(approved=True) for row in rows if row['id'] in ids]
         if ids or not line:
@@ -187,18 +192,13 @@ def approve(root, answer, line='', goals=()):
 
 
 def owe(root, where, what, who, within='4h', due=None):
-    """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due.
-    One open reply per place; a send into that place closes it (hook.post_tool)."""
+    """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place; a send there closes it (hook.post_tool)."""
     import datetime
     with lock(root) as rows:
         if found := next((r for r in rows if r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
             return found
-        if due is None:
-            unit = {'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]
-            due = (ws.now() + datetime.timedelta(**{unit: int(within[:-1])})).isoformat(timespec='seconds')
-        taken = {row['id'] for row in rows}
-        item = {'id': next(f'R-{n}' for n in range(1, len(taken) + 2) if f'R-{n}' not in taken), 'kind': 'reply',
-                'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+        due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
+        item = {'id': _fresh('R', rows), 'kind': 'reply', 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
         ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due})

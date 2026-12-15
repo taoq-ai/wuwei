@@ -26,8 +26,8 @@ def run(args, timeout=30, input=None):
         return text
 
 
-THREADS = '''query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
-pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
+THREADS = '''query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
+reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
 
 
 # REST only: GraphQL is refused in Claude Code cloud sessions.
@@ -104,23 +104,27 @@ def merged_prs(repo, since, limit=30):
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
-    owner, name = repo.split('/', 1)
-    try:
-        data = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={number}'])
-        threads = [(t['isResolved'], t['comments']) for t in data['data']['repository']['pullRequest']['reviewThreads']['nodes']]
+    (owner, name), threads, after = repo.split('/', 1), [], []
+    try:  # every page to 30, or GhError: a partial read never counts as none unanswered
+        for n in range(1, 31):
+            page = run(['api', 'graphql', '-f', f'query={THREADS}', '-F', f'owner={owner}', '-F', f'name={name}', '-F', f'number={number}', *after])['data']['repository']['pullRequest']['reviewThreads']
+            threads += [(t['isResolved'], t['comments']) for t in page['nodes']]
+            if not (info := page['pageInfo'])['hasNextPage']:
+                break
+            if n == 30 or not info.get('endCursor') or after[-1:] == [f'after={info["endCursor"]}']:
+                raise GhError(f'review threads unread past page {n}')
+            after = ['-f', f'after={info["endCursor"]}']
     except GhError:
         try:
             data = run(['api', f'repos/{repo}/pulls/{number}/ccr/review_threads'])
-            found = data.get('threads', data.get('review_threads', [])) if isinstance(data, dict) else data
-            threads = [(t.get('is_resolved', t.get('isResolved', t.get('resolved', False))), t.get('comments')) for t in found]
+            threads = [(t.get('is_resolved', t.get('isResolved', t.get('resolved', False))), t.get('comments'))
+                       for t in (data.get('threads', data.get('review_threads', [])) if isinstance(data, dict) else data)]
         except GhError:
-            last = {c.get('in_reply_to_id') or c['id']: c for c in run(['api', f'repos/{repo}/pulls/{number}/comments?per_page=100'])}
-            threads = [(False, [c]) for c in last.values()]
-    count = 0
-    for resolved, comments in threads:
-        end = ((comments.get('nodes') if isinstance(comments, dict) else comments) or [{}])[-1] or {}
-        count += not resolved and not ((end.get('user') or end.get('author') or {}).get('login') in logins and (end.get('createdAt') or end.get('created_at') or '') >= since)
-    return count
+            if len(comments := pages(f'repos/{repo}/pulls/{number}/comments')) >= 3000:
+                raise GhError('review comments past 3,000 unread')
+            threads = [(False, [c]) for c in {c.get('in_reply_to_id') or c['id']: c for c in comments}.values()]
+    ends = [(resolved, ((c.get('nodes') if isinstance(c, dict) else c) or [{}])[-1] or {}) for resolved, c in threads]
+    return sum(not r and not ((e.get('user') or e.get('author') or {}).get('login') in logins and (e.get('createdAt') or e.get('created_at') or '') >= since) for r, e in ends)
 
 
 def compare(repo, older, newer):
