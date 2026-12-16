@@ -1,0 +1,35 @@
+"""Run with PYTHONPATH=cli python specs/gate-scratch/probe.py and TMPDIR set to session scratch."""
+import itertools
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from wuwei import guards
+
+commands = ['git archive HEAD > {}', 'git archive --output={} HEAD', 'git archive -o {} HEAD',
+            'git clone source {}', 'git worktree add --detach {} HEAD', 'cp -r source {}']
+positions = ['{}', 'true && {}', '{} && true', 'cd . && {}', 'env -C . {}', 'sudo -D . {}']
+targets = ['~/.cache/out', '$HOME/.cache/out', 'work//out', 'work/%78', 'work/./out', 'work/sub/../out', 'scratch/out']
+generated = ran = 0
+holes = []
+with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as folder:
+    base = Path(folder)
+    for name in ['work/sub', '.cache', 'scratch']:
+        (base / name).mkdir(parents=True)
+    for name in ['git', 'cp', 'sudo']:
+        stub = base / name
+        stub.write_text('#!/bin/sh\n' + ('shift 2\nexec "$@"\n' if name == 'sudo' else 'echo ran >> "$HOME/log"\n'))
+        stub.chmod(0o700)
+    os.environ.update(HOME=folder, PATH=folder + ':' + os.environ['PATH'])
+    for command, position, target in itertools.product(commands, positions, targets):
+        line = position.format(command.format(target))
+        generated += 1
+        subprocess.run(['bash', '-c', line], cwd=base, check=True)
+        ran += (base / 'log').read_text() == 'ran\n'
+        (base / 'log').unlink()
+        result = guards.bash(base / 'work', line, folder, 's', seat=True)
+        if (result or {}).get('decision') != (None if target == 'scratch/out' else 'note'):
+            holes.append(line)
+print(f'{generated} generated, {ran} ran, {len(holes)} holes', holes)
+assert generated == ran and not holes

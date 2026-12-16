@@ -3420,3 +3420,23 @@ def test_a_canary_across_the_200_character_cut_never_reaches_the_ledger(root):
     data = _stopped(root, f'done\nFeedback: lead -: {tail}\nGap: {tail}\nChange: {tail}')
     assert data['gap'] == data['change'] == 'x' * 190 + '***' and data['feedback'] == [f'lead -: {"x" * 190}***'[:200]]
     assert 'CANARY' not in json.dumps(ws.rows(root, 'seat.stopped'))
+
+
+@pytest.mark.parametrize('command', [
+    'git archive HEAD > ~/.cache/copy.tar', 'git archive -o copy.tar HEAD',
+    'git archive --output="$HOME/.cache/copy.tar" HEAD', 'cp -r src "{root}/my copy"',
+    'git worktree add --detach ~/.cache/tree HEAD', 'git clone src {root}/copy',
+])
+def test_seat_scratch_note(root, command):
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root), tool_input={'command': command.format(root=root)})
+    out = hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']
+    assert 'scratchpad' in out['additionalContext'] and 'permissionDecision' not in out
+    assert hook.handle(root, 'PreToolUse', dict(payload, agent_type='')) is None
+
+
+def test_seat_scratch_checks_destinations_and_preserves_refusals(root):
+    payload = dict(tool_name='Bash', agent_type='sentinel-quality', cwd=str(root))
+    for command in ('git archive HEAD', 'git clone ~/.cache/src ../scratch', 'cp -r . ../scratch', 'cp file tracked'):
+        assert hook.handle(root, 'PreToolUse', dict(payload, tool_input={'command': command})) is None
+    out = hook.handle(root, 'PreToolUse', dict(payload, tool_input={'command': 'cp -r . copy && wuwei hook Stop'}))
+    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'

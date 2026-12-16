@@ -3,14 +3,10 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import json
-import os
+import json, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath
 from posixpath import join, normpath  # a command reads the same on every OS
-import re
-import shlex
-import subprocess
 from tempfile import gettempdir
 from urllib.parse import quote, unquote
 
@@ -123,7 +119,6 @@ def progname(word):  # the program a word runs: macOS and Windows find it in any
 
 def deny(reason):
     return {'decision': 'deny', 'reason': reason}
-
 
 def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish in 5 s gives
     try:
@@ -355,7 +350,6 @@ def scratch(cwd, opts, args, command):  # one plain git call pushing to git dire
         h and own and (c := Path(realpath(h))) != Path(realpath(own)) and any(c.is_relative_to(realpath(t)) for t in TEMP or (gettempdir(), '/tmp'))
         and not any((p / ws.DIR).exists() for p in (c, *c.parents)) for h in homes)
 
-
 def _flags(args, valued, ends=('--',)):  # (name, value) per flag as pflag reads it (a value takes =x, the cluster's rest or the next word)
     out, words = [], iter(args)
     for word in words:
@@ -370,12 +364,10 @@ def _flags(args, valued, ends=('--',)):  # (name, value) per flag as pflag reads
                 rest = '' if rest[:1] == '=' or name in valued else rest
     return out
 
-
 def _repo_number(flags, cwd=None):  # the last -R (or the URL's repository) and the first positional
     url = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)/?', word := next((v for n, v in flags if not n), ''))
     repo = url[1] if url else ([v for n, v in flags if n in ('R', 'repo') and v] or [''])[-1]
     return repo or (origin(cwd) if cwd is not None else ''), int(url[2]) if url else int(word) if word.isascii() and word.isdigit() else None
-
 
 def _draft(args):
     """gh pr create's --draft as pflag reads it (the last wins); a reviewer, --recover, a bad flag or value or a positional: no."""
@@ -383,10 +375,8 @@ def _draft(args):
     return not any(n not in VALUED | UNVALUED or n in VALUED and v is None or n in ('d', 'draft') and v not in (None, *TRUE, *FALSE)
                    for n, v in flags) and ([v in (None, *TRUE) for n, v in flags if n in ('d', 'draft')] or [False])[-1]
 
-
 def _read(cwd, path):
     return Path(cwd, path).read_text(encoding='utf-8') if path != '-' and Path(cwd, path).is_file() else ''  # gh reads - as stdin
-
 
 def _api(args, cwd, alone=True):
     """gh api's method, fields (-XPUT, --method=put, -fk=v, -F k=@file) and endpoint (//, %xx and . read as GitHub does)."""
@@ -408,7 +398,6 @@ def _api(args, cwd, alone=True):
     owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
     write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
     return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write
-
 
 def gh_command(root, args, cwd, session, command=''):
     plain, i, path = command == shlex.join(['gh', *args]), 0, []
@@ -480,7 +469,6 @@ def gh_command(root, args, cwd, session, command=''):
             ws.cache_put(root, key, ['pr-standard'])
             return {'decision': 'note', 'reason': PR_STANDARD.read_text(encoding='utf-8').strip().replace('<version>', ws.version())}
 
-
 def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
     """Gates run on the pushed head before review (#1050): a PR opens ready, or a draft leaves draft, at a gated head."""
     try:
@@ -496,7 +484,6 @@ def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
                'WUWEI-Item line, passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
     return deny(f'{repo} {branch} {act}:\n' + '\n'.join('- ' + g['text'] for g in found)) if found else None
 
-
 def ready_door(root, repo, number):
     """The flip to ready and a reviewer request on a draft wait for the gates at the PR head: the create door on its head."""
     if not repo or number is None:
@@ -510,7 +497,6 @@ def ready_door(root, repo, number):
     ci = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
     return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in ci)) if ci \
         else create_door(root, repo, pr['headRefName'], pr['baseRefName'], pr['body'], READY, f'{repo}#{number}')
-
 
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
@@ -531,11 +517,9 @@ def merge_door(root, repo, number, auto=False, delegate=True):
     ws.record(root, 'merge.checked', {'pr': f'{repo}#{number}', 'auto': auto,
                                       'process': [g['text'] for g in found if g['kind'] == 'process']})
 
-
 def mask(text, canary=''):  # the canary first: a token glued to it would take its 'wuwei' start and leave the rest
     return mask(text.decode('utf-8', 'surrogateescape'), canary).encode('utf-8', 'surrogateescape') if isinstance(text, bytes) \
         else SECRETS.sub('***', text.replace(canary, '***') if canary else text)  # bytes (a verdict file) keep every byte that is no match
-
 
 def leak(root, text):
     canary_file = Path(root) / ws.DIR / 'canary'
@@ -545,11 +529,21 @@ def leak(root, text):
     if found := SECRETS.search(text):
         return deny(f'a secret ({found[0][:6]}...) is in this outward call; remove it before sending.')
 
-
 def unquoted(text):  # quotes gone, then the escapes $'..' decodes that can spell a word (\x77, \167, \u0077), then backslashes
     return re.sub(r'\\', '', re.sub(r'\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3})', lambda e: chr(min(int(
         e[1].lstrip('xuU'), 8 if e[1][0] in '01234567' else 16), 0x10FFFF)), re.sub('\\$?[\'"]', '', text)))  # at any depth of quoting
 
+def _copies(program, args, targets):  # literal destinations only, for advice
+    if program == 'cp':
+        flags = _flags(args, {'t', 'target-directory'})
+        if any(n in ('r', 'R', 'a', 'recursive', 'archive') for n, _ in flags):
+            return [v for n, v in flags if n in ('t', 'target-directory')] or args[-1:]
+    if program == 'git' and args[:1] == ['archive']:
+        return targets + [v for n, v in _flags(args[1:], {'o', 'output'}) if n in ('o', 'output')]
+    if program == 'git' and (args[:1] == ['clone'] or args[:2] == ['worktree', 'add']):
+        paths = [v for n, v in _flags(args[1:], {'b', 'B', 'branch', 'depth', 'origin', 'reference', 'reason'}) if not n]
+        return paths[1:2] or ['.']
+    return []
 
 def bash(root, command, cwd, session, seat=False):  # seat: the payload names an agent_type, so OWNED is not its to write
     try:
@@ -607,6 +601,13 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return deny(LEDGER_DENIED)
             if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command))) and not scratch(cwd, rest[:i], rest[i + 1:], command):
                 return found
+        if seat and not soft and program in ('git', 'cp'):
+            for dest in _copies(program, rest[i:] if program == 'git' else argv[1:], targets):
+                if dest and dest != '-' and not re.match(r'\$(?!HOME/|\{HOME\}/)', dest):
+                    base = join(cwd, here) if program == 'git' and here != cwd and dest not in targets else cwd
+                    path = Path(normpath(join(base, re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: str(Path.home()), dest))))
+                    if path.is_relative_to(root) or path.is_relative_to(Path.home() / '.cache'):
+                        soft = {'decision': 'note', 'reason': 'WUWEI: keep copies and archives in the session scratchpad, outside the workspace and ~/.cache.'}
         found = gh_command(root, argv[1:], cwd, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
         if not found and program in INFRA and INFRA[program] & set(argv[1:]):
             said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'
@@ -616,7 +617,6 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return found
         soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
     return soft
-
 
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
