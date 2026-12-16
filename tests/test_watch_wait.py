@@ -372,7 +372,7 @@ def test_job_stops_followup_reads(root, watch, projects, monkeypatch):
 
 
 @pytest.mark.parametrize('source, delays', [('draft', [29.5]), ('draft', [65]), ('head', [65]),
-                                             ('checks', [65]), ('review', [65]), ('answer', [16, 16])])
+                                             ('checks', [65]), ('review', [65]), ('answer', [16, 16]), ('answer', [1, 35])])
 def test_read_survives_poll(root, watch, monkeypatch, source, delays):
     import subprocess
     from test_ask_in import ask, comment
@@ -476,3 +476,30 @@ def test_one_listing_spans_polls(root, watch, monkeypatch, fast):
         assert clock[0] == (60 if fast else 90)
     finally:
         release.set()
+
+
+def test_stalled_listing_retries_before_wait_ends(root, watch, monkeypatch):
+    import subprocess
+
+    write_plan(root, [{'id': 'I-1', 'repo': 'acme/app'}])
+    pr = make_pr() | {'isDraft': True}
+    with monkeypatch.context() as patch:
+        patch.setattr(gh, 'run', lambda args: [pr])
+        assert watch('--due') == []
+    pr['isDraft'] = False
+    elapsed, starts = [], []
+
+    def listing(args, timeout, **kwargs):
+        starts.append(sum(elapsed))
+        if len(starts) == 1:
+            elapsed.append(timeout)
+            raise subprocess.TimeoutExpired(args, timeout)
+        elapsed.append(1)
+        return subprocess.CompletedProcess(args, 0, json.dumps([pr]))
+
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(elapsed))
+    monkeypatch.setattr(time, 'sleep', elapsed.append)
+    monkeypatch.setattr(subprocess, 'run', listing)
+    assert watch('--wait', '--max', '2m') == ['acme/app#42 changed']
+    assert len(starts) == 2 and 60 < starts[1] < 120
+    assert sum(elapsed) <= starts[1] + 1 + 30

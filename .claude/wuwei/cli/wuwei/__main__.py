@@ -16,7 +16,6 @@ def _ref(text):
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
-
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
@@ -76,12 +75,10 @@ def cmd_plan(args):
             print('the plan is empty: run /wuwei-run')
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
         print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
-
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
-
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
     root = _root()
@@ -96,7 +93,6 @@ def cmd_ask(args):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
             return print(f'already asked {args.key} at {url}; nothing posted')
         return _ask(root, args)
-
 def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
     cls, item = next((c for c in guards.OWNER_CLASSES if question.strip().lower().startswith(c)), ''), item_id and plan.find(root, item_id[0])
@@ -128,7 +124,6 @@ def _ask(root, args):
                                    **({'key': args.key} if args.key else {}), **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
-
 def cmd_answers(args):
     """List item-less questions with the answers recorded by watch, keeping ledger details private."""
     root = _root()
@@ -140,7 +135,6 @@ def cmd_answers(args):
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
-
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
@@ -149,6 +143,15 @@ def _login():
         return gh.login()
     except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
         return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+def _accept(root, d, item, label, url, who, head):
+    with plan.lock(root) as rows:  # hold through the nested mark so a newer decision wins
+        if (item and item not in rows) or any(r['data'].get('id') == d['id'] for r in ws.rows(root, 'prompt')):
+            ws.record(root, 'ask.ignored', {'id': d['id'], 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': 'stale answer'})
+            return []
+        notes = hook._answers(root, {'id': d['id'], 'questions': [d['question']], 'answers': {d['question']: label},
+                                     'url': url, 'author': who, **({'head': head} if head else {})})
+        item and plan.mark(root, item['id'], 'open', f'owner answered {label} at {url}')
+        return notes + [f'{d.get("item") or d["class"]} answered {label} by {who} at {url}']
 def _answered(root, questions=None, login=None):
     """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
     owner, done, out, read, writes = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}, []
@@ -189,9 +192,7 @@ def _answered(root, questions=None, login=None):
                                    + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if (head or (r, m) != (repo, n))  # the asking issue has no head
                                    and not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
                 if not why:
-                    out += save(hook._answers, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
-                    item and save(plan.mark, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
-                    out.append(f'{d.get("item") or cls} answered {label or "Approve"} by {who} at {url}')
+                    out += save(_accept, d, item, label or 'Approve', url, who, head)
                     break
                 if (url, why) not in seen:
                     seen.add((url, why))
@@ -228,7 +229,6 @@ def _day(root):
         out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
-
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -270,7 +270,7 @@ def _due(root, deadline, tick, reads):
     for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
         pending.setdefault(('answers', str(d.get('url')).split('#')[0]), []).append(d)
     def remaining():
-        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else 30 if tick is None else deadline - time.monotonic()
+        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
     def listing(repo):
         args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
         with contextlib.suppress(gh.GhError):
