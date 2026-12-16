@@ -11,7 +11,7 @@ a question in a Slack thread, a stale branch. WUWEI does this with a watch pass 
 2. New asks from the connected chat and tracker tools, recorded as owed replies.
 3. Open PRs, as the shepherd charter says: CI, conflicts, threads, reviewers, stale branches, merges
    (or auto-merge while only CI runs).
-4. One line recorded (`wuwei watch --record`). Nothing changed means nothing is said.
+4. One line recorded (`wuwei watch --ack` after `wuwei watch --due`). Nothing changed means nothing is said.
 
 **Why:** a team that only moves when you ask is not autonomous. The watch is the habit of checking
 on your own work, done on a clock instead of on your memory.

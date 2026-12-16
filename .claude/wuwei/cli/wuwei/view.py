@@ -10,7 +10,6 @@ from wuwei import plan, ws
 
 FORMULA = {'wsjf': 'WSJF: (value + time + risk) / size', 'rice': 'RICE: reach x impact x confidence / effort'}
 
-
 def goals(root):
     """{G-n: (outcome, date)} from goals.md, keys in any case."""
     path = Path(root) / ws.DIR / 'goals.md'
@@ -25,18 +24,15 @@ def goals(root):
         found[name] = (field('outcome'), field('date'))
     return found
 
-
 def goal_status(root):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
     said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in ws.rows(root, 'ruling') if (g := r['data']).get('kind') == 'goal.met'}
     seen = [(n, d, *said.get((n, o), (False, ''))) for n, (o, d) in ((k.upper(), v) for k, v in goals(root).items()) if re.fullmatch(r'G-[0-9]+', n)]
     return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()],
             [n for n, _, met, _ in seen if met])
 
-
 def _size(item):
     scores = item.get('scores') or {}
     return scores.get('size', 0) if item.get('framework', 'wsjf') == 'wsjf' else scores.get('effort', 0)
-
 
 def _ai(root, effort):  # (value, detail): open size points x seat wall-clock per merged size point, builders and gates, 28 days
     done, at = {i['id'].lower(): _size(i) for i in plan.items(root) if i.get('status') == 'done' and str(i.get('reason', '')).startswith('merged as ')}, datetime.datetime.fromisoformat
@@ -44,7 +40,6 @@ def _ai(root, effort):  # (value, detail): open size points x seat wall-clock pe
     spans = [(k, (at(stop[a]) - at(r['ts'])).total_seconds() / 3600) for r in ws.rows(root, 'seat.started') if r['ts'] >= since and (k := str(r['data'].get('item')).lower()) in done and isinstance(a := r['data'].get('agent'), str) and a in stop]
     n, rate = len(seen := {k for k, _ in spans}), sum(h for _, h in spans) / (sum(done[k] for k in seen) or 1)
     return ('unmeasured', f'{n} merged items') if n < 5 else (f'{effort * rate:.1f} h', f'{rate:.2f} h per size point, n={n} merged items')
-
 
 def render(root):
     """(page, summary, line): the HTML page, a markdown summary of 30 lines or fewer, the question's line."""

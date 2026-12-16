@@ -154,6 +154,8 @@ class FakeGh:
     def __call__(self, args, timeout=30):
         import re
         self.calls.append(args)
+        if args[:2] == ['pr', 'list']:
+            return list(self.prs.values())
         if args[:2] == ['api', 'graphql']:
             if not self.graphql:
                 raise gh.GhError('HTTP 403: GitHub GraphQL is not available from Claude Code sessions')

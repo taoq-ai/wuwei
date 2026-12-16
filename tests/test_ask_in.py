@@ -270,3 +270,35 @@ def test_the_answer_is_recorded_before_the_item_is_restored(root, parked, monkey
     with pytest.raises(OSError):
         cli.main(['watch'])
     assert plan.find(root, 'A')['status'] == 'parked'  # the next pass reads the answer again
+
+
+@pytest.mark.parametrize('args', [('--record', 'checked'), ('--due',), ('--wait', '--max', '1s')])
+def test_watch_collects_parked_answer(root, parked, capsys, args):
+    ask(root, parked, 'scope: also cover B?')
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
+    assert cli.main(['watch', *args]) == 0
+    assert plan.find(root, 'A')['status'] == 'open'
+    assert ('last pass:' if '--record' in args else 'owner answer') in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('status', ['dropped', 'parked', 'answered'])
+def test_queued_answer_respects_later_decision(root, parked, monkeypatch, status):
+    ask(root, parked, 'scope: proceed?', number=7)
+    parked.issue_comments['7'].append(comment(101, 'the-owner', 'Approve q1', number=7))
+    wait = cli.futures.wait
+
+    def decide_before_dispatch(*args, **kwargs):
+        result = wait(*args, **kwargs)
+        if status == 'answered':
+            ws.record(root, 'prompt', {'id': 'q1', 'answers': {'scope: proceed?': 'Change'}})
+        else:
+            plan.mark(root, 'A', status, 'new decision')
+        return result
+
+    monkeypatch.setattr(cli.futures, 'wait', decide_before_dispatch)
+    assert cli.main(['watch', '--due']) == 0
+    item = plan.find(root, 'A')
+    assert item['status'] == ('parked' if status == 'answered' else status)
+    assert status == 'answered' or item['reason'] == 'new decision'
+    assert len(ws.rows(root, 'prompt')) == int(status == 'answered')
+    assert 'stale' in ws.rows(root, 'ask.ignored')[-1]['data']['reason']
