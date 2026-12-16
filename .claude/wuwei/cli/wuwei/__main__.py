@@ -12,19 +12,16 @@ import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
-
 def _root():
     if (root := ws.find()) is None:
         raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
-
 
 def _ref(text):
     repo, _, number = text.rpartition('#')
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
-
 
 def cmd_plan(args):
     root = _root()
@@ -80,18 +77,16 @@ def cmd_plan(args):
             return print(json.dumps(rows, indent=1))
         for item in rows:
             print(f'{item["score"]:>7}  {item["id"]:<10} {item.get("status") or "open":<8} {item.get("tier") or "":<9} '
-                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}')  # a null field prints blank (#1209)
+                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.warning(item)}')  # a null field prints blank (#1209)
         if not rows:
             print('the plan is empty: run /wuwei-run')
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
         print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
 
-
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
-
 
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
@@ -107,7 +102,6 @@ def cmd_ask(args):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
             return print(f'already asked {args.key} at {url}; nothing posted')
         return _ask(root, args)
-
 
 def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
@@ -141,7 +135,6 @@ def _ask(root, args):
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
 
-
 def cmd_answers(args):
     """List item-less questions with the answers recorded by watch, keeping ledger details private."""
     root = _root()
@@ -151,16 +144,13 @@ def cmd_answers(args):
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 
-
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
 
-
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
-
 
 def _answered(root):
     """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
@@ -208,9 +198,7 @@ def _answered(root):
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
     return out
 
-
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
-
 
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
@@ -219,7 +207,6 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
-
 
 def _day(root):
     """Notify the owner 30 minutes before day end and apply at most one extension per day."""
@@ -243,7 +230,6 @@ def _day(root):
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
 
-
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -266,7 +252,6 @@ def cmd_idle(args):
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 
-
 def cmd_watch(args):
     root = _root()
     if args.extend and not args.source:
@@ -279,7 +264,6 @@ def cmd_watch(args):
     open_replies = [r for r in board.replies(root)]
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
-
 
 def cmd_andon(args):
     root = _root()

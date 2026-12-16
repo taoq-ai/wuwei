@@ -3420,3 +3420,50 @@ def test_a_canary_across_the_200_character_cut_never_reaches_the_ledger(root):
     data = _stopped(root, f'done\nFeedback: lead -: {tail}\nGap: {tail}\nChange: {tail}')
     assert data['gap'] == data['change'] == 'x' * 190 + '***' and data['feedback'] == [f'lead -: {"x" * 190}***'[:200]]
     assert 'CANARY' not in json.dumps(ws.rows(root, 'seat.stopped'))
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'inline', 'file'])
+def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
+    brief = 'Role: builder\nItem: I-1'
+    data = dict(subagent_type='wuwei:builder', prompt=brief)
+    if tool == 'spawn_agent':
+        data = dict(agent_type='builder', message=brief)
+    if tool in ('inline', 'file'):
+        path = root / 'brief.md'
+        path.write_text(brief)
+        arg = f'"$(cat {path})"' if tool == 'file' else f"'{brief}'"
+        tool, data = 'Bash', dict(command=f'node codex-companion.mjs task --background --write {arg}')
+    def launch():
+        return (hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data, session_id='s')) or {}).get('hookSpecificOutput', {})
+    for promise, lines in [('Ready', []), ('Ready', ['  ']), (' ', ['returns 2']), ('Ready', ['returns 2'])]:
+        write_plan(root, [dict(id='I-1', promise=promise, acceptance=lines)])
+        out = launch()
+        if promise.strip() and lines == ['returns 2']:
+            assert 'permissionDecision' not in out
+        else:
+            assert out['permissionDecision'] == 'deny'
+            assert 'I-1' in out['permissionDecisionReason'] and '\n' not in out['permissionDecisionReason']
+
+
+def test_approved_plan_warning_and_gate_quotes(root):
+    plan_one(root)
+    item = dict(plan.find(root, 'I-1'), approved=True, promise='Count')
+    write_plan(root, [item])
+    assert all('missing acceptance' in part for part in view.render(root)[:2])
+    lines = ['returns 2', 'prints two rows']
+    write_plan(root, [dict(item, acceptance=lines)])
+    data = dict(subagent_type='sentinel-quality', prompt='Item: I-1')
+    payload = dict(tool_name='Agent', tool_input=data)
+    out = hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    assert all(line in out['permissionDecisionReason'] for line in lines)
+    data['prompt'] += '\n' + out['permissionDecisionReason'].split('\n', 1)[1]
+    assert all(f'> {line}' in data['prompt'] for line in lines)
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', payload))
+    path = root / '.wuwei/verdicts/check.md'
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(verdict_text())
+    report = f'Verdict file: {path}'
+    assert 'returns 2' in hook._verdict_problem(root, {}, 'sentinel-quality', report)
+    path.write_text(verdict_text() + '## Acceptance\n' + '\n'.join(lines))
+    assert hook._verdict_problem(root, {}, 'sentinel-quality', report) is None

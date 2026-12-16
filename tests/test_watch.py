@@ -296,7 +296,7 @@ GATES = 'orchestration: gates owed with no gate seat running'
 
 def open_prs(root, fake, count=3, rollup=None):
     """count open PRs, each owing its quality gate at its own head, CI green unless rollup says otherwise."""
-    write_plan(root, [{'id': f'I-{n}', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
+    write_plan(root, [{'id': f'I-{n}', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', 'promise': 'Count', 'acceptance': ['returns 2']}
                       for n in range(1, count + 1)])
     for n in range(1, count + 1):
         fake.prs[str(40 + n)] = make_pr(number=40 + n, head=f'{n}' * 40, body=f'WUWEI-Item: I-{n}')
@@ -574,7 +574,7 @@ def test_a_launch_for_an_item_another_live_session_holds_is_sent_back_naming_it(
     launch(root, 'A', 'Model: claude-opus-5-5 high\nItem: `I-1`.\nBuild it.', agent='b1')
     reason = refused(launch(root, 'B', 'Item: I-1\nBuild it.'))
     assert 'I-1' in reason and 'session A' in reason and 'b1' in reason
-    assert refused(launch(root, 'B', 'Item: i-1', role='sentinel-quality'))  # the plan reads ids without case
+    assert refused(launch(root, 'B', 'Item: i-1\n> returns 2', role='sentinel-quality'))  # the plan reads ids without case
     assert ws.rows(root, 'refused')[-1]['data']['session'] == 'B'
     assert refused(launch(root, 'A', 'Item: I-1\nBuild the next part.')) is None  # the holding session itself
     hook.handle(root, 'SubagentStop', launched({'session_id': 'A', 'agent_id': 'b1', 'agent_type': 'wuwei:builder',
@@ -595,7 +595,7 @@ def test_a_launch_for_an_item_another_live_session_holds_is_sent_back_naming_it(
     ('- Item: I-1', True), ('* Item: I-1', True), ('**Item:** I-1', True), ('**Item: I-1**', True)])
 def test_a_brief_that_quotes_or_wraps_another_items_line_is_judged_by_its_own_item(root, fake, prompt, sent_back):
     open_prs(root, fake, count=3)
-    write_plan(root, [{'id': i, 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
+    write_plan(root, [{'id': i, 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', 'promise': 'Count', 'acceptance': ['returns 2']}
                       for i in ('I-1', 'I-10', 'I-1x', 'I', 'I-2')])
     launch(root, 'A', 'Item: I-1', agent='b1')
     assert bool(refused(launch(root, 'B', prompt, agent='b2'))) is sent_back
@@ -619,7 +619,7 @@ def test_a_host_session_builder_counts_as_a_live_seat_from_its_record_and_names_
     assert [(s['role'], s['item'], s['session']) for s in board.running(root, hosted=True)] == [('builder', 'I-2', 'session_01ABC')]
     assert board.running(root) == []  # the hook's held check: the planner's gate launches on I-2 stay free
     assert [g['text'] for r in board.compute(root) if r['item'] == 'I-2' for g in r['gaps'] if 'running' in g['text']] == ['builder running in session session_01ABC']
-    assert refused(launch(root, 'P', 'Item: I-2\nGate it.', agent='g1', role='sentinel-quality')) is None  # gates stay here
+    assert refused(launch(root, 'P', 'Item: I-2\nGate it.\n> returns 2', agent='g1', role='sentinel-quality')) is None  # gates stay here
     ws.record(root, 'plan.session', {'session': 'session_01ABC'})  # a planner session (#1276)
     assert hook.handle(root, 'Stop', {'session_id': 'session_01ABC', 'cwd': str(root)})['decision'] == 'block'  # its record quiets no Stop
     plan.mark(root, 'I-1', 'open', '', host='session')  # added with --host session, no session recorded yet: no seat, no crash

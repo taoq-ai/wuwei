@@ -46,7 +46,7 @@ def pre_tool(root, payload):
     held = next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
                  for s in (board.running(root) if item else ()) if str(s.get('item') or '').lower() == item.lower() and s['session'] != payload.get('session_id')), None)
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or held
+        if problem or away else guards.pre_tool(root, payload) or held or launch_problem(root, payload, item)
     if found is None:
         return advise(root, payload.get('tool_input') or {}, crowded(root, payload)) if payload.get('tool_name') in ('Agent', 'Task') else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
@@ -344,12 +344,14 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
     if others := [row for row in earlier if row.get('agent') != payload.get('agent_id')]:
         return (f'{rel} held the {others[-1].get("verdict")} verdict another seat wrote; yours replaced it, and theirs still '
                 f'counts as recorded. Write yours to {free(path)} and end with its Verdict file: line.')
-    parsed = verdict.parse(body.decode('utf-8', 'replace'), strict=True)
+    parsed = verdict.parse(content := body.decode('utf-8', 'replace'), strict=True)
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
                 + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.format_guide())
     if item and parsed['item'] != item:
         return 'the verdict item differs from the gate launch'
+    if missing := unquoted(root, parsed['item'], content):
+        return missing
     gate = role.removeprefix('sentinel-')
     if parsed['gate'] != gate:
         return f'you are {role}; your verdict must say Gate: {gate}.'
@@ -365,13 +367,40 @@ SCRIPT = r'(?:[\w./~-]+/)?codex-companion\.mjs'
 NODE = r'(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+'
 READ = re.compile(r'\s*(?:(?P<var>[A-Za-z_]\w*)=' + SCRIPT + r';\s*)?(?:\(\s*)?' + NODE + r'(?(var)\$(?P=var)|' + SCRIPT + r')[ \t]+(?P<action>status|result)[ \t]+(?P<job>task-[a-z0-9-]+)(?=$|[\s)|>])')
 
+FLAGS = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
+PROMPT = r"""(.*['"])(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
+TASK = re.compile(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + FLAGS + PROMPT, re.S)
+CAT = re.compile(r'"\$\(cat ((?:[A-Za-z]:)?/[\w./+@-]+)\)"')
+
+def unquoted(root, item, text):
+    lines = {line.strip().removeprefix('> ') for line in text.splitlines()}
+    canary = ws.canary(root)
+    if absent := [quote for line in plan.acceptance(plan.find(root, item) or {}) if (quote := guards.mask(line, canary)) not in lines]:
+        return f'quote the acceptance lines for {item}:\n' + '\n'.join('> ' + line for line in absent)
+
+def launch_problem(root, payload, item):
+    data = payload.get('tool_input') or {}
+    role, prompt = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], str(data.get('prompt', ''))
+    if payload.get('tool_name') == 'Bash' and (call := TASK.fullmatch(str(data.get('command', '')))):
+        try:
+            if (cat := CAT.fullmatch(call[2])) and not Path(cat[1]).is_file():
+                return guards.deny('companion launch needs a regular brief file')
+            prompt = Path(cat[1]).read_text(encoding='utf-8') if cat else shlex.split(call[2])[0]
+        except (OSError, ValueError):
+            return guards.deny('companion launch needs a readable brief')
+        item = asked({'prompt': prompt})[0]
+        named = re.search(r'^Role:[ \t]*(\S+)', prompt, re.M)
+        role = named[1] if named else 'builder' if re.search(r'(?i)you are (?:the |a )?builder\b', prompt) else ''
+    if item and role == 'builder' and (fields := plan.missing(plan.find(root, item) or {})):
+        return guards.deny(f'item {item} missing {fields} in the plan')
+    if item and role.startswith('sentinel-') and (missing := unquoted(root, item, prompt)):
+        return guards.deny(missing)
+
 def _launched(payload, job, brief):
     session, path = payload['session_id'], Path(payload['transcript_path'])
     if path.stem != session or not session:
         return False
     launches = {}
-    flags = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
-    prompt_arg = r"""(.*['"])(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
     for row in transcript_rows(path, 'tool_use', ws.PROJECTS) or ():
         if row.get('isSidechain') is not False or row.get('sessionId') != session:
             continue
@@ -381,12 +410,12 @@ def _launched(payload, job, brief):
             for result in parts([row], 'tool_result'):
                 if result.get('is_error') or not re.match(rf'Codex Task started in the background as {job}(?:\.|\s|$)', str(result.get('content'))):
                     continue
-                call = re.fullmatch(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + flags + prompt_arg, launches.get(result.get('tool_use_id'), ''), re.S)
+                call = TASK.fullmatch(launches.get(result.get('tool_use_id'), ''))
                 if call and '--background' in call[1].split():
                     prompt = call[2]
                     if prompt in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
                         return brief, brief.removesuffix('\n')
-                    if cat := re.fullmatch(r'"\$\(cat ((?:[A-Za-z]:)?/[\w./+@-]+)\)"', prompt):
+                    if cat := CAT.fullmatch(prompt):
                         file = Path(cat[1])
                         if file.is_absolute() and file.is_file() and file.read_bytes().rstrip(b'\n') == brief.encode():
                             return (brief,)  # Bash strips trailing newlines. Match the resulting argument exactly.
