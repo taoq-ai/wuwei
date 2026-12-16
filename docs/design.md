@@ -209,7 +209,10 @@ same environment. A deployment is production when GitHub flags its environment a
 when the environment name holds prod or production as a word not led by pre or non. Only the newest
 100 production deployments in the window are read, one status read each. When the deployments cannot
 be read, the reverts alone count. Time to restore runs from the first failed deployment of a run to
-the green one. Verdicts count only when attested at the sentinel's hand-back or stop, or on the
+the green one.
+
+Each gate brief quotes the item's acceptance lines and the verdict repeats the quotes under
+`## Probes` (section 7). Verdicts count only when attested at the sentinel's hand-back or stop, or on the
 planner's verified Codex companion or Claude Code gate (shape linted, hash, gate, item, head, confidence,
 agent recorded). A seat
 attests a path once: a later version of a file it attested records `verdict.rewritten`, no
@@ -246,6 +249,13 @@ as native seats, Codex companion jobs or Claude Code print sessions. Section 8 d
 after each green step, so a restart loses at most one step.
 
 ## 7. The doors
+
+Refuse a builder launch if the named item lacks a nonblank promise or has no nonblank
+acceptance line in the plan. This includes separate sessions and companion tasks. Name the
+item and the repair command on one line. Refuse a gate brief missing any plan acceptance
+line quoted verbatim with `> `. An unreadable plan or a hook error while checking a launch
+closes the door. A verdict needs the same quotes under `## Probes`. An unreadable plan,
+missing verdict quotes or missing quotes in a verified external brief prevent attestation.
 
 GitHub handles a default-branch push, direct write or merge when WUWEI can verify that the
 branch requires a pull request with no bypass. The refusals below apply when that proof is

@@ -7,8 +7,7 @@ from stat import S_ISREG
 
 from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
 
-def transcript(payload):
-    """The Claude seat's last report, its tokens, whether a hand-back ended its run, and every report it wrote."""
+def transcript(payload):  # Last report, tokens, hand-back status and all reports.
     found, total, ended, said = '', None, False, []
     try:
         for row in transcript_rows(payload.get('agent_transcript_path'), '', ws.PROJECTS) or ():
@@ -59,8 +58,7 @@ def pre_tool(root, payload):
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': found['decision'],
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason']}}
 
-def asked(data):
-    """The item the brief names (its first Item: line, list or bold too, else its first Item:), the effort asked for (the call's, else the brief's Model: line) and its Model reason: line."""
+def asked(data):  # First Item line (else inline), requested effort and Model reason.
     item, line, reason = (re.search(p, str(data.get('prompt', '')), re.M) for p in (
         r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
@@ -75,8 +73,7 @@ def crowded(root, payload):  # advice on a launch past the seat ceiling, never a
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 
-def advise(root, data, note='', check=False):
-    """A note on a launch that departs from agents.TABLE or the owner's models rows, after the seat ceiling's note; never a refusal or a rewrite. With check, whether it departs: yes, no, or unmeasured off the table, with no brief, or on Codex."""
+def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
     role, (item_id, effort, reason) = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], asked(data)
     if role not in agents.TABLE or not data.get('prompt') or check and 'agent_type' in data:
         return 'unmeasured' if check else context('PreToolUse', note) if note else None
@@ -350,7 +347,8 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
                 + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.format_guide())
     if item and parsed['item'] != item:
         return 'the verdict item differs from the gate launch'
-    if missing := unquoted(root, parsed['item'], content):
+    probes = re.search(r'^## Probes[ \t]*\r?$(.*?)(?=^##? |\Z)', content, re.M | re.S)
+    if missing := unquoted(root, parsed['item'], probes[1] if probes else ''):
         return missing
     gate = role.removeprefix('sentinel-')
     if parsed['gate'] != gate:
@@ -366,33 +364,44 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
 SCRIPT = r'(?:[\w./~-]+/)?codex-companion\.mjs'
 NODE = r'(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+'
 READ = re.compile(r'\s*(?:(?P<var>[A-Za-z_]\w*)=' + SCRIPT + r';\s*)?(?:\(\s*)?' + NODE + r'(?(var)\$(?P=var)|' + SCRIPT + r')[ \t]+(?P<action>status|result)[ \t]+(?P<job>task-[a-z0-9-]+)(?=$|[\s)|>])')
-
 FLAGS = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
-PROMPT = r"""(.*['"])(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
+PROMPT = r"""((?:'[^']*'|"(?:[^"\\]|\\.)*")+)(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
 TASK = re.compile(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + FLAGS + PROMPT, re.S)
-CAT = re.compile(r'"\$\(cat ((?:[A-Za-z]:)?/[\w./+@-]+)\)"')
+SESSION = re.compile(r'You are the builder for ([\w.-]+)', re.I)
+CAT = re.compile(r'"\$\(cat ((?:[A-Za-z]:)?[\w./+@-]+)\)"')
 
 def unquoted(root, item, text):
-    lines = {line.strip().removeprefix('> ') for line in text.splitlines()}
-    canary = ws.canary(root)
-    if absent := [quote for line in plan.acceptance(plan.find(root, item) or {}) if (quote := guards.mask(line, canary)) not in lines]:
+    try:
+        criteria = plan.acceptance(plan.find(root, item, strict=True) or {})
+    except ValueError:
+        return f'unreadable plan for {item}, restore plan.json and retry'
+    lines, canary = {line[2:] for line in text.splitlines() if line.startswith('> ')}, ws.canary(root)
+    if absent := [quote for line in criteria if (quote := guards.mask(line, canary)) not in lines]:
         return f'quote the acceptance lines for {item}:\n' + '\n'.join('> ' + line for line in absent)
 
 def launch_problem(root, payload, item):
-    data = payload.get('tool_input') or {}
+    tool, data = payload.get('tool_name'), payload.get('tool_input') or {}
     role, prompt = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], str(data.get('prompt', ''))
-    if payload.get('tool_name') == 'Bash' and (call := TASK.fullmatch(str(data.get('command', '')))):
+    if str(tool).split('__')[-1] == 'create_session' and (opening := SESSION.match(prompt)):
+        item, role = opening[1].rstrip('.'), 'builder'
+    if tool == 'Bash' and (call := TASK.match(command := str(data.get('command', ''))) or CLAUDE.match(command)) and call[1]:
+        arg = call[2] if call.re is TASK else command[call.end():]
         try:
-            if (cat := CAT.fullmatch(call[2])) and not Path(cat[1]).is_file():
-                return guards.deny('companion launch needs a regular brief file')
-            prompt = Path(cat[1]).read_text(encoding='utf-8') if cat else shlex.split(call[2])[0]
-        except (OSError, ValueError):
-            return guards.deny('companion launch needs a readable brief')
+            if cat := CAT.fullmatch(arg):
+                cd = re.match(r'\s*cd\s+(\S+)', command)
+                file = Path(payload.get('cwd') or root) / (cd[1] if cd else '.') / cat[1]
+                if not file.is_file():
+                    return guards.deny('companion launch needs a regular brief file')
+                prompt = file.read_text(encoding='utf-8')
+            else:
+                prompt = re.sub(r'\\([$`"\\])', r'\1', arg[1:-1]) if arg.startswith('"') and arg.endswith('"') else shlex.split(arg)[0]
+        except (OSError, ValueError, IndexError):
+            return guards.deny('launch needs a readable brief')
         item = asked({'prompt': prompt})[0]
-        named = re.search(r'^Role:[ \t]*(\S+)', prompt, re.M)
+        named = call if call.re is CLAUDE else re.search(r'^Role:[ \t]*(\S+)', prompt, re.M)
         role = named[1] if named else 'builder' if re.search(r'(?i)you are (?:the |a )?builder\b', prompt) else ''
     if item and role == 'builder' and (fields := plan.missing(plan.find(root, item) or {})):
-        return guards.deny(f'item {item} missing {fields} in the plan')
+        return guards.deny(f'item {item} missing {fields} in the plan. Run wuwei plan add {item} ... --promise "<outcome>" --accept "<measurable result>"')
     if item and role.startswith('sentinel-') and (missing := unquoted(root, item, prompt)):
         return guards.deny(missing)
 
@@ -503,7 +512,10 @@ def _external_gate(root, payload, launch, job):
         (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), asked({'prompt': brief})[0]
         if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES} or not item or agent and name.strip() != agent:
             raise ValueError
-        role, why = name.strip(), f'last {source} final answer did not end with a verdict path'
+        role, why = name.strip(), unquoted(root, item, brief)
+        if why:
+            raise ValueError
+        why = f'last {source} final answer did not end with a verdict path'
         last = report.rstrip().rsplit('\n', 1)[-1]
         target, why = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve(), 'unreadable verdict file'
         if not start.tzinfo or target.stat().st_mtime < start.timestamp():
@@ -583,8 +595,7 @@ def post_tool(root, payload):
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 
-def _replied(root, tool, sent, landed):
-    """Close matching replies on receipt, flag missing receipts for readback, and leave failures open."""
+def _replied(root, tool, sent, landed):  # Close matching replies and flag missing receipts for readback.
     closed = []
     for item in plan.items(root):
         if item.get('kind') != 'reply' or item.get('status') != 'open':
@@ -618,8 +629,7 @@ def _unconfirmed(root, kept, why, same=()):
     ws.record(root, 'answer.unconfirmed', {**kept, 'questions': (left := [q for q in kept.get('questions') or () if q not in same]), 'reason': why[:600]})
     return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
 
-def _confirm(root, payload, final):
-    """Claim each pending answer once. Only Stop waits for the transcript row written after PostToolUse."""
+def _confirm(root, payload, final):  # Claim each pending answer once. Only Stop waits for the transcript.
     notes, end, session = [], time.monotonic() + WAIT * final, re.sub(r'[^\w-]', '', str(payload.get('session_id') or ''))
     for path in sorted((Path(root) / ws.DIR / 'cache').glob(f'answer-{session}--*.json')):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
@@ -712,8 +722,7 @@ def _goal(root, ref, repo):
     found = [i for i in plan.items(root) if i['id'] in item_ids] or [i for i in plan.items(root) if i.get('repo') == repo]
     return found[0]['goal'] if found else 'unplanned'
 
-def session_start(root, payload):
-    """Orientation under Claude Code's 10,000-character additionalContext cap; what does not fit is named, not inlined."""
+def session_start(root, payload):  # Name what the orientation cap leaves out.
     cli, charters = str(ws.PLUGIN / 'bin' / 'wuwei'), ws.PLUGIN / 'charters'
     ws.atomic_write(Path(root) / ws.DIR / 'executable', cli + '\n')
     read = lambda name: (charters / name).read_text(encoding='utf-8') if (charters / name).is_file() else ''  # noqa: E731
@@ -744,11 +753,9 @@ def session_start(root, payload):
 
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
             'SessionStart': session_start}
-
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
 
-def codex(payload, event='PostToolUse'):
-    """Map Codex edits, launches and questions to the tool shapes the guards read."""
+def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to guard inputs.
     tool, data = payload.get('tool_name'), payload.get('tool_input') or {}
     if tool == 'apply_patch':
         paths = [(m[1] or m[2]).strip() for m in PATCHED.finditer(str(data.get('command', '')))]
@@ -782,8 +789,7 @@ def _native_told(path, agent, text, at, canary=''):
     except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         return False
 
-def deliver(root, event, payload, out, said):
-    """Seat reports the harness kept from the planner and owner answers' notes (said), once on its next call or stop (#1160)."""
+def deliver(root, event, payload, out, said):  # Deliver kept reports and answer notes once (#1160).
     spec, data = (out or {}).get('hookSpecificOutput', {}), payload.get('tool_input') or {}
     if said and 'permissionDecisionReason' in spec:  # a refused call still carries the notes of the answers recorded on it
         spec['permissionDecisionReason'] += '\n\n' + '\n'.join(said)
@@ -857,11 +863,15 @@ def _failed(root, event, exc):  # fail open: work goes on, the audit records why
         pass
     return message
 
-def door(payload):
-    """An edit (guards.DOORS, or a Codex apply_patch), any MCP tool (the leak check), or a Bash command naming a door
-    program (guards.DOOR_WORDS) or a network program, read with its quotes and backslashes removed."""
+def door(payload):  # Calls that must stay shut if the hook fails before a decision.
     tool, data = str(payload.get('tool_name') or ''), payload.get('tool_input')
     command = re.sub(r'[\'"\\]', '', str(data.get('command', ''))) if isinstance(data, dict) else ''
+    if isinstance(data, dict):
+        role, raw = str(data.get('subagent_type') or data.get('agent_type')).rsplit(':', 1)[-1], str(data.get('command', ''))
+        if tool in ('Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent') and (role == 'builder' or role.startswith('sentinel-')):
+            return bool(asked({'prompt': data.get('prompt') or data.get('message')})[0])
+        if tool == 'Bash' and (TASK.match(raw) or raw.startswith('claude ') and CLAUDE.match(raw)) or tool == 'create_session' and SESSION.match(str(data.get('prompt'))):
+            return True
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or tool == 'Bash' and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(

@@ -3422,10 +3422,12 @@ def test_a_canary_across_the_200_character_cut_never_reaches_the_ledger(root):
     assert 'CANARY' not in json.dumps(ws.rows(root, 'seat.stopped'))
 
 
-@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'inline', 'file'])
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'create_session', 'inline', 'file'])
 def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
     brief = 'Role: builder\nItem: I-1'
     data = dict(subagent_type='wuwei:builder', prompt=brief)
+    if tool == 'create_session':
+        data = dict(prompt='You are the builder for I-1, not the planner.\nItem: I-1')
     if tool == 'spawn_agent':
         data = dict(agent_type='builder', message=brief)
     if tool in ('inline', 'file'):
@@ -3443,6 +3445,7 @@ def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
         else:
             assert out['permissionDecision'] == 'deny'
             assert 'I-1' in out['permissionDecisionReason'] and '\n' not in out['permissionDecisionReason']
+            assert 'wuwei plan add I-1 ' in out['permissionDecisionReason'] and '--promise' in str(out) and '--accept' in str(out)
 
 
 def test_approved_plan_warning_and_gate_quotes(root):
@@ -3465,5 +3468,64 @@ def test_approved_plan_warning_and_gate_quotes(root):
     path.write_text(verdict_text())
     report = f'Verdict file: {path}'
     assert 'returns 2' in hook._verdict_problem(root, {}, 'sentinel-quality', report)
-    path.write_text(verdict_text() + '## Acceptance\n' + '\n'.join(lines))
+    path.write_text(verdict_text() + '## Probes\n> ' + '\n> '.join(lines))
     assert hook._verdict_problem(root, {}, 'sentinel-quality', report) is None
+
+
+def test_design_lists_acceptance_doors():
+    doors = (Path(__file__).parents[1] / 'docs/design.md').read_text().split('## 7. The doors')[1].split('## 8.')[0]
+    assert all(term in doors for term in ('builder', 'promise', 'acceptance', 'gate brief', 'unreadable plan'))
+
+
+@pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
+@pytest.mark.parametrize('form', ['relative', 'redirect', 'both'])
+def test_companion_checks_the_actual_brief(root, role, form):
+    brief = f'Role: {role}\nItem: I-1'
+    (root / 'brief').write_text(brief)
+    arg = '"$(cat brief)"' if form == 'relative' else f"'{brief}' > job.log"
+    if form == 'both':
+        arg = '"$(cat brief)" > "job log"'
+    payload = dict(tool_name='Bash', cwd=str(root), tool_input=dict(command=f'node codex-companion.mjs task --background {arg}'))
+    write_plan(root, [dict(id='I-1', acceptance=['returns 2'])])
+    assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('line', ['prints $HOME literally', 'prints `date`'])
+def test_companion_double_quoted_acceptance(root, line):
+    write_plan(root, [dict(id='I-1', acceptance=[line])])
+    escaped = re.sub(r'([$`])', r'\\\1', line)
+    command = f'node codex-companion.mjs task --background "Role: sentinel-quality\nItem: I-1\n> {escaped}"'
+    assert hook.handle(root, 'PreToolUse', dict(tool_name='Bash', tool_input=dict(command=command))) is None
+
+
+@pytest.mark.parametrize('stage', ['brief', 'verdict'])
+@pytest.mark.parametrize('case', ['unreadable', 'header', 'bare', 'wrong section'])
+def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
+    line = 'Item: I-1' if case == 'header' else 'returns 2'
+    write_plan(root, [dict(id='I-1', acceptance=[line])])
+    if case == 'unreadable':
+        (root / '.wuwei/plan.json').write_text('{')
+    extra = {'bare': '\n## Probes\nreturns 2', 'wrong section': '\n## Probes\nchecked\n## Residual risk\n> returns 2'}.get(case, '')
+    if stage == 'brief':
+        data = dict(subagent_type='sentinel-quality', prompt='Item: I-1' + extra)
+        if case == 'wrong section':
+            assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data)))
+            return  # only verdicts require the Probes heading
+        assert hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data))['hookSpecificOutput']['permissionDecision'] == 'deny'
+    else:
+        path = root / '.wuwei/verdicts/check.md'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(verdict_text() + extra)
+        assert hook._verdict_problem(root, {}, 'sentinel-quality', f'Verdict file: {path}')
+        assert not ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('tool,data', [
+    ('Agent', dict(subagent_type='builder', prompt='Item: I-1')),
+    ('spawn_agent', dict(agent_type='sentinel-quality', message='Item: I-1')),
+    ('create_session', dict(prompt='You are the builder for I-1, not the planner.')),
+    ('Bash', dict(command="node codex-companion.mjs task --background 'Role: builder\nItem: I-1'")),
+])
+def test_launch_error_keeps_acceptance_door_closed(root, monkeypatch, tool, data):
+    monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
+    assert pre(root, tool, data)['hookSpecificOutput']['permissionDecision'] == 'deny'

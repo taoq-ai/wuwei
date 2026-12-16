@@ -1,14 +1,7 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
 
-import argparse
-import contextlib
-import datetime
-import json
-import os
+import argparse, contextlib, datetime, json, os, re, sys, uuid
 from pathlib import Path
-import re
-import sys
-import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 

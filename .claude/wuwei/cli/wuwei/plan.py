@@ -1,10 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib
-import json
-import random
-import re
-import threading
+import contextlib, json, random, re, threading
 from pathlib import Path
 
 from wuwei import ws
@@ -39,8 +35,8 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
 
-def find(root, item_id):
-    return next((item for item in items(root) if item.get('id', '').lower() == str(item_id).lower()), None)
+def find(root, item_id, strict=False):
+    return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)
 
 def acceptance(item):
     entries = item.get('acceptance')
