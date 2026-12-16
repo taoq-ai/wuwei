@@ -387,7 +387,7 @@ def launch_problem(root, payload, item):
     if tool == 'Bash' and (call := TASK.match(command := str(data.get('command', ''))) or CLAUDE.match(command)) and call[1]:
         arg = call[2] if call.re is TASK else command[call.end():]
         try:
-            if cat := CAT.fullmatch(arg):
+            if cat := CAT.fullmatch(arg) or re.fullmatch(r'"\$\(cat ([A-Za-z]:\\[\w./\\+@-]+)\)"', arg):
                 cd = re.match(r'\s*cd\s+(\S+)', command)
                 file = Path(payload.get('cwd') or root) / (cd[1] if cd else '.') / cat[1]
                 if not file.is_file():

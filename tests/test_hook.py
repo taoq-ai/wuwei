@@ -3448,6 +3448,12 @@ def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
             assert 'wuwei plan add I-1 ' in out['permissionDecisionReason'] and '--promise' in str(out) and '--accept' in str(out)
 
 
+def test_missing_windows_builder_brief_is_refused(root):
+    command = r'node codex-companion.mjs task --background --write "$(cat C:\missing\brief.md)"'
+    out = hook.handle(root, 'PreToolUse', dict(tool_name='Bash', tool_input=dict(command=command)))
+    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 def test_approved_plan_warning_and_gate_quotes(root):
     plan_one(root)
     item = dict(plan.find(root, 'I-1'), approved=True, promise='Count')
