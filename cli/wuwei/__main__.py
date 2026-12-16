@@ -3,28 +3,27 @@
 import argparse
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
-
 
 def _root():
     if (root := ws.find()) is None:
         raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
 
-
 def _ref(text):
     repo, _, number = text.rpartition('#')
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
-
 
 def cmd_plan(args):
     root = _root()
@@ -86,12 +85,10 @@ def cmd_plan(args):
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
         print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
 
-
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
-
 
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
@@ -107,7 +104,6 @@ def cmd_ask(args):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
             return print(f'already asked {args.key} at {url}; nothing posted')
         return _ask(root, args)
-
 
 def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
@@ -141,7 +137,6 @@ def _ask(root, args):
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
 
-
 def cmd_answers(args):
     """List item-less questions with the answers recorded by watch, keeping ledger details private."""
     root = _root()
@@ -151,16 +146,13 @@ def cmd_answers(args):
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 
-
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
 
-
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
-
 
 def _answered(root):
     """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
@@ -208,9 +200,7 @@ def _answered(root):
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
     return out
 
-
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
-
 
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
@@ -219,7 +209,6 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
-
 
 def _day(root):
     """Notify the owner 30 minutes before day end and apply at most one extension per day."""
@@ -243,7 +232,6 @@ def _day(root):
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
 
-
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -266,20 +254,90 @@ def cmd_idle(args):
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 
+def _watch_cache(root):
+    data = ws.cache_get(root, 'watch', float('inf'))
+    return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
+
+def _due(root):
+    cache = _watch_cache(root)
+    seen, current, reasons = cache.get('seen', {}), {}, []
+    ledger = ws.ledger(root)
+    cursor = cache.get('cursor')
+    latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
+    for row in reversed(ledger):
+        if cursor is not None and row.get('hash') == cursor or cursor is None and row.get('kind') == 'watch.pass':
+            break
+        if row.get('kind') == 'seat.stopped':
+            reasons.append(f'{row.get("data", {}).get("agent", "worker")} finished')
+        if row.get('kind') == 'prompt' and row.get('data', {}).get('answers'):
+            reasons.append('owner answer')
+    state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
+    for path in state.glob('*/jobs/*.json'):
+        if not path.is_file() or not path.resolve().is_relative_to(state.resolve()):
+            continue
+        if isinstance(job := ws.read_json(path), dict) and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
+            current[f'job {path.stem} {status}'] = path.parent.parent.name
+    now = ws.now()
+    if (end := ws.day_end(root)) and now >= end:
+        current['day ended'] = end.isoformat()
+    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
+    for item in items:
+        with contextlib.suppress(ValueError):
+            if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
+                current[f'reply {item["id"]} due'] = item['due']
+    for repo in sorted({i['repo'] for i in items if i.get('repo')}):
+        old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
+        try:
+            prs = gh.run(['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,statusCheckRollup,reviews'])
+        except gh.GhError:
+            prs = None
+        if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
+            current.update(old)
+            continue
+        for pr in prs:
+            if any(board.names(root, pr, repo, i['id']) for i in items if i.get('repo') == repo):
+                key = f'{repo}#{pr["number"]} changed'
+                current[key] = hashlib.sha256(json.dumps([pr.get(k) for k in ('headRefOid', 'statusCheckRollup', 'reviews')], sort_keys=True).encode()).hexdigest()
+                if cache and old.get(key) != current[key]:
+                    ws.cache_put(root, f'pr-{repo.replace("/", "__")}-{pr["number"]}', None)
+                if not cache:  # the first listing establishes the baseline
+                    seen[key] = current[key]
+        if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
+            ws.cache_put(root, 'prs-' + repo.replace('/', '__'), None)
+        reasons.extend(sorted(old.keys() - current.keys()))
+    if cache.get('current') != current or cache.get('latest') != latest:
+        ws.cache_put(root, 'watch', {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
+    return reasons + [k for k in current if current[k] != seen.get(k)]
 
 def cmd_watch(args):
     root = _root()
+    if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
+        raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
+    if args.wait or args.due:
+        deadline = time.monotonic() + (int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else 0)
+        while True:
+            if reasons := _due(root):
+                return print(*reasons, sep='\n')
+            if (left := deadline - time.monotonic()) <= 0:
+                return
+            time.sleep(min(30, left))
+    if args.record:
+        cache = _watch_cache(root)
+        if args.record != 'nothing changed' and not cache:
+            _due(root)
+            cache = _watch_cache(root)
+        ws.record(root, 'watch.pass', {'summary': args.record})
+        if cache:
+            ws.cache_put(root, 'watch', dict(cache, seen=cache['current'], cursor=cache.get('latest')))
+        return
     if args.extend and not args.source:
         raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     (said := _answered(root) + _day(root)) and print('\n'.join(said))
-    if args.record:
-        ws.record(root, 'watch.pass', {'summary': args.record})
     passes = ws.rows(root, 'watch.pass')
     open_replies = [r for r in board.replies(root)]
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
-
 
 def cmd_andon(args):
     root = _root()
@@ -287,7 +345,6 @@ def cmd_andon(args):
         raise SystemExit('wuwei: say why: wuwei andon owner/repo --reason "<what is broken for everyone>"')
     board.andon(root, args.repo, args.reason or '', clear=args.clear)
     print(f'andon {"cleared" if args.clear else "raised"} on {args.repo}')
-
 
 def cmd_evidence(args):
     if args.record:
@@ -300,13 +357,11 @@ def cmd_evidence(args):
         f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0
 
-
 def cmd_sent(args):
     root = _root()
     ws.record(root, 'sent', {'tool': 'outside the session', 'refs': [args.pr.lower()], 'link': args.link})
     ws.cache_put(root, 'board', None)
     print(f'recorded: {args.pr} was posted at {args.link}')
-
 
 def cmd_sync(args):
     from wuwei import sync
@@ -318,13 +373,11 @@ def cmd_sync(args):
         print(f'wuwei sync: {exc}', file=sys.stderr)
         return 1
 
-
 def cmd_doctor(args):
     rows = setup.doctor(ws.find())
     for name, status, detail in rows:
         print(f'{status:<5} {name}: {detail}')
     return 2 if any(s == 'fail' for _, s, _ in rows) else 1 if any(s == 'warn' for _, s, _ in rows) else 0
-
 
 def cmd_agents(args):
     if args.action == 'build':
@@ -332,7 +385,6 @@ def cmd_agents(args):
     stale = agents.stale(ws.PLUGIN)
     print('agents match the charters' if not stale else 'stale: ' + ', '.join(stale))
     return 1 if stale else 0
-
 
 def main(argv=None):
     if (sys.argv[1:] if argv is None else argv)[:1] == ['--version']:
@@ -416,9 +468,13 @@ def main(argv=None):
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')
     p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')
+    p.add_argument('--max', help='maximum wait (default 1h)')
+    p.add_argument('--source', help='with --extend: where and when the owner said it')
+    p = p.add_mutually_exclusive_group()
+    p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
+    p.add_argument('--due', action='store_true', help='list reasons to run a pass')
     p.add_argument('--record', metavar='SUMMARY')
     p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
-    p.add_argument('--source', help='with --extend: where and when the owner said it')
     command('idle', cmd_idle, help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes')
     command('andon', cmd_andon, 'repo', '--reason', switches=('--clear',), help='pull the cord on one repository: no new builds there until cleared')
     p = command('agents', cmd_agents, help='check or build the role agents from the charters')
@@ -430,7 +486,6 @@ def main(argv=None):
     except ValueError as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2
-
 
 if __name__ == '__main__':
     raise SystemExit(main())
