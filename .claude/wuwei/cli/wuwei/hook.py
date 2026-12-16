@@ -1,17 +1,9 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
 
-import datetime
-import hashlib
-import html
+import datetime, hashlib, html, json, os, re, shlex, sys, time
 from itertools import chain
-import json
-import os
 from pathlib import Path
-import re
-import shlex
 from stat import S_ISREG
-import sys
-import time
 
 from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
 
@@ -432,11 +424,11 @@ def _claude(root, payload, launch, job):
     if not recorded['agent'] or recorded['job'] != job or command[recorded.end():] != shlex.quote(brief) or launch['agent'] and command != launch.string or any(
             r['agentSetting'] != 'wuwei:' + recorded['agent'] for r in transcript if r['type'] == 'agent-setting'):
         raise ValueError
-    return brief, path, answer['content'][-1]['text'], _settings([], final, answer), recorded['agent']
+    return brief, path, answer['content'][-1]['text'], _settings([], final, answer), recorded['agent'], start
 
 def _external_gate(root, payload, launch, job):
     source = 'companion' if launch.re is READ else 'claude'
-    canary, session, role = ws.canary(root), payload.get('session_id'), None
+    canary, session, role, writes = ws.canary(root), payload.get('session_id'), None, []
     why = 'check the standalone claude -p launch, wuwei: agent, workspace root, session, brief and final answer, then run the test -s transcript check'
     try:
         if source == 'claude':
@@ -444,7 +436,7 @@ def _external_gate(root, payload, launch, job):
                 return None
             if launch.re is not CLAUDE:
                 raise ValueError
-            brief, path, report, settings, agent = _claude(root, payload, launch, job)
+            brief, path, report, settings, agent, start = _claude(root, payload, launch, job)
         else:
             why = 'missing or inconsistent companion job, session or completion'
             state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
@@ -462,7 +454,9 @@ def _external_gate(root, payload, launch, job):
                 raise ValueError
             why = 'missing or inconsistent companion thread or first user brief'
             path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{thread}.jsonl')
-            _, rows = native_rows(transcript_rows(path, '', ws.SESSIONS), thread)
+            meta, rows = native_rows(rollout := transcript_rows(path, '', ws.SESSIONS), thread)
+            start = datetime.datetime.fromisoformat(record.get('startedAt') or meta.get('timestamp') or rollout[0]['timestamp'])
+            writes = [e for r in rows if r['type'] == 'event_msg' and (e := r['payload']).get('type') in ('patch_apply_begin', 'patch_apply_end', 'file_write')]
             messages = [r for r in rows if r['type'] == 'response_item' and r['payload'].get('type') == 'message']
             users = (r for r in messages if r['payload']['role'] == 'user')
             first = next(users)
@@ -477,18 +471,24 @@ def _external_gate(root, payload, launch, job):
                 raise ValueError
             report, settings, agent = native_text(final), _settings(rows, final, request, record), None
         why = 'no matching sentinel role or item'
-        name, = re.findall(r'^Role:(.*)$', brief, re.M)
-        item = asked({'prompt': brief})[0]
+        (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), asked({'prompt': brief})[0]
         if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES} or not item or agent and name.strip() != agent:
             raise ValueError
         role, why = name.strip(), f'last {source} final answer did not end with a verdict path'
-        if not re.fullmatch(r'Verdict file:[ \t]+\S+', last := report.rstrip().rsplit('\n', 1)[-1]):
+        last = report.rstrip().rsplit('\n', 1)[-1]
+        target, why = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve(), 'unreadable verdict file'
+        if not start.tzinfo or target.stat().st_mtime < start.timestamp():
+            why = f'verdict file predates the job: {Path(os.path.relpath(target, Path(root).resolve())).as_posix()}'
+            raise ValueError
+        why = 'job did not write the verdict file'
+        if writes and not any((Path(meta.get('cwd', root)) / name).resolve() == target for e in writes
+                              if e['type'] != 'patch_apply_begin' and e.get('success', e['type'] == 'file_write') is True
+                              for name, change in (e['changes'] if e['type'] == 'patch_apply_end' else {e['path']: e}).items() if change.get('type') != 'delete'):
             raise ValueError
         seat = dict(session_id=session, agent_id=job, agent_transcript_path=str(path))
         settings = {k: guards.mask(v, canary) for k, v in settings.items()}
-        if not (problem := _verdict_problem(root, {**seat, **settings}, role, last, item, source=source)):
+        if not (why := _verdict_problem(root, {**seat, **settings}, role, last, item, source=source)):
             return _keep_report(root, seat, role, report)
-        why = problem
     except (OSError, RuntimeError, KeyError, StopIteration, IndexError, TypeError, ValueError, AttributeError):
         pass
     reason = ' '.join(guards.mask(why, canary).split())[:300]
