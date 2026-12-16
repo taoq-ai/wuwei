@@ -1,6 +1,7 @@
 """A Claude planner reads a companion gate. All records here are synthetic."""
 
 import json
+import os
 
 import pytest
 
@@ -86,7 +87,8 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
                     content=[dict(type='input_text' if role == 'user' else 'output_text', text=text)], **fields))
 
     report = f'Review complete\nVerdict file: {path}\n'
-    rows = [dict(type='session_meta', payload=dict(id='other' if fault == 'metadata' else THREAD)),
+    rows = [dict(type='session_meta', payload=dict(timestamp='2026-12-15T00:00:00Z', cwd=str(root),
+                                                   id='other' if fault == 'metadata' else THREAD)),
             message('user', '<environment_context>test</environment_context>'),
             message('user', 'other' if fault == 'edited' else brief.rstrip('\n')),
             message('assistant', report, phase='final_answer')]
@@ -112,6 +114,39 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
         rollout.write_text(''.join(json.dumps(dict(row, ordinal=i)) + '\n' for i, row in enumerate(rows)))
     return dict(tool_name='Bash', tool_input=dict(command=f'{NODE} {action} {JOB}'),
                 transcript_path=str(transcript), session_id='s1'), path
+
+
+@pytest.mark.parametrize('action', ['status', 'result'])
+def test_only_a_verdict_written_since_job_start_counts(root, monkeypatch, action):
+    payload, path = records(root, monkeypatch, action=action)
+    start = 1797292800  # 2026-12-15T00:00:00Z
+    os.utime(path, (start - 1, start - 1))
+    note = hook.handle(root, 'PostToolUse', payload)
+    assert not ws.rows(root, 'attest')
+    reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    assert 'verdict file predates the job' in reason and reason in str(note)
+    path.write_text(verdict_text())
+    os.utime(path, (start, start))
+    hook.handle(root, 'PostToolUse', payload)
+    assert ws.rows(root, 'attest')[0]['data']['agent'] == JOB
+
+
+@pytest.mark.parametrize('event, success', [('patch_apply_end', True), ('patch_apply_end', False), ('file_write', True), ('patch_apply_begin', True)])
+def test_rollout_must_show_the_named_write(root, monkeypatch, event, success):
+    payload, path = records(root, monkeypatch)
+    rollout, = ws.SESSIONS.rglob('*.jsonl')
+    rows = [json.loads(line) for line in rollout.read_text().splitlines()]
+    for target in ('other.md', str(path.relative_to(root))):
+        write = dict(type=event, success=success)
+        if event.startswith('patch_'):
+            write['changes'] = {target: dict(type='add')}
+        else:
+            write['path'] = target
+        events = rows[:-1] + [dict(type='event_msg', payload=write), rows[-1]]
+        rollout.write_text(''.join(json.dumps(dict(row, ordinal=i)) + '\n' for i, row in enumerate(events)))
+        hook.handle(root, 'PostToolUse', payload)
+        assert bool(ws.rows(root, 'attest')) == (success and event != 'patch_apply_begin' and target != 'other.md')
+    assert ws.rows(root, 'seat.unconfirmed')
 
 
 @pytest.mark.parametrize('action', ['status', 'result'])

@@ -169,7 +169,9 @@ The PostToolUse hook matches the launch to the job id in its Bash result.
 It checks the completed task, session, request and thread in the account's
 `.claude/plugins/data/codex-openai-codex/state` and reads the matching rollout under
 `.codex/sessions`. After any initial harness context the first user message must be the brief.
-The last assistant final answer must end with `Verdict file: <path>`. The verdict must match
+The last assistant final answer must end with `Verdict file: <path>`. The file's modification
+time must be at or after the job start. If the rollout records writes or patches, it must
+show a successful write to that path. The verdict must match
 the gate and item and pass the usual shape, head and rewrite checks. The attestation records
 `source` as `companion` and WUWEI keeps the report.
 

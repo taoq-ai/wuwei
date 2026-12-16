@@ -1,6 +1,7 @@
 """One quality gate, four planner/seat pairs. Redacted host CommandExecution, synthetic turns and calls."""
 
 import json
+import os
 from pathlib import Path
 import shlex
 
@@ -97,6 +98,14 @@ def claude_gate(root, monkeypatch, fault='', *, direct=False):
             print(json.dumps(row), file=stream)
     return dict(tool_name='Bash', tool_input=dict(command=command), tool_use_id='wrong' if fault == 'call' else 'c1',
                 session_id='wrong' if fault == 'session' else 'planner', transcript_path=str(planner)), path
+
+
+def test_claude_gate_rejects_an_old_verdict(root, monkeypatch):
+    payload, path = claude_gate(root, monkeypatch)
+    os.utime(path, (1, 1))
+    hook.handle(root, 'PostToolUse', payload)
+    assert not ws.rows(root, 'attest')
+    assert 'predates' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
 
 
 @pytest.mark.parametrize('pair', ['claude-claude', 'codex-codex', 'claude-codex', 'codex-claude'])
