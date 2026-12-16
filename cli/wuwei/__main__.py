@@ -1,17 +1,9 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
 
-import argparse
-from concurrent.futures import ThreadPoolExecutor
-import contextlib
-import datetime
-import hashlib
-import json
-import os
+import argparse, contextlib, datetime, hashlib, json, os, re, sys, threading, time, uuid
+from concurrent import futures
+from functools import partial
 from pathlib import Path
-import re
-import sys
-import time
-import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
@@ -19,7 +11,6 @@ def _root():
     if (root := ws.find()) is None:
         raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
-
 def _ref(text):
     repo, _, number = text.rpartition('#')
     if not repo or not (number.isascii() and number.isdigit()):
@@ -146,7 +137,6 @@ def cmd_answers(args):
             'answer': (p := said.get(d['id'])) and {'label': p['data']['answers'].get(d['question']), 'time': p['ts'], 'author': p['data'].get('author'), 'url': p['data'].get('url')}}
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
-
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
@@ -154,16 +144,19 @@ def cmd_owe(args):
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
-
 def _login():
     try:
         return gh.login()
     except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
         return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
-
 def _answered(root, questions=None, login=None):
     """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
-    owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
+    owner, done, out, read, writes = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}, []
+    def save(fn, *args):  # background reads leave ledger and plan writes to the watch thread
+        if not login:
+            return fn(root, *args)
+        writes.append(partial(fn, root, *args))
+        return []
     if not owner or not guards.GITHUB(root):
         return []
     if not login and not (me := _login()):
@@ -196,18 +189,17 @@ def _answered(root, questions=None, login=None):
                                    + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if (head or (r, m) != (repo, n))  # the asking issue has no head
                                    and not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
                 if not why:
-                    out += hook._answers(root, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
-                    item and plan.mark(root, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
+                    out += save(hook._answers, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
+                    item and save(plan.mark, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
                     out.append(f'{d.get("item") or cls} answered {label or "Approve"} by {who} at {url}')
                     break
                 if (url, why) not in seen:
                     seen.add((url, why))
-                    ws.record(root, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
+                    save(ws.record, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
         except (gh.GhError, KeyError, TypeError, StopIteration) as exc:  # nothing recorded: the next pass reads it again
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
-    return out
+    return writes if login else out
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
-
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
     if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
@@ -215,7 +207,6 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
-
 def _day(root):
     """Notify the owner 30 minutes before day end and apply at most one extension per day."""
     if not (end := ws.day_end(root)):
@@ -266,34 +257,46 @@ def _jobs():
     jobs = {}
     state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
     for path in state.glob('*/jobs/*.json'):
-        if not path.is_file() or not path.resolve().is_relative_to(state.resolve()):
-            continue
-        if isinstance(job := ws.read_json(path), dict) and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
-            jobs[f'job {path.stem} {status}'] = path.parent.parent.name
+        if path.is_file() and path.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(path), dict):
+            if (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
+                jobs[f'job {path.stem} {status}'] = path.parent.parent.name
     return jobs
-def _due(root, deadline):
+def _due(root, deadline, tick, reads):
     cache = _watch_cache(root)
     seen, current, reasons = cache.get('seen', {}), {}, []
     items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
     repos = sorted({i['repo'] for i in items if i.get('repo')})
-    done = {r['data'].get('id') for r in ws.rows(root, 'prompt')}
-    pending = {}
+    done, pending = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, {}
     for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
-        pending.setdefault(str(d.get('url')).split('#')[0], []).append(d)
+        pending.setdefault(('answers', str(d.get('url')).split('#')[0]), []).append(d)
     def remaining():
-        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else deadline - time.monotonic()
+        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else 30 if tick is None else deadline - time.monotonic()
     def listing(repo):
         args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
         with contextlib.suppress(gh.GhError):
             if (left := remaining()) > 0:
-                return gh.run(args, timeout=left) if left < 30 else gh.run(args)
-    # Start every source together. A slow login must not hold up comments or PRs.
-    with ThreadPoolExecutor(len(repos) + len(pending) + 1, initializer=gh.remaining.set, initargs=(remaining,)) as pool:
-        listings = {repo: pool.submit(listing, repo) for repo in repos}
-        if pending and os.environ.get('WUWEI_OWNER', '').strip() and guards.GITHUB(root):
-            login = pool.submit(_login)
-            for answer in [pool.submit(_answered, root, group, login) for group in pending.values()]:
-                answer.result()
+                return not cache, gh.run(args) if tick is None else gh.run(args, timeout=left)
+    def start(key, fn, *args):
+        def run():
+            gh.remaining.set(remaining)
+            try:
+                future.set_result(fn(*args))
+            except BaseException as exc:
+                future.set_exception(exc)
+        if key not in reads:
+            future = reads[key] = futures.Future()
+            threading.Thread(target=run, daemon=True).start()
+        return reads[key]
+    for repo in repos:
+        start(repo, listing, repo)
+    if pending and os.environ.get('WUWEI_OWNER', '').strip() and guards.GITHUB(root):
+        for key in pending.keys() - reads.keys():
+            start(key, _answered, root, pending[key], start(None, _login))
+    futures.wait(reads.values(), timeout=None if tick is None else max(0, tick - time.monotonic()))
+    ready = {k: reads.pop(k).result() for k in list(reads) if reads[k].done()}
+    for key in pending.keys() & ready.keys():
+        for write in ready[key]:
+            write()
     ledger, cursor = ws.ledger(root), cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
     for row in reversed(ledger):
@@ -310,20 +313,21 @@ def _due(root, deadline):
         with contextlib.suppress(ValueError):
             if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
                 current[f'reply {item["id"]} due'] = item['due']
-    for repo, listing_result in listings.items():
+    for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
-        if not isinstance(prs := listing_result.result(), list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
+        baseline, prs = ready.get(repo) or (False, None)
+        if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
             current.update((k, v) for k, v in cache.get('current', {}).items() if k.startswith(repo + '#'))
             prs = []
         for pr in prs:
             if ids & board.names(root, pr, repo):
                 key = f'{repo}#{pr["number"]} changed'
                 current[key] = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
-                if cache and old.get(key) != current[key]:
-                    ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
-                if not cache:  # the first listing establishes the baseline
+                if baseline:  # the first listing can finish several polls later
                     seen[key] = current[key]
+                elif old.get(key) != current[key]:
+                    ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
         if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
             ws.cache_put(root, evidence.pr_key(repo), None)
         reasons.extend(sorted(old.keys() - current.keys()))
@@ -331,7 +335,6 @@ def _due(root, deadline):
     if cache.get('current') != current or cache.get('latest') != latest:
         ws.cache_put(root, 'watch', {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
     return reasons + [k for k in current if current[k] != seen.get(k)]
-
 def cmd_watch(args):
     root = _root()
     if args.extend and (args.wait or args.due or args.ack):
@@ -340,15 +343,15 @@ def cmd_watch(args):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
     if args.wait or args.due:
         deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
-        while True:
-            start = time.monotonic()
-            if reasons := _due(root, min(deadline, start + 29) if args.wait else deadline):  # 30s to resample + 29s for all reads
+        reads = {}
+        while time.monotonic() < deadline:
+            tick = min(deadline, time.monotonic() + 30) if args.wait else None
+            if reasons := _due(root, deadline, tick, reads):
                 return print(*reasons, sep='\n')
             if args.due:
                 return
-            time.sleep(max(0, min(start + 30, deadline) - time.monotonic()))
-            if time.monotonic() >= deadline:
-                return
+            time.sleep(max(0, tick - time.monotonic()))
+        return
     if args.extend and not args.source:
         raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
@@ -364,8 +367,7 @@ def cmd_watch(args):
             ws.cache_put(root, 'watch', dict(seen=jobs, current=jobs))
     if args.ack:
         return
-    passes = ws.rows(root, 'watch.pass')
-    open_replies = board.replies(root)
+    passes, open_replies = ws.rows(root, 'watch.pass'), board.replies(root)
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
 
@@ -386,7 +388,6 @@ def cmd_evidence(args):
     print(json.dumps(gaps, indent=1) if args.json else '\n'.join(
         f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0
-
 def cmd_sent(args):
     root = _root()
     ws.record(root, 'sent', {'tool': 'outside the session', 'refs': [args.pr.lower()], 'link': args.link})
@@ -408,7 +409,6 @@ def cmd_doctor(args):
     for name, status, detail in rows:
         print(f'{status:<5} {name}: {detail}')
     return 2 if any(s == 'fail' for _, s, _ in rows) else 1 if any(s == 'warn' for _, s, _ in rows) else 0
-
 def cmd_agents(args):
     if args.action == 'build':
         agents.build(ws.PLUGIN)
