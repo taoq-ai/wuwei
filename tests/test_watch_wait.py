@@ -1,4 +1,6 @@
+import contextlib
 import datetime
+import threading
 import json
 import time
 
@@ -235,3 +237,110 @@ def test_owner_lookup_shares_wait_deadline(root, watch, monkeypatch):
     monkeypatch.setattr(subprocess, 'run', lookup)
     assert watch('--wait', '--max', '5s') == []
     assert calls == [5] and sum(elapsed) == 5
+
+
+@pytest.mark.parametrize('source', ['first', 'last', 'head', 'answer', 'stalled', 'job', 'seat', 'prompt', 'reply', 'notice', 'end'])
+def test_slow_poll_worst_case(root, watch, projects, monkeypatch, fake, source):
+    """Change just after sampling. Concurrent reads share elapsed time, serial reads pay it each time."""
+    from test_ask_in import ask, comment
+
+    repos = [f'acme/app{n}' for n in range(4)]
+    write_plan(root, [{'id': f'I-{n}', 'repo': repo} for n, repo in enumerate(repos)])
+    prs = {repo: make_pr() | {'body': f'WUWEI-Item: I-{n}', 'isDraft': True} for n, repo in enumerate(repos)}
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [prs[args[3]]])
+    now = datetime.datetime(2020, 1, 1, 18, 29, 59).astimezone()
+    if source == 'end':
+        now += datetime.timedelta(minutes=30)
+    clock = [0]
+    monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(seconds=clock[0]))
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
+    def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(time, 'sleep', sleep)
+    if source in ('notice', 'end'):
+        monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    if source == 'reply':
+        reply = plan.owe(root, 'thread', 'question', 'author', due=(now + datetime.timedelta(seconds=1)).isoformat())
+    watch('--due')
+    watch('--ack', 'baseline')
+    questions = source in ('head', 'answer')
+    if questions:
+        monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+        ws.set_config(root, 'allow', 'owner-on-github')
+        for n in (7, 8):
+            ask(root, fake, 'scope: proceed?', item=None, number=n, qid=f'q{n}')
+    target = repos[-1] if source == 'last' else repos[0]
+    reason = {'answer': 'owner answer', 'prompt': 'owner answer', 'seat': 'worker finished',
+              'notice': 'day end notice', 'end': 'day ended', 'job': 'job slow completed'}.get(source, f'{target}#42 changed')
+    if source == 'reply':
+        reason = f'reply {reply["id"]} due'
+    starts = {}
+    wave = threading.Barrier(len(repos) + 3 * questions, timeout=1)
+
+    def read(args, timeout=30, **kw):
+        if args[:2] == ['api', 'graphql']:
+            return fake(args)
+        key = args[3] if args[0] == 'pr' else args[1].split('?')[0]
+        start = clock[0]
+        starts.setdefault(key, []).append(start)
+        if args[0] == 'pr':
+            result = [prs[key].copy()]
+            if start and key == target and source in ('first', 'last', 'head', 'stalled'):
+                result[0].update({'headRefOid': 'new'} if source == 'head' else {'isDraft': False})
+        else:
+            result = list(fake(args)) if key != 'user' else fake(args)
+            if start and source == 'answer' and '/8/' in key:
+                result.append(comment(101, 'the-owner', 'Approve q8', number=8))
+        with contextlib.suppress(threading.BrokenBarrierError):  # serial reads advance the clock one at a time
+            wave.wait()
+        if not start and key == target:
+            if source == 'job':
+                job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/slow.json'
+                job.parent.mkdir(parents=True)
+                job.write_text('{"status":"completed"}')
+            if source == 'seat':
+                ws.record(root, 'seat.stopped', {'agent': 'worker'})
+            if source == 'prompt':
+                ws.record(root, 'prompt', {'answers': {'question': 'yes'}})
+        if source == 'stalled' and key == repos[-1]:
+            clock[0] = start + timeout
+            raise gh.GhError('timeout')
+        clock[0] = max(clock[0], start + (22 if questions else 20))
+        return result
+
+    monkeypatch.setattr(gh, 'run', read)
+    assert watch('--wait', '--max', '3m') == [reason]
+    assert clock[0] < 60, starts
+    if source in ('first', 'last', 'head', 'answer', 'stalled'):
+        assert len(starts) == wave.parties
+        assert all(times == [0, 30] for times in starts.values()), starts
+
+
+def test_short_wait_limits_every_listing(root, watch, monkeypatch):
+    write_plan(root, [{'id': 'A', 'repo': 'acme/app'}])
+    calls = []
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(calls))
+    monkeypatch.setattr(time, 'sleep', lambda seconds: calls.append(seconds) if seconds else None)
+    monkeypatch.setattr(gh, 'run', lambda args, timeout=30: calls.append(timeout) or [])
+    assert watch('--wait', '--max', '5s') == []
+    assert calls == [5]
+
+
+def test_job_stops_followup_reads(root, watch, projects, monkeypatch):
+    import subprocess
+
+    ws.set_config(root, 'allow', 'owner-on-github')
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    ws.record(root, 'ask.posted', {'id': 'q1', 'url': 'unavailable'})
+    job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/slow.json'
+    job.parent.mkdir(parents=True)
+    calls = []
+
+    def lookup(args, **kwargs):
+        calls.append(args[2])
+        job.write_text('{"status":"completed"}')
+        raise subprocess.TimeoutExpired(args, 20)
+
+    monkeypatch.setattr(subprocess, 'run', lookup)
+    assert watch('--wait') == ['job slow completed']
+    assert calls == ['user']

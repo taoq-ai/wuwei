@@ -1,6 +1,7 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import datetime
 import hashlib
@@ -154,19 +155,23 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
 
-def _answered(root):
+def _login():
+    try:
+        return gh.login()
+    except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
+        return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+
+def _answered(root, questions=None, login=None):
     """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
     owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
-    try:
-        me = owner and guards.GITHUB(root) and gh.login()  # once per pass
-    except gh.GhError:  # GET /user and the GraphQL viewer both refused: host setup names the bot login
-        me = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
-    if owner and guards.GITHUB(root) and not me:  # an unknown writer login is never read as the owner
+    if not owner or not guards.GITHUB(root):
+        return []
+    if not login and not (me := _login()):
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
     edited = 'query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}'
-    for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if owner and guards.GITHUB(root) else ():
+    for d in questions or [r['data'] for r in ws.rows(root, 'ask.posted')]:
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
         if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
             continue
@@ -176,6 +181,8 @@ def _answered(root):
         allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key else ''} - {''}
         try:
             comments = read[(repo, n)] = read.get((repo, n)) or gh.pages(f'repos/{repo}/issues/{n}/comments')  # each issue once per pass
+            if login and not (me := login.result()):  # never accept an answer with an unknown writer login
+                return []
             asked = next(c['created_at'] for c in comments if str(c['id']) == at[3])
             for c in [c for c in comments if qid.lower() in str(c.get('body')).lower() and str(c['id']) != at[3]] + [
                     r for r in (gh.pages(f'repos/{repo}/pulls/{n}/reviews') if bound else ()) if r.get('state') == 'APPROVED']:
@@ -199,7 +206,6 @@ def _answered(root):
         except (gh.GhError, KeyError, TypeError, StopIteration) as exc:  # nothing recorded: the next pass reads it again
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
     return out
-
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
 
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
@@ -253,11 +259,9 @@ def cmd_idle(args):
         return 2
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
-
 def _watch_cache(root):
     data = ws.cache_get(root, 'watch', float('inf'))
     return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
-
 def _jobs():
     jobs = {}
     state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
@@ -267,22 +271,30 @@ def _jobs():
         if isinstance(job := ws.read_json(path), dict) and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
             jobs[f'job {path.stem} {status}'] = path.parent.parent.name
     return jobs
-
 def _due(root, deadline):
     cache = _watch_cache(root)
     seen, current, reasons = cache.get('seen', {}), {}, []
+    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
+    repos = sorted({i['repo'] for i in items if i.get('repo')})
+    done = {r['data'].get('id') for r in ws.rows(root, 'prompt')}
+    pending = {}
+    for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
+        pending.setdefault(str(d.get('url')).split('#')[0], []).append(d)
     def remaining():
-        if any(seen.get(k) != v for k, v in _jobs().items()):
-            return 0
-        return deadline - time.monotonic()
-    token = gh.remaining.set(remaining)
-    try:
-        if {r['data'].get('id') for r in ws.rows(root, 'ask.posted')} - {r['data'].get('id') for r in ws.rows(root, 'prompt')}:
-            _answered(root)
-    finally:
-        gh.remaining.reset(token)
-    ledger = ws.ledger(root)
-    cursor = cache.get('cursor')
+        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else deadline - time.monotonic()
+    def listing(repo):
+        args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
+        with contextlib.suppress(gh.GhError):
+            if (left := remaining()) > 0:
+                return gh.run(args, timeout=left) if left < 30 else gh.run(args)
+    # Start every source together. A slow login must not hold up comments or PRs.
+    with ThreadPoolExecutor(len(repos) + len(pending) + 1, initializer=gh.remaining.set, initargs=(remaining,)) as pool:
+        listings = {repo: pool.submit(listing, repo) for repo in repos}
+        if pending and os.environ.get('WUWEI_OWNER', '').strip() and guards.GITHUB(root):
+            login = pool.submit(_login)
+            for answer in [pool.submit(_answered, root, group, login) for group in pending.values()]:
+                answer.result()
+    ledger, cursor = ws.ledger(root), cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
     for row in reversed(ledger):
         if cursor is not None and row.get('hash') == cursor or cursor is None and row.get('kind') == 'watch.pass':
@@ -294,21 +306,14 @@ def _due(root, deadline):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
-    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
     for item in items:
         with contextlib.suppress(ValueError):
             if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
                 current[f'reply {item["id"]} due'] = item['due']
-    for repo in sorted({i['repo'] for i in items if i.get('repo')}):
+    for repo, listing_result in listings.items():
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
-        try:
-            left = remaining()
-            args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
-            prs = gh.run(args, timeout=left) if 0 < left < 30 else gh.run(args) if left > 0 else None
-        except gh.GhError:
-            prs = None
-        if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
+        if not isinstance(prs := listing_result.result(), list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
             current.update((k, v) for k, v in cache.get('current', {}).items() if k.startswith(repo + '#'))
             prs = []
         for pr in prs:
@@ -337,7 +342,7 @@ def cmd_watch(args):
         deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
         while True:
             start = time.monotonic()
-            if reasons := _due(root, deadline):
+            if reasons := _due(root, min(deadline, start + 29) if args.wait else deadline):  # 30s to resample + 29s for all reads
                 return print(*reasons, sep='\n')
             if args.due:
                 return
@@ -425,7 +430,6 @@ def main(argv=None):
             subparser.add_argument(flag, action='store_true')
         subparser.set_defaults(func=func)
         return subparser
-
     actions = {'show': '[id]: the ranked plan, or one item as JSON', 'add': '<id> "<title>" | --from <file>',
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
@@ -468,16 +472,13 @@ def main(argv=None):
         root = _root()
         data = ws.set_config(root, args.key, args.value) if args.key else ws.config(root)
         print('\n'.join(f'{k} = {json.dumps(v)}' for k, v in data.items()))
-
     p = command('config', config, help='show, or set one of the seven keys')
     for name in ('key', 'value'):
         p.add_argument(name, nargs='?')
-
     def verify(_):
         broken = ws.verify(_root())
         print(f'ledger broken at {", ".join(broken)}' if broken else 'ledger intact')
         return bool(broken)
-
     command('verify', verify, help='check the ledger hash chain')
     command('sent', cmd_sent, 'pr', 'link', help='record a review request (pr: owner/repo#number) posted outside the session, with its link')
     p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (allow owner-on-github)')
