@@ -270,3 +270,12 @@ def test_the_answer_is_recorded_before_the_item_is_restored(root, parked, monkey
     with pytest.raises(OSError):
         cli.main(['watch'])
     assert plan.find(root, 'A')['status'] == 'parked'  # the next pass reads the answer again
+
+
+@pytest.mark.parametrize('args', [('--record', 'checked'), ('--due',), ('--wait', '--max', '1s')])
+def test_watch_collects_parked_answer(root, parked, capsys, args):
+    ask(root, parked, 'scope: also cover B?')
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
+    assert cli.main(['watch', *args]) == 0
+    assert plan.find(root, 'A')['status'] == 'open'
+    assert ('last pass:' if '--record' in args else 'owner answer') in capsys.readouterr().out

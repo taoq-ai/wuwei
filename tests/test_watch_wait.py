@@ -24,7 +24,12 @@ def test_job_completion_wakes_and_stays_due_until_recorded(watch, projects, monk
     job.parent.mkdir(parents=True)
     job.write_text(json.dumps({'status': 'running'}))
     (job.parent / 'partial.json').write_text('{')
+    elapsed = []
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(elapsed))
+
     def finish(seconds):
+        elapsed.append(seconds)
+        assert sum(elapsed) <= 60
         assert 30 <= seconds <= 60
         job.write_text(json.dumps({'status': 'completed'}))
     monkeypatch.setattr(time, 'sleep', finish)
@@ -43,7 +48,7 @@ def test_quiet_heartbeat_reads_no_board_or_answers(root, watch, monkeypatch, arg
     assert watch('--wait', *args) == [] and sum(elapsed) == 3600
     assert all(30 <= n <= 60 for n in elapsed[1:])
     assert watch('--due') == []
-    watch('--record', 'nothing changed')
+    watch('--ack', 'nothing changed')
     assert ws.rows(root, 'watch.pass')[-1]['data']['summary'] == 'nothing changed'
 
 
@@ -51,11 +56,16 @@ def test_only_planned_pr_changes_wake(root, watch, monkeypatch):
     write_plan(root, [{'id': 'I-1', 'repo': 'acme/app', 'status': 'open'}])
     pr = make_pr(checks=None)
     prs = [pr, make_pr(9, body='', head='other') | {'headRefName': 'other'}]
-    def listing(args):
-        assert args[:2] == ['pr', 'list'] and 'statusCheckRollup' in args[-1]
+    def listing(args, **kwargs):
+        assert args[:2] == ['pr', 'list'] and 'statusCheckRollup' in args[-1] and 'isDraft' in args[-1]
         return prs
     monkeypatch.setattr(gh, 'run', listing)
+    elapsed = []
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(elapsed))
+
     def finish(seconds):
+        elapsed.append(seconds)
+        assert sum(elapsed) <= 60
         assert seconds <= 60
         pr.update(statusCheckRollup=make_pr()['statusCheckRollup'])
     monkeypatch.setattr(time, 'sleep', finish)
@@ -76,7 +86,7 @@ def test_only_planned_pr_changes_wake(root, watch, monkeypatch):
 
 
 def test_local_events_once(root, watch, monkeypatch):
-    watch('--record', 'nothing changed')
+    watch('--ack', 'nothing changed')
     ws.record(root, 'seat.stopped', {'agent': 'worker'})
     ws.record(root, 'prompt', {'answers': {'question': 'yes'}})
     reply = plan.owe(root, 'thread', 'question', 'author', within='0m')
@@ -92,6 +102,7 @@ def test_short_pass_and_dynamic_schedule():
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
     assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status --all')
+    assert 'watch --ack "nothing changed"' in skill
     assert 'wuwei-rules' in skill and 'without a delivery receipt' in rules
 
 
@@ -106,7 +117,7 @@ def test_record_acknowledges_existing_jobs(watch, projects):
 def test_new_answer_during_a_pass_is_still_due(root, watch):
     assert watch('--due') == []
     ws.record(root, 'prompt', {'answers': {'question': 'yes'}})
-    watch('--record', 'nothing changed')
+    watch('--ack', 'nothing changed')
     assert watch('--due') == ['owner answer']
 
 
@@ -120,11 +131,15 @@ def test_deadline_uses_offset_and_handles_partial_state(root, watch, monkeypatch
 
 def test_a_failed_listing_does_not_close_a_pr(root, watch, monkeypatch):
     write_plan(root, [{'id': 'I-1', 'repo': 'acme/app', 'status': 'open'}])
-    monkeypatch.setattr(gh, 'run', lambda args: [make_pr()])
+    pr = make_pr()
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [pr])
     assert watch('--due') == []
-    monkeypatch.setattr(gh, 'run', lambda args: 'unreadable')
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: 'unreadable')
     assert watch('--due') == []
-    monkeypatch.setattr(gh, 'run', lambda args: [])
+    watch('--record', 'checked')
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [pr])
+    assert watch('--due') == []
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [])
     assert watch('--due') == ['acme/app#42 changed']
 
 
@@ -150,3 +165,73 @@ def test_job_link_outside_state_is_ignored(projects, watch, root):
     except OSError:
         pytest.skip('links unavailable')
     assert watch('--due') == []
+
+
+@pytest.mark.parametrize('finish', [True, False])
+def test_slow_listings_respect_deadlines(root, watch, projects, monkeypatch, finish):
+    write_plan(root, [{'id': str(n), 'repo': f'acme/app{n}'} for n in range(2)])
+    job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/slow.json'
+    job.parent.mkdir(parents=True)
+    elapsed = []
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(elapsed))
+    monkeypatch.setattr(time, 'sleep', elapsed.append)
+
+    def listing(args, **kwargs):
+        if finish:
+            job.write_text(json.dumps({'status': 'completed'}))
+        elapsed.append(10)
+        return []
+
+    monkeypatch.setattr(gh, 'run', listing)
+    assert watch('--wait') == (['job slow completed'] if finish else [])
+    if finish:
+        assert sum(elapsed) <= 60
+    else:
+        assert sum(elapsed) == 3600
+
+
+@pytest.mark.parametrize('change', [dict(headRefOid='next'), dict(isDraft=False)])
+def test_pending_pr_survives_unreadable_listing(root, watch, monkeypatch, change):
+    write_plan(root, [{'id': 'I-1', 'repo': 'acme/app'}])
+    pr = make_pr() | dict(isDraft=True)
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [pr])
+    assert watch('--due') == []
+    pr.update(change)
+    assert watch('--wait', '--max', '1s') == ['acme/app#42 changed']
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: None)
+    assert watch('--due') == ['acme/app#42 changed']
+
+
+def test_record_can_extend_and_report(root, watch):
+    lines = watch('--record', 'checked', '--extend', '1h', '--source', 'session')
+    assert 'last pass:' in lines[-1] and ws.rows(root, 'day.extended')
+
+
+def test_unlinked_pr_matching_scales_per_pr(root, watch, monkeypatch):
+    write_plan(root, [{'id': str(n), 'repo': 'acme/app'} for n in range(10)])
+    monkeypatch.setattr(gh, 'run', lambda args, **kw: [make_pr(n, body='') for n in range(10)])
+    reads, items = [], plan.items
+    monkeypatch.setattr(plan, 'items', lambda root: reads.append(root) or items(root))
+    assert watch('--due') == []
+    assert len(reads) <= 21
+
+
+def test_owner_lookup_shares_wait_deadline(root, watch, monkeypatch):
+    import subprocess
+
+    ws.set_config(root, 'allow', 'owner-on-github')
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    ws.record(root, 'ask.posted', {'id': 'q1', 'url': 'unavailable'})
+    elapsed, calls = [], []
+    monkeypatch.setattr(time, 'monotonic', lambda: sum(elapsed))
+    monkeypatch.setattr(time, 'sleep', elapsed.append)
+
+    def lookup(args, timeout, **kwargs):
+        assert args[:3] == ['gh', 'api', 'user']
+        calls.append(timeout)
+        elapsed.append(timeout)
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    monkeypatch.setattr(subprocess, 'run', lookup)
+    assert watch('--wait', '--max', '5s') == []
+    assert calls == [5] and sum(elapsed) == 5

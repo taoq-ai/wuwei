@@ -352,3 +352,12 @@ def test_a_ledger_time_at_the_calendar_edge_is_no_day_and_crashes_nothing(root, 
     assert ws.day_of(edge[0]['ts']) in ('', '0001-01-01') and ws.rows(root, 'plan.pass', '2026-12-02') == []
     from wuwei import hook
     assert hook.closed(root) is False and report.since_checkpoint(root, '2026-12-02') == []
+
+
+def test_quiet_watch_wakes_for_extension_window(root, fake, posted, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    write_plan(root, [])
+    monkeypatch.setattr(ws, 'now', lambda: at(18, 30))
+    assert cli.main(['watch', '--due']) == 0
+    assert 'day end notice' in capsys.readouterr().out
+    assert cli.main(['watch']) == 0 and len(notice(posted)) == 1

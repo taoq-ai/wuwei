@@ -1,15 +1,20 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
+from contextvars import ContextVar
 import json
 import re
 import subprocess
 from urllib.parse import quote
+
+remaining = ContextVar('remaining', default=None)
 
 class GhError(Exception):
     pass
 
 def run(args, timeout=30, input=None):
     """gh <args>; parsed JSON when the output is JSON, else the text. Tests replace this function."""
+    if (budget := remaining.get()) and (timeout := min(timeout, budget())) <= 0:
+        raise GhError('watch poll ended')
     try:
         done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False, input=input)
     except (OSError, subprocess.SubprocessError) as exc:

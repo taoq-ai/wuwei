@@ -118,6 +118,10 @@ def release(repo, pr):
             m[1] == 'version' or f['path'] == '.release-please-manifest.json') for x in f['patch'].split('\n') if x[:1] in ('+', '-'))
     return bool(files) and all(not f.get('renamed') and (f['path'] == 'CHANGELOG.md' or f['path'] in allowed and bumped(f)) for f in files)
 
+def pr_key(repo, number=None):
+    slug = repo.replace('/', '__')
+    return f'prs-{slug}' if number is None else f'pr-{slug}-{number}'
+
 def _cached(root, name, read, max_age=86400):
     value = ws.cache_get(root, name, max_age)
     return ws.cache_put(root, name, read()) if value is None else value
@@ -437,7 +441,7 @@ def gaps(root, repo, number, listed=None):
     """What a PR lacks. Given its open-list summary, the host reads (the PR, its spec artifacts, its threads) come from the
     cache while its head and update time hold and its CI had settled, so a warm board reads only what moved (#1161)."""
     try:
-        name, sig = f'pr-{repo.replace("/", "__")}-{number}', listed and [listed.get('headRefOid'), listed.get('updatedAt')]
+        name, sig = pr_key(repo, number), listed and [listed.get('headRefOid'), listed.get('updatedAt')]
         hit = (sig and ws.cache_get(root, name, PR_TTL)) or {}
         hit = hit if hit.get('sig') == sig else {}
         pr = hit.get('pr') or gh.pr(repo, number)

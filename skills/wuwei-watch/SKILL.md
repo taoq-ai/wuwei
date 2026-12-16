@@ -13,7 +13,7 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
 
 ## Pass
 
-1. Run `wuwei watch --due`. If empty, run `wuwei watch --record "nothing changed"`
+1. Run `wuwei watch --due`. If empty, run `wuwei watch --ack "nothing changed"`
    and end silently with no further reads.
 2. Run `wuwei watch` and `wuwei status --all`. Act on verified owner answers.
    Ignore rejected replies. Answer owed threads oldest due first, checking receipts
@@ -27,6 +27,6 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    next ScheduleWakeup), then run `wuwei close` and `wuwei sync`, or `/wuwei-close`
    for `full close due`. On exit 1 or 2, go on. When the queue is empty and
    `wuwei idle` exits 1 or 2, run a plan pass from the goals.
-5. Run `wuwei watch --record "<one line>"`. If nothing changed, record that silently.
+5. Run `wuwei watch --ack "<one line>"`. If nothing changed, record that silently.
 
 Optional, not a default: Sonnet 5.5 with `effort: medium` for the pass.

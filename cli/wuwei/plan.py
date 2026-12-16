@@ -17,10 +17,8 @@ SHOWN = ('title', 'goal', 'repo', 'tier', 'promise', 'acceptance')  # what an ow
 HOSTS = ('agent', 'session')  # where an item's builder runs: an Agent-tool seat here, or its own session; gates always here
 _held = threading.local()  # the handle this thread holds the plan lock with (lock); closed once it lets go
 
-
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
-
 
 def items(root, strict=False):  # strict, for a writer: a plan.json present but unreadable raises, so it is never replaced
     try:
@@ -29,7 +27,6 @@ def items(root, strict=False):  # strict, for a writer: a plan.json present but 
         if strict and not isinstance(exc, FileNotFoundError):  # only a missing file starts an empty plan
             raise ValueError(f'{_path(root)} is not a readable plan ({exc}); fix or restore it, nothing written') from exc
         return []
-
 
 @contextlib.contextmanager
 def lock(root):  # the rows, for one plan writer at a time from this read through the replace (#1351); no network call under it
@@ -42,10 +39,8 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
 
-
 def find(root, item_id):
     return next((item for item in items(root) if item.get('id', '').lower() == str(item_id).lower()), None)
-
 
 def delay(framework, scores):  # the cost of delay: the score's numerator
     if framework == 'wsjf':
@@ -56,10 +51,8 @@ def delay(framework, scores):  # the cost of delay: the score's numerator
         raise ValueError(f'RICE needs positive {", ".join(missing)}')
     return scores['reach'] * scores['impact'] * scores['confidence']
 
-
 def score(framework, scores, waiting=0):
     return round((delay(framework, scores) + waiting) / scores['size' if framework == 'wsjf' else 'effort'], 2)
-
 
 def cost(item, rows, days=None):
     """The score now: WSJF time criticality one Fibonacci step higher per day in progress (days by id), plus the cost of
@@ -76,7 +69,6 @@ def cost(item, rows, days=None):
     except (ValueError, KeyError, TypeError):
         return item.get('score', 0)
 
-
 def save(root, rows):
     for row in rows:
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
@@ -86,22 +78,18 @@ def save(root, rows):
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
 
-
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root):  # None for a file here or there that is not a plan: never replaced here; sync keeps or takes it whole, as before
         return save(root, list({r['id']: r for r in sorted(json.loads(data)['items'] + json.loads(_path(root).read_bytes())['items'], key=lambda r: r.get('changed') or '')}.values())) or True
-
 
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
         raise ValueError(f'{other} is already expedite: at most one expedite item is in progress; free the slot with '
                          f'wuwei plan done {other} --reason "<what finished it>", or wuwei plan park {other} --reason "<why it waits>"')
 
-
 # The names a lead may give its scores, mapped to the framework's own.
 ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time',
            'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
-
 
 def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent'):
     """Add an item, or update it in place when its id is already in the plan (a parked or dropped item reopens); every seat reads its promise and acceptance here."""
@@ -136,7 +124,6 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')})
         return item
 
-
 def add_from(root, path):
     """Add the lead's candidates from its JSON file: a list, or {"candidates": [...]}."""
     data = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -148,7 +135,6 @@ def add_from(root, path):
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
                 c.get('class'), c.get('after') or (), c.get('host') or 'agent') for c in rows]
 
-
 def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
@@ -159,10 +145,8 @@ def mark(root, item_id, status, reason='', **fields):
         ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason})
         return item
 
-
 def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
     return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})
-
 
 def followup(root, title, repo, goal, why):
     """A small item the process owes itself, such as closing an accepted exception."""
@@ -172,10 +156,8 @@ def followup(root, title, repo, goal, why):
         save(root, [{**r, 'approved': True} if r['id'] == item['id'] else r for r in items(root, strict=True)])  # the owner accepted the exception
         return item
 
-
 def digest(rows):  # the open items an Approve would approve, as a plan question shows them (#1349)
     return ws._digest({'shown': {str(r.get('id')): [r.get(k) for k in SHOWN] for r in rows if r.get('status', 'open') == 'open' and not r.get('approved')}})[:12]
-
 
 def approve(root, answer, line='', goals=(), shown=None):
     """The owner approved every open item, None when shown (its question's digest) is no longer the plan's; with the view line, auto-approve did, for waiting items on goals (#1291)."""
@@ -189,7 +171,6 @@ def approve(root, answer, line='', goals=(), shown=None):
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
             ws.cache_put(root, 'board', None)
         return ids
-
 
 def owe(root, where, what, who, within='4h', due=None):
     """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place; a send there closes it (hook.post_tool)."""

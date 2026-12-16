@@ -115,7 +115,7 @@ def _ask(root, args):
         raise ValueError(f'wuwei ask needs allow = ["owner-on-github"], WUWEI_OWNER (the owner login), an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
     try:
-        if not (pr := item and next((p for p in gh.open_prs(repo) if board.names(root, p, repo, item['id'])), None)) and bound:  # yes: an approval at its head
+        if not (pr := item and next((p for p in gh.open_prs(repo) if item['id'].lower() in board.names(root, p, repo)), None)) and bound:  # yes: an approval at its head
             raise ValueError(f'{cls} is answered by an approving review at the head of the item\'s open PR, and {item_id[0] if item else "no item"} has none; nothing posted')
         issue = item and not pr and next((int(n) for n in (item.get('issue'), item['id']) if re.fullmatch('[0-9]+', str(n))), 0)  # never a #n in prose
         pinned = not (pr or issue) and next((r['data']['issue'] for r in reversed(ws.rows(root, 'ask.pinned')) if r['data'].get('repo') == repo), 0)
@@ -258,9 +258,29 @@ def _watch_cache(root):
     data = ws.cache_get(root, 'watch', float('inf'))
     return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
 
-def _due(root):
+def _jobs():
+    jobs = {}
+    state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
+    for path in state.glob('*/jobs/*.json'):
+        if not path.is_file() or not path.resolve().is_relative_to(state.resolve()):
+            continue
+        if isinstance(job := ws.read_json(path), dict) and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
+            jobs[f'job {path.stem} {status}'] = path.parent.parent.name
+    return jobs
+
+def _due(root, deadline):
     cache = _watch_cache(root)
     seen, current, reasons = cache.get('seen', {}), {}, []
+    def remaining():
+        if any(seen.get(k) != v for k, v in _jobs().items()):
+            return 0
+        return deadline - time.monotonic()
+    token = gh.remaining.set(remaining)
+    try:
+        if {r['data'].get('id') for r in ws.rows(root, 'ask.posted')} - {r['data'].get('id') for r in ws.rows(root, 'prompt')}:
+            _answered(root)
+    finally:
+        gh.remaining.reset(token)
     ledger = ws.ledger(root)
     cursor = cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
@@ -271,71 +291,76 @@ def _due(root):
             reasons.append(f'{row.get("data", {}).get("agent", "worker")} finished')
         if row.get('kind') == 'prompt' and row.get('data', {}).get('answers'):
             reasons.append('owner answer')
-    state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
-    for path in state.glob('*/jobs/*.json'):
-        if not path.is_file() or not path.resolve().is_relative_to(state.resolve()):
-            continue
-        if isinstance(job := ws.read_json(path), dict) and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
-            current[f'job {path.stem} {status}'] = path.parent.parent.name
     now = ws.now()
-    if (end := ws.day_end(root)) and now >= end:
-        current['day ended'] = end.isoformat()
+    if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
+        current['day ended' if now >= end else 'day end notice'] = end.isoformat()
     items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
     for item in items:
         with contextlib.suppress(ValueError):
             if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
                 current[f'reply {item["id"]} due'] = item['due']
     for repo in sorted({i['repo'] for i in items if i.get('repo')}):
+        ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
         try:
-            prs = gh.run(['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,statusCheckRollup,reviews'])
+            left = remaining()
+            args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
+            prs = gh.run(args, timeout=left) if 0 < left < 30 else gh.run(args) if left > 0 else None
         except gh.GhError:
             prs = None
         if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
-            current.update(old)
-            continue
+            current.update((k, v) for k, v in cache.get('current', {}).items() if k.startswith(repo + '#'))
+            prs = []
         for pr in prs:
-            if any(board.names(root, pr, repo, i['id']) for i in items if i.get('repo') == repo):
+            if ids & board.names(root, pr, repo):
                 key = f'{repo}#{pr["number"]} changed'
-                current[key] = hashlib.sha256(json.dumps([pr.get(k) for k in ('headRefOid', 'statusCheckRollup', 'reviews')], sort_keys=True).encode()).hexdigest()
+                current[key] = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
                 if cache and old.get(key) != current[key]:
-                    ws.cache_put(root, f'pr-{repo.replace("/", "__")}-{pr["number"]}', None)
+                    ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
                 if not cache:  # the first listing establishes the baseline
                     seen[key] = current[key]
         if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
-            ws.cache_put(root, 'prs-' + repo.replace('/', '__'), None)
+            ws.cache_put(root, evidence.pr_key(repo), None)
         reasons.extend(sorted(old.keys() - current.keys()))
+    current.update(_jobs())
     if cache.get('current') != current or cache.get('latest') != latest:
         ws.cache_put(root, 'watch', {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
     return reasons + [k for k in current if current[k] != seen.get(k)]
 
 def cmd_watch(args):
     root = _root()
+    if args.extend and (args.wait or args.due or args.ack):
+        raise ValueError('--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
     if args.wait or args.due:
-        deadline = time.monotonic() + (int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else 0)
+        deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
         while True:
-            if reasons := _due(root):
+            start = time.monotonic()
+            if reasons := _due(root, deadline):
                 return print(*reasons, sep='\n')
-            if (left := deadline - time.monotonic()) <= 0:
+            if args.due:
                 return
-            time.sleep(min(30, left))
-    if args.record:
-        cache = _watch_cache(root)
-        if args.record != 'nothing changed' and not cache:
-            _due(root)
-            cache = _watch_cache(root)
-        ws.record(root, 'watch.pass', {'summary': args.record})
-        if cache:
-            ws.cache_put(root, 'watch', dict(cache, seen=cache['current'], cursor=cache.get('latest')))
-        return
+            time.sleep(max(0, min(start + 30, deadline) - time.monotonic()))
+            if time.monotonic() >= deadline:
+                return
     if args.extend and not args.source:
         raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
-    (said := _answered(root) + _day(root)) and print('\n'.join(said))
+    if not args.ack and (said := _answered(root) + _day(root)):
+        print('\n'.join(said))
+    if summary := args.record or args.ack:
+        cache = _watch_cache(root)
+        ws.record(root, 'watch.pass', {'summary': summary})
+        if cache:
+            ws.cache_put(root, 'watch', dict(cache, seen=cache['current'], cursor=cache.get('latest')))
+        elif args.record:
+            jobs = _jobs()
+            ws.cache_put(root, 'watch', dict(seen=jobs, current=jobs))
+    if args.ack:
+        return
     passes = ws.rows(root, 'watch.pass')
-    open_replies = [r for r in board.replies(root)]
+    open_replies = board.replies(root)
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
 
@@ -470,11 +495,12 @@ def main(argv=None):
     p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')
     p.add_argument('--max', help='maximum wait (default 1h)')
     p.add_argument('--source', help='with --extend: where and when the owner said it')
+    p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
     p = p.add_mutually_exclusive_group()
     p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
     p.add_argument('--due', action='store_true', help='list reasons to run a pass')
     p.add_argument('--record', metavar='SUMMARY')
-    p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
+    p.add_argument('--ack', metavar='SUMMARY', help='record the observed pass silently')
     command('idle', cmd_idle, help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes')
     command('andon', cmd_andon, 'repo', '--reason', switches=('--clear',), help='pull the cord on one repository: no new builds there until cleared')
     p = command('agents', cmd_agents, help='check or build the role agents from the charters')
