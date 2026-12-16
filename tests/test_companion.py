@@ -124,11 +124,31 @@ def test_only_a_verdict_written_since_job_start_counts(root, monkeypatch, action
     note = hook.handle(root, 'PostToolUse', payload)
     assert not ws.rows(root, 'attest')
     reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
-    assert 'verdict file predates the job' in reason and reason in str(note)
+    assert 'verdict file predates the job' in reason
+    assert path.relative_to(root).as_posix() in reason and str(root) not in reason
+    assert reason in note['hookSpecificOutput']['additionalContext']
     path.write_text(verdict_text())
     os.utime(path, (start, start))
     hook.handle(root, 'PostToolUse', payload)
     assert ws.rows(root, 'attest')[0]['data']['agent'] == JOB
+
+
+def test_stale_verdict_path_is_masked(root, monkeypatch):
+    payload, path = records(root, monkeypatch)
+    os.utime(path, (1, 1))
+    (root / ws.DIR / 'canary').write_text('aaaaaaa')
+    note = hook.handle(root, 'PostToolUse', payload)
+    reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    assert 'quality-***.md' in reason and reason in note['hookSpecificOutput']['additionalContext']
+    assert 'aaaaaaa' not in reason and 'aaaaaaa' not in str(note)
+
+
+def test_missing_verdict_is_unreadable(root, monkeypatch):
+    payload, path = records(root, monkeypatch)
+    path.unlink()
+    note = hook.handle(root, 'PostToolUse', payload)
+    reason = ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    assert 'unreadable' in reason and reason in note['hookSpecificOutput']['additionalContext']
 
 
 @pytest.mark.parametrize('event, success', [('patch_apply_end', True), ('patch_apply_end', False), ('file_write', True), ('patch_apply_begin', True)])

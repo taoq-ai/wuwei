@@ -476,9 +476,9 @@ def _external_gate(root, payload, launch, job):
             raise ValueError
         role, why = name.strip(), f'last {source} final answer did not end with a verdict path'
         last = report.rstrip().rsplit('\n', 1)[-1]
-        target = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve()
-        why = 'verdict file predates the job'
+        target, why = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve(), 'unreadable verdict file'
         if not start.tzinfo or target.stat().st_mtime < start.timestamp():
+            why = f'verdict file predates the job: {Path(os.path.relpath(target, Path(root).resolve())).as_posix()}'
             raise ValueError
         why = 'job did not write the verdict file'
         if writes and not any((Path(meta.get('cwd', root)) / name).resolve() == target for e in writes
