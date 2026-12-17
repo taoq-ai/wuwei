@@ -25,11 +25,11 @@ def no_effort_or_model_variable(monkeypatch):
 
 
 def plan_item(root, tier='standard', repo='acme/app'):
-    write_plan(root, [{'id': 'I-1', 'title': 'change', 'goal': 'G-1', 'repo': repo, 'tier': tier, 'status': 'open', 'score': 3}])
+    write_plan(root, [{'id': 'I-1', 'title': 'change', 'goal': 'G-1', 'repo': repo, 'tier': tier, 'status': 'open', 'score': 3, 'promise': 'Build it', 'acceptance': ['returns 2']}])
 
 
 def launch(root, role, model=None, effort=None, prompt='Item: I-1\nBuild it.', tool='Agent'):
-    data = {'subagent_type': f'wuwei:{role}', 'description': role, 'prompt': prompt,
+    data = {'subagent_type': f'wuwei:{role}', 'description': role, 'prompt': prompt + ('\n> returns 2' if role.startswith('sentinel-') else ''),
             **({'model': model} if model else {}), **({'effort': effort} if effort else {})}
     return hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': tool, 'cwd': str(root), 'tool_input': data})
 
@@ -253,7 +253,7 @@ def test_a_launch_records_what_ran_what_was_asked_and_the_reason_and_the_attest_
         'model': 'claude-opus-5-5', 'asked': 'opus', 'effort': 'high', 'reason': 'conflict in logic', 'item': 'I-1'}
     path = root / ws.DIR / 'verdicts' / 'I-1' / 'quality.md'
     path.parent.mkdir(parents=True)
-    path.write_text(verdict_text(verdict='FIX', findings='- [high] src/app.py:9 blocks: yes. Failure: it drops a row'))
+    path.write_text(verdict_text(verdict='FIX', findings='- [high] src/app.py:9 blocks: yes. Failure: it drops a row') + '\n## Probes\n> returns 2')
     assert hook.handle(root, 'SubagentStop', launched({'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
                                                        'last_assistant_message': 'Verdict file: .wuwei/verdicts/I-1/quality.md',
                                                        'effort': {'level': 'high'}, 'cwd': str(root)})) is None
@@ -269,7 +269,7 @@ def test_the_attest_copies_the_launch_with_its_own_agent_id(root, fake):
                 {'agentId': agent, 'resolvedModel': model})
     path = root / ws.DIR / 'verdicts' / 'I-1' / 'quality.md'
     path.parent.mkdir(parents=True)
-    path.write_text(verdict_text(verdict='PASS'))
+    path.write_text(verdict_text(verdict='PASS') + '\n## Probes\n> returns 2')
     assert hook.handle(root, 'SubagentStop', launched({'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
                                                        'last_assistant_message': 'Verdict file: .wuwei/verdicts/I-1/quality.md',
                                                        'cwd': str(root)})) is None

@@ -10,7 +10,7 @@ from wuwei.__main__ import main
 def test_queue_in_another_lane(root, monkeypatch, capsys, fake):
     monkeypatch.chdir(root)
     monkeypatch.setenv('WUWEI_LANE', 'a')
-    add = 'plan add I-1 work --repo acme/app --value 1 --time 1 --risk 1 --size 1'.split()
+    add = 'plan add I-1 work --repo acme/app --value 1 --time 1 --risk 1 --size 1 --promise ready --accept works'.split()
     assert main(add + ['--lane', 'b']) == 0
     assert main(add) == 0  # updating the item keeps its destination
     assert main(['plan']) == 0
@@ -37,7 +37,7 @@ def test_candidate_lanes(root, monkeypatch):
 
 def test_builder_only_in_planning_lane(root, monkeypatch):
     monkeypatch.setenv('WUWEI_LANE', 'a')
-    plan.add(root, 'I-1', 'work', 'G-1', '', 'light', dict(value=1, time=1, risk=1, size=1))
+    plan.add(root, 'I-1', 'work', 'G-1', '', 'light', dict(value=1, time=1, risk=1, size=1), promise='ready', acceptance=['works'])
 
     def launch(role='wuwei:builder', prompt='Build\nItem: i-1'):
         data = {'subagent_type': role, 'prompt': prompt}
@@ -50,7 +50,7 @@ def test_builder_only_in_planning_lane(root, monkeypatch):
     assert denied.get('permissionDecision') == 'deny'
     assert 'lane a' in denied['permissionDecisionReason']
     assert launch('builder', '- **Item:** `I-1`')['permissionDecision'] == 'deny'
-    assert 'permissionDecision' not in launch('sentinel-quality')
+    assert 'permissionDecision' not in launch('sentinel-quality', 'Item: i-1\n> works')
     assert launch(prompt='No item here')['permissionDecision'] == 'deny'
     assert launch(prompt='Read the example Item: i-1')['permissionDecision'] == 'deny'
 
@@ -67,7 +67,7 @@ def test_job_refusal_leaves_item_untouched(root, monkeypatch, capsys):
 
 def test_legacy_items_stay_in_default_lane(root, monkeypatch):
     monkeypatch.chdir(root)
-    write_plan(root, [dict(id='X', status='open'), dict(id='Y', status='done')])
+    write_plan(root, [dict(id='X', status='open', promise='ready', acceptance=['works']), dict(id='Y', status='done')])
     monkeypatch.setenv('WUWEI_LANE', 'b')
     assert main(['plan', 'run', 'X', '--job', 'job.json']) == 2
     monkeypatch.delenv('WUWEI_LANE')

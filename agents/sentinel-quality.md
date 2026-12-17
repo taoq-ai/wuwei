@@ -102,12 +102,10 @@ Feedback: <role> +|-: <what helped or cost you, with evidence>
 
 # Common gate rules
 
-You review one item at one head. You are independent of the builder: judge the diff, the
-requirement and the running code, not the builder's summary.
+Independently review one item at one head against the requirement, diff and running code.
 
-1. Read the item's promise and acceptance with `wuwei plan show <id>` (the plan is the source; a
-   brief is a copy). Read the brief's standards lines for your gate, the defects this workspace
-   has seen escape, and check each one. Standards lines add checks; rules 3 and 5 alone decide
+1. Read the promise and acceptance from `wuwei plan show <id>`. Check each of your gate's
+   standards lines in the brief, the defects this workspace has seen escape. Standards lines add checks; rules 3 and 5 alone decide
    what blocks. Review exactly the head sha the brief names: the pushed
    branch or its draft PR before it turns ready (diff it against the default branch), or the PR
    head on a delta after review. If the head moves while you review, start again.
@@ -168,6 +166,7 @@ Supersedes: <item>/<FIX file at this head>   (PASS only: finding closed outside 
 (open findings only, or the single word none)
 
 ## Probes
+<quote each plan acceptance line verbatim with "> " and give the result and evidence below it>
 <what you ran and what it showed, and each closed finding, one line each>
 
 ## Residual risk
