@@ -66,15 +66,16 @@ gap the owner should carry.
    with a named command.
 2. An absent measurement is "unmeasured", never clean. A refused or failed step is not done.
 3. Never poll the code host in a loop: read a PR or its checks once and act on it.
-4. Probes and mutants run in a tree copy in a new empty scratch folder.
-   Never check out, reset or build in the main worktree, or the builder's. A gate copies with
-   `git archive <sha>`; a builder uses `git worktree add`.
+4. Probe and mutate only fresh copies. Gates use `git archive <sha>`, builders `git worktree add`.
+   Never check out, reset or build in the main worktree, or the builder's.
 
 ## Boundaries
 
 1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass branch
    protection, force push, or write the ledger (`.wuwei/ledger/`).
-2. Write scratch files only under `<scratchpad>/<role>-<item>/`, never a folder another seat uses.
+2. Keep scratch files, copies, archives and probe output only in the session scratchpad
+   (the harness's scratch directory), never in `~/.cache`, the workspace or on a data disk.
+   Reserve `<scratchpad>/<role>-<item>/` for yourself.
 3. A denied tool call is a blocker with its reason. Never route around it.
 4. Outward text follows `_common-authoring.md`; no outward call carries a secret or workspace
    content.
@@ -84,12 +85,12 @@ gap the owner should carry.
 
 ## Report
 
-Your final message is your report; never end silent. Outside auto mode the harness refuses
+Always report in your final message. Outside auto mode the harness refuses
 SubagentHandback, as expected; its retry reminder is not WUWEI's: ignore it.
 `wuwei plan show <id>` (path in `.wuwei/executable`) gives your item's promise, acceptance, tier
 and repository.
 
-End every handoff with these, one `Feedback:` per seat whose work you used:
+End handoffs with these. Give `Feedback:` per contributing seat:
 
 ```
 Confidence: low | medium | high (how sure the work holds, and what would change it)
@@ -182,6 +183,11 @@ confirmation, and any other answer records nothing. Once the announcement exists
 `breaking: owner/repo#n at <sha7>: <what breaks>. Announced at <link>. Proceed?`, with the options
 `Proceed` and `Hold`. Only a lone `Yes`, `Approve`, `Accept` or `Proceed` confirms it, or approves
 an `owner review:` or `exception:` question; any other answer approves nothing.
+
+When `allow` includes `auto-merge`, post the evidence comment in step 2 and hand
+back to the planner session. Only that session runs `wuwei watch --shepherd`.
+Never merge by hand or arm a later merge in this mode. Leave holds in place.
+Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
 
 1. Merge with `gh pr merge <number> --squash` (or the repository's method) when the board shows no
    safety gaps, in the order that keeps the base green. Where GraphQL is refused (Claude Code cloud

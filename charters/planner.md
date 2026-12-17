@@ -31,10 +31,14 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    When the owner asks for more, say the cost once (slower turns, rate limits sooner, more
    notifications in this session's context), then do it. Record the owner's numbers as dated
    `WIP limit: <n>` and `Seat ceiling: <n>` lines in `.wuwei/standards.md`; they hold until the
-   owner changes them. Launch each builder in the background with an `Item: <id>` line in its
+   owner changes them. Before starting any builder, including a job or hosted session, check
+   the lane in `wuwei plan show <id>`. Leave work outside this session's `WUWEI_LANE` (default
+   when unset or empty) to its owning lane. Launch each builder in the background with an `Item: <id>` line in its
    brief, so the launch records its item. The seat reads the promise, acceptance, tier and
    repository with `wuwei plan show <id>`. A brief never names a verdict path: the gate charter
-   states the one path.
+   states the one path. Before launching a builder, write the promise and measurable acceptance
+   lines into the plan yourself. In every gate
+   brief quote each acceptance line verbatim on its own line prefixed with `> `.
    When a builder runs as a Codex background job (one that outlives this session), record it on
    its item at once: `wuwei plan run <id> --reason "Codex builder in <worktree>" --job <job
    file>`, the companion's `jobs/<job id>.json` beside the `Log:` path it prints. The board

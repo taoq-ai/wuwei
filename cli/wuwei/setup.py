@@ -1,10 +1,7 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import json
-import os
+import json, os, shutil, sys
 from pathlib import Path
-import shutil
-import sys
 
 from wuwei import gh, guards, ws
 
@@ -14,7 +11,6 @@ DENY = ['Bash(git push --force:*)', 'Bash(git push -f:*)', 'Bash(git push --mirr
 ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'destroy')), ('tofu', ('apply', 'destroy')),
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
-
 
 def merge_settings(directory, cloud=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
@@ -32,11 +28,9 @@ def merge_settings(directory, cloud=False):
     ws.atomic_write(path, json.dumps(data, indent=2) + '\n')
     return path
 
-
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
 GUARDED = '; WUWEI keeps guarding: no verified no-bypass PR rule'
 IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a working branch.\n*\n'
-
 
 def vendor(directory):
     """Install the plugin, skills and agents under .claude for cloud sessions."""
@@ -53,7 +47,6 @@ def vendor(directory):
         shutil.copy2(agent, claude / 'agents' / agent.name)
     return claude
 
-
 def codex_files(directory):
     """Write project role agents and exec-policy rules under .codex."""
     from wuwei import agents
@@ -65,7 +58,6 @@ def codex_files(directory):
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
     ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
     return base
-
 
 def apply_ruleset(root, repo):
     path = f'repos/{repo}/rulesets'
@@ -91,7 +83,6 @@ def apply_ruleset(root, repo):
         return f'{repo}: could not write ruleset with this token'
     return f'{repo}: default-branch ruleset created' + ('' if guards._delegated(root, repo) else GUARDED)
 
-
 def init(directory, cloud=False, codex=False, rulesets=False):
     directory = Path(directory).resolve()
     (base := directory / ws.DIR).mkdir(exist_ok=True)
@@ -116,7 +107,6 @@ def init(directory, cloud=False, codex=False, rulesets=False):
         done.extend(apply_ruleset(directory, repo) for repo in ws.config(directory)['repos'])
     ws.record(directory, 'workspace.init', {'version': ws.version()})
     return done
-
 
 def doctor(root):
     rows = [('python', 'ok' if sys.version_info >= (3, 11) else 'fail', f'{sys.version.split()[0]} at {sys.executable}')]

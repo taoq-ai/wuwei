@@ -1,12 +1,7 @@
-"""The board: each open plan item, its pull request and what it still lacks. Gaps, never commands."""
+"""The board: each open plan item, its pull request and what it still lacks. The shepherd merges only on a fresh read."""
 
-import concurrent.futures
-import datetime
-import os
+import concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
-import re
-import sys
-import time
 
 from wuwei import evidence, gh, plan, view, ws
 
@@ -21,11 +16,9 @@ def andons(root):
         elif row.get('kind') == 'andon.cleared':
             active.pop(row['data']['repo'], None)
     return active
-
 def andon(root, repo, reason='', clear=False):
     ws.record(root, 'andon.cleared' if clear else 'andon.raised', {'repo': repo, 'reason': reason})
     ws.cache_put(root, 'board', None)
-
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
     try:
         return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
@@ -42,7 +35,7 @@ def replies(root):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
             when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
-            out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
+            out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
 
 ADOPT_DAYS = 7
@@ -56,12 +49,10 @@ def adopted(root, repo, prs, keep):
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
         if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
             return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
-    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
+    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
-
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
-
 def running(root, hours=6, hosted=False):
     """Live seats started within hours, unmatched by a stop for that session and identity. Sessionless stops close only non-path legacy ids; stale seats hold nothing (1180-probe).
     hosted adds the builder of each open --host session item with a recorded session: its record is the seat (builder-host). The hook's held check leaves it out, so gates launch here."""
@@ -69,34 +60,54 @@ def running(root, hours=6, hosted=False):
     return [d for r in ws.rows(root, 'seat.started') if r.get('ts', '') >= since and isinstance((d := r['data']).get('session'), str) and d['session'] and isinstance(a := d.get('agent'), str) and (d['session'], a) not in gone and (a.startswith('/') or ('', a) not in gone)] + [
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
+def names(root, pr, repo):
+    return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+def shepherd(root):
+    if 'auto-merge' in ws.config(root)['allow']:
+        for ref in sorted({r['pr'] for r in compute(root, refs_only=True) if r['pr']}):
+            merge(root, *ref.split('#'))
+def merge(root, repo, n):
+    found, audit = evidence.check(root, repo, int(n))
+    if found or not audit:
+        for g in found:
+            print(f'{repo}#{n}', g['text'])
+        return
+    try:
+        result = gh.run(['api', '-X', 'PUT', f'repos/{repo}/pulls/{n}/merge', '-f', 'sha=' + audit['head'], '-f', 'merge_method=squash'])
+        if not isinstance(result, dict) or result.get('merged') is not True:
+            raise gh.GhError(isinstance(result, dict) and result.get('message') or 'merge unconfirmed')
+    except gh.GhError as exc:
+        ws.record(root, 'auto.merge', dict(audit, merged=False, reason=str(exc)))
+        return print(audit['pr'], 'owner merge needed:', exc)
+    ws.record(root, 'auto.merge', dict(audit, merged=True, sha=result.get('sha')))
+    ws.record(root, 'merge.checked', {'pr': audit['pr'], 'auto': True, 'head': audit['head'], 'process': audit['process']})
+    print(audit['pr'], 'merged at', audit['head'])
 
-def names(root, pr, repo, item_id):
-    named = {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
-    return item_id.lower() in named
-
-def compute(root, everything=False):
+def compute(root, everything=False, refs_only=False):
     out, answers = [], replies(root)
     held = andons(root)
-    keep = (lambda gaps: gaps) if everything else evidence.visible
+    def keep(repo, pr):
+        found = [] if refs_only else evidence.check(root, repo, pr['number'], pr)[0]
+        return found if everything else evidence.visible(found)
     open_items = [item for item in plan.items(root) if item.get('status', 'open') == 'open' and item.get('kind') != 'reply']
     for repo in sorted({item.get('repo') for item in open_items if item.get('repo')} | set(ws.config(root)['repos'])):
         mine = [item for item in open_items if item.get('repo') == repo]
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
-            slug = repo.replace('/', '__')  # a list read also drops PR and compare entries a day old (#1161)
-            prs = evidence._cached(root, 'prs-' + slug, lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*') or gh.open_prs(repo), TTL)
+            slug = repo.replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
             continue
         out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
         print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
-        links = [[pr for pr in prs if names(root, pr, repo, item['id'])] for item in mine]
-        any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
+        links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
+        not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
-            read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(evidence.gaps(root, repo, pr['number'], pr)), want.values())))
+            read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(repo, pr), want.values())))
         for item, linked in zip(mine, links):
-            done = [pr for pr in merged if names(root, pr, repo, item['id'])]
+            done = [pr for pr in merged if item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue
@@ -179,7 +190,7 @@ def flow(root, out):
             continue
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
-        row['score'] = plan.cost(item, rows, days)
+        row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']
         seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
                                            last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
@@ -197,10 +208,8 @@ def job(root, path):  # only the Codex companion job file the planner registered
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
-
 def rows(root):
     return evidence._cached(root, 'board', lambda: [r for r in compute(root) if not notice(r)], TTL)
-
 def text(found, root=None):
     held = andons(root) if root is not None else {}
     cords = [f'ANDON {repo}: {reason}' for repo, reason in held.items()]
@@ -211,5 +220,5 @@ def text(found, root=None):
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'
         head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
-        lines.append(f'- {head}: {gaps}')
+        lines.append(f'- {head}{plan.lane_label(row)}: {gaps}')
     return '\n'.join(lines)

@@ -1,15 +1,13 @@
 """The plan as a view to approve (#990): one picture and one short question, from the same rows."""
 
-import datetime
+import datetime, re
 from html import escape
 from pathlib import Path
-import re
 from string import Template
 
 from wuwei import plan, ws
 
 FORMULA = {'wsjf': 'WSJF: (value + time + risk) / size', 'rice': 'RICE: reach x impact x confidence / effort'}
-
 
 def goals(root):
     """{G-n: (outcome, date)} from goals.md, keys in any case."""
@@ -25,18 +23,15 @@ def goals(root):
         found[name] = (field('outcome'), field('date'))
     return found
 
-
 def goal_status(root):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
     said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in ws.rows(root, 'ruling') if (g := r['data']).get('kind') == 'goal.met'}
     seen = [(n, d, *said.get((n, o), (False, ''))) for n, (o, d) in ((k.upper(), v) for k, v in goals(root).items()) if re.fullmatch(r'G-[0-9]+', n)]
     return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()],
             [n for n, _, met, _ in seen if met])
 
-
 def _size(item):
     scores = item.get('scores') or {}
     return scores.get('size', 0) if item.get('framework', 'wsjf') == 'wsjf' else scores.get('effort', 0)
-
 
 def _ai(root, effort):  # (value, detail): open size points x seat wall-clock per merged size point, builders and gates, 28 days
     done, at = {i['id'].lower(): _size(i) for i in plan.items(root) if i.get('status') == 'done' and str(i.get('reason', '')).startswith('merged as ')}, datetime.datetime.fromisoformat
@@ -44,7 +39,6 @@ def _ai(root, effort):  # (value, detail): open size points x seat wall-clock pe
     spans = [(k, (at(stop[a]) - at(r['ts'])).total_seconds() / 3600) for r in ws.rows(root, 'seat.started') if r['ts'] >= since and (k := str(r['data'].get('item')).lower()) in done and isinstance(a := r['data'].get('agent'), str) and a in stop]
     n, rate = len(seen := {k for k, _ in spans}), sum(h for _, h in spans) / (sum(done[k] for k in seen) or 1)
     return ('unmeasured', f'{n} merged items') if n < 5 else (f'{effort * rate:.1f} h', f'{rate:.2f} h per size point, n={n} merged items')
-
 
 def render(root):
     """(page, summary, line): the HTML page, a markdown summary of 30 lines or fewer, the question's line."""
@@ -66,7 +60,7 @@ def render(root):
     for goal in sorted(groups, key=lambda g: (g == 'unplanned', g)):
         outcome, date = known.get(goal, ('', ''))
         rows = sorted(groups[goal], key=lambda i: -(i.get('score') or 0))
-        cells = ''.join(f'<tr><td>{escape(i["id"])}</td><td>{escape(i["title"])}</td><td>{escape(i.get("tier") or "")}</td>'
+        cells = ''.join(f'<tr><td>{escape(i["id"])}</td><td>{escape(i["title"] + plan.lane_label(i))}{plan.warning(i)}</td><td>{escape(i.get("tier") or "")}</td>'
                         f'<td>{(i.get("score") or 0):g}</td><td class="opt">{_size(i):g}</td>' f'<td class="opt">{escape(i.get("repo") or "")}</td>'
                         f'<td class="opt">{"approved" if i.get("approved") else "new"}</td></tr>' for i in rows)
         cards.append(f'<div class="goal"><h3>{escape(goal)} {escape(outcome)}</h3>' + (f'<small>due {escape(date)}</small>' if date else '')
@@ -74,7 +68,7 @@ def render(root):
                      '<col class="r opt"><col class="n opt"></colgroup><tr><th>Item</th><th>Title</th><th>Tier</th>'
                      f'<th>Score</th><th class="opt">Size</th><th class="opt">Repo</th><th class="opt">State</th></tr>' f'{cells}</table></div>')
         summary += [f'{goal} {outcome}'.strip(), '| Item | Title | Tier | Score |', '|---|---|---|---|']
-        summary += [f'| {i["id"]} | {i["title"][:50]} | {i.get("tier") or ""} | {(i.get("score") or 0):g} |' for i in rows]
+        summary += [f'| {i["id"]} | {i["title"][:50]}{plan.lane_label(i)}{plan.warning(i)} | {i.get("tier") or ""} | {(i.get("score") or 0):g} |' for i in rows]
     if len(summary) > 30:
         summary = summary[:29] + [f'and {len(summary) - 29} more lines in .wuwei/plan.html']
     body = ''.join(f'<div class="tile"><b>{escape(value)}</b><span>{escape(label)}</span></div>' for value, label in tiles)

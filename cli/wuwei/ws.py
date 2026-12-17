@@ -1,15 +1,7 @@
 """The workspace: config, the hash-chained ledger, traces and small caches under .wuwei/."""
 
-import contextlib
-import datetime
-import hashlib
-import json
-import os
+import contextlib, datetime, hashlib, json, os, re, threading, time, tomllib
 from pathlib import Path
-import re
-import threading
-import time
-import tomllib
 
 if os.name == 'nt':
     import ctypes
@@ -46,19 +38,14 @@ def find(start=None):
         if os.path.lexists(candidate / '.git') or real(candidate):
             break  # the nearest worktree, repository or set-up workspace ends the look-ahead, even after a raise: nothing above it redirects it
     return next(filter(real, (path, *path.parents)), None)
-
 def version():
     return json.loads((PLUGIN / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))['version']
-
 def now():
     return datetime.datetime.now(datetime.timezone.utc)
-
 def today():
     return now().date().isoformat()
-
 def local_day():  # the day-end calendar day: the end is local time, so is its day
     return now().astimezone().date().isoformat()
-
 def day_of(ts):  # the local day of an ISO time: the day key of a report, a checkpoint and the day end ('' when it is no time)
     try:
         return datetime.datetime.fromisoformat(str(ts).replace('Z', '+00:00')).astimezone().date().isoformat()
@@ -72,10 +59,8 @@ def day_end(root, default=''):
     at = now().astimezone()
     moved = [d['hours'] for r in rows(root, 'day.extended') if (d := r['data']).get('date') == local_day() and type(d.get('hours')) is int]
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
-
 def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
-
 def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
     if root is None:  # by default the file's own folder, made first
@@ -122,12 +107,10 @@ def _write_by_name(path, text, root):  # Windows has no dir_fd: each folder belo
     finally:
         for handle in filter(None, held):
             _kernel().CloseHandle(ctypes.c_void_p(handle))
-
 def _kernel():
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateFileW.restype = ctypes.c_void_p
     return kernel
-
 def _hold(folder):  # Windows: a handle that shares no delete, so the folder is never renamed or swapped for a link while held
     if os.name != 'nt':
         return None
@@ -135,16 +118,13 @@ def _hold(folder):  # Windows: a handle that shares no delete, so the folder is 
     if handle in (None, ctypes.c_void_p(-1).value):
         raise ctypes.WinError(ctypes.get_last_error())
     return handle
-
 def canary(root):  # the workspace canary, or '' when the file is missing or not readable text: a record never waits on it
     with contextlib.suppress(OSError, UnicodeError):
         return path.read_text(encoding='utf-8').strip() if (path := Path(root) / DIR / 'canary').is_file() else ''
     return ''
-
 def raw_config(root):
     path = Path(root) / DIR / 'config.toml'
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-
 def config(root):
     """Read the seven keys from current or 0.34 config tables."""
     data = raw_config(root)
@@ -177,11 +157,9 @@ def _toml(value):  # a bool, string or number is the same in JSON
     if isinstance(value, dict):
         return '{' + ', '.join(f'{json.dumps(k)} = {_toml(v)}' for k, v in value.items()) + '}'
     return json.dumps(value)
-
 def write_config(root, data):
     atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
                          for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
-
 def set_config(root, key, value):
     if key not in DEFAULTS:
         raise ValueError(f'unknown key {key}; the keys are {", ".join(DEFAULTS)}')
@@ -195,11 +173,9 @@ def set_config(root, key, value):
     data[key] = value
     write_config(root, data)
     return data
-
 def _digest(row):
     body = {key: value for key, value in row.items() if key != 'hash'}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
-
 def state_branch():
     """The state branch: WUWEI_STATE_BRANCH, or wuwei/state."""
     if not re.fullmatch(r'wuwei/state(-(?!-)(?!.*\.\.)[A-Za-z0-9._-]+)?', name := os.environ.get('WUWEI_STATE_BRANCH') or 'wuwei/state'):
@@ -214,12 +190,10 @@ def clone(root):
     if not path.is_file() or not path.read_text(encoding='utf-8').strip().isalnum():  # a planted ../ is replaced, never followed
         atomic_write(path, os.urandom(4).hex() + '\n')
     return path.read_text(encoding='utf-8').strip()
-
 def _ledgers(root):
     """The 0.34-era single file, then one file per clone."""
     base = Path(root) / DIR
     return [path for path in (base / 'ledger.jsonl', *sorted((base / 'ledger').glob('*.jsonl'))) if path.is_file()]
-
 def _parse(text):
     """The well-formed rows: JSON objects whose ts and kind, where present, are strings and data an object."""
     rows = []
@@ -231,11 +205,9 @@ def _parse(text):
         if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict))):
             rows.append(row)
     return rows
-
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
     return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
-
 
 @contextlib.contextmanager
 def _locked(handle):
@@ -292,10 +264,8 @@ def verify(root):
             if not ok:
                 broken.append(f'{path.relative_to(Path(root) / DIR).as_posix()}:{number}')
     return broken
-
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
-
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done = {}, [], set()
@@ -315,11 +285,9 @@ def trace(root, row):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a', encoding='utf-8') as handle:
         handle.write(json.dumps({'ts': now().isoformat(timespec='seconds'), **row}, sort_keys=True) + '\n')
-
 def traces(root, day=None):
     path = Path(root) / DIR / 'traces.jsonl'
     return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '') if day is None or day_of(row.get('ts')) == day]
-
 def _cached(root, name, suffix='.json'):
     """The entry for name, or None when the name or a link would leave the workspace's own .wuwei/cache."""
     folder = Path(root) / DIR / 'cache'
@@ -328,12 +296,10 @@ def _cached(root, name, suffix='.json'):
         same = folder.resolve() == Path(root).resolve() / DIR / 'cache' and not folder.is_symlink()  # resolve sees a junction
         if same and path.parent == folder and not path.is_symlink():
             return path
-
 def cache_get(root, name, max_age):
     with contextlib.suppress(OSError, ValueError):
         if (path := _cached(root, name)) and path.is_file() and now().timestamp() - path.stat().st_mtime <= max_age:
             return read_json(path)
-
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth
     try:
         return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -345,7 +311,6 @@ def cache_prune(root, max_age, *patterns):
         with contextlib.suppress(OSError):  # only a regular file that is itself the entry for its name: never a link or a path out
             if _cached(root, path.stem) == path and path.is_file() and now().timestamp() - path.stat().st_mtime > max_age:
                 path.unlink()
-
 def cache_put(root, name, value):
     if path := _cached(root, name):  # a name or link leaving the cache is never written
         atomic_write(path, json.dumps(value))

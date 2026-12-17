@@ -1,17 +1,18 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
-import json
-import re
-import subprocess
+import datetime, json, re, subprocess
+from contextvars import ContextVar
 from urllib.parse import quote
 
+remaining = ContextVar('remaining', default=None)
 
 class GhError(Exception):
     pass
 
-
 def run(args, timeout=30, input=None):
     """gh <args>; parsed JSON when the output is JSON, else the text. Tests replace this function."""
+    if (budget := remaining.get()) and (timeout := budget()) <= 0:
+        raise GhError('watch ended')
     try:
         done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False, input=input)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -25,32 +26,34 @@ def run(args, timeout=30, input=None):
     except ValueError:
         return text
 
-
 THREADS = '''query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
 reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
 
-
 # REST only: GraphQL is refused in Claude Code cloud sessions.
-def pages(path, limit=30, stop=None):
+def pages(path, limit=30, stop=None, field=None):
     """Every item of a list endpoint, 100 per page (GitHub lists at most 3,000 PR files), to the page whose last item stops."""
-    found, sep = [], '&' if '?' in path else '?'
+    found, total, sep = [], None, '&' if '?' in path else '?'
     for number in range(1, limit + 1):
         batch = run(['api', f'{path}{sep}per_page=100&page={number}'])
+        if field:
+            if number > 1 and total != batch['total_count']:
+                raise GhError(f'{field} count changed')
+            total, batch = batch['total_count'], batch[field]
         if not isinstance(batch, list):
             raise GhError('expected a list from GitHub')
         found += batch
-        if len(batch) < 100 or stop and stop(batch[-1]):
-            break
-    return found
-
+        if limit == 1 or total == len(found) or len(batch) < 100 or stop and stop(batch[-1]):
+            if field and total != len(found):
+                raise GhError(f'incomplete {field}')
+            return found
+    raise GhError(f'rows past 3,000 unread for {path}')
 
 def _summary(pr):
     return {'number': pr['number'], 'title': pr.get('title') or '', 'body': pr.get('body') or '',
-            'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': bool(pr.get('draft')),
+            'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': pr.get('draft', True),
             'headRefName': pr['head']['ref'], 'headRefOid': pr['head']['sha'], 'baseRefName': pr['base']['ref'],
             'baseRefOid': pr['base'].get('sha'), 'author': {'login': (pr.get('user') or {}).get('login', '')}, 'url': pr.get('html_url', ''),
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
-
 
 def check_runs(repo, head, state=None):
     """The check runs at head. A fine-grained token cannot hold the Checks permission (403): the head's Actions jobs, then."""
@@ -68,39 +71,40 @@ def check_runs(repo, head, state=None):
         jobs.append({'name': 'a check outside Actions (GitHub has not computed the PR state yet)', 'status': 'queued'})
     return jobs
 
-
-def pr(repo, number):
+def pr(repo, number, strict=False):
     """One PR in the shape evidence reads: files, checks, review requests and reviews included."""
     base = f'repos/{repo}/pulls/{number}'
     data = run(['api', base])
     head = data['head']['sha']
-    checks = {c['name']: c for c in sorted(check_runs(repo, head, data.get('mergeable_state')), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
-    statuses = run(['api', f'repos/{repo}/commits/{head}/status']).get('statuses', [])
-    return {**_summary(data), 'mergeableState': data.get('mergeable_state'),
+    commit = f'repos/{repo}/commits/{head}'
+    if strict:
+        checks, statuses = pages(commit + '/check-runs', field='check_runs'), pages(commit + '/status', field='statuses')
+    else:
+        checks = {c['name']: c for c in sorted(check_runs(repo, head, data.get('mergeable_state')), key=lambda c: c.get('id') or 0)}.values()
+        statuses = run(['api', commit + '/status']).get('statuses', [])
+    return {**_summary(data), 'changedFiles': data.get('changed_files'), 'mergeableState': data.get('mergeable_state'),
             'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                        'patch': f.get('patch'), 'renamed': f.get('previous_filename') or ''} for f in pages(f'{base}/files')],
             'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(), 'conclusion': (c.get('conclusion') or '').upper()} for c in checks]
             + [{'context': s['context'], 'state': (s.get('state') or '').upper(), 'url': s.get('target_url')} for s in statuses],
             'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
             'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
-                         'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
-
-
+                         'commit': r.get('commit_id')} for r in (pages(base + '/reviews') if strict else run(['api', f'{base}/reviews?per_page=100']))]}
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
     found = run(['api', f'repos/{repo}/actions/runs{query}'])
     return sorted({r['path'] for r in found.get('workflow_runs', [found])})
-
-
 def open_prs(repo):
     return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
-
-
+def _before(row, key, since):
+    try:
+        stamp = datetime.datetime.fromisoformat(row[key])
+        return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GhError(f'missing or invalid {key}') from exc
 def merged_prs(repo, since, limit=30):
-    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: (p.get('updated_at') or '') < since)
-    return [_summary(p) for p in found if p.get('merged_at') and p['merged_at'] >= since]
-
-
+    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
+    return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
@@ -120,12 +124,10 @@ def unanswered_threads(repo, number, logins, since=''):
             threads = [(t.get('is_resolved', t.get('isResolved', t.get('resolved', False))), t.get('comments'))
                        for t in (data.get('threads', data.get('review_threads', [])) if isinstance(data, dict) else data)]
         except GhError:
-            if len(comments := pages(f'repos/{repo}/pulls/{number}/comments')) >= 3000:
-                raise GhError('review comments past 3,000 unread')
+            comments = pages(f'repos/{repo}/pulls/{number}/comments')
             threads = [(False, [c]) for c in {c.get('in_reply_to_id') or c['id']: c for c in comments}.values()]
     ends = [(resolved, ((c.get('nodes') if isinstance(c, dict) else c) or [{}])[-1] or {}) for resolved, c in threads]
     return sum(not r and not ((e.get('user') or e.get('author') or {}).get('login') in logins and (e.get('createdAt') or e.get('created_at') or '') >= since) for r, e in ends)
-
 
 def compare(repo, older, newer):
     """Status, commits and files (in the shape pr() gives) from older to newer, each a sha or a branch."""
@@ -133,34 +135,23 @@ def compare(repo, older, newer):
     return {**data, 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                               'patch': f.get('patch')} for f in data.get('files') or ()]}
 
-
 def has_path(repo, path):
     try:
         run(['api', f'repos/{repo}/contents/{path}'])
         return True
     except GhError:
         return False
-
-
 def default_branch(repo):
     return run(['api', f'repos/{repo}', '--jq', '.default_branch'])
-
-
 def login():
     try:
         return run(['api', 'user', '--jq', '.login'])
     except GhError:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
-
-
 def deployments(repo, since):
-    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: (d.get('created_at') or '') < since) if (d.get('created_at') or '') >= since]
-
-
+    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: _before(d, 'created_at', since)) if not _before(d, 'created_at', since)]
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a
-
-
 def enforces_pr(repo, branch):
     base = f'repos/{repo}'
     applied = rules(repo, branch)
@@ -182,7 +173,6 @@ def enforces_pr(repo, branch):
     return protection.get('enforce_admins', {}).get('enabled') is True and (
         requires_pr if reviews is None else isinstance(bypass, dict) and all(v == [] for v in bypass.values()))
 
-
 def required_checks(repo, branch, details=False):  # the branch read needs read access only
     status = run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}'])['protection']['required_status_checks']
     checks = {c['context']: {'context': c['context'], **({'integration_id': c['app_id']} if (c.get('app_id') or 0) > 0 else {})} for c in status.get('checks') or ()}
@@ -190,12 +180,8 @@ def required_checks(repo, branch, details=False):  # the branch read needs read 
                   for c in r['parameters']['required_status_checks'])
     found = {c: checks.get(c, {'context': c}) for c in status['contexts'] + list(checks)}
     return list(found.values()) if details else list(found)
-
-
 def empty(repo):
     return run(['api', f'repos/{repo}/branches?per_page=1']) == []
-
-
 def file(repo, path, ref=None):
     """A file's text on the default branch (or at ref), or GhError."""
     import base64
@@ -203,7 +189,6 @@ def file(repo, path, ref=None):
     if not isinstance(data, dict) or data.get('encoding') != 'base64':
         raise GhError(f'{path} is not a file')
     return base64.b64decode(data['content']).decode('utf-8', 'replace')
-
 
 def listing(repo, path, ref):
     """The entries of a directory at ref, or [] when it does not exist."""

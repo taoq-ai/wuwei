@@ -1,43 +1,33 @@
-"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
+"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
-import argparse
-import contextlib
-import datetime
-import json
-import os
+import argparse, contextlib, datetime, hashlib, json, os, re, sys, threading, time, uuid
+from concurrent import futures
+from functools import partial
 from pathlib import Path
-import re
-import sys
-import uuid
 
 from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
-
 
 def _root():
     if (root := ws.find()) is None:
         raise SystemExit('wuwei: no .wuwei/config.toml here or above; run wuwei init')
     return root
-
-
 def _ref(text):
     repo, _, number = text.rpartition('#')
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
-
-
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
     if args.action == 'add':
         if args.source:
-            added = plan.add_from(root, args.source)
+            added = plan.add_from(root, args.source, args.lane)
         else:
             scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
             scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
             prs = [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else ()
             added = [plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
-                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host)]
+                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host, args.lane)]
         for item in added:
             print(f'{item["id"]} added with score {item["score"]}')
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
@@ -80,19 +70,15 @@ def cmd_plan(args):
             return print(json.dumps(rows, indent=1))
         for item in rows:
             print(f'{item["score"]:>7}  {item["id"]:<10} {item.get("status") or "open":<8} {item.get("tier") or "":<9} '
-                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}')  # a null field prints blank (#1209)
+                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.lane_label(item)}{plan.warning(item)}')  # a null field prints blank (#1209)
         if not rows:
             print('the plan is empty: run /wuwei-run')
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
         print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
-
-
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
-
-
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
     root = _root()
@@ -107,8 +93,6 @@ def cmd_ask(args):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
             return print(f'already asked {args.key} at {url}; nothing posted')
         return _ask(root, args)
-
-
 def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
     cls, item = next((c for c in guards.OWNER_CLASSES if question.strip().lower().startswith(c)), ''), item_id and plan.find(root, item_id[0])
@@ -119,7 +103,7 @@ def _ask(root, args):
         raise ValueError(f'wuwei ask needs allow = ["owner-on-github"], WUWEI_OWNER (the owner login), an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
     try:
-        if not (pr := item and next((p for p in gh.open_prs(repo) if board.names(root, p, repo, item['id'])), None)) and bound:  # yes: an approval at its head
+        if not (pr := item and next((p for p in gh.open_prs(repo) if item['id'].lower() in board.names(root, p, repo)), None)) and bound:  # yes: an approval at its head
             raise ValueError(f'{cls} is answered by an approving review at the head of the item\'s open PR, and {item_id[0] if item else "no item"} has none; nothing posted')
         issue = item and not pr and next((int(n) for n in (item.get('issue'), item['id']) if re.fullmatch('[0-9]+', str(n))), 0)  # never a #n in prose
         pinned = not (pr or issue) and next((r['data']['issue'] for r in reversed(ws.rows(root, 'ask.pinned')) if r['data'].get('repo') == repo), 0)
@@ -140,8 +124,6 @@ def _ask(root, args):
                                    **({'key': args.key} if args.key else {}), **({'item': item['id']} if item else {}), **({'head': pr['headRefOid']} if bound else {})})  # gh-ask-in reads the question here, never on GitHub
     item and plan.mark(root, item['id'], 'parked', f'owner: {cls} {url}')
     print(f'posted {cls} question {qid} at {url}' + (f'; {item["id"]} parked with the link: start the next item' if item else ''))
-
-
 def cmd_answers(args):
     """List item-less questions with the answers recorded by watch, keeping ledger details private."""
     root = _root()
@@ -150,31 +132,42 @@ def cmd_answers(args):
             'answer': (p := said.get(d['id'])) and {'label': p['data']['answers'].get(d['question']), 'time': p['ts'], 'author': p['data'].get('author'), 'url': p['data'].get('url')}}
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
-
-
 def cmd_owe(args):
     item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
-
-
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
-
-
-def _answered(root):
-    """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
-    owner, done, out, read = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}
+def _login():
     try:
-        me = owner and guards.GITHUB(root) and gh.login()  # once per pass
-    except gh.GhError:  # GET /user and the GraphQL viewer both refused: host setup names the bot login
-        me = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
-    if owner and guards.GITHUB(root) and not me:  # an unknown writer login is never read as the owner
+        return gh.login()
+    except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
+        return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+def _accept(root, d, item, label, url, who, head):
+    with plan.lock(root) as rows:  # hold through the nested mark so a newer decision wins
+        if (item and item not in rows) or any(r['data'].get('id') == d['id'] for r in ws.rows(root, 'prompt')):
+            ws.record(root, 'ask.ignored', {'id': d['id'], 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': 'stale answer'})
+            return []
+        notes = hook._answers(root, {'id': d['id'], 'questions': [d['question']], 'answers': {d['question']: label},
+                                     'url': url, 'author': who, **({'head': head} if head else {})})
+        item and plan.mark(root, item['id'], 'open', f'owner answered {label} at {url}')
+        return notes + [f'{d.get("item") or d["class"]} answered {label} by {who} at {url}']
+def _answered(root, questions=None, login=None):
+    """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
+    owner, done, out, read, writes = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}, []
+    def save(fn, *args):  # background reads leave ledger and plan writes to the watch thread
+        if not login:
+            return fn(root, *args)
+        writes.append(partial(fn, root, *args))
+        return []
+    if not owner or not guards.GITHUB(root):
+        return []
+    if not login and not (me := _login()):
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
     edited = 'query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}'
-    for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if owner and guards.GITHUB(root) else ():
+    for d in questions or [r['data'] for r in ws.rows(root, 'ask.posted')]:
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
         if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
             continue
@@ -184,6 +177,8 @@ def _answered(root):
         allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key else ''} - {''}
         try:
             comments = read[(repo, n)] = read.get((repo, n)) or gh.pages(f'repos/{repo}/issues/{n}/comments')  # each issue once per pass
+            if login and not (me := login.result()):  # never accept an answer with an unknown writer login
+                return []
             asked = next(c['created_at'] for c in comments if str(c['id']) == at[3])
             for c in [c for c in comments if qid.lower() in str(c.get('body')).lower() and str(c['id']) != at[3]] + [
                     r for r in (gh.pages(f'repos/{repo}/pulls/{n}/reviews') if bound else ()) if r.get('state') == 'APPROVED']:
@@ -197,21 +192,15 @@ def _answered(root):
                                    + [(x[1] or repo, x[2], x[3]) for x in hook.REF.finditer(q)] if (head or (r, m) != (repo, n))  # the asking issue has no head
                                    and not (now := head if (r, m) == (repo, n) else tip(r, m)).startswith(h)), '')
                 if not why:
-                    out += hook._answers(root, {'id': qid, 'questions': [q], 'answers': {q: label or 'Approve'}, 'url': url, 'author': who, **({'head': head} if head else {})})
-                    item and plan.mark(root, item['id'], 'open', f'owner answered {label or "Approve"} at {url}')
-                    out.append(f'{d.get("item") or cls} answered {label or "Approve"} by {who} at {url}')
+                    out += save(_accept, d, item, label or 'Approve', url, who, head)
                     break
                 if (url, why) not in seen:
                     seen.add((url, why))
-                    ws.record(root, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
+                    save(ws.record, 'ask.ignored', {'id': qid, 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': why})
         except (gh.GhError, KeyError, TypeError, StopIteration) as exc:  # nothing recorded: the next pass reads it again
             out.append(f'question {qid} unreadable this pass: {str(exc)[:120]}')
-    return out
-
-
+    return writes if login else out
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
-
-
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
     if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
@@ -219,8 +208,6 @@ def _extend(root, hours, source):  # the owner's Extend answer or keep going mov
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
-
-
 def _day(root):
     """Notify the owner 30 minutes before day end and apply at most one extension per day."""
     if not (end := ws.day_end(root)):
@@ -242,8 +229,6 @@ def _day(root):
         out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
-
-
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -265,21 +250,130 @@ def cmd_idle(args):
         return 2
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
-
-
+def _watch_cache(root):
+    data = ws.cache_get(root, 'watch', float('inf'))
+    return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
+def _jobs():
+    jobs = {}
+    state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
+    for path in state.glob('*/jobs/*.json'):
+        if path.is_file() and path.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(path), dict):
+            if (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
+                jobs[f'job {path.stem} {status}'] = path.parent.parent.name
+    return jobs
+def _due(root, deadline, tick, reads):
+    cache = _watch_cache(root)
+    seen, current, reasons = cache.get('seen', {}), {}, []
+    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
+    repos = sorted({i['repo'] for i in items if i.get('repo')})
+    done, pending = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, {}
+    for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
+        pending.setdefault(('answers', str(d.get('url')).split('#')[0]), []).append(d)
+    def remaining():
+        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
+    def listing(repo):
+        args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
+        with contextlib.suppress(gh.GhError):
+            if (left := remaining()) > 0:
+                return not cache, gh.run(args) if tick is None else gh.run(args, timeout=left)
+    def start(key, fn, *args):
+        def run():
+            gh.remaining.set(remaining)
+            try:
+                future.set_result(fn(*args))
+            except BaseException as exc:
+                future.set_exception(exc)
+        if key not in reads:
+            future = reads[key] = futures.Future()
+            threading.Thread(target=run, daemon=True).start()
+        return reads[key]
+    for repo in repos:
+        start(repo, listing, repo)
+    if pending and os.environ.get('WUWEI_OWNER', '').strip() and guards.GITHUB(root):
+        for key in pending.keys() - reads.keys():
+            start(key, _answered, root, pending[key], start(None, _login))
+    futures.wait(reads.values(), timeout=None if tick is None else max(0, tick - time.monotonic()))
+    ready = {k: reads.pop(k).result() for k in list(reads) if reads[k].done()}
+    for key in pending.keys() & ready.keys():
+        for write in ready[key]:
+            write()
+    ledger, cursor = ws.ledger(root), cache.get('cursor')
+    latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
+    for row in reversed(ledger):
+        if cursor is not None and row.get('hash') == cursor or cursor is None and row.get('kind') == 'watch.pass':
+            break
+        if row.get('kind') == 'seat.stopped':
+            reasons.append(f'{row.get("data", {}).get("agent", "worker")} finished')
+        if row.get('kind') == 'prompt' and row.get('data', {}).get('answers'):
+            reasons.append('owner answer')
+    now = ws.now()
+    if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
+        current['day ended' if now >= end else 'day end notice'] = end.isoformat()
+    for item in items:
+        with contextlib.suppress(ValueError):
+            if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
+                current[f'reply {item["id"]} due'] = item['due']
+    for repo in repos:
+        ids = {i['id'].lower() for i in items if i.get('repo') == repo}
+        old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
+        baseline, prs = ready.get(repo) or (False, None)
+        if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
+            current.update((k, v) for k, v in cache.get('current', {}).items() if k.startswith(repo + '#'))
+            prs = []
+        for pr in prs:
+            if ids & board.names(root, pr, repo):
+                key = f'{repo}#{pr["number"]} changed'
+                current[key] = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
+                if baseline:  # the first listing can finish several polls later
+                    seen[key] = current[key]
+                elif old.get(key) != current[key]:
+                    ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
+        if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
+            ws.cache_put(root, evidence.pr_key(repo), None)
+        reasons.extend(sorted(old.keys() - current.keys()))
+    current.update(_jobs())
+    if cache.get('current') != current or cache.get('latest') != latest:
+        ws.cache_put(root, 'watch', {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
+    return reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
+    if args.extend and (args.wait or args.due or args.ack):
+        raise ValueError('--extend cannot be combined with --wait, --due or --ack')
+    if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
+        raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
+    if args.shepherd:
+        if args.extend or args.source:
+            raise ValueError('--shepherd cannot extend the day')
+        return board.shepherd(root)
+    if args.wait or args.due:
+        deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
+        reads = {}
+        while time.monotonic() < deadline:
+            tick = min(deadline, time.monotonic() + 30) if args.wait else None
+            if reasons := _due(root, deadline, tick, reads):
+                return print(*reasons, sep='\n')
+            if args.due:
+                return
+            time.sleep(max(0, tick - time.monotonic()))
+        return
     if args.extend and not args.source:
         raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
-    (said := _answered(root) + _day(root)) and print('\n'.join(said))
-    if args.record:
-        ws.record(root, 'watch.pass', {'summary': args.record})
-    passes = ws.rows(root, 'watch.pass')
-    open_replies = [r for r in board.replies(root)]
+    if not args.ack and (said := _answered(root) + _day(root)):
+        print('\n'.join(said))
+    if summary := args.record or args.ack:
+        cache = _watch_cache(root)
+        ws.record(root, 'watch.pass', {'summary': summary})
+        if cache:
+            ws.cache_put(root, 'watch', dict(cache, seen=cache['current'], cursor=cache.get('latest')))
+        elif args.record:
+            jobs = _jobs()
+            ws.cache_put(root, 'watch', dict(seen=jobs, current=jobs))
+    if args.ack:
+        return
+    passes, open_replies = ws.rows(root, 'watch.pass'), board.replies(root)
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
-
 
 def cmd_andon(args):
     root = _root()
@@ -288,25 +382,21 @@ def cmd_andon(args):
     board.andon(root, args.repo, args.reason or '', clear=args.clear)
     print(f'andon {"cleared" if args.clear else "raised"} on {args.repo}')
 
-
 def cmd_evidence(args):
     if args.record:
         from wuwei import replay
         gaps = replay.record(_root(), *_ref(args.pr), args.record)
         print(f'recorded {args.pr} in {args.record}/case.json; copy it under tests/replay/ to hold future versions to it')
         return 1 if gaps else 0
-    gaps = evidence.blocking(evidence.gaps(_root(), *_ref(args.pr)))
+    gaps = evidence.check(_root(), *_ref(args.pr))[0]
     print(json.dumps(gaps, indent=1) if args.json else '\n'.join(
         f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0
-
-
 def cmd_sent(args):
     root = _root()
     ws.record(root, 'sent', {'tool': 'outside the session', 'refs': [args.pr.lower()], 'link': args.link})
     ws.cache_put(root, 'board', None)
     print(f'recorded: {args.pr} was posted at {args.link}')
-
 
 def cmd_sync(args):
     from wuwei import sync
@@ -318,21 +408,17 @@ def cmd_sync(args):
         print(f'wuwei sync: {exc}', file=sys.stderr)
         return 1
 
-
 def cmd_doctor(args):
     rows = setup.doctor(ws.find())
     for name, status, detail in rows:
         print(f'{status:<5} {name}: {detail}')
     return 2 if any(s == 'fail' for _, s, _ in rows) else 1 if any(s == 'warn' for _, s, _ in rows) else 0
-
-
 def cmd_agents(args):
     if args.action == 'build':
         agents.build(ws.PLUGIN)
     stale = agents.stale(ws.PLUGIN)
     print('agents match the charters' if not stale else 'stale: ' + ', '.join(stale))
     return 1 if stale else 0
-
 
 def main(argv=None):
     if (sys.argv[1:] if argv is None else argv)[:1] == ['--version']:
@@ -348,18 +434,15 @@ def main(argv=None):
             subparser.add_argument(flag, action='store_true')
         subparser.set_defaults(func=func)
         return subparser
-
     actions = {'show': '[id]: the ranked plan, or one item as JSON', 'add': '<id> "<title>" | --from <file>',
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = command('plan', cmd_plan, switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = command('plan', cmd_plan, '--goal', '--repo', '--why', '--reason', '--promise', '--pr', '--job', '--domain', '--lane', switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
                        description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
         p.add_argument(name, nargs='?')
-    for name in ('goal', 'repo', 'why', 'reason', 'promise', 'pr', 'job', 'domain'):
-        p.add_argument(f'--{name}')
     p.add_argument('--accept', action='append', help='an acceptance scenario; repeat for each')
     p.add_argument('--from', dest='source', help="with add: the lead's candidates file")
     p.add_argument('--tier', default='smart')
@@ -391,16 +474,13 @@ def main(argv=None):
         root = _root()
         data = ws.set_config(root, args.key, args.value) if args.key else ws.config(root)
         print('\n'.join(f'{k} = {json.dumps(v)}' for k, v in data.items()))
-
     p = command('config', config, help='show, or set one of the seven keys')
     for name in ('key', 'value'):
         p.add_argument(name, nargs='?')
-
     def verify(_):
         broken = ws.verify(_root())
         print(f'ledger broken at {", ".join(broken)}' if broken else 'ledger intact')
         return bool(broken)
-
     command('verify', verify, help='check the ledger hash chain')
     command('sent', cmd_sent, 'pr', 'link', help='record a review request (pr: owner/repo#number) posted outside the session, with its link')
     p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (allow owner-on-github)')
@@ -416,9 +496,15 @@ def main(argv=None):
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')
     p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')
-    p.add_argument('--record', metavar='SUMMARY')
-    p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
+    p.add_argument('--max', help='maximum wait (default 1h)')
     p.add_argument('--source', help='with --extend: where and when the owner said it')
+    p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
+    p = p.add_mutually_exclusive_group()
+    p.add_argument('--shepherd', action='store_true', help='merge eligible PRs when allow includes auto-merge')
+    p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
+    p.add_argument('--due', action='store_true', help='list reasons to run a pass')
+    p.add_argument('--record', metavar='SUMMARY')
+    p.add_argument('--ack', metavar='SUMMARY', help='record the observed pass silently')
     command('idle', cmd_idle, help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes')
     command('andon', cmd_andon, 'repo', '--reason', switches=('--clear',), help='pull the cord on one repository: no new builds there until cleared')
     p = command('agents', cmd_agents, help='check or build the role agents from the charters')
@@ -430,7 +516,6 @@ def main(argv=None):
     except ValueError as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2
-
 
 if __name__ == '__main__':
     raise SystemExit(main())

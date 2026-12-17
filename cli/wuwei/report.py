@@ -1,18 +1,13 @@
 """The day report, the close checkpoint and the DORA keys, all read from the ledger, traces and the code host."""
 
 from collections import Counter
-import datetime
-import hashlib
-import re
-import statistics
+import datetime, hashlib, re, statistics
 from pathlib import Path
 
 from wuwei import board, evidence, gh, plan, view, ws
 
-
 def _repos(root):
     return sorted(set(ws.config(root)['repos']) | {i['repo'] for i in plan.items(root) if i.get('repo')})
-
 
 def day(root, date=None):
     date = date or ws.local_day()  # the day wuwei close names (day-end)
@@ -73,7 +68,6 @@ def day(root, date=None):
     out += ['', 'Ledger: intact' if not broken else f'Ledger: broken at {", ".join(broken)}', '']
     return '\n'.join(out)
 
-
 def since_checkpoint(root, date):
     """What changed since the day's last checkpoint, so a second close reads as a diff."""
     rows = ws.ledger(root)
@@ -82,7 +76,6 @@ def since_checkpoint(root, date):
     after = Counter(row['kind'] for row in rows[marks[-1] + 1:])
     return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',
             ', '.join(f'{kind} {n}' for kind, n in sorted(after.items())) or 'nothing recorded']
-
 
 def learning(root):
     """What the shipped work teaches: escapes traced to their gates, gate yield, cost, autonomy, a sample."""
@@ -147,7 +140,6 @@ def learning(root):
             if d.get('kind') == 'exception' and d.get('approved')]
     return out
 
-
 def close(root):
     """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
     path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)
@@ -155,10 +147,8 @@ def close(root):
     ws.record(root, 'day.closed', {'report': str(path.relative_to(root))})
     return path
 
-
 def _hours(start, end):
     return (datetime.datetime.fromisoformat(end) - datetime.datetime.fromisoformat(start)).total_seconds() / 3600
-
 
 def dora(root, window=28, today=None):
     end = datetime.date.fromisoformat(today or ws.today())

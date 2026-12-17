@@ -1,14 +1,7 @@
 """What a pull request still lacks. One pure reading of the artifacts: it never asks how the work was done."""
 
-import ast
-import datetime
-import fnmatch
-import hashlib
-import json
-import os
+import ast, datetime, fnmatch, hashlib, json, os, posixpath, re
 from pathlib import Path
-import posixpath
-import re
 
 from wuwei import gh, plan, ws
 from wuwei.verdict import parse
@@ -33,6 +26,7 @@ norm = lambda text: ' '.join(text.casefold().split()).rstrip(' .,;:!?').removesu
 PROCESS = re.compile(r"^(specs/|openspec/|no spec in the diff|PR body misses the repository template|[0-9]+ changed lines"
                      r"|open [0-9]+ days|no Rollback: line|owner_paths carried by the gates|not linked to a plan item|no reviewer requested|PR names (its item by the old|[\w.-]+, which is not in the plan))")
 RULE = re.compile(r'(^|/)cli/wuwei/(verdict|evidence|ws)\.py$')  # the verdict shapes, and where the owner-review rule lives
+OWNER_ONLY = re.compile(r'(^|/)(cli/wuwei/[^/]+\.py|charters/[^/]+\.md|agents/[^/]+\.(md|json)|skills/wuwei-(rules|watch)/SKILL\.md|bin/wuwei(\.cmd)?|\.claude/settings\.json|hooks/hooks\.json|docs/design\.md)$')
 CONTRACT = re.compile(r'(^|/)(openapi|swagger)[^/]*\.(ya?ml|json)$|\.proto$|\.graphql$|\.schema\.json$'
                       r'|^(specs|openspec)/(.+/)?contracts/', re.I)  # a contract file, or a spec's contract
 # Trust paths raise a light item to standard (#1016); with data, infrastructure and dependencies they call security.
@@ -59,33 +53,23 @@ WAIVE = re.compile(r'\b((?i:deny|denied|refuse[ds]?|ask|allow(ed|s)?|waive[ds]?|
 DECIDE, MCCABE = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.Assert, ast.BoolOp, ast.comprehension, ast.match_case), 10
 PR_TTL = 900  # ponytail: a CI re-run or a thread resolved without a reply moves no update time; it shows within this window
 
-
 def gap(text, actionable=True, owner=False):
     kind = 'process' if PROCESS.search(text) else 'duty' if DUTY.search(text) else 'safety'
     return {'text': text, 'actionable': actionable, 'owner': owner, 'kind': kind}
-
-
 def blocking(found):
     """The safety gaps: the only ones that hold a merge."""
     return [g for g in found if g['kind'] == 'safety']
-
-
 def visible(found):
     """What reaches the team while it works: safety gaps and duties, never process fit."""
     return [g for g in found if g['kind'] != 'process']
-
-
 def refs(text):
     """The PRs a text names, as lowercase owner/repo#n."""
     return {f'{m[1] or m[3]}#{m[2] or m[4]}'.lower() for m in REF.finditer(text)}
-
-
 def review_place(root):
     """Where the team asks for reviews: the Review requests: line in .wuwei/standards.md, or ''."""
     path = Path(root) / ws.DIR / 'standards.md'
     match = re.search(r'^[-*\s]*Review requests:[ \t]*(\S.*)$', path.read_text(encoding='utf-8'), re.M) if path.is_file() else None
     return match[1].strip() if match else ''
-
 
 def review_duty(root, ref, pr):
     """A ready PR is put in front of reviewers where the team asks, until a post names it or a review is in."""
@@ -96,7 +80,6 @@ def review_duty(root, ref, pr):
         return []
     return [gap(f'review not requested in {place}: post the PR link there (posted outside this session? ' f'wuwei sent {ref} <link to the post>)')]
 
-
 def item_for(root, pr, repo=None):
     """The plan item a PR names in its WUWEI footer, records among its PRs, or whose id starts
     its branch name."""
@@ -106,7 +89,6 @@ def item_for(root, pr, repo=None):
     linked = next((item for item in plan.items(root) if ref and ref in item.get('prs', ())), None)
     branch = (pr.get('headRefName') or '').lower()
     return linked or next((item for item in plan.items(root) if branch == item['id'].lower() or branch.startswith(item['id'].lower() + '-')), None)
-
 
 def release(repo, pr):
     """A release-please PR, read as generated (X-1): a bot author, a release-please-- branch, and only CHANGELOG.md, the
@@ -125,29 +107,22 @@ def release(repo, pr):
         return isinstance(f.get('patch'), str) and f['patch'] != '' and all((m := VERSION_LINE.fullmatch(x)) and (
             m[1] == 'version' or f['path'] == '.release-please-manifest.json') for x in f['patch'].split('\n') if x[:1] in ('+', '-'))
     return bool(files) and all(not f.get('renamed') and (f['path'] == 'CHANGELOG.md' or f['path'] in allowed and bumped(f)) for f in files)
-
-
+def pr_key(repo, number=None):
+    slug = repo.replace('/', '__')
+    return f'prs-{slug}' if number is None else f'pr-{slug}-{number}'
 def _cached(root, name, read, max_age=86400):
     value = ws.cache_get(root, name, max_age)
     return ws.cache_put(root, name, read()) if value is None else value
-
-
 def compare(root, repo, older, newer):
     """gh.compare, kept a day for two commit shas, whose answer never changes (#1161)."""
     if not (SHA.fullmatch(older or '') and SHA.fullmatch(newer or '')):
         return gh.compare(repo, older, newer)
     return _cached(root, f'cmp-{repo.replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
-
-
 def ancestor(root, repo, older, newer):
     """True when commit older is newer or an ancestor of it."""
     return older == newer or compare(root, repo, older, newer).get('status') in ('ahead', 'identical')
-
-
 def spec_engine(root, repo):
     return _cached(root, 'spec-' + repo.replace('/', '__'), lambda: next((path for path in ('.specify', 'openspec') if gh.has_path(repo, path)), ''))
-
-
 def template_sections(root, repo):
     """The headings of the repository's PR template, which every PR body keeps."""
     def read():
@@ -158,7 +133,6 @@ def template_sections(root, repo):
                 continue
         return []
     return _cached(root, 'template-' + repo.replace('/', '__'), read)
-
 
 def _counted(text):
     """The checklist lines that count: a box under a Deferred or Out of this PR heading is left out
@@ -175,14 +149,10 @@ def _counted(text):
             continue
         kept.append(line)
     return '\n'.join(kept)
-
-
 def _unchecked(path, text):
     if not (boxes := BOX.findall(_counted(text))):
         return f'{path} has no checklist items'
     return f'{path} has {boxes.count(" ")} unchecked item{"s" if boxes.count(" ") > 1 else ""}' if ' ' in boxes else None
-
-
 def _rule(repo, path, rule, head):
     """The artifact's gaps at the head, [] when it meets its rule: one per open finding row, as (whole, cut), and per checklist with an open box (#1228)."""
     if path.endswith('/'):
@@ -203,7 +173,6 @@ def _rule(repo, path, rule, head):
     lead = f'{path} has an open CRITICAL or HIGH finding: '
     return [(lead + row, lead + (row[:row.rfind('|', 1, 100) + 1] or row[:100] if len(row) > 100 else row)) for row in rows]  # cut at a cell edge
 
-
 def spec_gaps(repo, engine, tier, files, head):
     """The spec engine's steps, judged by their artifacts at the head, for each feature whose spec
     (spec-kit spec.md, OpenSpec proposal or spec deltas) the PR adds or edits. A PR that only amends an
@@ -221,32 +190,37 @@ def spec_gaps(repo, engine, tier, files, head):
     keys = [norm(text) for _, text in shown]  # gaps that still read alike carry their place after the feature folder
     return [gap(text if keys.count(k) == 1 else f'{f}({keys[:i].count(k) + 1} of {keys.count(k)}) {text[len(f):]}') for i, ((f, text), k) in enumerate(zip(shown, keys))]
 
-
-def failures(repo, merged, deploys):
+def failures(repo, merged, deploys, strict=False):
     failing, restored = {}, []
+    if strict and any(not d.get('environment') for d in deploys):
+        raise gh.GhError('deployment environment missing')
     prod = [d for d in deploys if d.get('production_environment') or re.search(r'(?<![a-z])(?<!pre[-_ ])(?<!non[-_ ])prod(uction)?(?![a-z])', d.get('environment') or '', re.I)]
-    for d in sorted(prod, key=lambda d: d['created_at'])[-100:]:  # ponytail: the newest 100 bound the status reads; page them if a repo deploys more
-        if (state := next((s['state'] for s in gh.run(['api', f'repos/{repo}/deployments/{d["id"]}/statuses']) if s['state'] != 'inactive'), '')) in ('failure', 'error'):
+    for d in sorted(prod, key=lambda d: d['created_at'])[0 if strict else -100:]:
+        path = f'repos/{repo}/deployments/{d["id"]}/statuses'
+        states = gh.pages(path) if strict else gh.run(['api', path])
+        state = next((s['state'] for s in states if s['state'] != 'inactive'), '')
+        if strict and state not in ('failure', 'error', 'success'):
+            raise gh.GhError(f'deployment {d["id"]} has no final status')
+        if state in ('failure', 'error'):
             failing.setdefault(d['environment'], d['created_at'])
         restored += [(failing.pop(d['environment']), d['created_at'])] if state == 'success' and d['environment'] in failing else []
     return sum(1 for pr in merged if re.match(r'revert\b', pr.get('title') or '', re.I)) + len(restored) + len(failing), restored
 
-
-def budget(root, repo):
-    """The 28-day change failure rate, at most 1: reverts and runs of failed production deploys, each ended by its
-    environment's next success (failures), over merges. Over BUDGET with five or more merges every tier rises a step."""
+def budget(root, repo, fresh=False):
+    """Fresh reads require every deployment and compare the unrounded 28-day rate."""
     def read():
         since, merged, failed = (ws.now() - datetime.timedelta(days=28)).date().isoformat(), [], 0
         try:  # a refused merged read leaves no rate; a refused deploy or status read leaves the reverts (CWE-636)
             merged = [pr for pr in gh.merged_prs(repo, since) if pr.get('mergedAt')]
             failed = failures(repo, merged, [])[0]
-            failed = failures(repo, merged, gh.deployments(repo, since))[0]
+            failed = failures(repo, merged, gh.deployments(repo, since), fresh)[0]
         except gh.GhError:
-            pass
-        return {'cfr': round(min(failed / len(merged), 1), 2) if merged else None, 'merged': len(merged)}
-    found = _cached(root, 'budget-' + repo.replace('/', '__'), read)
+            if fresh:
+                raise
+        rate = min(failed / len(merged), 1) if merged else None
+        return {'cfr': rate if fresh or rate is None else round(rate, 2), 'merged': len(merged)}
+    found = read() if fresh else _cached(root, 'budget-' + repo.replace('/', '__'), read)
     return {**found, 'raised': found['cfr'] is not None and found['merged'] >= 5 and found['cfr'] > BUDGET}
-
 
 def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
     try:
@@ -254,8 +228,7 @@ def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (
     except gh.GhError:  # unknown login (#1332): a name no GitHub login can match, so no review or reply counts as the owner's
         return '(unknown)'
 
-
-def verdicts(root, item_id, repo, ref=''):
+def verdicts(root, item_id, repo, ref='', strict=False):
     """Attested, well-formed verdicts for an item (or its PR) in this repository, oldest first (#1268: another repository's
     head never reaches a compare here). An edited file no longer counts."""
     found = []
@@ -266,28 +239,26 @@ def verdicts(root, item_id, repo, ref=''):
         try:
             body = (Path(root) / data.get('path', '')).read_bytes()
         except OSError:
-            continue
-        changed = hashlib.sha256(body).hexdigest() != data.get('sha256')
+            body = None
+        changed = body is None or hashlib.sha256(body).hexdigest() != data.get('sha256')
+        if strict and (changed or data.get('imported')):
+            raise gh.GhError(f'{data["gate"]} verdict {data["path"]} missing, edited or imported ({data["verdict"]})')
         if changed or data.get('imported'):  # a replaced finding still holds as recorded (#1039)
             if not changed or data.get('verdict') not in (None, 'PASS'):
                 found.append({'gate': data['gate'], 'verdict': data['verdict'], 'head': data['head'], 'path': data['path'], 'ref': data.get('pr')})
             continue
-        parsed = parse(body.decode('utf-8', 'replace'))
+        parsed = parse(body.decode('utf-8', 'replace'), strict)
+        if strict and parsed['errors']:
+            raise gh.GhError(f'{data["gate"]} verdict {data["path"]}: {parsed["errors"][0]}')
         if not parsed['errors']:
             found.append(dict(parsed, path=data['path'], ref=f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo']))
     return [v for v in found if (v['ref'] or repo).split('#')[0].lower() == repo.lower()]
-
-
 def newer(root, repo, v, held, head):
     """The ancestry walk: v replaces the verdict held when none is, or when v read newer code on the PR head's line."""
     return not held or v['head'][:7] != held['head'][:7] and ancestor(root, repo, held['head'], v['head']) \
         and ancestor(root, repo, v['head'], head)
-
-
 def needed(root, tier, files, item=None, rose=bool):
-    """The gates a change needs: the tier is the ceiling, the diff decides (#1050). Docs alone need none; security comes for risky or owner
-    paths, arch for a contract or a wide change of all but prose; full all four. At smart the domain sets a floor measured signals raise
-    (a complex domain only on a contract or over TRIVIAL non-prose lines)."""
+    """The tier sets the ceiling, the diff decides (#1050). At smart, measured signals can raise the domain floor."""
     code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path'])
             or not DOCS.search(f['path']) and not f['path'].startswith(('specs/', 'openspec/'))]
     wide = [f for f in files if not PROSE.match(f['path']) or f['path'].startswith(('specs/', 'openspec/'))]
@@ -302,12 +273,8 @@ def needed(root, tier, files, item=None, rose=bool):
              or WAIVE.search(changed(f)) or re.search(TRUST, f['path'], re.I) and cynefin(item) != 'clear' for f in files if f['path'] in code)),
              'goal': smart and (deep or risky or (item or {}).get('in_doubt'))}
     return tuple(g for g in REQUIRED['full'] if wants[g])
-
-
 def changed(f):  # a patch's changed lines and hunk headers, and context lines only where they name a guard
     return '\n'.join(n for n in (f.get('patch') or '').splitlines() if n.startswith(('+', '-', '@@')) or re.search(NAMED, n))
-
-
 def rose(repo, pr, files):
     """A function's decision nodes (summed by name, ast) rise to MCCABE or more from base to head; an unread head is a rise."""
     def count(path, ref, found):  # '(' never parses: a ref that is no sha is never read (no default branch stands in)
@@ -320,16 +287,10 @@ def rose(repo, pr, files):
     return any(now is None or any(n >= MCCABE and n > (was or {}).get(k, 0) for k, n in now.items()) for path in [f['path'] for f in files
                if f['path'].endswith('.py') and f.get('additions') and not TEST.search(f['path'])]
                for was, now in [(count(path, pr.get('baseRefOid'), {}), count(path, pr.get('headRefOid'), {}))])
-
-
 def lines(files):
     return sum(f.get('additions', 0) + f.get('deletions', 0) for f in files if not GENERATED.search(f['path']))
-
-
 def owned(root, files):
     return [path for path in files if any(fnmatch.fnmatch(path, p.removeprefix('always:')) for p in ws.config(root)['owner_paths'])]
-
-
 def owner_due(root, repo, ref, item_id, pr, owners):
     """Why owner review is owed, or '': a change to the owner-review rule or a verdict shape, on any path (an omitted patch is one);
     on owner paths an always: entry, or the latest arch Breaking: yes or security Trust: widened for this PR, or either unmeasured."""
@@ -347,11 +308,10 @@ def owner_due(root, repo, ref, item_id, pr, owners):
     unmeasured = 'breaking' not in arch or security.get('trust') is None  # no verdict, or one that never read it, is never clean
     return '; '.join([f'owner_paths: {", ".join(owners[:3])}'] + marked) if marked or unmeasured else ''
 
-
-def gates_for(root, repo, pr, files, item):
+def gates_for(root, repo, pr, files, item, spent=None):
     """(item id, tier, the gates the change needs, why) for a PR, or for a branch about to open one."""
     trailer = ITEM.search(pr.get('body') or '')
-    tier, why, spent = (item or {}).get('tier', 'standard'), '', budget(root, repo)
+    tier, why, spent = (item or {}).get('tier', 'standard'), '', spent or budget(root, repo)
     if spent['raised'] and tier != 'full':
         tier, why = RAISE[tier], f' (tier raised to {RAISE[tier]}: change failure rate {spent["cfr"]:.0%} over 28 days)'
     elif tier == 'light' and any(re.search(TRUST, f['path'], re.I) and not DOCS.search(f['path']) for f in files):
@@ -362,14 +322,11 @@ def gates_for(root, repo, pr, files, item):
         gates = tuple(g for g in REQUIRED['full'] if g in gates + tuple(needed(root, (item or {}).get('tier', 'standard'), files, item, cached)))
     return (item or {}).get('id') or (trailer[1] if trailer else ''), tier, gates, why
 
-
-def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard', base=''):
-    """Each gate the change needs passed at an ancestor of the head, by the ancestry walk. A pass counts for this PR (its repository
-    before the PR is read); a finding at an ancestor holds from any PR of this repository (#1268) and displaces a pass. At one head a
-    later finding replaces a FIX, and a pass clears it only by naming it in Supersedes (#1162). Code moved since the last pass is re-read
-    by the one gate the delta needs; docs or a small change off risky paths carries it. Given a base sha, the delta is the PR's own diff (#1230)."""
+def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard', base='', audit=None):
+    """Passes follow this PR, findings any ancestor in the repository. Only Supersedes can clear a FIX at the same head.
+    With a base sha, delta review follows the PR's own diff (#1230)."""
     latest, last = {}, None
-    for found in verdicts(root, item_id, repo, ref):  # oldest first
+    for found in verdicts(root, item_id, repo, ref, audit is not None):  # oldest first
         prior, said, fix = latest.get(found['gate']), (found.get('ref') or repo).lower(), found['verdict'] != 'PASS'
         named = prior and prior['verdict'] == 'FIX' and prior['head'][:7] == found['head'][:7] and (fix or any(  # #1162
             ('/' + s.replace('\\', '/')).endswith('/' + '/'.join(Path(prior['path']).parts[-2:])) for s in found.get('supersedes', ())))
@@ -378,6 +335,8 @@ def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard',
             latest[found['gate']] = found
             last = found['head'] if found['verdict'] == 'PASS' else last
     passed = {gate: v for gate, v in latest.items() if v['verdict'] == 'PASS'}
+    if audit is not None:
+        audit.update(passes={g: v['head'] for g, v in passed.items()}, findings=sorted(latest.keys() - passed.keys()))
     if missing := [gate for gate in gates if gate not in passed]:
         return [gap(f'gates missing at head {head[:7]}: {", ".join(missing)}{why}')] + uncounted(root, item_id, missing)
     if not gates or any(head.startswith(v['head']) for v in passed.values()):
@@ -397,29 +356,29 @@ def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard',
         return []
     return [gap(f'no gate passed at head {head[:7]} (a delta review by {gate})')] + uncounted(root, item_id, [gate])
 
-
-def uncounted(root, item_id, gates=REQUIRED['full']):
-    """Verdict files for the item that do not count, each with the reason: never a silent missing gate. Only the
-    gates named: a refused file beside a pass that replaced it is no gap (a file whose Gate: is unreadable shows)."""
+def uncounted(root, item_id, gates=REQUIRED['full'], ref=''):
+    """Explain uncounted files for these gates. A strict PR read also finds verdicts filed under other names."""
     base = Path(root) / ws.DIR / 'verdicts'
-    if not item_id or not base.is_dir():
+    if not (item_id or ref) or not base.is_dir():
         return []
-    attested = {row['data'].get('sha256') for row in ws.rows(root, 'attest')}
+    attested = {(Path(root) / row['data']['path'], row['data'].get('sha256')) for row in ws.rows(root, 'attest') if row['data'].get('path')}
     found = []
     for path in sorted(base.rglob('*.md')):
-        if not (path.parent.name.lower() == item_id.lower() or path.name.lower().startswith(item_id.lower() + '-')):
+        named = path.parent.name.lower() == item_id.lower() or path.name.lower().startswith(item_id.lower() + '-')
+        if not named and not ref:
             continue
         body = path.read_bytes()
-        if hashlib.sha256(body).hexdigest() in attested:
+        if (path, hashlib.sha256(body).hexdigest()) in attested:
             continue
         parsed = parse(body.decode('utf-8', 'replace'))
+        if not named and not (item_id and parsed['item'].lower() == item_id.lower() or f'{parsed["repo"]}#{parsed["pr"]}'.lower() == ref.lower()):
+            continue
         if parsed['gate'] in REQUIRED['full'] and parsed['gate'] not in gates:
             continue
         why = parsed['errors'][0] if parsed['errors'] else (f'not attested: launch the gate as a supported seat of agent type sentinel-{parsed["gate"]} and end its '
             f'report with "Verdict file: {path.relative_to(root).as_posix()}" (without a verified planner status/result read, a companion task job never attests; native seats require protected launch/report proof. For claude -p, check the transcript as in the Codex guide)')
         found.append(gap(f'verdict {path.relative_to(root).as_posix()} not counted: {why}'))
     return found
-
 
 def breaking_gaps(root, ref, pr, item_id):
     """A breaking change (declared with ! or BREAKING CHANGE:, or an arch yes on this PR, its repository or a head on its line, no later
@@ -442,7 +401,6 @@ def breaking_gaps(root, ref, pr, item_id):
         return []
     return [gap(f'breaking change needs the owner\'s confirmation: ask "breaking: {ref} at {head[:7]}: <what breaks>. ' 'Announced at <link>. Proceed?"', owner=True)]
 
-
 def review_contexts(root, repo, rollup):
     """Unsettled statuses whose target_url run is of a workflow the repo runs on pull_request_review (1067-probe)."""
     try:
@@ -453,34 +411,41 @@ def review_contexts(root, repo, rollup):
     except (gh.GhError, AttributeError, KeyError, IndexError, TypeError):
         raise gh.GhError('review status classification unreadable')  # auto-merge may wait on CI, never on an unreadable host
 
-
-def ci_gaps(rollup, review=()):
+def ci_gaps(rollup, review=(), strict=False):
     failed, running, found = [], False, []
     for check in rollup or ():
         name = check.get('name') or check.get('context') or 'check'
         state = (check.get('conclusion') or check.get('state') or '').upper()
         if check.get('context') in review:
             found.append(gap(('change request outstanding: ' if state in FAILED else 'waiting on review: ') + name))
-        elif state in FAILED:
+        elif state in FAILED or strict and check.get('status', 'COMPLETED') == 'COMPLETED' and state not in (
+                ('SUCCESS',) if 'security' in name.lower() else ('SUCCESS', 'SKIPPED', 'NEUTRAL', 'PENDING', 'EXPECTED')):
             failed.append(name)
         elif check.get('status', 'COMPLETED').upper() != 'COMPLETED' or state in ('PENDING', 'EXPECTED'):
             running = True
     return found + ([gap('CI failing: ' + ', '.join(failed))] if failed else [gap('CI running', actionable=False)] if running else [])
 
-
-def gaps(root, repo, number, listed=None):
-    """What a PR lacks. Given its open-list summary, the host reads (the PR, its spec artifacts, its threads) come from the
-    cache while its head and update time hold and its CI had settled, so a warm board reads only what moved (#1161)."""
+def check(root, repo, number, listed=None):
+    audit = {} if 'auto-merge' in ws.config(root)['allow'] else None
     try:
-        name, sig = f'pr-{repo.replace("/", "__")}-{number}', listed and [listed.get('headRefOid'), listed.get('updatedAt')]
+        found = gaps(root, repo, number, listed if audit is None else None, audit)
+    except (ValueError, AttributeError, OSError) as exc:
+        return [gap(f'evidence unreadable: {exc}', False)], None
+    return (found if listed else blocking(found)), audit
+
+def gaps(root, repo, number, listed=None, audit=None):
+    """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
+    try:
+        name, sig = pr_key(repo, number), listed and [listed.get('headRefOid'), listed.get('updatedAt')]
         hit = (sig and ws.cache_get(root, name, PR_TTL)) or {}
         hit = hit if hit.get('sig') == sig else {}
-        pr = hit.get('pr') or gh.pr(repo, number)
+        pr = hit.get('pr') or gh.pr(repo, number, audit is not None)
         item, ref, generated = item_for(root, pr, repo), f'{repo}#{number}', release(repo, pr)
         found = [] if item else [gap(f'PR names {m[1]}, which is not in the plan: add it with wuwei plan add {m[1]} "<title>" ... --pr {ref}'
                                      if (m := ITEM.search(pr.get('body') or '')) else 'not linked to a plan item (end the PR body with the WUWEI footer naming its item)')]
         tier = (item or {}).get('tier', 'standard')
-        item_id, raised, gates, why = gates_for(root, repo, pr, () if generated else pr.get('files') or (), item)
+        spent = budget(root, repo, fresh=True) if audit is not None else None
+        item_id, raised, gates, why = gates_for(root, repo, pr, () if generated else pr.get('files') or (), item, spent)
         files, body, head = [f['path'] for f in pr.get('files') or ()], pr.get('body') or '', pr['headRefOid']
         if (links := [m[0] for m in ITEM.finditer(body)]) and all(m.startswith('WUWEI-Item') for m in links):  # pre-4.x (#1178)
             found.append(gap('PR names its item by the old WUWEI-Item line: end the body with the WUWEI footer'))
@@ -504,10 +469,10 @@ def gaps(root, repo, number, listed=None):
         owners = owned(root, files)
         if (tier == 'full' or owners) and not re.search(r'^Rollback:\s*\S', body, re.M):
             found.append(gap('no Rollback: line (how to undo this change)'))
-        found += gate_gaps(root, repo, item_id, gates, head, why, ref, raised, pr.get('baseRefOid'))
+        found += gate_gaps(root, repo, item_id, gates, head, why, ref, raised, pr.get('baseRefOid'), audit)
         found += breaking_gaps(root, ref, pr, item_id)
         rollup = pr.get('statusCheckRollup')
-        found += ci_gaps(rollup, review_contexts(root, repo, rollup))
+        found += ci_gaps(rollup, review_contexts(root, repo, rollup), audit is not None)
         try:  # no check run and no status at a code head of a repository that ran a pull_request(_target) workflow (#1085)
             held = not files or any(not PROSE.match(p) for f in pr['files'] for p in (f['path'], f.get('renamed')) if p)
             ci, why = not rollup and held and _cached(root, 'ci-' + repo.replace('/', '__'), lambda: gh.workflow_paths(
@@ -518,7 +483,7 @@ def gaps(root, repo, number, listed=None):
         settled = all(c.get('status', 'COMPLETED') == 'COMPLETED' and c.get('state') not in ('PENDING', 'EXPECTED') for c in rollup or ())
         try:  # a check the base (protection, rulesets) requires with no run at the head; kept by repo and branch; unreadable holds
             key = f'required-{repo.replace("/", "__")}-{hashlib.sha256(pr["baseRefName"].encode()).hexdigest()[:16]}'
-            want = _cached(root, key, lambda: gh.required_checks(repo, pr['baseRefName']), PR_TTL)
+            want = gh.required_checks(repo, pr['baseRefName']) if audit is not None else _cached(root, key, lambda: gh.required_checks(repo, pr['baseRefName']), PR_TTL)
             if missing := [c for c in want if c not in {c.get('name') or c.get('context') for c in rollup or ()}]:  # a job's run
                 found.append(gap(f'required check{"s" if len(missing) > 1 else ""} not run{"" if settled else " yet"} at {head[:7]}: '
                                  f'{", ".join(missing)}' + (' (release-please pushed with the workflow token, which starts no workflow: '
@@ -547,12 +512,29 @@ def gaps(root, repo, number, listed=None):
         found += [gap(f'open {age} days: finish, rebase or close')] if age >= STALE_DAYS and pr.get('state', 'OPEN') == 'OPEN' else []
         if pr.get('mergeableState') == 'blocked' and not blocking(found) and 'admin-merge' not in ws.config(root)['allow']:  # a hold no gap names, or the owner's bypass
             found.append(gap('GitHub reports the merge blocked for a reason WUWEI cannot name: read the merge box on the PR', False))
+        if audit is not None:
+            paths = [p for f in pr['files'] for p in (f['path'], f.get('renamed')) if p]
+            owned_paths = owned(root, paths) + [p for p in paths if OWNER_ONLY.search(p)]
+            prior = next((d for r in ws.rows(root, 'auto.merge') if (d := r['data'])['pr'] == ref and d['head'] == head), None)
+            if owned_paths or prior:
+                found.append(gap('owner merge needed: ' + (owned_paths[0] if owned_paths else prior.get('reason', 'merge already recorded')), False, True))
+            if not SHA.fullmatch(head) or not 0 < len(files) < 3000 or pr['changedFiles'] != len(files):
+                found.append(gap('unattended merge needs a full head and complete file list'))
+            if pr['state'] != 'OPEN' or pr['isDraft'] is not False or pr['mergeableState'] != 'clean':
+                found.append(gap(f'PR not ready: {pr["state"]}, draft={pr["isDraft"]}, merge state {pr["mergeableState"]}', False))
+            if spent['raised']:
+                found.append(gap('unattended merges paused: change failure rate over 15%'))
+            if audit['findings']:
+                found.append(gap('unresolved verdict: ' + ', '.join(audit['findings'])))
+            found += [g for g in uncounted(root, item_id, ref=ref) if g not in found]
+            audit.update(pr=ref, head=head, item=item_id, gates=gates, budget=spent, gaps=blocking(found), process=[g['text'] for g in found if g['kind'] == 'process'],
+                         ci=[{k: v for k, v in c.items() if k != 'url'} for c in rollup])
+            return found
         if pr.get('state') == 'MERGED':  # what it lacked when it merged is an escape for the retro (#1050)
             return [dict(g, text='post-merge: ' + g['text']) for g in blocking(found)]
         return excepted(root, ref, head, found)
     except (gh.GhError, KeyError, TypeError) as exc:
         return [gap(f'evidence unreadable: {exc}', actionable=False)]
-
 
 def excepted(root, ref, head, found):
     """Drop each gap the owner accepted at this head by its exact text or its gate gap's exact gates, never by a part
@@ -563,7 +545,6 @@ def excepted(root, ref, head, found):
     kept = [g for g in found if not {norm(g['text']), norm((GATES.match(g['text']) or ('', ''))[1])} & accepted]
     gone = any(GATES.match(g['text']) for g in found if g not in kept)  # its "verdict ... not counted" lines go with it (#1168)
     return [g for g in kept if not (gone and g['text'].startswith('verdict ') and ' not counted: ' in g['text'])]
-
 
 def owner_approved(root, repo, pr):
     login, head, ref = owner_login(root), pr['headRefOid'], f'{repo}#{pr["number"]}'  # a review or ruling at the head only (#886)

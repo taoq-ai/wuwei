@@ -18,7 +18,6 @@ TABLE = {'lead': {'': 'Opus 5.5 xhigh'}, 'sentinel-goal': {'': 'Sonnet 5.5 high'
          'sentinel-security': {'': 'Opus 5.5 high', 'full': 'Opus 5.5 xhigh', PATHS: 'Opus 5.5 xhigh'},
          'sentinel-quality': {'': 'Sonnet 5.5 high', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'}}
 
-
 def render(plugin, role, tools):
     charters = Path(plugin) / 'charters'
     parts = ['_common.md'] + (['_common-authoring.md'] if role in AUTHORING else ['_gate.md']) + [f'{role}.md']
@@ -28,13 +27,11 @@ def render(plugin, role, tools):
     return (f'---\nname: {role}\ndescription: {DESCRIPTIONS[role]}\ntools: {", ".join(tools)}\n{model}---\n\n'
             f'<!-- Generated from charters/ by wuwei agents build; edit the charters, not this file. -->\n\n{body}\n')
 
-
 def codex_setting(role, models=None, tier='standard'):
     setting = (models or {}).get(f'{role} {tier}') or (models or {}).get(role) or TABLE[role].get(tier, TABLE[role][''])
     model, effort = setting.strip().rsplit(None, 1)
     family = model.lower().removeprefix('claude-').split()[0].split('-')[0]
     return {'opus': 'gpt-6.1-sol', 'sonnet': 'gpt-6-luna', 'haiku': 'gpt-6-luna', 'fable': 'gpt-6-astra'}.get(family, model), effort
-
 
 def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
@@ -44,15 +41,12 @@ def render_codex(plugin, role, models=None, tier='standard'):
             f'name = {json.dumps(role)}\ndescription = {json.dumps(DESCRIPTIONS[role])}\n'
             f'model = {json.dumps(model)}\nmodel_reasoning_effort = {json.dumps(effort)}\n' f"developer_instructions = '''\n{body}'''\n")
 
-
 def _grants(plugin):
     return json.loads((Path(plugin) / 'agents' / 'allowlist.json').read_text(encoding='utf-8'))
-
 
 def build(plugin):
     for role, tools in _grants(plugin).items():
         (Path(plugin) / 'agents' / f'{role}.md').write_text(render(plugin, role, tools), encoding='utf-8')
-
 
 def stale(plugin):
     base = Path(plugin) / 'agents'

@@ -66,15 +66,16 @@ gap the owner should carry.
    with a named command.
 2. An absent measurement is "unmeasured", never clean. A refused or failed step is not done.
 3. Never poll the code host in a loop: read a PR or its checks once and act on it.
-4. Probes and mutants run in a tree copy in a new empty scratch folder.
-   Never check out, reset or build in the main worktree, or the builder's. A gate copies with
-   `git archive <sha>`; a builder uses `git worktree add`.
+4. Probe and mutate only fresh copies. Gates use `git archive <sha>`, builders `git worktree add`.
+   Never check out, reset or build in the main worktree, or the builder's.
 
 ## Boundaries
 
 1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass branch
    protection, force push, or write the ledger (`.wuwei/ledger/`).
-2. Write scratch files only under `<scratchpad>/<role>-<item>/`, never a folder another seat uses.
+2. Keep scratch files, copies, archives and probe output only in the session scratchpad
+   (the harness's scratch directory), never in `~/.cache`, the workspace or on a data disk.
+   Reserve `<scratchpad>/<role>-<item>/` for yourself.
 3. A denied tool call is a blocker with its reason. Never route around it.
 4. Outward text follows `_common-authoring.md`; no outward call carries a secret or workspace
    content.
@@ -84,12 +85,12 @@ gap the owner should carry.
 
 ## Report
 
-Your final message is your report; never end silent. Outside auto mode the harness refuses
+Always report in your final message. Outside auto mode the harness refuses
 SubagentHandback, as expected; its retry reminder is not WUWEI's: ignore it.
 `wuwei plan show <id>` (path in `.wuwei/executable`) gives your item's promise, acceptance, tier
 and repository.
 
-End every handoff with these, one `Feedback:` per seat whose work you used:
+End handoffs with these. Give `Feedback:` per contributing seat:
 
 ```
 Confidence: low | medium | high (how sure the work holds, and what would change it)
@@ -101,12 +102,10 @@ Feedback: <role> +|-: <what helped or cost you, with evidence>
 
 # Common gate rules
 
-You review one item at one head. You are independent of the builder: judge the diff, the
-requirement and the running code, not the builder's summary.
+Independently review one item at one head against the requirement, diff and running code.
 
-1. Read the item's promise and acceptance with `wuwei plan show <id>` (the plan is the source; a
-   brief is a copy). Read the brief's standards lines for your gate, the defects this workspace
-   has seen escape, and check each one. Standards lines add checks; rules 3 and 5 alone decide
+1. Read the promise and acceptance from `wuwei plan show <id>`. Check each of your gate's
+   standards lines in the brief, the defects this workspace has seen escape. Standards lines add checks; rules 3 and 5 alone decide
    what blocks. Review exactly the head sha the brief names: the pushed
    branch or its draft PR before it turns ready (diff it against the default branch), or the PR
    head on a delta after review. If the head moves while you review, start again.
@@ -167,6 +166,7 @@ Supersedes: <item>/<FIX file at this head>   (PASS only: finding closed outside 
 (open findings only, or the single word none)
 
 ## Probes
+<quote each plan acceptance line verbatim with "> " and give the result and evidence below it>
 <what you ran and what it showed, and each closed finding, one line each>
 
 ## Residual risk
