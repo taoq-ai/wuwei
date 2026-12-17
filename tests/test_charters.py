@@ -561,3 +561,10 @@ def test_a_host_session_item_starts_its_builder_as_a_session_and_keeps_its_gates
     for path in (PLUGIN / 'charters' / 'builder.md', PLUGIN / 'agents' / 'builder.md'):
         builder = ' '.join(path.read_text(encoding='utf-8').split())
         assert 'Commit and push after every green step' in builder and 'hand back the pushed head' in builder
+
+
+@pytest.mark.parametrize('path', sorted((PLUGIN / 'agents').glob('*.md')), ids=lambda p: p.stem)
+def test_every_seat_keeps_scratch_in_the_session_scratchpad(path):
+    text = ' '.join(path.read_text().split())
+    assert 'copies, archives and probe output only in the session scratchpad' in text
+    assert 'never in `~/.cache`, the workspace or on a data disk' in text

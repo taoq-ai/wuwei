@@ -3512,3 +3512,105 @@ def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
 def test_launch_error_keeps_acceptance_door_closed(root, monkeypatch, tool, data):
     monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
     assert pre(root, tool, data)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('command', [
+    'git archive -o - HEAD', 'git archive HEAD > ~/.cache/copy.tar', 'git archive -o copy.tar HEAD',
+    'git archive --output="$HOME/.cache/copy.tar" HEAD', 'cp -r src "{root}/my copy"',
+    'git worktree add --detach ~/.cache/tree HEAD', 'git clone src {root}/copy', 'git clone ../src',
+    'git clone --config core.autocrlf=false ../source copy', 'git archive HEAD 2>log > copy.tar',
+])
+def test_seat_scratch_note(root, command):
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root), tool_input={'command': command.format(root=root)})
+    out = hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']
+    assert 'scratchpad' in out['additionalContext'] and 'permissionDecision' not in out
+    assert hook.handle(root, 'PreToolUse', dict(payload, agent_type='')) is None
+
+
+def test_seat_scratch_checks_destinations_and_preserves_refusals(root):
+    payload = dict(tool_name='Bash', agent_type='sentinel-quality', cwd=str(root))
+    for command in ('git archive HEAD', 'git clone ~/.cache/src ../scratch', 'cp -r . ../scratch', 'cp file tracked',
+                    'git -C ../scratch archive -o out HEAD > out',
+                    'git -C ../scratch archive -o out HEAD', 'git archive -o ../scratch/b HEAD > log', 'cp -a src $TMPDIR/out'):
+        assert hook.handle(root, 'PreToolUse', dict(payload, tool_input={'command': command})) is None
+    out = hook.handle(root, 'PreToolUse', dict(payload, tool_input={'command': 'cp -r . copy && wuwei hook Stop'}))
+    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('command', [
+    'git clone --no-local -q --separate-git-dir ~/.cache/meta . scratch/tree',
+    'git clone --separate-git-dir="{root}/meta" . scratch/tree',
+    'git clone -c core.filemode=false src "{root}/out"',
+    'git clone --config core.autocrlf=false src ~/.cache/copy',
+    'git clone --filter blob:none src "{root}/out"',
+    'cp -a src .cache/copy -v', 'cp -at ~/.cache src',
+    'git archive HEAD > ~/.cache/test.tar',
+])
+def test_seat_scratch_from_outside_workspace(root, monkeypatch, command):
+    monkeypatch.setenv('HOME', str(root.parent))
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root.parent), tool_input={'command': command.format(root=root)})
+    assert 'scratchpad' in hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['additionalContext']
+
+
+@pytest.mark.parametrize('redirect', ['2>&1', '2>log', '2>> log'])
+def test_seat_scratch_archive_ignores_stderr(root, redirect):
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root),
+                   tool_input={'command': f'git archive HEAD > ../scratch/a.tar {redirect}'})
+    assert hook.handle(root, 'PreToolUse', payload) is None
+
+
+@pytest.mark.parametrize('command', ['terraform apply && cp -r src copy', 'cp -r src copy && terraform apply'])
+def test_seat_scratch_keeps_owner_prompt(root, command):
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root), tool_input={'command': command})
+    expected = hook.handle(root, 'PreToolUse', dict(payload, agent_type=''))['hookSpecificOutput']
+    assert expected['permissionDecision'] == 'ask'
+    lead_stop(root, seat_transcript(root / 'lead.jsonl'))
+    out = hook.handle(root, 'PreToolUse', dict(payload, session_id='s1'))['hookSpecificOutput']
+    assert expected.items() <= out.items()
+    assert 'scratchpad' in out['additionalContext']
+
+
+def test_seat_scratch_without_home_keeps_owner_prompt(root, monkeypatch):
+    def missing():
+        raise RuntimeError('no home')
+    monkeypatch.delenv('HOME', raising=False)
+    monkeypatch.setattr(Path, 'home', missing)
+    monkeypatch.setattr(os.path, 'expanduser', lambda path: path)
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root),
+                   tool_input={'command': 'cp -r src ../scratch && terraform apply'})
+    assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'ask'
+    assert not ws.rows(root, 'hook.error')
+
+
+@pytest.mark.parametrize('wrapper', ['{}', "bash -c '{}'", 'sh -c "{}"'])
+@pytest.mark.parametrize('redirect', ['> {} 2>/dev/null', '>> {} 2>&1', '&> {}', '2>log > {}'])
+def test_seat_scratch_archive_stdout(root, wrapper, redirect):
+    for dest, warn in [('out', True), ('../scratch/a', False)]:
+        command = wrapper.format('git archive HEAD ' + redirect.format(dest))
+        payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root), tool_input={'command': command})
+        result = hook.handle(root, 'PreToolUse', payload)
+        assert ('scratchpad' in str(result)) == warn
+
+
+@pytest.mark.parametrize('dest', [r'C:\home\work/out', '.cache/copy', '~/.cache/copy'])
+def test_seat_scratch_windows_paths(monkeypatch, dest):
+    monkeypatch.setenv('HOME', r'C:\home')
+    monkeypatch.setattr(os.path, 'expanduser', lambda _: r'C:\profile')
+    result = guards.bash(r'C:\home\work', f'cp -a src "{dest}"', r'C:\home', 's', seat=True)
+    assert result and result['decision'] == 'note'
+
+
+def test_seat_scratch_advice_error_keeps_prompt(root, monkeypatch):
+    def fail(*args):
+        raise ValueError('bad path')
+    monkeypatch.setattr(guards, '_scratch', fail)
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root),
+                   tool_input={'command': 'terraform apply && cp -a src copy'})
+    assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'ask'
+
+
+def test_seat_scratch_preserves_prior_note(root):
+    payload = dict(tool_name='Bash', agent_type='builder', cwd=str(root),
+                   tool_input={'command': 'gh pr create --draft && cp -a src copy'})
+    note = hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['additionalContext']
+    assert 'PR standard' in note and 'scratchpad' in note
