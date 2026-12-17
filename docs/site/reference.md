@@ -54,9 +54,9 @@ item without specifying a lane keeps its current lane.
 a builder, register a job with `wuwei plan run <id> --job`,
 or record a hosted builder with `wuwei plan session`.
 
-Give the builder a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
+Give builders and gates a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
 punctuation. Leave off Markdown and trailing prose. A missing, unknown or conflicting
-item stops the launch.
+item stops the launch. Gates can review items in any lane.
 
 ## Configuration
 

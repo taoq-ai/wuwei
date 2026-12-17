@@ -184,3 +184,68 @@ def test_builder_registration_and_duplicate_check_use_the_same_id(root, item):
         out = hook.handle(root, 'PreToolUse', dict(payload, session_id='B'))
         assert out and out['hookSpecificOutput']['permissionDecision'] == 'deny'
         assert ('Item:' if suffix else 'session A') in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def seat_call(tool, role, brief):
+    data = dict(agent_type=role, message=brief) if 'spawn' in tool else dict(subagent_type=role, prompt=brief)
+    return dict(tool_name=tool, tool_input=data, session_id='A')
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
+def test_foreign_builder_gets_lane_even_when_held(root, monkeypatch, tool):
+    write_plan(root, [dict(id='X', lane='red', promise='ready', acceptance=['works'])])
+    call = seat_call(tool, 'builder', 'Item: X')
+    monkeypatch.setenv('WUWEI_LANE', 'red')
+    hook.handle(root, 'PostToolUse', dict(call, tool_response=dict(agentId='first', agent_id='first')))
+    other = dict(call, session_id='B')
+    assert 'session A' in str(hook.handle(root, 'PreToolUse', other))
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    out = hook.handle(root, 'PreToolUse', other)['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    assert 'lane red' in out['permissionDecisionReason'] and 'after' not in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
+@pytest.mark.parametrize('item', ['OP/42', 'OP:42', 'OP.', '#42', 'OP*42', 'OP 42'])
+def test_gate_quotes_and_holds_full_item(root, tool, item):
+    write_plan(root, [dict(id='OP', acceptance=['prefix']), dict(id=item, lane='red', acceptance=['full'])])
+    wrong = seat_call(tool, 'sentinel-quality', f'Item: {item}\n> prefix')
+    assert '> full' in str(hook.handle(root, 'PreToolUse', wrong))
+    call = seat_call(tool, 'sentinel-quality', f'Item: {item}\n> full')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', call))
+    hook.handle(root, 'PostToolUse', dict(call, tool_response=dict(agentId='first', agent_id='first')))
+    assert [s['item'] for s in board.running(root)] == [item]
+    assert 'session A' in str(hook.handle(root, 'PreToolUse', dict(call, session_id='B')))
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
+@pytest.mark.parametrize('broken', ['{', '{}', '{"items":[null]}', '{"items":[{"id":"OP"}]}'])
+def test_builder_survives_failed_plan_read(root, tool, broken):
+    write_plan(root, [dict(id='OP/42', promise='ready', acceptance=['works'])])
+    path = root / '.wuwei/plan.json'
+    original = path.read_bytes()
+    call = seat_call(tool, 'builder', 'Item: OP/42')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', call))
+    path.write_text(broken)
+    gate = seat_call(tool, 'sentinel-quality', 'Item: OP/42\n> works')
+    assert hook.handle(root, 'PreToolUse', gate)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    hook.handle(root, 'PostToolUse', dict(call, tool_response=dict(agentId='first', agent_id='first')))
+    other = dict(call, session_id='B')
+    assert hook.handle(root, 'PreToolUse', other)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert path.read_text() == broken
+    path.write_bytes(original)
+    assert [s['item'] for s in board.running(root)] == ['OP/42']
+    assert 'session A' in str(hook.handle(root, 'PreToolUse', other))
+
+
+def test_builder_conversion_error_refuses_launch(root, monkeypatch):
+    monkeypatch.setattr(hook, 'codex', lambda payload, event: 1 / 0)
+    call = seat_call('spawn_agent', 'builder', 'Item: X')
+    assert hook.handle(root, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('brief', ['Item: OP/42!', 'Item: OP/42\nItem: OP', '**Item: OP/42**', 'see Item: OP/42'])
+def test_gate_requires_one_known_item(root, brief):
+    write_plan(root, [dict(id='OP'), dict(id='OP/42')])
+    call = seat_call('Agent', 'sentinel-quality', brief)
+    assert hook.handle(root, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'

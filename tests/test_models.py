@@ -299,6 +299,9 @@ def test_a_codex_spawn_is_recorded_as_unmeasured(root):
 
 def test_the_transcript_launch_with_model_and_effort_records_both(root):
     payload = json.loads((PLUGIN / 'tests' / 'fixtures' / 'payloads' / 'claude-agent-post-model-effort.json').read_text())
+    assert 'permissionDecision' in str(hook.handle(root, 'PreToolUse', payload))  # inline Item mention
+    write_plan(root, [dict(id='X-1')])
+    payload['tool_input']['prompt'] = 'Item: X-1'
     assert hook.handle(root, payload['hook_event_name'], payload) is None
     data = ws.rows(root, 'seat.started')[0]['data']
     assert (data['model'], data['asked'], data['effort'], data['item'], data['role']) == (
@@ -312,10 +315,10 @@ def test_the_transcript_launch_with_model_and_effort_records_both(root):
                                   {'subagent_type': 'builder', 'model': ['opus'], 'effort': {'x': 1}, 'prompt': ['Item: I-1']},
                                   {'subagent_type': 'builder', 'model': '', 'effort': '', 'prompt': 'Item: \nModel: \nModel reason: '},
                                   {'subagent_type': 'sentinel-goal', 'model': 'opus', 'prompt': 'Item: NOPE'}])
-def test_a_malformed_launch_only_blocks_builders_and_never_causes_a_hook_error(root, data):
+def test_a_malformed_launch_blocks_builders_and_gates_without_a_hook_error(root, data):
     plan_item(root, 'bogus-tier')
     out = hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': 'Agent', 'cwd': str(root), 'tool_input': data})
-    if data['subagent_type'] == 'builder':
+    if data['subagent_type'] in ('builder', 'sentinel-goal'):
         assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
     else:
         assert out is None or set(out['hookSpecificOutput']) == {'hookEventName', 'additionalContext'}

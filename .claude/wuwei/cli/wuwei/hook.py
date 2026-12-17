@@ -37,15 +37,11 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     data = payload.get('tool_input') or {}
-    builder = builder_launch(payload)
-    planned = builder and builder_item(root, data.get('prompt', ''))
-    item = (planned or {}).get('id') if builder else payload.get('tool_name') in ('Agent', 'Task') and asked(data)[0]
-    held = next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
-                 for s in (board.running(root) if item else ()) if str(s.get('item') or '').lower() == item.lower() and s['session'] != payload.get('session_id')), None)
+    launch = payload.get('tool_name') in ('Agent', 'Task')
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or held or (launch_problem(root, data, item, planned) if builder or item else None)
+        if problem or away else guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
-        return advise(root, data, crowded(root, payload)) if payload.get('tool_name') in ('Agent', 'Task') else None
+        return advise(root, data, crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
     try:  # the decision stands even when its record fails
         ws.record(root, kind, {'tool': payload.get('tool_name'), 'reason': guards.mask(found['reason'], ws.canary(root))[:500], 'session': payload.get('session_id')})
@@ -57,20 +53,19 @@ def pre_tool(root, payload):
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason'],
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
-def builder_launch(payload):
-    data = payload.get('tool_input') or {}
-    return payload.get('tool_name') in ('Agent', 'Task') and isinstance(data, dict) and str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder'
-
-def builder_item(root, prompt):
+def seat_role(data):
+    return str(data.get('subagent_type', '')).rsplit(':', 1)[-1]
+def brief_item(prompt):
     lines = {line.strip() for line in str(prompt).splitlines() if re.match(r'^\s*(?:[-*+]\s+)?\**Item:', line)}
     if len(lines) == 1 and (line := lines.pop()).startswith('Item: '):
-        return plan.find(root, line.removeprefix('Item: '), strict=True)
+        return line.removeprefix('Item: ')
 
-def asked(data, root=None):
+def asked(data):
     prompt = str(data.get('prompt', ''))
     match, line, reason = (re.search(p, prompt, re.M) for p in (
         r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
-    item = (builder_item(root, prompt) or {}).get('id') if str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder' else match and match[1].rstrip('.')
+    role = seat_role(data)
+    item = brief_item(prompt) if role == 'builder' or role.startswith('sentinel-') else match and match[1].rstrip('.')
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
@@ -82,7 +77,7 @@ def crowded(root, payload):  # advice on a launch past the seat ceiling, never a
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
-    role, (item_id, effort, reason) = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], asked(data, root)
+    role, (item_id, effort, reason) = seat_role(data), asked(data)
     if role not in agents.TABLE or not data.get('prompt') or check and 'agent_type' in data:
         return 'unmeasured' if check else context('PreToolUse', note) if note else None
     item, table, rows = (plan.find(root, item_id) if item_id else None) or {}, agents.TABLE[role], ws.config(root)['models']
@@ -361,19 +356,30 @@ def unquoted(root, item, text):
         criteria = plan.acceptance(plan.find(root, item, strict=True) or {})
     except ValueError:
         return f'unreadable plan for {item}, restore plan.json and retry'
+    return missing_quotes(root, item, text, criteria)
+def missing_quotes(root, item, text, criteria):
     lines, canary = {line[2:] for line in text.splitlines() if line.startswith('> ')}, ws.canary(root)
     if absent := [quote for line in criteria if (quote := guards.mask(line, canary)) not in lines]:
         return f'quote the acceptance lines for {item}:\n' + '\n'.join('> ' + line for line in absent)
 
-def launch_problem(root, data, item, planned):
-    role, prompt = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], str(data.get('prompt', ''))
+def launch_problem(root, payload, data):
+    role, item = seat_role(data), asked(data)[0]
+    if role == 'builder' or role.startswith('sentinel-'):
+        if not item or not (planned := plan.find(root, item, strict=True)):
+            return guards.deny(f'Unknown {role} item. Use one plain Item: <id> line naming an existing plan item.')
+        if role == 'builder' and (lane := plan.lane_problem(planned)):
+            return guards.deny(lane)
+    for seat in board.running(root) if item else ():
+        if str(seat.get('item') or '').lower() == item.lower() and seat['session'] != payload.get('session_id'):
+            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
-        if not planned:
-            return guards.deny('Unknown builder item. Use one plain Item: <id> line naming an existing plan item.')
-        if problem := plan.lane_problem(planned) or plan.builder_problem(item, planned):
+        if problem := plan.builder_problem(item, planned):
             return guards.deny(problem)
-    if role.startswith('sentinel-') and (missing := unquoted(root, item, prompt)):
+        ws.cache_put(root, launch_key(payload, item), True)
+    if role.startswith('sentinel-') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
+def launch_key(payload, item):  # A partial plan at PostToolUse cannot invalidate an admitted builder.
+    return 'launch-' + hashlib.sha256(json.dumps([payload.get('session_id'), payload.get('tool_use_id'), item]).encode()).hexdigest()
 
 def _launched(payload, job, brief):
     session, path = payload['session_id'], Path(payload['transcript_path'])
@@ -480,7 +486,7 @@ def _external_gate(root, payload, launch, job):
                 raise ValueError
             report, settings, agent = native_text(final), _settings(rows, final, request, record), None
         why = 'no matching sentinel role or item'
-        (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), asked({'prompt': brief}, root)[0]
+        (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), brief_item(brief)
         if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES} or not item or agent and name.strip() != agent:
             raise ValueError
         role, why = name.strip(), unquoted(root, item, brief)
@@ -522,14 +528,16 @@ def post_tool(root, payload):
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
-        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))}, root)  # before clipping, including partial tokens
+        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))})  # before clipping, including partial tokens
         reason = 'Codex spawn_agent role unmeasured: active schema needs a known agent_type; prompt text cannot supply it.' if tool == 'codex_spawn_unconfirmed' else reason
         measured = lambda value: value if isinstance(value, str) and value.strip() else 'unmeasured'
         try:
+            if item and seat_role(data) == 'builder' and ws.cache_get(root, launch_key(payload, item), 6 * 3600) is not True:
+                item = (plan.find(root, item, strict=True) or {}).get('id')
             departed = advise(root, data, check=True)
         except Exception:  # a corrupt plan or models row: the seat row is still written, its departure unmeasured
             departed = 'unmeasured'
-        seat = {'role': str(data.get('subagent_type', '')).rsplit(':', 1)[-1], 'description': guards.mask(str(data.get('description', '')), canary)[:120],
+        seat = {'role': seat_role(data), 'description': guards.mask(str(data.get('description', '')), canary)[:120],
                 'session': payload.get('session_id'), 'agent': seat_identity(response['agentId'], canary), 'model': str(response.get('resolvedModel') or 'unmeasured'),
                 'asked': str(requested({**data, 'prompt': prompt}) or 'unrecorded'), 'effort': effort or 'unrecorded', 'reason': reason, 'item': item, 'departed': departed,
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
@@ -795,13 +803,12 @@ def handle(root, event, payload):
         said = _confirm(root, payload, event == 'Stop') if planner and event != 'PostToolUse' else []
     except Exception as exc:
         _failed(root, event, exc)
-    normalized = payload
     try:  # at PostToolUse the answers are recorded after it kept its own
-        out = handler(root, normalized := codex(payload, event))
+        out = handler(root, codex(payload, event))
         said += _confirm(root, payload, False) if planner and event == 'PostToolUse' else []
     except Exception as exc:  # a door that cannot judge stays shut
         message = _failed(root, event, exc)
-        if event == 'PreToolUse' and (door(payload) or builder_launch(normalized)):
+        if event == 'PreToolUse' and door(payload):
             return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason':
                     f'WUWEI: this call names a door and the hook failed while checking it ({message}); fix the cause and retry.'}}
         return None
@@ -821,11 +828,9 @@ def _failed(root, event, exc):  # fail open: work goes on, the audit records why
 def door(payload):  # Calls that must stay shut if the hook fails before a decision.
     tool, data = str(payload.get('tool_name') or ''), payload.get('tool_input')
     command = re.sub(r'[\'"\\]', '', str(data.get('command', ''))) if isinstance(data, dict) else ''
-    if isinstance(data, dict):
-        role = str(data.get('subagent_type') or data.get('agent_type')).rsplit(':', 1)[-1]
-        prompt = str(data.get('prompt') or data.get('message'))
-        if tool in ('Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'):
-            return bool(role == 'builder' or role.startswith('sentinel-') and asked({'prompt': prompt})[0])
+    if isinstance(data, dict) and tool in ('Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'):
+        role = seat_role(data) if tool in ('Agent', 'Task') else str(data.get('agent_type')).rsplit(':', 1)[-1]
+        return role == 'builder' or role.startswith('sentinel-')
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or tool == 'Bash' and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(

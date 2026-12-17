@@ -1063,7 +1063,7 @@ def test_a_door_stays_shut_when_the_error_cannot_be_recorded(root, monkeypatch):
 @pytest.mark.parametrize('tool, data', [('Bash', {'command': 'ls'}), ('Read', {'file_path': 'a.py'}), ('Glob', {'pattern': '*'}),
                                         ('Bash', {'command': 'cat .wuwei/plan.json'}), ('Bash', {'command': 'ls .wuwei.bak'}), ('Bash', {'command': 'ls .wuwei/.git'}),
                                         ('Bash', {'command': 'git clone https://e.test/a.git'}),
-                                        ('Agent', {'subagent_type': 'wuwei:sentinel-quality'})])
+                                        ('Agent', {'subagent_type': 'wuwei:researcher'})])
 def test_an_error_outside_the_doors_fails_open(root, monkeypatch, tool, data):
     monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
     assert pre(root, tool, data) is None
@@ -1256,7 +1256,11 @@ def test_every_fixture_payload_replays_without_an_error(root, name):
     payload = installed(json.loads((PAYLOADS / name).read_text(encoding='utf-8')))
     write_verdict(root, verdict_text(gate='arch'), ARCH)
     out = hook.handle(root, payload['hook_event_name'], payload)
-    assert NOTED[name] in out['hookSpecificOutput']['additionalContext'] if name in NOTED else out is None
+    if name == 'claude-agent-pre-accepted.json':  # This older gate brief lacks an Item line.
+        assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+        assert 'Item:' in out['hookSpecificOutput']['permissionDecisionReason']
+    else:
+        assert NOTED[name] in out['hookSpecificOutput']['additionalContext'] if name in NOTED else out is None
     assert ws.rows(root, 'hook.error') == []
     assert [row['data']['agent'] for row in ws.rows(root, 'seat.started')] == STARTED.get(name, [])
     assert [row['data']['agent'] for row in ws.rows(root, 'seat.stopped')] == STOPPED.get(name, [])
@@ -3508,6 +3512,7 @@ def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
 
 @pytest.mark.parametrize('tool,data', [
     ('Agent', dict(subagent_type='builder', prompt='Item: I-1')),
+    ('Agent', dict(subagent_type='wuwei:sentinel-quality')),
     ('spawn_agent', dict(agent_type='sentinel-quality', message='Item: I-1')),
 ])
 def test_launch_error_keeps_acceptance_door_closed(root, monkeypatch, tool, data):

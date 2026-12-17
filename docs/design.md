@@ -356,16 +356,19 @@ words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
 Asked through the harness: terraform, tofu, pulumi, kubectl and helm writes.
 
-A builder brief must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
+Builder and gate briefs must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
 match the whole ID against the plan, including spaces and punctuation in the ID. Repeated
 identical lines are fine. Refuse missing, malformed, conflicting or unknown items in one line.
-An inline reference cannot identify a builder's item. Refuse a builder from another lane
-and name the owning lane. Gate launches skip this check. New items inherit `WUWEI_LANE`
-unless given a destination. An unset or empty variable and older items without a lane use
+An inline reference cannot identify the item. Refuse a builder from another lane
+and name the owning lane even when another session holds the item. Gates skip the lane
+check. If the plan becomes unreadable after launch, record the started seat with the
+ID from its brief so that another session cannot start a duplicate after recovery.
+New items inherit `WUWEI_LANE` unless given a destination. An unset or empty variable
+and older items without a lane use
 `default`. Check the lane before starting an external builder. Both job and session registration
 check it again while holding the plan lock. A run with only a reason records evidence in any lane.
 
-A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder launch,
+A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder or gate launch,
 including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a Bash command that names a door program
 or a network program in `guards.NETWORK`, or from a seat the config and plan door words, read with
 its quotes and backslashes removed) refuses

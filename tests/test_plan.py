@@ -487,7 +487,7 @@ def test_a_drawn_id_already_in_the_plan_is_drawn_again(root, monkeypatch):  # #1
     assert bounds == {(1, 10 ** 6)}
 
 
-@pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'[]', b'\xff\xfe'])
+@pytest.mark.parametrize('bad', [b'{"items": [', b'not json', b'{}', b'{"items": [{"id": "X"}, {}]}', b'[]', b'\xff\xfe'])
 def test_a_plan_that_cannot_be_read_is_never_replaced(root, bad):
     from wuwei import upgrade
     path = root / ws.DIR / 'plan.json'

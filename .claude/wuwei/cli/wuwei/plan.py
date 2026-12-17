@@ -17,8 +17,11 @@ def _path(root):
 
 def items(root, strict=False):  # strict, for a writer: a plan.json present but unreadable raises, so it is never replaced
     try:
-        return [{'lane': 'default', **row} for row in json.loads(_path(root).read_text(encoding='utf-8')).get('items', [])]
-    except (OSError, ValueError, AttributeError) as exc:
+        rows = json.loads(_path(root).read_text(encoding='utf-8'))['items']
+        if not isinstance(rows, list) or not all(isinstance(row['id'], str) for row in rows):
+            raise ValueError('invalid plan items')
+        return [{'lane': 'default', **row} for row in rows]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         if strict and not isinstance(exc, FileNotFoundError):  # only a missing file starts an empty plan
             raise ValueError(f'{_path(root)} is not a readable plan ({exc}); fix or restore it, nothing written') from exc
         return []
