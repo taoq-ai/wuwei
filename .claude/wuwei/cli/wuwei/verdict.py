@@ -9,11 +9,9 @@ VERDICTS = ('PASS', 'FIX', 'ESCALATE')
 FINDING = re.compile(r'^- \[(critical|high|medium|low)\] (?:((?:(?!blocks:).)*?) )?blocks: (yes|no)\.?[ \t]*(.*)$', re.I)
 PLACE = re.compile(r'\S+:[0-9]+(?:-[0-9]+)?')
 
-
 def format_guide():
     charter = (ws.PLUGIN / 'charters' / '_gate.md').read_text(encoding='utf-8')
     return 'Verdict: ' + charter.split('```\nVerdict: ', 1)[1].split('\n\n## Probes', 1)[0]
-
 
 def parse(text, strict=False):
     """strict (at attestation) also asks the arch gate for its Breaking: line and the security gate for its Trust: line."""

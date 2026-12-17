@@ -136,7 +136,7 @@ class FakeGh:
                 'head': {'ref': pr['headRefName'], 'sha': pr['headRefOid']}, 'base': {'ref': pr['baseRefName'], 'sha': pr.get('baseRefOid')},
                 'user': {'login': pr['author']['login']}, 'html_url': pr['url'], 'merged_at': pr['mergedAt'],
                 'created_at': pr['createdAt'], 'updated_at': pr.get('updatedAt'), 'requested_reviewers': pr['reviewRequests'], 'requested_teams': [],
-                'mergeable_state': pr.get('mergeableState', 'unknown')}
+                'changed_files': len(pr['files']), 'mergeable_state': pr.get('mergeableState', 'unknown')}
 
     @staticmethod
     def page(query, items):
@@ -190,11 +190,11 @@ class FakeGh:
             if m[2] == 'check-runs' and self.checks:
                 raise self.checks
             if m[2] == 'check-runs':
-                return {'check_runs': [{'name': c['name'], 'status': c['status'].lower(), 'id': c.get('id', 1),
+                return {'total_count': sum('name' in c for c in rollup), 'check_runs': self.page(query, [{'name': c['name'], 'status': c['status'].lower(), 'id': c.get('id', 1),
                                         'conclusion': (c.get('conclusion') or '').lower() or None}
-                                       for c in rollup if 'name' in c]}
-            return {'statuses': [{'context': c['context'], 'state': c['state'].lower(), 'target_url': c.get('url')}
-                                 for c in rollup if 'context' in c]}
+                                       for c in rollup if 'name' in c])}
+            return {'total_count': sum('context' in c for c in rollup), 'statuses': self.page(query, [{'context': c['context'], 'state': c['state'].lower(), 'target_url': c.get('url')}
+                                 for c in rollup if 'context' in c])}
         if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/actions/runs(?:/(\d+))?', path)):
             if self.runs is None:
                 raise gh.GhError('HTTP 403: Resource not accessible by integration')

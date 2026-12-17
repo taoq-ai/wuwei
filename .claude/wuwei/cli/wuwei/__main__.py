@@ -337,12 +337,14 @@ def _due(root, deadline, tick, reads):
     return reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
-    if args.shepherd:
-        return board.shepherd(root)
     if args.extend and (args.wait or args.due or args.ack):
         raise ValueError('--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
+    if args.shepherd:
+        if args.extend or args.source:
+            raise ValueError('--shepherd cannot extend the day')
+        return board.shepherd(root)
     if args.wait or args.due:
         deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
         reads = {}
@@ -386,7 +388,7 @@ def cmd_evidence(args):
         gaps = replay.record(_root(), *_ref(args.pr), args.record)
         print(f'recorded {args.pr} in {args.record}/case.json; copy it under tests/replay/ to hold future versions to it')
         return 1 if gaps else 0
-    gaps = evidence.blocking(evidence.gaps(_root(), *_ref(args.pr)))
+    gaps = evidence.check(_root(), *_ref(args.pr))[0]
     print(json.dumps(gaps, indent=1) if args.json else '\n'.join(
         f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0

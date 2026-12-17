@@ -60,15 +60,18 @@ With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting ite
 ### Unattended merges
 
 Add `auto-merge` to the existing `allow` list to opt in across the workspace.
-The shepherd runs `wuwei watch --shepherd` during a pass. It checks each open
+Only the planner session runs `wuwei watch --shepherd` during a pass. It checks each open
 board PR again and requests a squash merge at the checked head when
 `wuwei evidence` has no safety gaps. Drafts, unresolved findings and incomplete
 security gates wait. The forge still decides whether the merge is allowed.
 
 The board names files that need you to merge, including renames. These are
 your `owner_paths` and the merge, review, verdict and attestation files in
-`OWNER_ONLY` in `cli/wuwei/board.py`. A refusal leaves that head with you.
-The ledger records the evidence and outcome as `auto.merge`.
+`OWNER_ONLY` in `cli/wuwei/evidence.py`. A refusal leaves that head with you.
+The ledger records each attempt as `auto.merge`. Only a confirmed merge adds
+`merge.checked` with its process notes. This mode requires a clean merge state,
+complete check pages and current requirements. It accepts no gate exceptions,
+imported passes or admin bypasses.
 
 The pass pauses a repository when its 28-day change failure rate exceeds 15%
 with at least five merges, or the rate cannot be read. The next pass checks

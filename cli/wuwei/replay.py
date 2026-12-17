@@ -9,7 +9,6 @@ from wuwei import evidence, gh, ws
 
 KEEP = ('config.toml', 'plan.json', 'ledger.jsonl', 'ledger', 'verdicts')
 
-
 def record(root, repo, number, directory):
     directory = Path(directory)
     copy = directory / 'workspace'

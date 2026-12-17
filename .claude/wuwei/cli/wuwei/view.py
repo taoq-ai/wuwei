@@ -1,9 +1,8 @@
 """The plan as a view to approve (#990): one picture and one short question, from the same rows."""
 
-import datetime
+import datetime, re
 from html import escape
 from pathlib import Path
-import re
 from string import Template
 
 from wuwei import plan, ws

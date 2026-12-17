@@ -1,10 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib
-import json
-import random
-import re
-import threading
+import contextlib, json, random, re, threading
 from pathlib import Path
 
 from wuwei import ws

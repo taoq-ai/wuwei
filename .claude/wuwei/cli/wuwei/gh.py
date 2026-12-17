@@ -30,21 +30,27 @@ THREADS = '''query($owner:String!,$name:String!,$number:Int!,$after:String){repo
 reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
 
 # REST only: GraphQL is refused in Claude Code cloud sessions.
-def pages(path, limit=30, stop=None):
+def pages(path, limit=30, stop=None, field=None):
     """Every item of a list endpoint, 100 per page (GitHub lists at most 3,000 PR files), to the page whose last item stops."""
-    found, sep = [], '&' if '?' in path else '?'
+    found, total, sep = [], None, '&' if '?' in path else '?'
     for number in range(1, limit + 1):
         batch = run(['api', f'{path}{sep}per_page=100&page={number}'])
+        if field:
+            if number > 1 and total != batch['total_count']:
+                raise GhError(f'{field} count changed')
+            total, batch = batch['total_count'], batch[field]
         if not isinstance(batch, list):
             raise GhError('expected a list from GitHub')
         found += batch
-        if len(batch) < 100 or stop and stop(batch[-1]):
-            break
-    return found
+        if limit == 1 or total == len(found) or len(batch) < 100 or stop and stop(batch[-1]):
+            if field and total != len(found):
+                raise GhError(f'incomplete {field}')
+            return found
+    raise GhError(f'rows past 3,000 unread for {path}')
 
 def _summary(pr):
     return {'number': pr['number'], 'title': pr.get('title') or '', 'body': pr.get('body') or '',
-            'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': bool(pr.get('draft')),
+            'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': pr.get('draft', True),
             'headRefName': pr['head']['ref'], 'headRefOid': pr['head']['sha'], 'baseRefName': pr['base']['ref'],
             'baseRefOid': pr['base'].get('sha'), 'author': {'login': (pr.get('user') or {}).get('login', '')}, 'url': pr.get('html_url', ''),
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
@@ -65,13 +71,17 @@ def check_runs(repo, head, state=None):
         jobs.append({'name': 'a check outside Actions (GitHub has not computed the PR state yet)', 'status': 'queued'})
     return jobs
 
-def pr(repo, number):
+def pr(repo, number, strict=False):
     """One PR in the shape evidence reads: files, checks, review requests and reviews included."""
     base = f'repos/{repo}/pulls/{number}'
     data = run(['api', base])
     head = data['head']['sha']
-    checks = {c['name']: c for c in sorted(check_runs(repo, head, data.get('mergeable_state')), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
-    statuses = run(['api', f'repos/{repo}/commits/{head}/status']).get('statuses', [])
+    commit = f'repos/{repo}/commits/{head}'
+    if strict:
+        checks, statuses = pages(commit + '/check-runs', field='check_runs'), pages(commit + '/status', field='statuses')
+    else:
+        checks = {c['name']: c for c in sorted(check_runs(repo, head, data.get('mergeable_state')), key=lambda c: c.get('id') or 0)}.values()
+        statuses = run(['api', commit + '/status']).get('statuses', [])
     return {**_summary(data), 'changedFiles': data.get('changed_files'), 'mergeableState': data.get('mergeable_state'),
             'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                        'patch': f.get('patch'), 'renamed': f.get('previous_filename') or ''} for f in pages(f'{base}/files')],
@@ -79,7 +89,7 @@ def pr(repo, number):
             + [{'context': s['context'], 'state': (s.get('state') or '').upper(), 'url': s.get('target_url')} for s in statuses],
             'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
             'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
-                         'commit': r.get('commit_id')} for r in run(['api', f'{base}/reviews?per_page=100'])]}
+                         'commit': r.get('commit_id')} for r in (pages(base + '/reviews') if strict else run(['api', f'{base}/reviews?per_page=100']))]}
 
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
@@ -90,7 +100,7 @@ def open_prs(repo):
     return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
 
 def merged_prs(repo, since, limit=30):
-    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: (p.get('updated_at') or '') < since)
+    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: (p.get('updated_at') or since) < since)
     return [_summary(p) for p in found if p.get('merged_at') and p['merged_at'] >= since]
 
 def unanswered_threads(repo, number, logins, since=''):
@@ -112,8 +122,7 @@ def unanswered_threads(repo, number, logins, since=''):
             threads = [(t.get('is_resolved', t.get('isResolved', t.get('resolved', False))), t.get('comments'))
                        for t in (data.get('threads', data.get('review_threads', [])) if isinstance(data, dict) else data)]
         except GhError:
-            if len(comments := pages(f'repos/{repo}/pulls/{number}/comments')) >= 3000:
-                raise GhError('review comments past 3,000 unread')
+            comments = pages(f'repos/{repo}/pulls/{number}/comments')
             threads = [(False, [c]) for c in {c.get('in_reply_to_id') or c['id']: c for c in comments}.values()]
     ends = [(resolved, ((c.get('nodes') if isinstance(c, dict) else c) or [{}])[-1] or {}) for resolved, c in threads]
     return sum(not r and not ((e.get('user') or e.get('author') or {}).get('login') in logins and (e.get('createdAt') or e.get('created_at') or '') >= since) for r, e in ends)
@@ -141,7 +150,7 @@ def login():
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
 
 def deployments(repo, since):
-    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: (d.get('created_at') or '') < since) if (d.get('created_at') or '') >= since]
+    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: d['created_at'] < since) if d['created_at'] >= since]
 
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a

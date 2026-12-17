@@ -72,8 +72,9 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
 4. Open PRs, as the shepherd charter says: red CI; conflicts; unanswered review threads; a missing
    reviewer; a review request not yet posted where the team asks (`review not requested in ...`); a
    PR open three days or more (finish, rebase or close it); process gaps that are cheap to close.
-   `unplanned` rows are PRs raised by hand: follow them the same way. Merge what has no safety
-   gaps; arm auto-merge where only CI is running.
+   `unplanned` rows are PRs raised by hand: follow them the same way. When `allow` includes `auto-merge`,
+   only the planner session runs `wuwei watch --shepherd` after the evidence comments.
+   Leave holds in place. Otherwise merge when safe and arm auto-merge where only CI is running.
 5. Keep the flow going, open work first. An approved item with no pull request and no running builder
    gets its builder, highest score first, only under the WIP limit and the worker ceiling (the
    planner charter, Running the work 1). No builder starts once `wuwei watch` says the day ended. A pushed branch whose builder handed back gets its draft PR and its gates, without waiting
