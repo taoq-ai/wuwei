@@ -1,10 +1,8 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-
 import datetime, hashlib, html, json, os, re, shlex, sys, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
-
 from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
 def transcript(payload):  # Last report, tokens, hand-back status and all reports.
     found, total, ended, said = '', None, False, []
@@ -337,15 +335,14 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
                                'transcript': guards.mask(p, canary) if isinstance(p := payload.get('agent_transcript_path'), str) else None, 'model': seat.get('model', 'unrecorded'),
                                'effort': seat.get('effort', 'unrecorded'), **{k: payload[k] for k in ('recorded_model', 'recorded_effort') if k in payload}, 'blocking': sum(1 for f in parsed['findings'] if f['blocks'])})
-
 SCRIPT = r'(?:[\w./~-]+/)?codex-companion\.mjs'
 NODE = r'(?:cd[ \t]+[\w./~-]+\s*&&\s*)?node[ \t]+'
 READ = re.compile(r'\s*(?:(?P<var>[A-Za-z_]\w*)=' + SCRIPT + r';\s*)?(?:\(\s*)?' + NODE + r'(?(var)\$(?P=var)|' + SCRIPT + r')[ \t]+(?P<action>status|result)[ \t]+(?P<job>task-[a-z0-9-]+)(?=$|[\s)|>])')
 FLAGS = r'((?:--(?:background|write|(?:effort|model)[ \t]+\w[\w.-]*)[ \t]+)+)'
-PROMPT = r"""((?:'[^']*'|"(?:[^"\\]|\\.)*")+)(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
+PROMPT = r"""(['"].*['"])(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail(?:[ \t]+-(?:n[ \t]+)?[0-9]+)?)?\s*"""
 TASK = re.compile(r'\s*' + NODE + SCRIPT + r'[ \t]+task[ \t]+' + FLAGS + PROMPT, re.S)
 SESSION = re.compile(r'You are the builder for ([\w.-]+)', re.I)
-CAT = re.compile(r'"\$\(cat ((?:[A-Za-z]:)?[\w./+@-]+)\)"')
+CAT = re.compile(r'"\$\(cat ((?!-)(?:[A-Za-z]:)?[\w./+@%-]+)\)"')
 def unquoted(root, item, text):
     try:
         criteria = plan.acceptance(plan.find(root, item, strict=True) or {})
@@ -359,22 +356,24 @@ def launch_problem(root, payload, item):
     role, prompt = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], str(data.get('prompt', ''))
     if str(tool).split('__')[-1] == 'create_session' and (opening := SESSION.match(prompt)):
         item, role = opening[1].rstrip('.'), 'builder'
-    if tool == 'Bash' and (call := TASK.match(command := str(data.get('command', ''))) or CLAUDE.match(command)) and call[1]:
-        arg = call[2] if call.re is TASK else command[call.end():]
+    if tool == 'Bash' and LAUNCH.search(command := str(data.get('command', ''))):
         try:
-            if cat := CAT.fullmatch(arg) or re.fullmatch(r'"\$\(cat ([A-Za-z]:\\[\w./\\+@-]+)\)"', arg):
-                cd = re.match(r'\s*cd\s+(\S+)', command)
-                file = Path(payload.get('cwd') or root) / (cd[1] if cd else '.') / cat[1]
+            call = PREFIX.match(command)
+            arg = command[call.end():].strip(' \t\n') if call else ''
+            prompt, = shlex.split(arg)
+            if cat := CAT.fullmatch(arg):
+                file = Path(payload.get('cwd') or root) / (call['cd'] or '.') / cat[1]
                 if not file.is_file():
-                    return guards.deny('companion launch needs a regular brief file')
+                    raise ValueError
                 prompt = file.read_text(encoding='utf-8')
-            else:
-                prompt = re.sub(r'\\([$`"\\])', r'\1', arg[1:-1]) if arg.startswith('"') and arg.endswith('"') else shlex.split(arg)[0]
-        except (OSError, ValueError, IndexError):
-            return guards.deny('launch needs a readable brief')
-        item = asked({'prompt': prompt})[0]
-        named = call if call.re is CLAUDE else re.search(r'^Role:[ \t]*(\S+)', prompt, re.M)
-        role = named[1] if named else 'builder' if re.search(r'(?i)you are (?:the |a )?builder\b', prompt) else ''
+            else:  # shlex retains backslashes before dollar and backtick inside double quotes.
+                prompt = re.sub(r'\\([$`])', r'\1', prompt) if arg.startswith('"') else prompt
+                if arg not in literals(prompt):
+                    raise ValueError
+        except (OSError, ValueError):
+            return guards.deny(f"item {asked({'prompt': command})[0] or 'unknown'}: use one literal quoted brief with Item: and no redirects")
+        item, named = asked({'prompt': prompt})[0], re.search(r'^Role:[ \t]*(\S+)', prompt, re.M)
+        role = call['agent'] or (named[1] if named else 'builder' if re.search(r'(?i)you are (?:the |a )?builder\b', prompt) else '')
     if item and role == 'builder' and (fields := plan.missing(plan.find(root, item) or {})):
         return guards.deny(f'item {item} missing {fields} in the plan. Run wuwei plan add {item} ... --promise "<outcome>" --accept "<measurable result>"')
     if item and role.startswith('sentinel-') and (missing := unquoted(root, item, prompt)):
@@ -396,15 +395,18 @@ def _launched(payload, job, brief):
                 call = TASK.fullmatch(launches.get(result.get('tool_use_id'), ''))
                 if call and '--background' in call[1].split():
                     prompt = call[2]
-                    if prompt in (shlex.quote(brief), '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'):
+                    if prompt in literals(brief):
                         return brief, brief.removesuffix('\n')
                     if cat := CAT.fullmatch(prompt):
                         file = Path(cat[1])
                         if file.is_absolute() and file.is_file() and file.read_bytes().rstrip(b'\n') == brief.encode():
                             return (brief,)  # Bash strips trailing newlines. Match the resulting argument exactly.
-
 CLAUDE = re.compile(r'(?:claude -p --agent wuwei:(?P<agent>sentinel-[a-z]+) --session-id |test -s ~/\.claude/projects/\*/)'
                     r'(?P<job>[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?(agent) |\.jsonl\Z)')
+LAUNCH = re.compile(r'\bcodex-companion\.mjs[\'"]?\s+[\'"]?task\b|\bclaude\s+[^\n]*?--agent\s+(?:wuwei:)?sentinel-')
+PREFIX = re.compile(r'\s*(?:cd\s+(?P<cd>(?!-)[\w./%+@-]+)\s*&&\s*)?(?:node\s+' + SCRIPT + r'\s+task\s+' + FLAGS + '|' + CLAUDE.pattern + ')')
+def literals(brief):
+    return shlex.quote(brief), "'" + brief.replace("'", r"'\''") + "'", '"' + re.sub(r'(["`$\\])', r'\\\1', brief) + '"'
 def _claude(root, payload, launch, job):
     _, rows = native_rows(transcript_rows(payload['transcript_path'], '', ws.SESSIONS), payload.get('session_id') or '')
     path, = ws.PROJECTS.glob(f'*/{job}.jsonl')
@@ -659,7 +661,6 @@ def _answers(root, kept):
                          "where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
                          'When the answer re-confirms an existing ADR, amend that ADR instead of adding a file.')
     return notes
-
 REF = re.compile(r'(?:([\w.-]+/[\w.-]+))?#([0-9]+) at ([0-9a-f]{7,40})\b')
 SESSION_CAP = 10000  # Claude Code's additionalContext cap; a longer one reaches the session as a file path
 WAIT, BOUND = 1.5, 600  # seconds a Stop rereads a transcript the harness may still be writing, and an answer waits for its row
@@ -713,7 +714,6 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
     except Exception as exc:  # the board is orientation; a session never waits on it
         parts.append(f'Answers or board unreadable: {exc}')
     return context('SessionStart', '\n\n'.join(parts)[:SESSION_CAP])  # only a board with no item left to drop reaches the cut
-
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
             'SessionStart': session_start}
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
@@ -827,7 +827,7 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
         role, raw = str(data.get('subagent_type') or data.get('agent_type')).rsplit(':', 1)[-1], str(data.get('command', ''))
         if tool in ('Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent') and (role == 'builder' or role.startswith('sentinel-')):
             return bool(asked({'prompt': data.get('prompt') or data.get('message')})[0])
-        if tool == 'Bash' and (TASK.match(raw) or raw.startswith('claude ') and CLAUDE.match(raw)) or tool == 'create_session' and SESSION.match(str(data.get('prompt'))):
+        if tool == 'Bash' and LAUNCH.search(raw) or tool == 'create_session' and SESSION.match(str(data.get('prompt'))):
             return True
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or tool == 'Bash' and (any(all(re.search(

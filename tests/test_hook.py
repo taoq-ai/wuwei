@@ -3535,3 +3535,55 @@ def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
 def test_launch_error_keeps_acceptance_door_closed(root, monkeypatch, tool, data):
     monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
     assert pre(root, tool, data)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('role,form', [
+    (role, form) for role in ('builder', 'sentinel-quality') for form in (
+        'apostrophe', 'quoted file', 'percent file', 'cd sub&&', 'cd sub &&',
+        'env -C sub', 'sudo -D sub', 'redirect', 'variable file', 'unclosed',
+        '$HOME', '`date`', '$(date)', '${HOME}',
+    )
+] + [
+    ('sentinel-quality', 'claude redirect'), ('sentinel-quality', 'claude stdin'),
+])
+def test_shell_launch_brief(root, role, form):
+    line = "prints today's count" if form == 'apostrophe' else f'prints {form} literally'
+    brief = f"Review today's work.\nRole: {role}\nItem: I-1"
+    for folder in ('sub', 'sub&&', 'x%2F'):
+        (root / folder).mkdir()
+    for path in ('brief', 'my brief', 'sub/brief', 'gate'):
+        (root / path).write_text(brief)
+    (root / 'sub&&/brief').write_text(brief.replace('I-1', 'I-2'))
+    prefix = form + ' ' if form.startswith(('cd ', 'env ', 'sudo ')) else ''
+    launch = prefix + 'node codex-companion.mjs task --background '
+    if form.startswith('claude'):
+        launch = 'claude -p --agent wuwei:sentinel-quality --session-id 12345678-1234-1234-1234-123456789abc '
+    def run(arg):
+        payload = dict(tool_name='Bash', cwd=str(root), tool_input=dict(command=launch + arg))
+        return hook.handle(root, 'PreToolUse', payload)
+    arg = {
+        'apostrophe': "'" + brief.replace("'", r"'\''") + "'",
+        'quoted file': '"$(cat "my brief")"', 'percent file': '"$(cat x%2F/../brief)"',
+        'redirect': '"$(cat brief)" > job.log', 'claude redirect': '"$(cat gate)" > job.log',
+        'claude stdin': '< gate', 'variable file': '"$(cat "$file")"', 'unclosed': '"' + brief,
+    }.get(form, '"$(cat brief)"')
+    if form.startswith(('$', '`')):
+        arg = f'"{brief}\n> {line}"'
+    ready = dict(id='I-2', promise='Count', acceptance=[line])
+    write_plan(root, [ready, dict(id='I-1', promise='Count', acceptance=[line] if role != 'builder' else [])])
+    out = run(arg)['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    if form not in ('apostrophe', 'percent file', 'cd sub&&', 'cd sub &&'):
+        reason = out['permissionDecisionReason']
+        assert '\n' not in reason and 'literal quoted brief' in reason
+    if 'Item:' in arg:
+        assert 'I-1' in out['permissionDecisionReason']
+    write_plan(root, [ready, dict(ready, id='I-1')])
+    complete = brief + '\n> ' + line
+    if form == 'apostrophe':
+        assert run("'" + complete.replace("'", r"'\''") + "'") is None
+    elif form.startswith('cd ') or form == 'percent file':
+        (root / ('brief' if form == 'percent file' else 'sub/brief')).write_text(complete)
+        assert run(arg) is None
+    else:
+        assert run(arg)['hookSpecificOutput']['permissionDecision'] == 'deny'
