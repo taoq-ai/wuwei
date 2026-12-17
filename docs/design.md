@@ -250,9 +250,10 @@ after each green step, so a restart loses at most one step.
 
 ## 7. The doors
 
-Refuse a builder launch if the named item lacks a nonblank promise or has no nonblank
-acceptance line in the plan. This includes separate sessions and companion tasks. Name the
-item and the repair command on one line. Refuse a gate brief missing any plan acceptance
+Check the plan on an Agent builder launch with an `Item:` line and before recording
+`wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
+acceptance line, refuse with the item and repair command on one line. Record no job.
+Bash text never triggers this check. Refuse an Agent gate brief missing any plan acceptance
 line quoted verbatim with `> `. An unreadable plan or a hook error while checking a launch
 closes the door. A verdict needs the same quotes under `## Probes`. An unreadable plan,
 missing verdict quotes or missing quotes in a verified external brief prevent attestation.

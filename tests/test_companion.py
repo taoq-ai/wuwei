@@ -44,9 +44,6 @@ def records(root, monkeypatch, fault='', action='result', *, file=False, flags='
     if action == 'status':
         brief += '\n'
     prompt = f"'{brief}'" if action == 'status' else f'"{brief}"'
-    if fault == 'apostrophe':
-        brief += "\nCheck today's count."
-        prompt = "'" + brief.replace("'", r"'\''") + "'"
     if file:
         source = root / 'brief+gate.md'
         source.write_bytes((brief + (' changed' if fault == 'changed' else '') + '\n').encode())
@@ -228,12 +225,6 @@ def test_cat_brief_must_match_job_and_rollout(root, monkeypatch, fault):
     hook.handle(root, 'PostToolUse', payload)
     assert bool(ws.rows(root, 'attest')) == (not fault)
     assert bool(ws.rows(root, 'seat.unconfirmed')) == bool(fault)
-
-
-def test_companion_replays_the_whole_escaped_brief(root, monkeypatch):
-    payload, _ = records(root, monkeypatch, 'apostrophe')
-    hook.handle(root, 'PostToolUse', payload)
-    assert ws.rows(root, 'attest')
 
 
 @pytest.mark.parametrize('suffix', [' 2>&1 | tail -1', ' 2>&1', ' | tail', ' | tail -22', ' | tail -n 5', ' | sh'])

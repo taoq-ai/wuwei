@@ -3422,23 +3422,16 @@ def test_a_canary_across_the_200_character_cut_never_reaches_the_ledger(root):
     assert 'CANARY' not in json.dumps(ws.rows(root, 'seat.stopped'))
 
 
-@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'create_session', 'inline', 'file'])
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent'])
 def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
     brief = 'Role: builder\nItem: I-1'
     data = dict(subagent_type='wuwei:builder', prompt=brief)
-    if tool == 'create_session':
-        data = dict(prompt='You are the builder for I-1, not the planner.\nItem: I-1')
     if tool == 'spawn_agent':
         data = dict(agent_type='builder', message=brief)
-    if tool in ('inline', 'file'):
-        path = root / 'brief.md'
-        path.write_text(brief)
-        arg = f'"$(cat {path})"' if tool == 'file' else f"'{brief}'"
-        tool, data = 'Bash', dict(command=f'node codex-companion.mjs task --background --write {arg}')
     def launch():
         return (hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data, session_id='s')) or {}).get('hookSpecificOutput', {})
     for promise, lines in [('Ready', []), ('Ready', ['  ']), (' ', ['returns 2']), ('Ready', ['returns 2'])]:
-        write_plan(root, [dict(id='I-1', promise=promise, acceptance=lines)])
+        write_plan(root, [dict(id='I-1', approved=True, promise=promise, acceptance=lines)])
         out = launch()
         if promise.strip() and lines == ['returns 2']:
             assert 'permissionDecision' not in out
@@ -3448,10 +3441,17 @@ def test_builder_needs_the_plan_promise_and_acceptance(root, tool):
             assert 'wuwei plan add I-1 ' in out['permissionDecisionReason'] and '--promise' in str(out) and '--accept' in str(out)
 
 
-def test_missing_windows_builder_brief_is_refused(root):
-    command = r'node codex-companion.mjs task --background --write "$(cat C:\missing\brief.md)"'
-    out = hook.handle(root, 'PreToolUse', dict(tool_name='Bash', tool_input=dict(command=command)))
-    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+@pytest.mark.parametrize('command', [
+    "grep 'node codex-companion.mjs task --background' notes",
+    "cat 'claude -p --agent wuwei:sentinel-quality'",
+])
+def test_reading_launch_text_is_allowed(root, command):
+    assert hook.handle(root, 'PreToolUse', dict(tool_name='Bash', tool_input=dict(command=command))) is None
+
+
+def test_inline_item_mention_is_not_a_builder_item_line(root):
+    data = dict(subagent_type='builder', prompt='Explain the example Item: I-1')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data)))
 
 
 def test_approved_plan_warning_and_gate_quotes(root):
@@ -3483,27 +3483,6 @@ def test_design_lists_acceptance_doors():
     assert all(term in doors for term in ('builder', 'promise', 'acceptance', 'gate brief', 'unreadable plan'))
 
 
-@pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
-@pytest.mark.parametrize('form', ['relative', 'redirect', 'both'])
-def test_companion_checks_the_actual_brief(root, role, form):
-    brief = f'Role: {role}\nItem: I-1'
-    (root / 'brief').write_text(brief)
-    arg = '"$(cat brief)"' if form == 'relative' else f"'{brief}' > job.log"
-    if form == 'both':
-        arg = '"$(cat brief)" > "job log"'
-    payload = dict(tool_name='Bash', cwd=str(root), tool_input=dict(command=f'node codex-companion.mjs task --background {arg}'))
-    write_plan(root, [dict(id='I-1', acceptance=['returns 2'])])
-    assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'deny'
-
-
-@pytest.mark.parametrize('line', ['prints $HOME literally', 'prints `date`'])
-def test_companion_double_quoted_acceptance(root, line):
-    write_plan(root, [dict(id='I-1', acceptance=[line])])
-    escaped = re.sub(r'([$`])', r'\\\1', line)
-    command = f'node codex-companion.mjs task --background "Role: sentinel-quality\nItem: I-1\n> {escaped}"'
-    assert hook.handle(root, 'PreToolUse', dict(tool_name='Bash', tool_input=dict(command=command))) is None
-
-
 @pytest.mark.parametrize('stage', ['brief', 'verdict'])
 @pytest.mark.parametrize('case', ['unreadable', 'header', 'bare', 'wrong section'])
 def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
@@ -3529,61 +3508,7 @@ def test_gate_requires_readable_criteria_and_explicit_quotes(root, stage, case):
 @pytest.mark.parametrize('tool,data', [
     ('Agent', dict(subagent_type='builder', prompt='Item: I-1')),
     ('spawn_agent', dict(agent_type='sentinel-quality', message='Item: I-1')),
-    ('create_session', dict(prompt='You are the builder for I-1, not the planner.')),
-    ('Bash', dict(command="node codex-companion.mjs task --background 'Role: builder\nItem: I-1'")),
 ])
 def test_launch_error_keeps_acceptance_door_closed(root, monkeypatch, tool, data):
     monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
     assert pre(root, tool, data)['hookSpecificOutput']['permissionDecision'] == 'deny'
-
-
-@pytest.mark.parametrize('role,form', [
-    (role, form) for role in ('builder', 'sentinel-quality') for form in (
-        'apostrophe', 'quoted file', 'percent file', 'cd sub&&', 'cd sub &&',
-        'env -C sub', 'sudo -D sub', 'redirect', 'variable file', 'unclosed',
-        '$HOME', '`date`', '$(date)', '${HOME}',
-    )
-] + [
-    ('sentinel-quality', 'claude redirect'), ('sentinel-quality', 'claude stdin'),
-])
-def test_shell_launch_brief(root, role, form):
-    line = "prints today's count" if form == 'apostrophe' else f'prints {form} literally'
-    brief = f"Review today's work.\nRole: {role}\nItem: I-1"
-    for folder in ('sub', 'sub&&', 'x%2F'):
-        (root / folder).mkdir()
-    for path in ('brief', 'my brief', 'sub/brief', 'gate'):
-        (root / path).write_text(brief)
-    (root / 'sub&&/brief').write_text(brief.replace('I-1', 'I-2'))
-    prefix = form + ' ' if form.startswith(('cd ', 'env ', 'sudo ')) else ''
-    launch = prefix + 'node codex-companion.mjs task --background '
-    if form.startswith('claude'):
-        launch = 'claude -p --agent wuwei:sentinel-quality --session-id 12345678-1234-1234-1234-123456789abc '
-    def run(arg):
-        payload = dict(tool_name='Bash', cwd=str(root), tool_input=dict(command=launch + arg))
-        return hook.handle(root, 'PreToolUse', payload)
-    arg = {
-        'apostrophe': "'" + brief.replace("'", r"'\''") + "'",
-        'quoted file': '"$(cat "my brief")"', 'percent file': '"$(cat x%2F/../brief)"',
-        'redirect': '"$(cat brief)" > job.log', 'claude redirect': '"$(cat gate)" > job.log',
-        'claude stdin': '< gate', 'variable file': '"$(cat "$file")"', 'unclosed': '"' + brief,
-    }.get(form, '"$(cat brief)"')
-    if form.startswith(('$', '`')):
-        arg = f'"{brief}\n> {line}"'
-    ready = dict(id='I-2', promise='Count', acceptance=[line])
-    write_plan(root, [ready, dict(id='I-1', promise='Count', acceptance=[line] if role != 'builder' else [])])
-    out = run(arg)['hookSpecificOutput']
-    assert out['permissionDecision'] == 'deny'
-    if form not in ('apostrophe', 'percent file', 'cd sub&&', 'cd sub &&'):
-        reason = out['permissionDecisionReason']
-        assert '\n' not in reason and 'literal quoted brief' in reason
-    if 'Item:' in arg:
-        assert 'I-1' in out['permissionDecisionReason']
-    write_plan(root, [ready, dict(ready, id='I-1')])
-    complete = brief + '\n> ' + line
-    if form == 'apostrophe':
-        assert run("'" + complete.replace("'", r"'\''") + "'") is None
-    elif form.startswith('cd ') or form == 'percent file':
-        (root / ('brief' if form == 'percent file' else 'sub/brief')).write_text(complete)
-        assert run(arg) is None
-    else:
-        assert run(arg)['hookSpecificOutput']['permissionDecision'] == 'deny'

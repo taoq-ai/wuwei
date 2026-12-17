@@ -6,10 +6,12 @@ The planner sets the promise and measurable acceptance lines before the builder 
 The plan supplies the same lines to every reviewer.
 
 - Given an approved item with a blank promise or no nonblank acceptance line, the plan
-  flags each missing field. A builder launch naming that item gets one refusal line
-  with its ID, even if the brief supplies its own criteria.
-- Given the same item with a promise and at least one acceptance line, the launch passes
-  this check. Approval, model advice and session ownership retain their existing rules.
+  flags each missing field. An Agent builder prompt with an `Item:` line naming it
+  gets a one-line refusal naming the item and the repair command.
+- Given the same item, `wuwei plan run <id> --job <file>` returns the same refusal
+  without changing the item or recording a run.
+- Given a promise and a nonblank acceptance line, both checks pass.
+- A Bash command reading or grepping launch text passes this check.
 - Given two acceptance lines, a gate brief or verdict missing either gets the missing
   text back to quote. The reviewer records the result for each under Probes.
 

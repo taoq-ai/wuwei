@@ -45,6 +45,10 @@ def missing(item):
     promise = item.get('promise')
     return ', '.join(k for k, present in [('promise', isinstance(promise, str) and promise.strip()), ('acceptance', acceptance(item))] if not present)
 
+def builder_problem(item_id, item):
+    if fields := missing(item):
+        return f'item {item_id} missing {fields} in the plan. Run wuwei plan add {item_id} ... --promise "<outcome>" --accept "<measurable result>"'
+
 def warning(item):
     return f' [missing {fields}]' if item.get('approved') and (fields := missing(item)) else ''
 
@@ -145,6 +149,8 @@ def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
+        if fields.get('job') and (problem := builder_problem(item_id, item)):
+            raise ValueError(problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)

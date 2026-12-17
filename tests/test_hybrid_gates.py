@@ -252,14 +252,11 @@ def test_planner_can_run_the_documented_launch_and_check(root, monkeypatch):
         assert (out or {}).get('hookSpecificOutput', {}).get('permissionDecision') != 'deny'
 
 
-@pytest.mark.parametrize('stage', ['launch', 'direct', 'later'])
+@pytest.mark.parametrize('stage', ['direct', 'later'])
 def test_gate_cannot_supply_a_missing_brief_quote_in_the_verdict(root, monkeypatch, stage):
     write_plan(root, [dict(id='I-1', acceptance=['returns 2'])])
     payload, path = claude_gate(root, monkeypatch, direct=stage != 'later')
     path.write_text(verdict_text() + '## Probes\n> returns 2\nconfirmed\n')
-    if stage == 'launch':
-        assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'deny'
-    else:
-        hook.handle(root, 'PostToolUse', payload)
-        assert not ws.rows(root, 'attest')
-        assert 'returns 2' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+    hook.handle(root, 'PostToolUse', payload)
+    assert not ws.rows(root, 'attest')
+    assert 'returns 2' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']

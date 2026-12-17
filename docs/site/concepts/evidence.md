@@ -231,6 +231,12 @@ cost more than they find. Review cost follows risk.
 
 ## Acceptance before code
 
+### Migration
+
+Agent builder prompts with an `Item:` line and `wuwei plan run <id> --job <file>` now
+require plan criteria. The job check runs at registration. It cannot stop a process
+already started from a shell. A reason-only run still records ordinary evidence.
+
 Before starting a builder, give the item a promise and at least one measurable acceptance
 line. An approved item still needs both. The plan view flags missing fields. Reuse the
 item's title, scores and options when updating it with

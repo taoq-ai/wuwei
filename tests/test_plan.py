@@ -311,6 +311,21 @@ def codex_job(folder, status, said=''):
     return path
 
 
+def test_job_refusal_leaves_approved_item_and_log_unchanged(root, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    plan.add(root, 'A', 'a', 'G-1', '', 'light', scores(), promise='Count')
+    plan.approve(root, 'Approve')
+    before = plan.find(root, 'A')
+    assert before['approved']
+    assert cli.main(['plan', 'run', 'A', '--job', 'job.json']) != 0
+    assert capsys.readouterr().err.splitlines() == [
+        'wuwei: item A missing acceptance in the plan. Run wuwei plan add A ... --promise "<outcome>" --accept "<measurable result>"']
+    assert plan.find(root, 'A') == before
+    assert not ws.rows(root, 'item.open')
+    assert cli.main(['plan', 'run', 'A', '--reason', 'checked count']) == 0
+
+
 @pytest.mark.parametrize('status, said, shown', [
     ('running', '', 'job running'),
     ('queued', '', 'job queued'),
@@ -326,7 +341,7 @@ def codex_job(folder, status, said=''):
 def test_a_registered_codex_job_shows_its_state_on_the_board(root, fake, monkeypatch, tmp_path, status, said, shown):
     from wuwei import __main__ as cli, board
     monkeypatch.chdir(root)
-    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores())
+    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores(), promise='Count', acceptance=['returns 2'])
     plan.approve(root, 'Approve')
     assert cli.main(['plan', 'run', 'A', '--job', str(codex_job(tmp_path, status, said))]) == 0
     assert [g['text'] for r in board.compute(root) if r['item'] == 'A' for g in r['gaps']] == [f'run: {shown}']
@@ -340,7 +355,7 @@ def test_a_registered_codex_job_shows_its_state_on_the_board(root, fake, monkeyp
 def test_an_unreadable_codex_job_file_never_reads_done(root, fake, monkeypatch, tmp_path, content):
     from wuwei import __main__ as cli, board
     monkeypatch.chdir(root)
-    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores())
+    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores(), promise='Count', acceptance=['returns 2'])
     plan.approve(root, 'Approve')
     job = tmp_path / 'job.json'
     content is None or job.write_text(content)
@@ -370,7 +385,7 @@ def test_a_job_file_read_while_the_companion_writes_it_is_read_again(root, fake,
     """#1212: a read that meets the companion's half-written job file shows the job's state, never state unreadable."""
     from wuwei import __main__ as cli, board
     monkeypatch.chdir(root)
-    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores())
+    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'light', scores(), promise='Count', acceptance=['returns 2'])
     plan.approve(root, 'Approve')
     path = codex_job(tmp_path, 'running')
     whole = path.read_text()

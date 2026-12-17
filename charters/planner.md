@@ -35,7 +35,7 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    brief, so the launch records its item. The seat reads the promise, acceptance, tier and
    repository with `wuwei plan show <id>`. A brief never names a verdict path: the gate charter
    states the one path. Before launching a builder, write the promise and measurable acceptance
-   lines into the plan yourself. Give a companion builder a `Role: builder` line. In every gate
+   lines into the plan yourself. In every gate
    brief quote each acceptance line verbatim on its own line prefixed with `> `.
    When a builder runs as a Codex background job (one that outlives this session), record it on
    its item at once: `wuwei plan run <id> --reason "Codex builder in <worktree>" --job <job
