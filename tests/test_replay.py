@@ -28,14 +28,15 @@ def replay_case(directory, scratch, monkeypatch):
         return found['out']
     monkeypatch.setattr(gh, 'run', answer)
     monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat(case['now']))
-    return evidence.gaps(root, case['repo'], case['number']), case['expected']
+    return evidence.check(root, case['repo'], case['number'])[0], case['expected']
 
 
 @pytest.mark.parametrize('case', CASES, ids=[c.name for c in CASES])
 def test_a_recorded_case_gives_the_same_gaps(case, tmp_path, monkeypatch):
     found, expected = replay_case(case, tmp_path, monkeypatch)
     keep = lambda gaps: [(g['text'], g['actionable'], g['owner']) for g in gaps]  # noqa: E731
-    assert keep(found) == keep(expected)
+    # Older recordings also kept process notes, which the live command omits.
+    assert keep(found) == keep(evidence.blocking(expected))
 
 
 def test_record_then_replay_round_trips(root, fake, tmp_path, monkeypatch):

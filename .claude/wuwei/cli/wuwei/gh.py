@@ -1,6 +1,6 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
-import json, re, subprocess
+import datetime, json, re, subprocess
 from contextvars import ContextVar
 from urllib.parse import quote
 
@@ -99,9 +99,16 @@ def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
 def open_prs(repo):
     return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
 
+def _before(row, key, since):
+    try:
+        stamp = datetime.datetime.fromisoformat(row[key])
+        return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise GhError(f'missing or invalid {key}') from exc
+
 def merged_prs(repo, since, limit=30):
-    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: (p.get('updated_at') or since) < since)
-    return [_summary(p) for p in found if p.get('merged_at') and p['merged_at'] >= since]
+    found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
+    return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
 
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
@@ -150,7 +157,7 @@ def login():
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
 
 def deployments(repo, since):
-    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: d['created_at'] < since) if d['created_at'] >= since]
+    return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: _before(d, 'created_at', since)) if not _before(d, 'created_at', since)]
 
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a

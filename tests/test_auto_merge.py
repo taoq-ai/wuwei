@@ -16,7 +16,7 @@ def merges(root, fake, monkeypatch):
     attest(root, 'quality')
     calls = []
 
-    def run(args, **kwargs):
+    def run(args, timeout=30):
         if 'PUT' in args:
             calls.append(args)
             if len(calls) > 1:
@@ -24,7 +24,7 @@ def merges(root, fake, monkeypatch):
             if fake.refusal:
                 raise gh.GhError(fake.refusal)
             return fake.result
-        return fake(args, **kwargs)
+        return fake(args, timeout)
 
     fake.result = {'merged': True, 'sha': 'c' * 40}
     fake.refusal = ''
@@ -47,6 +47,7 @@ def test_only_the_opted_in_pass_merges_and_records_its_head(root, fake, merges):
     assert merges == [['api', '-X', 'PUT', 'repos/acme/app/pulls/42/merge', '-f', 'sha=' + HEAD, '-f', 'merge_method=squash']]
     data = ws.rows(root, 'auto.merge')[0]['data']
     assert (data['pr'], data['head'], data['gates'], data['gaps']) == ('acme/app#42', HEAD, ['quality'], [])
+    assert data['ci'] == [dict(name='test', status='COMPLETED', conclusion='SUCCESS')]
     assert data['merged'] is True and ws.verify(root) == []
 
 
@@ -285,3 +286,91 @@ def test_unknown_or_ineligible_has_a_board_reason(root, fake, merges, monkeypatc
 def test_separate_watch_modes(merges):
     assert cli.main(['watch', '--shepherd', '--extend', '1h']) != 0
     assert not merges
+
+
+def test_record_and_replay_hold_skipped_security(root, fake, merges, capsys, tmp_path, monkeypatch):
+    import json
+    from test_replay import replay_case
+    fake.prs['42']['statusCheckRollup'].append(dict(name='sentinel-security', status='COMPLETED', conclusion='SKIPPED'))
+    command = ['evidence', 'acme/app#42']
+    assert cli.main([*command, '--json']) == 1
+    live = json.loads(capsys.readouterr().out)
+    assert 'CI failing' in live[0]['text']
+    case = tmp_path / 'case'
+    assert cli.main([*command, '--record', str(case)]) == 1
+    found, saved = replay_case(case, tmp_path / 'scratch', monkeypatch)
+    assert found == saved == live
+
+
+def test_pending_commit_status_on_page_two(root, fake, merges, capsys):
+    statuses = fake.prs['42']['statusCheckRollup']
+    statuses.extend(dict(context=str(i), state='SUCCESS') for i in range(100))
+    statuses.append(dict(context='security', state='PENDING'))
+    held(root, merges, capsys, 'CI failing: security')
+
+
+@pytest.mark.parametrize('bad', [None, '', '1999-02-30T00:00:00Z'])
+def test_unreadable_revert_date(root, fake, merges, monkeypatch, capsys, bad):
+    rest = fake.rest
+
+    def closed(pr):
+        row = rest(pr)
+        if pr['number'] == 0:
+            if bad is None:
+                del row['merged_at']
+            else:
+                row['merged_at'] = bad
+        return row
+
+    for n in range(6):
+        fake.prs[str(n)] = dict(make_pr(number=n, state='MERGED'), mergedAt=ws.now().isoformat(),
+                                 title='revert bad change' if not n else 'change')
+    monkeypatch.setattr(fake, 'rest', closed)
+    assert cli.main(['evidence', 'acme/app#42']) == 1
+    assert 'unreadable' in capsys.readouterr().out
+    shepherd()
+    assert not merges
+
+
+@pytest.mark.parametrize('position,bad', [(99, ''), (99, '1999-02-30T00:00:00Z'), (100, '')])
+def test_invalid_deployment_date_holds(root, fake, merges, capsys, position, bad):
+    for n in range(6):
+        fake.prs[str(n)] = dict(make_pr(number=n, state='MERGED'), mergedAt=ws.now().isoformat())
+    for i in range(101):
+        fake.deployments.append(dict(id=i, environment='production', created_at=bad if i == position else ws.now().isoformat()))
+        fake.statuses[str(i)] = ['failure' if i == 100 else 'success']
+    held(root, merges, capsys, 'unreadable')
+
+
+def test_status_survives_missing_deployment_date(root, fake, merges, capsys):
+    ws.set_config(root, 'allow', '')
+    fake.deployments = [dict(id=1, environment='production')]
+    assert cli.main(['status']) == 0
+    assert 'I-1' in capsys.readouterr().out
+
+
+def test_closed_without_merge_is_not_a_missing_date(fake, merges):
+    fake.prs['8'] = make_pr(number=8, state='CLOSED')
+    shepherd()
+    assert len(merges) == 1
+
+
+def test_merge_at_the_window_boundary_counts(fake):
+    cutoff = '2026-01-01T00:00:00Z'
+    fake.prs['8'] = dict(make_pr(number=8, state='MERGED'), mergedAt=cutoff)
+    assert [pr['number'] for pr in gh.merged_prs('acme/app', cutoff)] == [8]
+
+
+@pytest.mark.parametrize('head,count', [(HEAD[:7], 2), (HEAD, 0), (HEAD, 3000)])
+def test_requires_full_head_and_bounded_file_list(root, fake, merges, monkeypatch, capsys, head, count):
+    pr = gh.pr('acme/app', 42, strict=True)
+    pr.update(headRefOid=head, changedFiles=count, files=pr['files'] * (count // 2))
+    monkeypatch.setattr(gh, 'pr', lambda *args: pr)
+    held(root, merges, capsys, 'complete file list')
+
+
+@pytest.mark.parametrize('pr,head', [('acme/app#43', HEAD), ('acme/app#42', 'b' * 40)])
+def test_refusal_only_holds_one_pr_and_head(root, merges, pr, head):
+    ws.record(root, 'auto.merge', dict(pr=pr, head=head, merged=False, reason='review required'))
+    shepherd()
+    assert len(merges) == 1
