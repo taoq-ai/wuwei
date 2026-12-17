@@ -14,16 +14,13 @@ OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy w
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
     return os.environ.get('CLAUDE_CODE_REMOTE') == 'true' or host and os.environ.get('WUWEI_SYNC') == '1'
-
 def _git(cwd, *args, env=None, data=None):
     done = subprocess.run(['git', *args], cwd=cwd, input=data, capture_output=True, timeout=60, env={**os.environ, **(env or {})})
     if done.returncode:
         raise RuntimeError(done.stderr.decode(errors='replace').strip() or f'git {args[0]} failed')
     return done.stdout
-
 def _text(cwd, *args, **kwargs):
     return _git(cwd, *args, **kwargs).decode().strip()
-
 def _top(path):
     try:
         return _text(path, 'rev-parse', '--show-toplevel')
@@ -52,13 +49,10 @@ def _sendable(root):
         plan.parse(found['plan.json'])
     held = [name for name, data in found.items() if guards.SECRETS.search(data.decode('utf-8', 'replace')) or canary and canary in data]
     return {name: data for name, data in found.items() if name not in held}, held
-
 def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
-
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-
 def pull(root):
     """Bring the state branch into .wuwei/."""
     state = ws.state_branch()

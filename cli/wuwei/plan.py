@@ -14,7 +14,6 @@ HOSTS = ('agent', 'session')  # where an item's builder runs: an Agent-tool seat
 _held = threading.local()  # the handle this thread holds the plan lock with (lock); closed once it lets go
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
-
 def checked(rows):
     if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in rows):
         raise ValueError('expected a list of plan items with string item IDs')
@@ -22,7 +21,6 @@ def checked(rows):
 def parse(data):
     doc = json.loads(data.decode('utf-8') if isinstance(data, bytes) else data)
     return checked(doc.get('items') if isinstance(doc, dict) else None)
-
 def items(root, strict=False):  # strict, for a writer: a plan.json present but unreadable raises, so it is never replaced
     try:
         return [{'lane': 'default', **row} for row in parse(_path(root).read_bytes())]
@@ -41,35 +39,26 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
-
 def find(root, item_id, strict=False):
     return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)
-
 def session_lane():
     return os.environ.get('WUWEI_LANE') or 'default'
-
 def lane_label(item):
     return f' [lane {lane}]' if (lane := item.get('lane', 'default')) != 'default' else ''
-
 def lane_problem(item):
     if item and item['lane'] != session_lane():
         return f'item {item["id"]} belongs to lane {item["lane"]}, this session works lane {session_lane()}'
-
 def acceptance(item):
     entries = item.get('acceptance')
     return [line.strip() for entry in entries if isinstance(entry, str) for line in entry.splitlines() if line.strip()] if isinstance(entries, list) else []
-
 def missing(item):
     promise = item.get('promise')
     return ', '.join(k for k, present in [('promise', isinstance(promise, str) and promise.strip()), ('acceptance', acceptance(item))] if not present)
-
 def builder_problem(item_id, item):
     if fields := missing(item):
         return f'item {item_id} missing {fields} in the plan. Run wuwei plan add {item_id} ... --promise "<outcome>" --accept "<measurable result>"'
-
 def warning(item):
     return f' [missing {fields}]' if item.get('approved') and (fields := missing(item)) else ''
-
 def delay(framework, scores):  # the cost of delay: the score's numerator
     if framework == 'wsjf':
         if bad := [k for k in FIELDS['wsjf'] if scores.get(k) not in FIB]:
@@ -78,10 +67,8 @@ def delay(framework, scores):  # the cost of delay: the score's numerator
     if missing := [k for k in FIELDS['rice'] if not isinstance(scores.get(k), (int, float)) or scores[k] <= 0]:
         raise ValueError(f'RICE needs positive {", ".join(missing)}')
     return scores['reach'] * scores['impact'] * scores['confidence']
-
 def score(framework, scores, waiting=0):
     return round((delay(framework, scores) + waiting) / scores['size' if framework == 'wsjf' else 'effort'], 2)
-
 def cost(item, rows, days=None):
     """Age WSJF time by one step per day in progress and add the delay cost of open waiters. Keep the stored score off scale."""
     def aged(row):
@@ -107,11 +94,9 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
-
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
         return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
-
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
         raise ValueError(f'{other} is already expedite: at most one expedite item is in progress; free the slot with '
@@ -178,10 +163,8 @@ def mark(root, item_id, status, reason='', **fields):
         save(root, rows)
         ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason})
         return item
-
 def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
     return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})
-
 def followup(root, title, repo, goal, why):
     """A small item the process owes itself, such as closing an accepted exception."""
     with lock(root) as rows:
@@ -189,10 +172,8 @@ def followup(root, title, repo, goal, why):
         item = add(root, _fresh('X', rows), title, goal, repo, 'light', scores, why)
         save(root, [{**r, 'approved': True} if r['id'] == item['id'] else r for r in items(root, strict=True)])  # the owner accepted the exception
         return item
-
 def digest(rows):  # the open items an Approve would approve, as a plan question shows them (#1349)
     return ws._digest({'shown': {str(r.get('id')): [r.get(k) for k in SHOWN] for r in rows if r.get('status', 'open') == 'open' and not r.get('approved')}})[:12]
-
 def approve(root, answer, line='', goals=(), shown=None):
     """The owner approved every open item, None when shown (its question's digest) is no longer the plan's; with the view line, auto-approve did, for waiting items on goals (#1291)."""
     with lock(root) as rows:
