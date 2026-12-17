@@ -57,7 +57,8 @@ def pre_tool(root, payload):
     if found['decision'] == 'note':
         return context('PreToolUse', found['reason'])
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': found['decision'],
-                                   'permissionDecisionReason': 'WUWEI: ' + found['reason']}}
+                                   'permissionDecisionReason': 'WUWEI: ' + found['reason'],
+                                   **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
 def asked(data):
     """The item the brief names (its first Item: line, list or bold too, else its first Item:), the effort asked for (the call's, else the brief's Model: line) and its Model reason: line."""
@@ -758,7 +759,7 @@ def deliver(root, event, payload, out, said):
     spec, data = (out or {}).get('hookSpecificOutput', {}), payload.get('tool_input') or {}
     if said and 'permissionDecisionReason' in spec:  # a refused call still carries the notes of the answers recorded on it
         spec['permissionDecisionReason'] += '\n\n' + '\n'.join(said)
-    if payload.get('agent_id') or event not in ('PreToolUse', 'PostToolUse', 'Stop') or out and 'additionalContext' not in spec \
+    if payload.get('agent_id') or event not in ('PreToolUse', 'PostToolUse', 'Stop') or 'permissionDecision' in spec or out and 'additionalContext' not in spec \
             and event != 'Stop':  # a decision stays as it is; the next call carries the reports
         return out
     pending, found, session, latest = Path(root) / ws.DIR / 'reports' / 'pending', [], re.sub(r'[^\w-]', '', str(payload.get('session_id') or '')), {}
