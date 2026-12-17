@@ -229,6 +229,24 @@ tier takes its full gate set.
 **Why:** gates that run after the PR opens race the merge, and four gates on a one-line change
 cost more than they find. Review cost follows risk.
 
+## Acceptance before code
+
+### Migration
+
+Agent builder prompts with an `Item:` line and `wuwei plan run <id> --job <file>` now
+require plan criteria. The job check runs at registration. It cannot stop a process
+already started from a shell. A reason-only run still records ordinary evidence.
+
+Before starting a builder, give the item a promise and at least one measurable acceptance
+line. An approved item still needs both. The plan view flags missing fields. Reuse the
+item's title, scores and options when updating it with
+`wuwei plan add <id> ... --promise "<outcome>" --accept "<measurable result>"`.
+Repeat `--accept` for each result and review the updated plan for approval.
+
+In the gate brief, copy each acceptance line verbatim with a leading `> `. In the verdict,
+repeat each quote under `## Probes` and give the result below it. A header or an unquoted
+mention does not count. An unreadable plan prevents launch and attestation until restored.
+
 ## Attested verdicts
 
 A verdict counts only when WUWEI attested it. When a sentinel stops, the SubagentStop hook reads the

@@ -1,10 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib
-import json
-import random
-import re
-import threading
+import contextlib, json, random, re, threading
 from pathlib import Path
 
 from wuwei import ws
@@ -16,7 +12,6 @@ CLASSES = ('expedite', 'fixed-date', 'standard', 'intangible')  # Kanban classes
 SHOWN = ('title', 'goal', 'repo', 'tier', 'promise', 'acceptance')  # what an owner approves of an item: a change to one asks again (#1349)
 HOSTS = ('agent', 'session')  # where an item's builder runs: an Agent-tool seat here, or its own session; gates always here
 _held = threading.local()  # the handle this thread holds the plan lock with (lock); closed once it lets go
-
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
 
@@ -39,8 +34,23 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
 
-def find(root, item_id):
-    return next((item for item in items(root) if item.get('id', '').lower() == str(item_id).lower()), None)
+def find(root, item_id, strict=False):
+    return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)
+
+def acceptance(item):
+    entries = item.get('acceptance')
+    return [line.strip() for entry in entries if isinstance(entry, str) for line in entry.splitlines() if line.strip()] if isinstance(entries, list) else []
+
+def missing(item):
+    promise = item.get('promise')
+    return ', '.join(k for k, present in [('promise', isinstance(promise, str) and promise.strip()), ('acceptance', acceptance(item))] if not present)
+
+def builder_problem(item_id, item):
+    if fields := missing(item):
+        return f'item {item_id} missing {fields} in the plan. Run wuwei plan add {item_id} ... --promise "<outcome>" --accept "<measurable result>"'
+
+def warning(item):
+    return f' [missing {fields}]' if item.get('approved') and (fields := missing(item)) else ''
 
 def delay(framework, scores):  # the cost of delay: the score's numerator
     if framework == 'wsjf':
@@ -139,6 +149,8 @@ def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
+        if fields.get('job') and (problem := builder_problem(item_id, item)):
+            raise ValueError(problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)
