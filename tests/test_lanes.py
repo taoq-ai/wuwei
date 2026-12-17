@@ -51,8 +51,8 @@ def test_builder_only_in_planning_lane(root, monkeypatch):
     assert 'lane a' in denied['permissionDecisionReason']
     assert launch('builder', '- **Item:** `I-1`')['permissionDecision'] == 'deny'
     assert 'permissionDecision' not in launch('sentinel-quality')
-    assert 'permissionDecision' not in launch(prompt='No item here')
-    assert 'permissionDecision' not in launch(prompt='Read the example Item: i-1')
+    assert launch(prompt='No item here')['permissionDecision'] == 'deny'
+    assert launch(prompt='Read the example Item: i-1')['permissionDecision'] == 'deny'
 
 
 def test_job_refusal_leaves_item_untouched(root, monkeypatch, capsys):
@@ -108,9 +108,9 @@ def test_bad_candidate_lane_rejected_before_import(root, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
-@pytest.mark.parametrize('item', ['OP/42', 'OP:42', 'OP.', '#42', 'OP*42'])
+@pytest.mark.parametrize('item', ['OP/42', 'OP:42', 'OP.', '#42', 'OP*42', 'APP 42'])
 def test_builder_uses_full_planned_id(root, monkeypatch, tool, item):
-    write_plan(root, [dict(id='OP', lane='blue'), dict(id=item, lane='red')])
+    write_plan(root, [dict(id='APP', lane='blue'), dict(id='OP', lane='blue'), dict(id=item, lane='red')])
     monkeypatch.setenv('WUWEI_LANE', 'blue')
     brief = f'Item: {item}'
     data = dict(agent_type='builder', message=brief) if 'spawn' in tool else dict(subagent_type='builder', prompt=brief)
@@ -119,10 +119,11 @@ def test_builder_uses_full_planned_id(root, monkeypatch, tool, item):
     assert 'lane red' in result['hookSpecificOutput']['permissionDecisionReason']
 
 
-def test_builder_lane_check_fails_closed_on_unreadable_plan(root):
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
+def test_builder_lane_check_fails_closed_on_unreadable_plan(root, tool):
     (root / '.wuwei' / 'plan.json').write_text('{')
-    data = dict(subagent_type='builder', prompt='Item: X')
-    result = hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data))
+    data = dict(agent_type='builder', message='Item: X') if 'spawn' in tool else dict(subagent_type='builder', prompt='Item: X')
+    result = hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data))
     assert result and result['hookSpecificOutput']['permissionDecision'] == 'deny'
     assert 'plan.json' in result['hookSpecificOutput']['permissionDecisionReason']
 
@@ -150,13 +151,36 @@ def test_importing_an_unstamped_item_does_not_make_it_newer(root):
     assert plan.find(root, 'Y')['lane'] == 'red'
 
 
-def test_builder_with_sentence_punctuation_keeps_the_whole_id(root):
-    write_plan(root, [dict(id='OP/42', lane='red')])
-    data = dict(subagent_type='builder', prompt='Item: OP/42.')
-    result = hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data))
-    assert result and result['hookSpecificOutput']['permissionDecision'] == 'deny'
+@pytest.mark.parametrize('brief', [
+    '', 'See Item: I-1', 'Item:', 'Item:I-1', 'Item:  I-1', 'Item: missing', 'Item: I-1 more',
+    'Item: I-1\nItem: APP', '**Item:**\nItem: I-1', 'Item: `APP 42`',
+    '**Item: OP.**', 'Item: OP., followed by prose', 'Item: OP..', 'Item: OP/42.',
+    '- **Item:** `I-1`', *['Item: I-1' + mark for mark in '!?…,，。.'],
+])
+def test_unknown_builder_item_cannot_launch_or_claim_a_seat(root, monkeypatch, brief):
+    write_plan(root, [dict(id=i, lane='red') for i in ('I-1', 'APP 42', 'OP.', 'OP/42')] +
+                     [dict(id=i, lane='blue') for i in ('APP', 'OP')])
+    data = dict(subagent_type='builder', prompt=brief)
+    payload = dict(tool_name='Agent', tool_input=data, session_id='B')
+    for lane in ('red', 'blue'):
+        monkeypatch.setenv('WUWEI_LANE', lane)
+        out = hook.handle(root, 'PreToolUse', payload)
+        assert out and out['hookSpecificOutput']['permissionDecision'] == 'deny'
+        reason = out['hookSpecificOutput']['permissionDecisionReason']
+        assert 'Item:' in reason and len(reason.splitlines()) == 1
+    hook.handle(root, 'PostToolUse', dict(payload, tool_response=dict(agentId='bad')))
+    assert [s['item'] for s in board.running(root)] == [None]
 
 
-def test_brief_parser_keeps_punctuation_inside_item_ids():
-    assert hook.asked({'prompt': 'Item: OP/42'})[0] == 'OP/42'
-    assert hook.asked({'prompt': 'Item: OP:42'})[0] == 'OP:42'
+@pytest.mark.parametrize('item', ['I-1', 'APP 42', 'OP.'])
+def test_builder_registration_and_duplicate_check_use_the_same_id(root, item):
+    write_plan(root, [dict(id=item)])
+    data = dict(subagent_type='builder', prompt=f'  Item: {item}  \nItem: {item}')
+    payload = dict(tool_name='Agent', tool_input=data, session_id='A')
+    hook.handle(root, 'PostToolUse', dict(payload, tool_response=dict(agentId='first')))
+    assert [s['item'] for s in board.running(root)] == [item]
+    for suffix in ('', '!', '?', '。'):
+        data['prompt'] = f'Item: {item}{suffix}'
+        out = hook.handle(root, 'PreToolUse', dict(payload, session_id='B'))
+        assert out and out['hookSpecificOutput']['permissionDecision'] == 'deny'
+        assert ('Item:' if suffix else 'session A') in out['hookSpecificOutput']['permissionDecisionReason']

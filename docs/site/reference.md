@@ -51,8 +51,12 @@ With `--from`, this flag overrides each candidate's optional string `lane`. Upda
 item without specifying a lane keeps its current lane.
 
 `wuwei plan` and `wuwei status` show all items and label named lanes. Only the owning lane can launch
-a builder with an `Item:` line, register a job with `wuwei plan run <id> --job`,
+a builder, register a job with `wuwei plan run <id> --job`,
 or record a hosted builder with `wuwei plan session`.
+
+Give the builder a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
+punctuation. Leave off Markdown and trailing prose. A missing, unknown or conflicting
+item stops the launch.
 
 ## Configuration
 

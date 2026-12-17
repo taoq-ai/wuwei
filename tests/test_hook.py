@@ -1038,6 +1038,7 @@ def test_a_refusal_reaches_the_harness_when_its_record_fails(root, monkeypatch, 
 
 
 @pytest.mark.parametrize('tool, data', [
+    ('Agent', {'subagent_type': 'wuwei:builder'}),
     ('Bash', {'command': 'gh pr merge 5'}), ('Bash', {'command': 'git push origin feature'}),
     ('Bash', {'command': 'cat .wuwei/ledger/x.jsonl'}), ('Write', {'file_path': 'a.py'}), ('Edit', {'file_path': 'a.py'}),
     ('mcp__github__merge_pull_request', {}), ('mcp__github__enable_pr_auto_merge', {}),
@@ -1062,7 +1063,7 @@ def test_a_door_stays_shut_when_the_error_cannot_be_recorded(root, monkeypatch):
 @pytest.mark.parametrize('tool, data', [('Bash', {'command': 'ls'}), ('Read', {'file_path': 'a.py'}), ('Glob', {'pattern': '*'}),
                                         ('Bash', {'command': 'cat .wuwei/plan.json'}), ('Bash', {'command': 'ls .wuwei.bak'}), ('Bash', {'command': 'ls .wuwei/.git'}),
                                         ('Bash', {'command': 'git clone https://e.test/a.git'}),
-                                        ('Agent', {'subagent_type': 'wuwei:builder'})])
+                                        ('Agent', {'subagent_type': 'wuwei:sentinel-quality'})])
 def test_an_error_outside_the_doors_fails_open(root, monkeypatch, tool, data):
     monkeypatch.setattr(guards, 'pre_tool', lambda root, payload: 1 / 0)
     assert pre(root, tool, data) is None

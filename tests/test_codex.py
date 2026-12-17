@@ -8,7 +8,7 @@ import tomllib
 
 import pytest
 
-from conftest import verdict_text
+from conftest import verdict_text, write_plan
 from wuwei import board, hook, setup, ws
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -128,6 +128,7 @@ def test_a_codex_goal_met_answer_records_no_goal(root):
 @pytest.mark.parametrize('encoded', [False, True])
 @pytest.mark.parametrize('tool', ['spawn_agent', 'collaborationspawn_agent'])
 def test_native_dispatch_keeps_identity_role_and_requested_settings(root, identity_key, encoded, tool):
+    write_plan(root, [dict(id='I-1')])
     payload = json.loads((PLUGIN / 'tests/fixtures/payloads/codex/native-spawn-agent-post.json').read_text())
     payload['cwd'] = str(root)
     payload['tool_name'] = tool
@@ -173,6 +174,7 @@ def test_invalid_native_dispatch_response_is_diagnosed_without_a_seat(root, resp
 
 
 def test_observed_collaboration_spawn_schema_reaches_the_seat_consumer(root):
+    write_plan(root, [dict(id='I-1')])
     payload = {'session_id': 's1', 'cwd': str(root), 'tool_name': 'collaborationspawn_agent',
                'tool_input': {'task_name': 'identity_probe', 'agent_type': 'builder', 'message': 'Item: I-1'},
                'tool_response': json.dumps({'task_name': '/root/identity_probe'})}

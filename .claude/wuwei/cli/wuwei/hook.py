@@ -42,14 +42,17 @@ def pre_tool(root, payload):
         root, payload, str((payload.get('tool_input') or {}).get('message', '')))
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
-    item = payload.get('tool_name') in ('Agent', 'Task') and asked(payload.get('tool_input') or {}, root)[0]
-    lane = item and builder_line(payload) and plan.lane_problem(plan.find(root, item, strict=True))
-    held = guards.deny(lane) if lane else next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
+    data = payload.get('tool_input') or {}
+    builder = builder_launch(payload)
+    planned = builder and builder_item(root, data.get('prompt', ''))
+    item = (planned or {}).get('id') if builder else payload.get('tool_name') in ('Agent', 'Task') and asked(data)[0]
+    lane = builder and (plan.lane_problem(planned) if planned else 'Unknown builder item. Use one plain Item: <id> line naming an existing plan item.')
+    held = next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
                  for s in (board.running(root) if item else ()) if str(s.get('item') or '').lower() == item.lower() and s['session'] != payload.get('session_id')), None)
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or held
+        if problem or away else guards.pre_tool(root, payload) or held or (guards.deny(lane) if lane else None)
     if found is None:
-        return advise(root, payload.get('tool_input') or {}, crowded(root, payload)) if payload.get('tool_name') in ('Agent', 'Task') else None
+        return advise(root, data, crowded(root, payload)) if payload.get('tool_name') in ('Agent', 'Task') else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
     try:  # the decision stands even when its record fails
         ws.record(root, kind, {'tool': payload.get('tool_name'), 'reason': guards.mask(found['reason'], ws.canary(root))[:500], 'session': payload.get('session_id')})
@@ -61,22 +64,20 @@ def pre_tool(root, payload):
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason'],
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
-ITEM = r'Item:\**[ \t]*`?'
-ITEM_LINE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)?\**' + ITEM + r'([^\s`]+)', re.M)
-
-def builder_line(payload):
+def builder_launch(payload):
     data = payload.get('tool_input') or {}
-    return (payload.get('tool_name') in ('Agent', 'Task') and isinstance(data, dict)
-            and str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder' and ITEM_LINE.search(str(data.get('prompt', ''))))
+    return payload.get('tool_name') in ('Agent', 'Task') and isinstance(data, dict) and str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder'
 
-def asked(data, root=None):  # First Item line (else inline), requested effort and Model reason.
+def builder_item(root, prompt):
+    lines = {line.strip() for line in str(prompt).splitlines() if re.match(r'^\s*(?:[-*+]\s+)?\**Item:', line)}
+    if len(lines) == 1 and (line := lines.pop()).startswith('Item: '):
+        return plan.find(root, line.removeprefix('Item: '), strict=True)
+
+def asked(data, root=None):
     prompt = str(data.get('prompt', ''))
-    match = ITEM_LINE.search(prompt) or re.search(r'\b' + ITEM + r'([\w.-]+)', prompt)
-    item = match and match[1].rstrip('.,:;*')
-    if root and match and match[1] != item and plan.find(root, match[1]):
-        item = match[1]  # an exact planned ID wins over sentence punctuation
-    line = re.search(r'^Model:[ \t]*(\S[^\r\n]*)', prompt, re.M)
-    reason = re.search(r'^Model reason:[ \t]*(\S.*)$', prompt, re.M)
+    match, line, reason = (re.search(p, prompt, re.M) for p in (
+        r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
+    item = (builder_item(root, prompt) or {}).get('id') if str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder' else match and match[1].rstrip('.')
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
@@ -820,12 +821,11 @@ def handle(root, event, payload):
         _failed(root, event, exc)
     normalized = payload
     try:  # at PostToolUse the answers are recorded after it kept its own
-        normalized = codex(payload, event)
-        out = handler(root, normalized)
+        out = handler(root, normalized := codex(payload, event))
         said += _confirm(root, payload, False) if planner and event == 'PostToolUse' else []
     except Exception as exc:  # a door that cannot judge stays shut
         message = _failed(root, event, exc)
-        if event == 'PreToolUse' and (door(payload) or builder_line(normalized)):
+        if event == 'PreToolUse' and (door(payload) or builder_launch(normalized)):
             return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason':
                     f'WUWEI: this call names a door and the hook failed while checking it ({message}); fix the cause and retry.'}}
         return None
