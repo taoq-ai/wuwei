@@ -1,5 +1,22 @@
 # Changelog
 
+## [5.12.0](https://github.com/taoq-ai/wuwei/compare/v5.11.0...v5.12.0) (2026-12-17)
+
+
+### Features
+
+* **plan:** items belong to the lane that planned them ([#1387](https://github.com/taoq-ai/wuwei/issues/1387)) ([b45a385](https://github.com/taoq-ai/wuwei/commit/b45a3853d361b3564b2318531054ddc9d47541d5))
+* **plan:** require acceptance before a builder starts and quote it at gates ([dccea19](https://github.com/taoq-ai/wuwei/commit/dccea194690f6682b030642a32be1aedb068c5e1))
+* **watch:** --wait blocks until local events or planned PR changes ([#1384](https://github.com/taoq-ai/wuwei/issues/1384)) ([8260a33](https://github.com/taoq-ai/wuwei/commit/8260a336c282de178da36e910a65b0529b13e5ff))
+* **watch:** merge a PR with nothing owed and no owner-only file, on opt-in ([#1388](https://github.com/taoq-ai/wuwei/issues/1388)) ([1d4f57a](https://github.com/taoq-ai/wuwei/commit/1d4f57a6c14665523ab0c3fa642b1a80e688677a))
+
+
+### Bug Fixes
+
+* **guards:** keep seat scratch in the session scratchpad and warn on persistent copies ([#1386](https://github.com/taoq-ai/wuwei/issues/1386)) ([6e64f91](https://github.com/taoq-ai/wuwei/commit/6e64f917cc4fc6794730984a03a3501237099f74))
+* **hook:** a companion gate counts only a verdict its own job wrote ([#1376](https://github.com/taoq-ai/wuwei/issues/1376)) ([4913951](https://github.com/taoq-ai/wuwei/commit/4913951375df370d836ca651df63dc06ec89bce4))
+* **runtime:** hold the 4400-line budget ([#1389](https://github.com/taoq-ai/wuwei/issues/1389)) ([da436cc](https://github.com/taoq-ai/wuwei/commit/da436cc92e1047d4f0d387334a74aa20bb459c7c))
+
 ## [5.11.0](https://github.com/taoq-ai/wuwei/compare/v5.10.0...v5.11.0) (2026-12-15)
 
 
