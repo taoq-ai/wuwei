@@ -43,7 +43,9 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     item = payload.get('tool_name') in ('Agent', 'Task') and asked(payload.get('tool_input') or {})[0]  # as seat.started records it: so here, not in guards
-    held = next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
+    builder = item and str(payload['tool_input'].get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder'
+    lane = builder and ITEM_LINE.search(str(payload['tool_input'].get('prompt', ''))) and plan.lane_problem(plan.find(root, item))
+    held = guards.deny(lane) if lane else next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
                  for s in (board.running(root) if item else ()) if str(s.get('item') or '').lower() == item.lower() and s['session'] != payload.get('session_id')), None)
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
         if problem or away else guards.pre_tool(root, payload) or held
@@ -60,10 +62,14 @@ def pre_tool(root, payload):
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason'],
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
-def asked(data):
-    """The item the brief names (its first Item: line, list or bold too, else its first Item:), the effort asked for (the call's, else the brief's Model: line) and its Model reason: line."""
-    item, line, reason = (re.search(p, str(data.get('prompt', '')), re.M) for p in (
-        r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
+ITEM = r'Item:\**[ \t]*`?([\w.-]+)'
+ITEM_LINE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)?\**' + ITEM, re.M)
+
+def asked(data):  # First Item line (else inline), requested effort and Model reason.
+    prompt = str(data.get('prompt', ''))
+    item = ITEM_LINE.search(prompt) or re.search(r'\b' + ITEM, prompt)
+    line = re.search(r'^Model:[ \t]*(\S[^\r\n]*)', prompt, re.M)
+    reason = re.search(r'^Model reason:[ \t]*(\S.*)$', prompt, re.M)
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item and item[1].rstrip('.'), str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]

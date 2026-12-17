@@ -1,12 +1,7 @@
 """The board: each open plan item, its pull request and what it still lacks. Gaps, never commands."""
 
-import concurrent.futures
-import datetime
-import os
+import concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
-import re
-import sys
-import time
 
 from wuwei import evidence, gh, plan, view, ws
 
@@ -42,7 +37,7 @@ def replies(root):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
             when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
-            out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
+            out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
 
 ADOPT_DAYS = 7
@@ -178,7 +173,7 @@ def flow(root, out):
             continue
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
-        row['score'] = plan.cost(item, rows, days)
+        row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']
         seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
                                            last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
@@ -210,5 +205,6 @@ def text(found, root=None):
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'
         head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
-        lines.append(f'- {head}: {gaps}')
+        lane = f' [lane {row["lane"]}]' if row.get('lane') else ''
+        lines.append(f'- {head}{lane}: {gaps}')
     return '\n'.join(lines)
