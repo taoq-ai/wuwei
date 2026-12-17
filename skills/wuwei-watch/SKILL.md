@@ -19,7 +19,9 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    Ignore rejected replies. Answer owed threads oldest due first, checking receipts
    before retries. Record new inbound asks with `wuwei owe`.
 3. Follow the shepherd charter for open PRs, including unplanned ones. Start gates at
-   push, fix red CI, request reviews and merge when safe. Check finished jobs and
+   push, fix red CI and request reviews. When `allow` includes `auto-merge`, use
+   `wuwei watch --shepherd` for merges and leave holds in place. Otherwise merge
+   when safe as usual. Check finished jobs and
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
 4. Past day end start no new work. Let workers finish and run `/wuwei-close` if due.

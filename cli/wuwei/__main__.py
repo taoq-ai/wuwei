@@ -1,4 +1,4 @@
-"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
+"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
 import argparse, contextlib, datetime, hashlib, json, os, re, sys, threading, time, uuid
 from concurrent import futures
@@ -337,6 +337,8 @@ def _due(root, deadline, tick, reads):
     return reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
+    if args.shepherd:
+        return board.shepherd(root)
     if args.extend and (args.wait or args.due or args.ack):
         raise ValueError('--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
@@ -498,6 +500,7 @@ def main(argv=None):
     p.add_argument('--source', help='with --extend: where and when the owner said it')
     p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
     p = p.add_mutually_exclusive_group()
+    p.add_argument('--shepherd', action='store_true', help='merge eligible PRs when allow includes auto-merge')
     p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
     p.add_argument('--due', action='store_true', help='list reasons to run a pass')
     p.add_argument('--record', metavar='SUMMARY')

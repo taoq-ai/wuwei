@@ -1,9 +1,7 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
+import json, re, subprocess
 from contextvars import ContextVar
-import json
-import re
-import subprocess
 from urllib.parse import quote
 
 remaining = ContextVar('remaining', default=None)
@@ -74,7 +72,7 @@ def pr(repo, number):
     head = data['head']['sha']
     checks = {c['name']: c for c in sorted(check_runs(repo, head, data.get('mergeable_state')), key=lambda c: c.get('id') or 0)}.values()  # the newest run of each check decides (#1210)
     statuses = run(['api', f'repos/{repo}/commits/{head}/status']).get('statuses', [])
-    return {**_summary(data), 'mergeableState': data.get('mergeable_state'),
+    return {**_summary(data), 'changedFiles': data.get('changed_files'), 'mergeableState': data.get('mergeable_state'),
             'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                        'patch': f.get('patch'), 'renamed': f.get('previous_filename') or ''} for f in pages(f'{base}/files')],
             'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(), 'conclusion': (c.get('conclusion') or '').upper()} for c in checks]

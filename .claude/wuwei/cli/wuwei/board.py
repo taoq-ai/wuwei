@@ -1,12 +1,7 @@
-"""The board: each open plan item, its pull request and what it still lacks. Gaps, never commands."""
+"""The board: each open plan item, its pull request and what it still lacks. The shepherd merges only on a fresh read."""
 
-import concurrent.futures
-import datetime
-import os
+import concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
-import re
-import sys
-import time
 
 from wuwei import evidence, gh, plan, view, ws
 
@@ -56,7 +51,7 @@ def adopted(root, repo, prs, keep):
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
         if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
             return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
-    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(evidence.gaps(root, repo, pr['number'], pr))}
+    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(review(root, repo, pr))}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
@@ -72,6 +67,54 @@ def running(root, hours=6, hosted=False):
 
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+
+OWNER_ONLY = {'cli/wuwei/board.py', 'cli/wuwei/__main__.py', 'cli/wuwei/gh.py', 'cli/wuwei/guards.py',
+    'cli/wuwei/evidence.py', 'cli/wuwei/ws.py', 'cli/wuwei/verdict.py', 'cli/wuwei/hook.py',
+    'charters/shepherd.md', 'charters/_gate.md', 'agents/shepherd.md', 'skills/wuwei-watch/SKILL.md', 'bin/wuwei'}
+
+def review(root, repo, pr, attempt=False):
+    audit = {} if 'auto-merge' in ws.config(root)['allow'] else None
+    found = evidence.gaps(root, repo, pr['number'], None if attempt else pr, audit)
+    if audit is None or 'files' not in audit:
+        return found
+    files = audit.pop('files')
+    paths = [p for f in files for p in (f['path'], f.get('renamed')) if p]
+    owned = evidence.owned(root, paths) + [p for p in paths if p.removeprefix('.claude/wuwei/').removeprefix('.claude/') in OWNER_ONLY]
+    prior = next((d for r in ws.rows(root, 'auto.merge') if (d := r['data'])['pr'] == audit['pr'] and d['head'] == audit['head']), None)
+    if owned or prior:
+        return found + [evidence.gap('owner merge needed: ' + (owned[0] if owned else prior.get('reason', 'merge already recorded')), False, True)]
+    if audit['findings']:
+        return found + [evidence.gap('unresolved verdict: ' + ', '.join(audit['findings']))]
+    if any('security' in (c.get('name') or c.get('context') or '').lower() and (c.get('conclusion') or c.get('state')) != 'SUCCESS' for c in audit['ci']):
+        return found + [evidence.gap('security check has no successful result')]
+    if not 0 < len(files) < 3000 or not evidence.SHA.fullmatch(audit['head']):
+        return found + [evidence.gap('unattended merge needs a full head and complete file list')]
+    if not attempt or not audit['ready']:
+        return found
+    if audit['budget']['raised']:
+        return [evidence.gap('unattended merges paused: change failure rate over 15%')]
+    return found if evidence.blocking(found) else merge(root, repo, pr['number'], audit)
+
+def merge(root, repo, n, audit):
+    audit.update(gaps=[], merged=False)
+    try:
+        result = gh.run(['api', '-X', 'PUT', f'repos/{repo}/pulls/{n}/merge', '-f', 'sha=' + audit['head'], '-f', 'merge_method=squash'])
+        if not isinstance(result, dict) or result.get('merged') is not True:
+            raise gh.GhError(isinstance(result, dict) and result.get('message') or 'merge unconfirmed')
+        audit.update(merged=True, sha=result.get('sha'))
+    except gh.GhError as exc:
+        audit.update(reason=str(exc))
+    ws.record(root, 'auto.merge', audit)
+    if audit['merged']:
+        print(audit['pr'], 'merged at', audit['head'])
+    return [evidence.gap('owner merge needed: ' + audit['reason'], False, True)] if not audit['merged'] else []
+
+def shepherd(root):
+    if 'auto-merge' in ws.config(root)['allow']:
+        for ref in sorted({r['pr'] for r in compute(root) if r['pr']}):
+            repo, n = ref.split('#')
+            for g in review(root, repo, {'number': int(n)}, True):
+                print(ref, g['text'])
 
 def compute(root, everything=False):
     out, answers = [], replies(root)
@@ -93,7 +136,7 @@ def compute(root, everything=False):
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
-            read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(evidence.gaps(root, repo, pr['number'], pr)), want.values())))
+            read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(review(root, repo, pr)), want.values())))
         for item, linked in zip(mine, links):
             done = [pr for pr in merged if item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':

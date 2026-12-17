@@ -1,15 +1,7 @@
 """The workspace: config, the hash-chained ledger, traces and small caches under .wuwei/."""
 
-import contextlib
-import datetime
-import hashlib
-import json
-import os
+import contextlib, datetime, hashlib, json, os, re, threading, time, tomllib
 from pathlib import Path
-import re
-import threading
-import time
-import tomllib
 
 if os.name == 'nt':
     import ctypes
@@ -235,7 +227,6 @@ def _parse(text):
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
     return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
-
 
 @contextlib.contextmanager
 def _locked(handle):

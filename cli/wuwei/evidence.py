@@ -1,14 +1,7 @@
 """What a pull request still lacks. One pure reading of the artifacts: it never asks how the work was done."""
 
-import ast
-import datetime
-import fnmatch
-import hashlib
-import json
-import os
+import ast, datetime, fnmatch, hashlib, json, os, posixpath, re
 from pathlib import Path
-import posixpath
-import re
 
 from wuwei import gh, plan, ws
 from wuwei.verdict import parse
@@ -217,7 +210,7 @@ def failures(repo, merged, deploys):
         restored += [(failing.pop(d['environment']), d['created_at'])] if state == 'success' and d['environment'] in failing else []
     return sum(1 for pr in merged if re.match(r'revert\b', pr.get('title') or '', re.I)) + len(restored) + len(failing), restored
 
-def budget(root, repo):
+def budget(root, repo, fresh=False):
     """The 28-day change failure rate, at most 1: reverts and runs of failed production deploys, each ended by its
     environment's next success (failures), over merges. Over BUDGET with five or more merges every tier rises a step."""
     def read():
@@ -227,9 +220,11 @@ def budget(root, repo):
             failed = failures(repo, merged, [])[0]
             failed = failures(repo, merged, gh.deployments(repo, since))[0]
         except gh.GhError:
-            pass
-        return {'cfr': round(min(failed / len(merged), 1), 2) if merged else None, 'merged': len(merged)}
-    found = _cached(root, 'budget-' + repo.replace('/', '__'), read)
+            if fresh:
+                raise
+        rate = min(failed / len(merged), 1) if merged else None
+        return {'cfr': rate if fresh or rate is None else round(rate, 2), 'merged': len(merged)}
+    found = read() if fresh else _cached(root, 'budget-' + repo.replace('/', '__'), read)
     return {**found, 'raised': found['cfr'] is not None and found['merged'] >= 5 and found['cfr'] > BUDGET}
 
 def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
@@ -323,10 +318,10 @@ def owner_due(root, repo, ref, item_id, pr, owners):
     unmeasured = 'breaking' not in arch or security.get('trust') is None  # no verdict, or one that never read it, is never clean
     return '; '.join([f'owner_paths: {", ".join(owners[:3])}'] + marked) if marked or unmeasured else ''
 
-def gates_for(root, repo, pr, files, item):
+def gates_for(root, repo, pr, files, item, spent=None):
     """(item id, tier, the gates the change needs, why) for a PR, or for a branch about to open one."""
     trailer = ITEM.search(pr.get('body') or '')
-    tier, why, spent = (item or {}).get('tier', 'standard'), '', budget(root, repo)
+    tier, why, spent = (item or {}).get('tier', 'standard'), '', spent or budget(root, repo)
     if spent['raised'] and tier != 'full':
         tier, why = RAISE[tier], f' (tier raised to {RAISE[tier]}: change failure rate {spent["cfr"]:.0%} over 28 days)'
     elif tier == 'light' and any(re.search(TRUST, f['path'], re.I) and not DOCS.search(f['path']) for f in files):
@@ -337,7 +332,7 @@ def gates_for(root, repo, pr, files, item):
         gates = tuple(g for g in REQUIRED['full'] if g in gates + tuple(needed(root, (item or {}).get('tier', 'standard'), files, item, cached)))
     return (item or {}).get('id') or (trailer[1] if trailer else ''), tier, gates, why
 
-def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard', base=''):
+def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard', base='', audit=None):
     """Each gate the change needs passed at an ancestor of the head, by the ancestry walk. A pass counts for this PR (its repository
     before the PR is read); a finding at an ancestor holds from any PR of this repository (#1268) and displaces a pass. At one head a
     later finding replaces a FIX, and a pass clears it only by naming it in Supersedes (#1162). Code moved since the last pass is re-read
@@ -352,6 +347,8 @@ def gate_gaps(root, repo, item_id, gates, head, why='', ref='', tier='standard',
             latest[found['gate']] = found
             last = found['head'] if found['verdict'] == 'PASS' else last
     passed = {gate: v for gate, v in latest.items() if v['verdict'] == 'PASS'}
+    if audit is not None:
+        audit.update(passes={g: v['head'] for g, v in passed.items()}, findings=sorted(latest.keys() - passed.keys()))
     if missing := [gate for gate in gates if gate not in passed]:
         return [gap(f'gates missing at head {head[:7]}: {", ".join(missing)}{why}')] + uncounted(root, item_id, missing)
     if not gates or any(head.startswith(v['head']) for v in passed.values()):
@@ -437,7 +434,7 @@ def ci_gaps(rollup, review=()):
             running = True
     return found + ([gap('CI failing: ' + ', '.join(failed))] if failed else [gap('CI running', actionable=False)] if running else [])
 
-def gaps(root, repo, number, listed=None):
+def gaps(root, repo, number, listed=None, audit=None):
     """What a PR lacks. Given its open-list summary, the host reads (the PR, its spec artifacts, its threads) come from the
     cache while its head and update time hold and its CI had settled, so a warm board reads only what moved (#1161)."""
     try:
@@ -449,7 +446,8 @@ def gaps(root, repo, number, listed=None):
         found = [] if item else [gap(f'PR names {m[1]}, which is not in the plan: add it with wuwei plan add {m[1]} "<title>" ... --pr {ref}'
                                      if (m := ITEM.search(pr.get('body') or '')) else 'not linked to a plan item (end the PR body with the WUWEI footer naming its item)')]
         tier = (item or {}).get('tier', 'standard')
-        item_id, raised, gates, why = gates_for(root, repo, pr, () if generated else pr.get('files') or (), item)
+        spent = budget(root, repo, fresh=True) if audit is not None and not listed else None
+        item_id, raised, gates, why = gates_for(root, repo, pr, () if generated else pr.get('files') or (), item, spent)
         files, body, head = [f['path'] for f in pr.get('files') or ()], pr.get('body') or '', pr['headRefOid']
         if (links := [m[0] for m in ITEM.finditer(body)]) and all(m.startswith('WUWEI-Item') for m in links):  # pre-4.x (#1178)
             found.append(gap('PR names its item by the old WUWEI-Item line: end the body with the WUWEI footer'))
@@ -473,7 +471,12 @@ def gaps(root, repo, number, listed=None):
         owners = owned(root, files)
         if (tier == 'full' or owners) and not re.search(r'^Rollback:\s*\S', body, re.M):
             found.append(gap('no Rollback: line (how to undo this change)'))
-        found += gate_gaps(root, repo, item_id, gates, head, why, ref, raised, pr.get('baseRefOid'))
+        checks = gate_gaps(root, repo, item_id, gates, head, why, ref, raised, pr.get('baseRefOid'), audit)
+        if audit is not None:
+            audit.update(pr=ref, head=head, item=item_id, gates=gates, ready=pr['state'] == 'OPEN' and not pr['isDraft'] and not checks and pr.get('mergeableState') != 'blocked',
+                         files=pr['files'] if pr.get('changedFiles') in (None, len(files)) else [], budget=spent,
+                         ci=[{k: v for k, v in c.items() if k != 'url'} for c in pr.get('statusCheckRollup') or ()])
+        found += checks
         found += breaking_gaps(root, ref, pr, item_id)
         rollup = pr.get('statusCheckRollup')
         found += ci_gaps(rollup, review_contexts(root, repo, rollup))
