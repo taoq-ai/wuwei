@@ -207,11 +207,12 @@ def test_foreign_builder_gets_lane_even_when_held(root, monkeypatch, tool):
 
 @pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
 @pytest.mark.parametrize('item', ['OP/42', 'OP:42', 'OP.', '#42', 'OP*42', 'OP 42'])
-def test_gate_quotes_and_holds_full_item(root, tool, item):
+@pytest.mark.parametrize('prefix', ['', 'Review '])
+def test_gate_quotes_and_holds_full_item(root, tool, item, prefix):
     write_plan(root, [dict(id='OP', acceptance=['prefix']), dict(id=item, lane='red', acceptance=['full'])])
-    wrong = seat_call(tool, 'sentinel-quality', f'Item: {item}\n> prefix')
+    wrong = seat_call(tool, 'sentinel-quality', f'{prefix}Item: {item}\n> prefix')
     assert '> full' in str(hook.handle(root, 'PreToolUse', wrong))
-    call = seat_call(tool, 'sentinel-quality', f'Item: {item}\n> full')
+    call = seat_call(tool, 'sentinel-quality', f'{prefix}Item: {item}\n> full')
     assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', call))
     hook.handle(root, 'PostToolUse', dict(call, tool_response=dict(agentId='first', agent_id='first')))
     assert [s['item'] for s in board.running(root)] == [item]
@@ -244,8 +245,25 @@ def test_builder_conversion_error_refuses_launch(root, monkeypatch):
     assert hook.handle(root, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
 
 
-@pytest.mark.parametrize('brief', ['Item: OP/42!', 'Item: OP/42\nItem: OP', '**Item: OP/42**', 'see Item: OP/42'])
+@pytest.mark.parametrize('brief', ['Item: OP/42!', 'Item: OP/42\nItem: OP', '**Item: OP/42**', 'see Item: OP/42!'])
 def test_gate_requires_one_known_item(root, brief):
     write_plan(root, [dict(id='OP'), dict(id='OP/42')])
     call = seat_call('Agent', 'sentinel-quality', brief)
     assert hook.handle(root, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_gate_prefers_its_item_line_to_an_inline_reference(root):
+    write_plan(root, [dict(id='X', acceptance=['works']), dict(id='Y', acceptance=['other'])])
+    call = seat_call('Agent', 'sentinel-quality', 'Review Item: Y\nItem: X\n> works')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', call))
+
+
+def test_numeric_candidate_cannot_hide_the_plan(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    write_plan(root, [dict(id='X', lane='red')])
+    path = root / 'items.json'
+    path.write_text(json.dumps([dict(id=42, title='work', value=1, time=1, risk=1, size=1)]))
+    assert main(['plan', 'add', '--from', str(path)]) == 2
+    error = capsys.readouterr().err
+    assert 'id' in error.lower() and len(error.splitlines()) == 1
+    assert plan.find(root, 'X', strict=True)['lane'] == 'red'

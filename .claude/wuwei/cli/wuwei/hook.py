@@ -55,8 +55,10 @@ def pre_tool(root, payload):
 
 def seat_role(data):
     return str(data.get('subagent_type', '')).rsplit(':', 1)[-1]
-def brief_item(prompt):
+def brief_item(prompt, gate=True):
     lines = {line.strip() for line in str(prompt).splitlines() if re.match(r'^\s*(?:[-*+]\s+)?\**Item:', line)}
+    if gate and not lines and (inline := re.search(r'\bItem:[ \t]*([^\r\n]+)', prompt)):
+        return inline[1].strip()
     if len(lines) == 1 and (line := lines.pop()).startswith('Item: '):
         return line.removeprefix('Item: ')
 
@@ -65,7 +67,7 @@ def asked(data):
     match, line, reason = (re.search(p, prompt, re.M) for p in (
         r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
     role = seat_role(data)
-    item = brief_item(prompt) if role == 'builder' or role.startswith('sentinel-') else match and match[1].rstrip('.')
+    item = brief_item(prompt, role != 'builder') if role == 'builder' or role.startswith('sentinel-') else match and match[1].rstrip('.')
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]

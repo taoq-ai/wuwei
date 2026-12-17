@@ -54,9 +54,14 @@ item without specifying a lane keeps its current lane.
 a builder, register a job with `wuwei plan run <id> --job`,
 or record a hosted builder with `wuwei plan session`.
 
-Give builders and gates a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
+Give builders a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
 punctuation. Leave off Markdown and trailing prose. A missing, unknown or conflicting
-item stops the launch. Gates can review items in any lane.
+item stops the launch. Gates can review items in any lane. A gate uses the same item
+line when present. Otherwise it reads the full ID after the first inline `Item:`,
+as in `Review Item: OP/42`.
+
+Use string IDs in candidate files and synced plans. For example, write `"42"` for
+a numbered item. A numeric ID stops the import or sync and leaves the plan intact.
 
 ## Configuration
 

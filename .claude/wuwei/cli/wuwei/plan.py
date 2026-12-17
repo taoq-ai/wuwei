@@ -15,12 +15,17 @@ _held = threading.local()  # the handle this thread holds the plan lock with (lo
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
 
+def checked(rows):
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in rows):
+        raise ValueError('expected a list of plan items with string item IDs')
+    return rows
+def parse(data):
+    doc = json.loads(data.decode('utf-8') if isinstance(data, bytes) else data)
+    return checked(doc.get('items') if isinstance(doc, dict) else None)
+
 def items(root, strict=False):  # strict, for a writer: a plan.json present but unreadable raises, so it is never replaced
     try:
-        rows = json.loads(_path(root).read_text(encoding='utf-8'))['items']
-        if not isinstance(rows, list) or not all(isinstance(row['id'], str) for row in rows):
-            raise ValueError('invalid plan items')
-        return [{'lane': 'default', **row} for row in rows]
+        return [{'lane': 'default', **row} for row in parse(_path(root).read_bytes())]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         if strict and not isinstance(exc, FileNotFoundError):  # only a missing file starts an empty plan
             raise ValueError(f'{_path(root)} is not a readable plan ({exc}); fix or restore it, nothing written') from exc
@@ -93,10 +98,9 @@ def cost(item, rows, days=None):
 
 def save(root, rows):
     old = {o.get('id'): o for o in items(root, strict=True)}
-    [r.update(changed=ws.now().isoformat()) for r in rows if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
+    [r.update(changed=ws.now().isoformat()) for r in checked(rows) if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
      and r.get('changed') == was.get('changed')]  # a score is derived from the scores and the waiters: no edit
     _write(root, rows)
-
 def _write(root, rows):  # sync keeps the original stamps, even for items from before stamps
     for row in rows:
         row.setdefault('lane', 'default')
@@ -105,8 +109,8 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
 
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root):  # None for a file here or there that is not a plan: never replaced here; sync keeps or takes it whole, as before
-        return _write(root, list({r['id']: r for r in sorted(json.loads(data)['items'] + json.loads(_path(root).read_bytes())['items'], key=lambda r: r.get('changed') or '')}.values())) or True
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
+        return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
 
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
@@ -154,7 +158,7 @@ def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
     rows = data.get('candidates') if isinstance(data, dict) else data
     if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
         raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
-    if any(not isinstance(c.get('lane', ''), str) for c in rows):
+    if any(not isinstance(c.get('lane', ''), str) for c in checked(rows)):
         raise ValueError(f'{path}: each candidate lane must be a string, nothing added')
     return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),

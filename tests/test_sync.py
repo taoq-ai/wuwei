@@ -40,13 +40,13 @@ def workspace(path):
 
 def test_a_fresh_clone_starts_where_the_last_session_stopped(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
-    (a / ws.DIR / 'plan.json').write_text('{"items": ["I-1"]}\n')
+    (a / ws.DIR / 'plan.json').write_text('{"items": [{"id": "I-1"}]}\n')
     ws.record(a, 'plan.approved', {})
     ws.trace(a, {'tool': 'Bash'})
     assert sync.push(a).startswith('pushed')
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b
-    assert (b / ws.DIR / 'plan.json').read_text() == '{"items": ["I-1"]}\n'
+    assert (b / ws.DIR / 'plan.json').read_text() == '{"items": [{"id": "I-1"}]}\n'
     assert [r['kind'] for r in ws.ledger(b)] == ['plan.approved']
     assert not (b / ws.DIR / 'traces.jsonl').exists()
     assert git(b, 'log', '--format=%s', 'main') == 'init'  # the working branch never carries the state
@@ -90,18 +90,18 @@ def test_two_clones_never_lose_each_others_ledger_rows(remote, tmp_path):
 
 def test_a_file_changed_here_and_there_keeps_the_local_copy(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
-    (a / ws.DIR / 'plan.json').write_text('v1')
+    (a / ws.DIR / 'notes.txt').write_text('v1')
     sync.push(a)
     b = clone(remote, tmp_path / 'b')
     sync.restore(b)
-    (a / ws.DIR / 'plan.json').write_text('v2')
+    (a / ws.DIR / 'notes.txt').write_text('v2')
     sync.push(a)
-    assert 'plan.json' not in sync.pull(b) and (b / ws.DIR / 'plan.json').read_text() == 'v2'
-    (a / ws.DIR / 'plan.json').write_text('v3')
+    assert 'notes.txt' not in sync.pull(b) and (b / ws.DIR / 'notes.txt').read_text() == 'v2'
+    (a / ws.DIR / 'notes.txt').write_text('v3')
     sync.push(a)
-    (b / ws.DIR / 'plan.json').write_text('mine')
-    assert 'kept local plan.json' in sync.pull(b)
-    assert (b / ws.DIR / 'plan.json').read_text() == 'mine'
+    (b / ws.DIR / 'notes.txt').write_text('mine')
+    assert 'kept local notes.txt' in sync.pull(b)
+    assert (b / ws.DIR / 'notes.txt').read_text() == 'mine'
 
 
 def test_nothing_new_pushes_nothing(remote, tmp_path):
@@ -138,12 +138,12 @@ def test_outside_git_the_state_stays_local(root):
 
 def test_a_change_after_the_first_push_reaches_the_branch(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
-    (a / ws.DIR / 'plan.json').write_text('v1')
+    (a / ws.DIR / 'notes.txt').write_text('v1')
     sync.push(a)
-    (a / ws.DIR / 'plan.json').write_text('v2')
-    assert 'plan.json' not in sync.pull(a) and (a / ws.DIR / 'plan.json').read_text() == 'v2'
+    (a / ws.DIR / 'notes.txt').write_text('v2')
+    assert 'notes.txt' not in sync.pull(a) and (a / ws.DIR / 'notes.txt').read_text() == 'v2'
     assert sync.push(a).startswith('pushed')
-    assert git(a, 'show', 'origin/wuwei/state:plan.json') == 'v2'
+    assert git(a, 'show', 'origin/wuwei/state:notes.txt') == 'v2'
 
 
 def test_a_verdict_no_stop_masked_is_pushed_masked_and_pulls_back_clean(remote, tmp_path):
@@ -163,16 +163,16 @@ def test_a_verdict_no_stop_masked_is_pushed_masked_and_pulls_back_clean(remote, 
 
 def test_a_kept_local_copy_is_pushed(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
-    (a / ws.DIR / 'plan.json').write_text('v1')
+    (a / ws.DIR / 'notes.txt').write_text('v1')
     sync.push(a)
     b = clone(remote, tmp_path / 'b')
     sync.restore(b)
-    (a / ws.DIR / 'plan.json').write_text('theirs')
+    (a / ws.DIR / 'notes.txt').write_text('theirs')
     sync.push(a)
-    (b / ws.DIR / 'plan.json').write_text('mine')
-    assert 'kept local plan.json' in sync.pull(b)
+    (b / ws.DIR / 'notes.txt').write_text('mine')
+    assert 'kept local notes.txt' in sync.pull(b)
     assert sync.push(b).startswith('pushed')
-    assert git(b, 'show', 'origin/wuwei/state:plan.json') == 'mine'
+    assert git(b, 'show', 'origin/wuwei/state:notes.txt') == 'mine'
 
 
 def test_a_pull_never_writes_through_a_link_planted_under_the_workspace(remote, tmp_path, monkeypatch, capsys):
@@ -291,7 +291,7 @@ def test_on_a_tie_this_clones_item_stays(root):
     assert [(i['id'], i['title']) for i in plan.items(root)] == [('I-1', 'mine'), ('I-9', 'new')]
 
 
-@pytest.mark.parametrize('theirs', [b'not json', b'{"items": ["I-1"]}', b'{"items": [{"title": "no id"}]}', b'[]',
+@pytest.mark.parametrize('theirs', [b'not json', b'{"items":[{"id":42}]}', b'{"items": ["I-1"]}', b'{"items": [{"title": "no id"}]}', b'[]',
                                     b'{"items": [{"id": "I-1", "changed": 5}]}', b'{"items": {"id": "I-1"}}'])
 def test_a_plan_that_is_not_a_plan_is_never_merged(root, theirs):
     plan.add(root, 'I-1', 'one', 'G-1', 'acme/app', 'light', SCORES)
@@ -492,14 +492,14 @@ def test_a_configured_state_branch_starts_empty_and_carries_the_state(remote, tm
     """WUWEI_STATE_BRANCH names the state branch: the first sync creates it from an empty tree, never from main."""
     monkeypatch.setenv('WUWEI_STATE_BRANCH', 'wuwei/state-alice')
     a = workspace(clone(remote, tmp_path / 'a'))
-    (a / ws.DIR / 'plan.json').write_text('{"items": ["I-1"]}\n')
+    (a / ws.DIR / 'plan.json').write_text('{"items": [{"id": "I-1"}]}\n')
     assert sync.pull(a) == 'no wuwei/state-alice branch yet'
     assert sync.push(a) == 'pushed .wuwei/ to wuwei/state-alice'
     assert git(a, 'rev-list', '--count', 'origin/wuwei/state-alice') == '1'
     assert 'README.md' not in git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state-alice')
     assert git(a, 'ls-remote', '--heads', 'origin', 'wuwei/state') == ''
     b = clone(remote, tmp_path / 'b')
-    assert sync.restore(b) == b and (b / ws.DIR / 'plan.json').read_text() == '{"items": ["I-1"]}\n'
+    assert sync.restore(b) == b and (b / ws.DIR / 'plan.json').read_text() == '{"items": [{"id": "I-1"}]}\n'
     (b / ws.DIR / 'goals.md').write_text('next\n')
     assert sync.push(b) == 'pushed .wuwei/ to wuwei/state-alice'
     assert git(b, 'rev-list', '--count', 'origin/wuwei/state-alice') == '2'  # the second push builds on the first
@@ -530,3 +530,37 @@ def test_a_state_branch_named_wuwei_state_dash_name_is_taken(monkeypatch, name):
 def test_an_empty_state_branch_setting_is_wuwei_state(monkeypatch):
     monkeypatch.setenv('WUWEI_STATE_BRANCH', '')
     assert ws.state_branch() == 'wuwei/state'
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_pull_refuses_numeric_id_without_losing_lane(remote, tmp_path, monkeypatch, existing):
+    from wuwei import hook
+    a = clone(remote, tmp_path / 'a')
+    (a / 'plan.json').write_text(json.dumps(dict(items=[dict(id=42)])))
+    git(a, 'add', 'plan.json')
+    git(a, 'commit', '-qm', 'invalid plan')
+    git(a, 'push', 'origin', 'HEAD:refs/heads/' + ws.state_branch())
+    b = workspace(clone(remote, tmp_path / 'b'))
+    path = b / ws.DIR / 'plan.json'
+    if existing:
+        plan.add(b, 'I-1', 'one', 'G-1', '', 'light', SCORES, lane='red')
+        before = path.read_bytes()
+    with pytest.raises(ValueError, match='item ID'):
+        sync.pull(b)
+    if existing:
+        assert path.read_bytes() == before
+        with pytest.raises(ValueError, match='plan.json'):
+            sync.push(b)
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        call = dict(tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+        assert 'lane red' in str(hook.handle(b, 'PreToolUse', call))
+    else:
+        assert not path.exists()
+
+
+def test_push_refuses_numeric_id(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'plan.json').write_text(json.dumps(dict(items=[dict(id=42)])))
+    with pytest.raises(ValueError, match='item ID'):
+        sync.push(a)
+    assert not git(a, 'ls-remote', '--heads', 'origin', ws.state_branch())

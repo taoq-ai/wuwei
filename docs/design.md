@@ -356,10 +356,11 @@ words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
 Asked through the harness: terraform, tofu, pulumi, kubectl and helm writes.
 
-Builder and gate briefs must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
+Builder briefs must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
 match the whole ID against the plan, including spaces and punctuation in the ID. Repeated
 identical lines are fine. Refuse missing, malformed, conflicting or unknown items in one line.
-An inline reference cannot identify the item. Refuse a builder from another lane
+For a gate with no item line, use the first inline `Item:` and match the rest of that line
+against the full plan ID. Refuse a builder from another lane
 and name the owning lane even when another session holds the item. Gates skip the lane
 check. If the plan becomes unreadable after launch, record the started seat with the
 ID from its brief so that another session cannot start a duplicate after recovery.

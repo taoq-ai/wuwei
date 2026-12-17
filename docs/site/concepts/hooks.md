@@ -77,7 +77,9 @@ set, it asks for a plan pass from the goals.
 Several sessions can share one workspace. The board counts the live seats of every session (a
 `seat.started` row with no stop or unconfirmed row, at most six hours old) and names the session
 holding each item, so the WIP limit, the seat ceiling and the team row see them all. A launch whose
-brief names an item another live session holds is sent back. The brief's item is its first line
-that starts with `Item:`, else its first `Item:`.
+brief names an item another live session holds is sent back. Builders need a plain `Item: <id>`
+line. Gates use that line when present and otherwise take the full ID after the first
+inline `Item:` through the end of the line. Other seats use the first `Item:` line
+or, if there is none, the first inline `Item:`.
 
 **Why:** it turns "honour the promise" into a habit without turning it into a trap.
