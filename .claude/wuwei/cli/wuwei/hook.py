@@ -42,9 +42,8 @@ def pre_tool(root, payload):
         root, payload, str((payload.get('tool_input') or {}).get('message', '')))
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
-    item = payload.get('tool_name') in ('Agent', 'Task') and asked(payload.get('tool_input') or {})[0]  # as seat.started records it: so here, not in guards
-    builder = item and str(payload['tool_input'].get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder'
-    lane = builder and ITEM_LINE.search(str(payload['tool_input'].get('prompt', ''))) and plan.lane_problem(plan.find(root, item))
+    item = payload.get('tool_name') in ('Agent', 'Task') and asked(payload.get('tool_input') or {}, root)[0]
+    lane = item and builder_line(payload) and plan.lane_problem(plan.find(root, item, strict=True))
     held = guards.deny(lane) if lane else next((guards.deny(f'item {item} is held by session {s["session"]} ({s.get("role")} seat {s.get("agent")} running): leave it to that session, or launch after its seat stops.')
                  for s in (board.running(root) if item else ()) if str(s.get('item') or '').lower() == item.lower() and s['session'] != payload.get('session_id')), None)
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
@@ -62,17 +61,25 @@ def pre_tool(root, payload):
                                    'permissionDecisionReason': 'WUWEI: ' + found['reason'],
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
-ITEM = r'Item:\**[ \t]*`?([\w.-]+)'
-ITEM_LINE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)?\**' + ITEM, re.M)
+ITEM = r'Item:\**[ \t]*`?'
+ITEM_LINE = re.compile(r'^[ \t]*(?:[-*+][ \t]+)?\**' + ITEM + r'([^\s`]+)', re.M)
 
-def asked(data):  # First Item line (else inline), requested effort and Model reason.
+def builder_line(payload):
+    data = payload.get('tool_input') or {}
+    return (payload.get('tool_name') in ('Agent', 'Task') and isinstance(data, dict)
+            and str(data.get('subagent_type', '')).rsplit(':', 1)[-1] == 'builder' and ITEM_LINE.search(str(data.get('prompt', ''))))
+
+def asked(data, root=None):  # First Item line (else inline), requested effort and Model reason.
     prompt = str(data.get('prompt', ''))
-    item = ITEM_LINE.search(prompt) or re.search(r'\b' + ITEM, prompt)
+    match = ITEM_LINE.search(prompt) or re.search(r'\b' + ITEM + r'([\w.-]+)', prompt)
+    item = match and match[1].rstrip('.,:;*')
+    if root and match and match[1] != item and plan.find(root, match[1]):
+        item = match[1]  # an exact planned ID wins over sentence punctuation
     line = re.search(r'^Model:[ \t]*(\S[^\r\n]*)', prompt, re.M)
     reason = re.search(r'^Model reason:[ \t]*(\S.*)$', prompt, re.M)
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
-    return item and item[1].rstrip('.'), str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
+    return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
 
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
@@ -84,7 +91,7 @@ def crowded(root, payload):  # advice on a launch past the seat ceiling, never a
 
 def advise(root, data, note='', check=False):
     """A note on a launch that departs from agents.TABLE or the owner's models rows, after the seat ceiling's note; never a refusal or a rewrite. With check, whether it departs: yes, no, or unmeasured off the table, with no brief, or on Codex."""
-    role, (item_id, effort, reason) = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], asked(data)
+    role, (item_id, effort, reason) = str(data.get('subagent_type', '')).rsplit(':', 1)[-1], asked(data, root)
     if role not in agents.TABLE or not data.get('prompt') or check and 'agent_type' in data:
         return 'unmeasured' if check else context('PreToolUse', note) if note else None
     item, table, rows = (plan.find(root, item_id) if item_id else None) or {}, agents.TABLE[role], ws.config(root)['models']
@@ -478,7 +485,7 @@ def _external_gate(root, payload, launch, job):
                 raise ValueError
             report, settings, agent = native_text(final), _settings(rows, final, request, record), None
         why = 'no matching sentinel role or item'
-        (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), asked({'prompt': brief})[0]
+        (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), asked({'prompt': brief}, root)[0]
         if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES} or not item or agent and name.strip() != agent:
             raise ValueError
         role, why = name.strip(), f'last {source} final answer did not end with a verdict path'
@@ -518,7 +525,7 @@ def post_tool(root, payload):
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
-        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))})  # before clipping, including partial tokens
+        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))}, root)  # before clipping, including partial tokens
         reason = 'Codex spawn_agent role unmeasured: active schema needs a known agent_type; prompt text cannot supply it.' if tool == 'codex_spawn_unconfirmed' else reason
         measured = lambda value: value if isinstance(value, str) and value.strip() else 'unmeasured'
         try:
@@ -811,12 +818,14 @@ def handle(root, event, payload):
         said = _confirm(root, payload, event == 'Stop') if planner and event != 'PostToolUse' else []
     except Exception as exc:
         _failed(root, event, exc)
+    normalized = payload
     try:  # at PostToolUse the answers are recorded after it kept its own
-        out = handler(root, codex(payload, event))
+        normalized = codex(payload, event)
+        out = handler(root, normalized)
         said += _confirm(root, payload, False) if planner and event == 'PostToolUse' else []
     except Exception as exc:  # a door that cannot judge stays shut
         message = _failed(root, event, exc)
-        if event == 'PreToolUse' and door(payload):
+        if event == 'PreToolUse' and (door(payload) or builder_line(normalized)):
             return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason':
                     f'WUWEI: this call names a door and the hook failed while checking it ({message}); fix the cause and retry.'}}
         return None

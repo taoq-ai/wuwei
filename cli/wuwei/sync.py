@@ -4,13 +4,8 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import hashlib
-import os
+import hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
 
 from wuwei import guards, plan, ws
 

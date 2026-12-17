@@ -1,9 +1,8 @@
 """The plan as a view to approve (#990): one picture and one short question, from the same rows."""
 
-import datetime
+import datetime, re
 from html import escape
 from pathlib import Path
-import re
 from string import Template
 
 from wuwei import plan, ws
@@ -61,7 +60,7 @@ def render(root):
     for goal in sorted(groups, key=lambda g: (g == 'unplanned', g)):
         outcome, date = known.get(goal, ('', ''))
         rows = sorted(groups[goal], key=lambda i: -(i.get('score') or 0))
-        cells = ''.join(f'<tr><td>{escape(i["id"])}</td><td>{escape(i["title"])}</td><td>{escape(i.get("tier") or "")}</td>'
+        cells = ''.join(f'<tr><td>{escape(i["id"])}</td><td>{escape(i["title"] + plan.lane_label(i))}</td><td>{escape(i.get("tier") or "")}</td>'
                         f'<td>{(i.get("score") or 0):g}</td><td class="opt">{_size(i):g}</td>' f'<td class="opt">{escape(i.get("repo") or "")}</td>'
                         f'<td class="opt">{"approved" if i.get("approved") else "new"}</td></tr>' for i in rows)
         cards.append(f'<div class="goal"><h3>{escape(goal)} {escape(outcome)}</h3>' + (f'<small>due {escape(date)}</small>' if date else '')
@@ -69,7 +68,7 @@ def render(root):
                      '<col class="r opt"><col class="n opt"></colgroup><tr><th>Item</th><th>Title</th><th>Tier</th>'
                      f'<th>Score</th><th class="opt">Size</th><th class="opt">Repo</th><th class="opt">State</th></tr>' f'{cells}</table></div>')
         summary += [f'{goal} {outcome}'.strip(), '| Item | Title | Tier | Score |', '|---|---|---|---|']
-        summary += [f'| {i["id"]} | {i["title"][:50]} | {i.get("tier") or ""} | {(i.get("score") or 0):g} |' for i in rows]
+        summary += [f'| {i["id"]} | {i["title"][:50]}{plan.lane_label(i)} | {i.get("tier") or ""} | {(i.get("score") or 0):g} |' for i in rows]
     if len(summary) > 30:
         summary = summary[:29] + [f'and {len(summary) - 29} more lines in .wuwei/plan.html']
     body = ''.join(f'<div class="tile"><b>{escape(value)}</b><span>{escape(label)}</span></div>' for value, label in tiles)

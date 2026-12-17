@@ -1,7 +1,9 @@
 import json
 
+import pytest
+
 from conftest import write_plan
-from wuwei import board, hook, plan
+from wuwei import board, hook, plan, view
 from wuwei.__main__ import main
 
 
@@ -71,3 +73,90 @@ def test_legacy_items_stay_in_default_lane(root, monkeypatch):
     monkeypatch.delenv('WUWEI_LANE')
     assert main(['plan', 'run', 'X', '--job', 'job.json']) == 0
     assert [(i['id'], i['status'], i['lane']) for i in plan.items(root)] == [('X', 'open', 'default'), ('Y', 'done', 'default')]
+
+
+def test_unrelated_sync_does_not_outdate_a_lane_transfer(root):
+    old = dict(id='X', changed='2025-01-01')
+    write_plan(root, [old])
+    assert plan.merge(root, json.dumps(dict(items=[old, dict(id='Y')])))
+    assert plan.find(root, 'X')['changed'] == old['changed']
+    moved = dict(old, changed='2025-01-02', lane='red')
+    assert plan.merge(root, json.dumps(dict(items=[moved])))
+    assert plan.find(root, 'X')['lane'] == 'red'
+    assert plan.find(root, 'Y')['lane'] == 'default'
+
+
+def test_hosted_registration_checks_lane(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    item = dict(id='H', status='open', host='session', lane='red')
+    write_plan(root, [item])
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    assert main(['plan', 'session', 'H', 'other']) == 2
+    assert 'lane red' in capsys.readouterr().err
+    assert plan.items(root) == [item] and not board.running(root, hosted=True)
+    monkeypatch.setenv('WUWEI_LANE', 'red')
+    assert main(['plan', 'session', 'H', 'own']) == 0
+
+
+def test_bad_candidate_lane_rejected_before_import(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    path = root / 'items.json'
+    first = dict(id='X', title='work', value=1, time=1, risk=1, size=1)
+    path.write_text(json.dumps([first, dict(first, id='Y', lane=7)]))
+    assert main(['plan', 'add', '--from', str(path)]) == 2
+    assert 'lane' in capsys.readouterr().err and not plan.items(root)
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'])
+@pytest.mark.parametrize('item', ['OP/42', 'OP:42', 'OP.', '#42', 'OP*42'])
+def test_builder_uses_full_planned_id(root, monkeypatch, tool, item):
+    write_plan(root, [dict(id='OP', lane='blue'), dict(id=item, lane='red')])
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    brief = f'Item: {item}'
+    data = dict(agent_type='builder', message=brief) if 'spawn' in tool else dict(subagent_type='builder', prompt=brief)
+    result = hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data))
+    assert result and result['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert 'lane red' in result['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_builder_lane_check_fails_closed_on_unreadable_plan(root):
+    (root / '.wuwei' / 'plan.json').write_text('{')
+    data = dict(subagent_type='builder', prompt='Item: X')
+    result = hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data))
+    assert result and result['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert 'plan.json' in result['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_session_lane_is_isolated(monkeypatch):
+    assert plan.session_lane() == 'default'
+    monkeypatch.setenv('WUWEI_LANE', '')
+    assert plan.session_lane() == 'default'
+
+
+def test_reply_lane_survives_plan_and_board_views(root, monkeypatch, fake):
+    monkeypatch.setenv('WUWEI_LANE', 'red')
+    reply = plan.owe(root, 'thread', 'question', 'reader')
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    assert plan.find(root, reply['id'])['lane'] == 'red'
+    assert 'lane red' in board.text(board.compute(root))
+    page, summary, _ = view.render(root)
+    assert 'lane red' in page and 'lane red' in summary
+
+
+def test_importing_an_unstamped_item_does_not_make_it_newer(root):
+    write_plan(root, [])
+    assert plan.merge(root, json.dumps(dict(items=[dict(id='Y')])))
+    assert plan.merge(root, json.dumps(dict(items=[dict(id='Y', changed='2025-01-02', lane='red')])))
+    assert plan.find(root, 'Y')['lane'] == 'red'
+
+
+def test_builder_with_sentence_punctuation_keeps_the_whole_id(root):
+    write_plan(root, [dict(id='OP/42', lane='red')])
+    data = dict(subagent_type='builder', prompt='Item: OP/42.')
+    result = hook.handle(root, 'PreToolUse', dict(tool_name='Agent', tool_input=data))
+    assert result and result['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_brief_parser_keeps_punctuation_inside_item_ids():
+    assert hook.asked({'prompt': 'Item: OP/42'})[0] == 'OP/42'
+    assert hook.asked({'prompt': 'Item: OP:42'})[0] == 'OP:42'

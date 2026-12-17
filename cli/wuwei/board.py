@@ -205,6 +205,5 @@ def text(found, root=None):
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'
         head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
-        lane = f' [lane {row["lane"]}]' if row.get('lane') else ''
-        lines.append(f'- {head}{lane}: {gaps}')
+        lines.append(f'- {head}{plan.lane_label(row)}: {gaps}')
     return '\n'.join(lines)

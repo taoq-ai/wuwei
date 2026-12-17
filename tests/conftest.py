@@ -46,6 +46,7 @@ def offline(monkeypatch, stub):
     shell that rewrites PATH) has no token: in-process gh.run and hook subprocesses reach no network."""
     rest = [p for p in os.environ.get('PATH', '').split(os.pathsep) if os.name != 'nt' or not os.path.isfile(os.path.join(p, 'gh.exe'))]
     monkeypatch.setenv('PATH', os.pathsep.join([str(stub), *rest]))  # Windows runs gh.exe, never the stub: no gh.exe stays on PATH
+    monkeypatch.delenv('WUWEI_LANE', raising=False)
     monkeypatch.delenv('GH_TOKEN', raising=False)
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setenv('GH_CONFIG_DIR', str(stub / 'config'))

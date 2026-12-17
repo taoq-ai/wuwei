@@ -1,10 +1,7 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import json
-import os
+import json, os, shutil, sys
 from pathlib import Path
-import shutil
-import sys
 
 from wuwei import gh, guards, ws
 

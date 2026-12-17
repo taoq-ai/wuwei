@@ -70,7 +70,7 @@ def cmd_plan(args):
             return print(json.dumps(rows, indent=1))
         for item in rows:
             print(f'{item["score"]:>7}  {item["id"]:<10} {item.get("status") or "open":<8} {item.get("tier") or "":<9} '
-                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]} [lane {item["lane"]}]')  # a null field prints blank (#1209)
+                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.lane_label(item)}')  # a null field prints blank (#1209)
         if not rows:
             print('the plan is empty: run /wuwei-run')
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):

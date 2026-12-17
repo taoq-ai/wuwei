@@ -47,11 +47,12 @@ same lane. New items belong to that lane. Sessions without a setting and older
 items without a lane use `default`.
 
 To queue work for another session, include `--lane b` in `wuwei plan add`.
-With `--from`, this flag overrides each candidate's optional `lane`. Updating an
+With `--from`, this flag overrides each candidate's optional string `lane`. Updating an
 item without specifying a lane keeps its current lane.
 
-`wuwei plan` and `wuwei status` show all lanes. Only the owning lane can launch
-a builder with an `Item:` line or register a job with `wuwei plan run <id> --job`.
+`wuwei plan` and `wuwei status` show all items and label named lanes. Only the owning lane can launch
+a builder with an `Item:` line, register a job with `wuwei plan run <id> --job`,
+or record a hosted builder with `wuwei plan session`.
 
 ## Configuration
 

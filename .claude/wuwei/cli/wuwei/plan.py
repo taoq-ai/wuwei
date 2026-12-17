@@ -35,11 +35,14 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
 
-def find(root, item_id):
-    return next((item for item in items(root) if item.get('id', '').lower() == str(item_id).lower()), None)
+def find(root, item_id, strict=False):
+    return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)
 
 def session_lane():
     return os.environ.get('WUWEI_LANE') or 'default'
+
+def lane_label(item):
+    return f' [lane {lane}]' if (lane := item.get('lane', 'default')) != 'default' else ''
 
 def lane_problem(item):
     if item and item['lane'] != session_lane():
@@ -72,17 +75,21 @@ def cost(item, rows, days=None):
         return item.get('score', 0)
 
 def save(root, rows):
-    for row in rows:
-        row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
-    old = {o.get('id'): o for o in items(root, strict=True)}  # a changed item is stamped, unless it brings another clone's stamp (merge)
+    old = {o.get('id'): o for o in items(root, strict=True)}
     [r.update(changed=ws.now().isoformat()) for r in rows if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
      and r.get('changed') == was.get('changed')]  # a score is derived from the scores and the waiters: no edit
+    _write(root, rows)
+
+def _write(root, rows):  # sync keeps the original stamps, even for items from before stamps
+    for row in rows:
+        row.setdefault('lane', 'default')
+        row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
 
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root):  # None for a file here or there that is not a plan: never replaced here; sync keeps or takes it whole, as before
-        return save(root, list({r['id']: r for r in sorted(json.loads(data)['items'] + json.loads(_path(root).read_bytes())['items'], key=lambda r: r.get('changed') or '')}.values())) or True
+        return _write(root, list({r['id']: r for r in sorted(json.loads(data)['items'] + json.loads(_path(root).read_bytes())['items'], key=lambda r: r.get('changed') or '')}.values())) or True
 
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
@@ -130,6 +137,8 @@ def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
     rows = data.get('candidates') if isinstance(data, dict) else data
     if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
         raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
+    if any(not isinstance(c.get('lane', ''), str) for c in rows):
+        raise ValueError(f'{path}: each candidate lane must be a string, nothing added')
     return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
@@ -139,7 +148,7 @@ def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
-        if fields.get('job') and (problem := lane_problem(item)):
+        if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)

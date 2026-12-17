@@ -363,7 +363,7 @@ def test_the_plan_list_shows_an_item_with_no_goal(root, monkeypatch, capsys):
     write_plan(root, [{'id': 'R-10', 'title': 'reply owed', 'goal': None, 'tier': None, 'status': None, 'repo': None, 'score': 0}])
     assert cli.main(['plan']) == 0
     [row] = [line for line in capsys.readouterr().out.splitlines() if 'R-10' in line]
-    assert 'None' not in row and row.split() == ['0', 'R-10', 'open', 'reply', 'owed', '[lane', 'default]']  # a null status reads open, its default
+    assert 'None' not in row and row.split() == ['0', 'R-10', 'open', 'reply', 'owed']  # a null status reads open, its default
 
 
 def test_a_job_file_read_while_the_companion_writes_it_is_read_again(root, fake, monkeypatch, tmp_path):
