@@ -55,6 +55,11 @@ confirmation, and any other answer records nothing. Once the announcement exists
 `Proceed` and `Hold`. Only a lone `Yes`, `Approve`, `Accept` or `Proceed` confirms it, or approves
 an `owner review:` or `exception:` question; any other answer approves nothing.
 
+When `allow` includes `auto-merge`, post the evidence comment in step 2 and hand
+back to the planner session. Only that session runs `wuwei watch --shepherd`.
+Never merge by hand or arm a later merge in this mode. Leave holds in place.
+Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
+
 1. Merge with `gh pr merge <number> --squash` (or the repository's method) when the board shows no
    safety gaps, in the order that keeps the base green. Where GraphQL is refused (Claude Code cloud
    sessions), merge with `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/merge -f merge_method=squash`.

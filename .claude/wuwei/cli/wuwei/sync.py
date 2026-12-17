@@ -4,23 +4,16 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import hashlib
-import os
+import hashlib, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
 
 from wuwei import guards, plan, ws
 
 LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
-
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
     return os.environ.get('CLAUDE_CODE_REMOTE') == 'true' or host and os.environ.get('WUWEI_SYNC') == '1'
-
 
 def _git(cwd, *args, env=None, data=None):
     done = subprocess.run(['git', *args], cwd=cwd, input=data, capture_output=True, timeout=60, env={**os.environ, **(env or {})})
@@ -28,17 +21,14 @@ def _git(cwd, *args, env=None, data=None):
         raise RuntimeError(done.stderr.decode(errors='replace').strip() or f'git {args[0]} failed')
     return done.stdout
 
-
 def _text(cwd, *args, **kwargs):
     return _git(cwd, *args, **kwargs).decode().strip()
-
 
 def _top(path):
     try:
         return _text(path, 'rev-parse', '--show-toplevel')
     except (RuntimeError, OSError):
         return None
-
 
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
@@ -49,13 +39,11 @@ def _fetch(top, branch):
         if subprocess.run(['git', 'ls-remote', '--exit-code', 'origin', f'refs/heads/{branch}'], cwd=top, capture_output=True, timeout=60).returncode != 2:
             raise RuntimeError(f'cannot read {branch} from origin: {exc}') from exc
 
-
 def files(root):
     """The durable files under .wuwei/, by their path inside it; a verdict masked for secrets and the canary (wuwei/state may be public)."""
     base, canary = Path(root) / ws.DIR, ws.canary(root)
     return {name: guards.mask(path.read_bytes(), canary) if name.startswith('verdicts/') else path.read_bytes() for path in sorted(base.rglob('*'))
             if path.is_file() and not path.is_symlink() and (name := path.relative_to(base).as_posix()).split('/')[0] not in LOCAL and not path.name.endswith('.tmp')}
-
 
 def _sendable(root):
     """files(), less each file holding a guards.SECRETS match or the canary: it stays here and the push names it."""
@@ -63,14 +51,11 @@ def _sendable(root):
     held = [name for name, data in found.items() if guards.SECRETS.search(data.decode('utf-8', 'replace')) or canary and canary in data]
     return {name: data for name, data in found.items() if name not in held}, held
 
-
 def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 
-
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-
 
 def pull(root):
     """Bring the state branch into .wuwei/."""
@@ -100,7 +85,6 @@ def pull(root):
     note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
     return f'pulled {state} at {commit[:7]}{note}'
-
 
 def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
@@ -138,7 +122,6 @@ def push(root):
                 raise
     ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & {*OWNER, 'config.toml'}}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {state}{note}'
-
 
 def restore(cwd):
     """At a cloud session's start: the workspace, rebuilt from the state branch when the clone has none."""

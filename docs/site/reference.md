@@ -57,6 +57,26 @@ With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting ite
 | `models` | `{}` | your rows over the [model table](concepts/models.md): `"<role>[ <tier>]" = "<model> <effort>"`; set with `wuwei config models "builder light=opus medium"` |
 | `allow` | `[]` | what you allow WUWEI to let through: `admin-merge` suppresses the gap for a merge GitHub blocks for an unidentified reason. WUWEI always refuses `--admin`. Eligible default-branch operations defer under [verified GitHub rules](concepts/doors.md). `auto-approve` lets `wuwei plan view` and `wuwei plan add` approve each open item on an open goal (a heading of `.wuwei/goals.md` you have not ruled met) without a `plan:` question; each approval is a `plan.approved` ledger row with `auto: true` and the view line, which `wuwei report` lists, and an item on any other goal label still waits for you. It applies to every repository in the workspace; `wuwei config allow <names>` replaces the whole list, so name both to keep both: `wuwei config allow "admin-merge, auto-approve"` writes `allow = ["admin-merge", "auto-approve"]`. `owner-on-github` sends every owner question to GitHub: the question tool refuses each one and names `wuwei ask`, and an infrastructure command is refused (park its item as an owner-run step) instead of asking you in the session |
 
+### Unattended merges
+
+Add `auto-merge` to the existing `allow` list to opt in across the workspace.
+Only the planner session runs `wuwei watch --shepherd` during a pass. It checks each open
+board PR again and requests a squash merge at the checked head when
+`wuwei evidence` has no safety gaps. Drafts, unresolved findings and incomplete
+security gates wait. The forge still decides whether the merge is allowed.
+
+The board names files that need you to merge, including renames. These are
+your `owner_paths` and the merge, review, verdict and attestation files in
+`OWNER_ONLY` in `cli/wuwei/evidence.py`. A refusal leaves that head with you.
+The ledger records each attempt as `auto.merge`. Only a confirmed merge adds
+`merge.checked` with its process notes. This mode requires a clean merge state,
+complete check pages and current requirements. It accepts no gate exceptions,
+imported passes or admin bypasses.
+
+The pass pauses a repository when its 28-day change failure rate exceeds 15%
+with at least five merges, or the rate cannot be read. The next pass checks
+again. Remove `auto-merge` to turn unattended merges off.
+
 ## Files
 
 | Path | Holds |

@@ -26,10 +26,16 @@ the work was done, only whether its evidence exists.
    recorded.
 4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
    reviews, exceptions. A process step never reaches the owner.
-5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The one
+5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first opt-in
    exception is `wuwei ask`, opt-in by `allow = ["owner-on-github"]`: it posts an owner question as a
    GitHub comment (creating one pinned workspace issue when needed) and parks the item, because the
-   owner answers on GitHub and never in a session.
+   owner answers on GitHub and never in a session. The second is `wuwei watch --shepherd`
+   in the planner session with `auto-merge` in `allow`. It requests a normal squash merge only
+   for an open, ready board PR at the exact head with no gaps from `wuwei evidence`. That read
+   includes owner-only paths and rename sources, strict attestations, all check pages, current
+   requirements and the full deployment window. Exceptions and admin privileges cannot clear
+   these holds. A refusal stays with the owner at that head. Only confirmation records a checked
+   merge, including process notes for the retro.
 6. The harness owns permissions; WUWEI adds deny and ask rules and checks what a static rule
    cannot: content, evidence and completion.
 7. Be water: read each repository's own process and fill only the gaps.
@@ -206,7 +212,7 @@ with at least five merges) is over 15 percent, every tier there rises one step a
 set, untrimmed by the diff. A change failure is a merged PR whose title starts with the word revert
 (any case), or a run of failed production deployments up to the next successful deployment of the
 same environment. A deployment is production when GitHub flags its environment as production, or
-when the environment name holds prod or production as a word not led by pre or non. Only the newest
+when the environment name holds prod or production as a word not led by pre or non. Outside the opt-in check, only the newest
 100 production deployments in the window are read, one status read each. When the deployments cannot
 be read, the reverts alone count. Time to restore runs from the first failed deployment of a run to
 the green one.

@@ -1,10 +1,7 @@
 """The day report, the close checkpoint and the DORA keys, all read from the ledger, traces and the code host."""
 
 from collections import Counter
-import datetime
-import hashlib
-import re
-import statistics
+import datetime, hashlib, re, statistics
 from pathlib import Path
 
 from wuwei import board, evidence, gh, plan, view, ws

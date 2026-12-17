@@ -1,4 +1,4 @@
-"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Its one GitHub write is wuwei ask, opt-in by owner-on-github."""
+"""wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
 import argparse, contextlib, datetime, hashlib, json, os, re, sys, threading, time, uuid
 from concurrent import futures
@@ -341,6 +341,10 @@ def cmd_watch(args):
         raise ValueError('--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
+    if args.shepherd:
+        if args.extend or args.source:
+            raise ValueError('--shepherd cannot extend the day')
+        return board.shepherd(root)
     if args.wait or args.due:
         deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
         reads = {}
@@ -384,7 +388,7 @@ def cmd_evidence(args):
         gaps = replay.record(_root(), *_ref(args.pr), args.record)
         print(f'recorded {args.pr} in {args.record}/case.json; copy it under tests/replay/ to hold future versions to it')
         return 1 if gaps else 0
-    gaps = evidence.blocking(evidence.gaps(_root(), *_ref(args.pr)))
+    gaps = evidence.check(_root(), *_ref(args.pr))[0]
     print(json.dumps(gaps, indent=1) if args.json else '\n'.join(
         f'- {g["text"]}' + ('' if g['actionable'] else ' [waiting]') for g in gaps) or 'no gaps: ready to merge')
     return 1 if gaps else 0
@@ -498,6 +502,7 @@ def main(argv=None):
     p.add_argument('--source', help='with --extend: where and when the owner said it')
     p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
     p = p.add_mutually_exclusive_group()
+    p.add_argument('--shepherd', action='store_true', help='merge eligible PRs when allow includes auto-merge')
     p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
     p.add_argument('--due', action='store_true', help='list reasons to run a pass')
     p.add_argument('--record', metavar='SUMMARY')
