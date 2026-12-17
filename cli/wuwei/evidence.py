@@ -56,19 +56,15 @@ PR_TTL = 900  # ponytail: a CI re-run or a thread resolved without a reply moves
 def gap(text, actionable=True, owner=False):
     kind = 'process' if PROCESS.search(text) else 'duty' if DUTY.search(text) else 'safety'
     return {'text': text, 'actionable': actionable, 'owner': owner, 'kind': kind}
-
 def blocking(found):
     """The safety gaps: the only ones that hold a merge."""
     return [g for g in found if g['kind'] == 'safety']
-
 def visible(found):
     """What reaches the team while it works: safety gaps and duties, never process fit."""
     return [g for g in found if g['kind'] != 'process']
-
 def refs(text):
     """The PRs a text names, as lowercase owner/repo#n."""
     return {f'{m[1] or m[3]}#{m[2] or m[4]}'.lower() for m in REF.finditer(text)}
-
 def review_place(root):
     """Where the team asks for reviews: the Review requests: line in .wuwei/standards.md, or ''."""
     path = Path(root) / ws.DIR / 'standards.md'
@@ -111,28 +107,22 @@ def release(repo, pr):
         return isinstance(f.get('patch'), str) and f['patch'] != '' and all((m := VERSION_LINE.fullmatch(x)) and (
             m[1] == 'version' or f['path'] == '.release-please-manifest.json') for x in f['patch'].split('\n') if x[:1] in ('+', '-'))
     return bool(files) and all(not f.get('renamed') and (f['path'] == 'CHANGELOG.md' or f['path'] in allowed and bumped(f)) for f in files)
-
 def pr_key(repo, number=None):
     slug = repo.replace('/', '__')
     return f'prs-{slug}' if number is None else f'pr-{slug}-{number}'
-
 def _cached(root, name, read, max_age=86400):
     value = ws.cache_get(root, name, max_age)
     return ws.cache_put(root, name, read()) if value is None else value
-
 def compare(root, repo, older, newer):
     """gh.compare, kept a day for two commit shas, whose answer never changes (#1161)."""
     if not (SHA.fullmatch(older or '') and SHA.fullmatch(newer or '')):
         return gh.compare(repo, older, newer)
     return _cached(root, f'cmp-{repo.replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
-
 def ancestor(root, repo, older, newer):
     """True when commit older is newer or an ancestor of it."""
     return older == newer or compare(root, repo, older, newer).get('status') in ('ahead', 'identical')
-
 def spec_engine(root, repo):
     return _cached(root, 'spec-' + repo.replace('/', '__'), lambda: next((path for path in ('.specify', 'openspec') if gh.has_path(repo, path)), ''))
-
 def template_sections(root, repo):
     """The headings of the repository's PR template, which every PR body keeps."""
     def read():
@@ -159,12 +149,10 @@ def _counted(text):
             continue
         kept.append(line)
     return '\n'.join(kept)
-
 def _unchecked(path, text):
     if not (boxes := BOX.findall(_counted(text))):
         return f'{path} has no checklist items'
     return f'{path} has {boxes.count(" ")} unchecked item{"s" if boxes.count(" ") > 1 else ""}' if ' ' in boxes else None
-
 def _rule(repo, path, rule, head):
     """The artifact's gaps at the head, [] when it meets its rule: one per open finding row, as (whole, cut), and per checklist with an open box (#1228)."""
     if path.endswith('/'):
@@ -265,12 +253,10 @@ def verdicts(root, item_id, repo, ref='', strict=False):
         if not parsed['errors']:
             found.append(dict(parsed, path=data['path'], ref=f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo']))
     return [v for v in found if (v['ref'] or repo).split('#')[0].lower() == repo.lower()]
-
 def newer(root, repo, v, held, head):
     """The ancestry walk: v replaces the verdict held when none is, or when v read newer code on the PR head's line."""
     return not held or v['head'][:7] != held['head'][:7] and ancestor(root, repo, held['head'], v['head']) \
         and ancestor(root, repo, v['head'], head)
-
 def needed(root, tier, files, item=None, rose=bool):
     """The tier sets the ceiling, the diff decides (#1050). At smart, measured signals can raise the domain floor."""
     code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path'])
@@ -287,10 +273,8 @@ def needed(root, tier, files, item=None, rose=bool):
              or WAIVE.search(changed(f)) or re.search(TRUST, f['path'], re.I) and cynefin(item) != 'clear' for f in files if f['path'] in code)),
              'goal': smart and (deep or risky or (item or {}).get('in_doubt'))}
     return tuple(g for g in REQUIRED['full'] if wants[g])
-
 def changed(f):  # a patch's changed lines and hunk headers, and context lines only where they name a guard
     return '\n'.join(n for n in (f.get('patch') or '').splitlines() if n.startswith(('+', '-', '@@')) or re.search(NAMED, n))
-
 def rose(repo, pr, files):
     """A function's decision nodes (summed by name, ast) rise to MCCABE or more from base to head; an unread head is a rise."""
     def count(path, ref, found):  # '(' never parses: a ref that is no sha is never read (no default branch stands in)
@@ -303,13 +287,10 @@ def rose(repo, pr, files):
     return any(now is None or any(n >= MCCABE and n > (was or {}).get(k, 0) for k, n in now.items()) for path in [f['path'] for f in files
                if f['path'].endswith('.py') and f.get('additions') and not TEST.search(f['path'])]
                for was, now in [(count(path, pr.get('baseRefOid'), {}), count(path, pr.get('headRefOid'), {}))])
-
 def lines(files):
     return sum(f.get('additions', 0) + f.get('deletions', 0) for f in files if not GENERATED.search(f['path']))
-
 def owned(root, files):
     return [path for path in files if any(fnmatch.fnmatch(path, p.removeprefix('always:')) for p in ws.config(root)['owner_paths'])]
-
 def owner_due(root, repo, ref, item_id, pr, owners):
     """Why owner review is owed, or '': a change to the owner-review rule or a verdict shape, on any path (an omitted patch is one);
     on owner paths an always: entry, or the latest arch Breaking: yes or security Trust: widened for this PR, or either unmeasured."""

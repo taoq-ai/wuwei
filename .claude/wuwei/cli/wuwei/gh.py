@@ -90,26 +90,21 @@ def pr(repo, number, strict=False):
             'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
             'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
                          'commit': r.get('commit_id')} for r in (pages(base + '/reviews') if strict else run(['api', f'{base}/reviews?per_page=100']))]}
-
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
     found = run(['api', f'repos/{repo}/actions/runs{query}'])
     return sorted({r['path'] for r in found.get('workflow_runs', [found])})
-
 def open_prs(repo):
     return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
-
 def _before(row, key, since):
     try:
         stamp = datetime.datetime.fromisoformat(row[key])
         return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
     except (KeyError, TypeError, ValueError) as exc:
         raise GhError(f'missing or invalid {key}') from exc
-
 def merged_prs(repo, since, limit=30):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
     return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
-
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""
@@ -146,22 +141,17 @@ def has_path(repo, path):
         return True
     except GhError:
         return False
-
 def default_branch(repo):
     return run(['api', f'repos/{repo}', '--jq', '.default_branch'])
-
 def login():
     try:
         return run(['api', 'user', '--jq', '.login'])
     except GhError:  # an App installation token is refused GET /user (#1332); GraphQL's viewer answers it
         return run(['api', 'graphql', '-f', 'query={viewer{login}}', '--jq', '.data.viewer.login'])
-
 def deployments(repo, since):
     return [d for d in pages(f'repos/{repo}/deployments', stop=lambda d: _before(d, 'created_at', since)) if not _before(d, 'created_at', since)]
-
 def rules(repo, branch):
     return pages(f'repos/{repo}/rules/branches/{quote(branch, safe="/")}')  # a branch a#b is never read as a
-
 def enforces_pr(repo, branch):
     base = f'repos/{repo}'
     applied = rules(repo, branch)
@@ -190,10 +180,8 @@ def required_checks(repo, branch, details=False):  # the branch read needs read 
                   for c in r['parameters']['required_status_checks'])
     found = {c: checks.get(c, {'context': c}) for c in status['contexts'] + list(checks)}
     return list(found.values()) if details else list(found)
-
 def empty(repo):
     return run(['api', f'repos/{repo}/branches?per_page=1']) == []
-
 def file(repo, path, ref=None):
     """A file's text on the default branch (or at ref), or GhError."""
     import base64

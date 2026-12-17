@@ -16,11 +16,9 @@ def andons(root):
         elif row.get('kind') == 'andon.cleared':
             active.pop(row['data']['repo'], None)
     return active
-
 def andon(root, repo, reason='', clear=False):
     ws.record(root, 'andon.cleared' if clear else 'andon.raised', {'repo': repo, 'reason': reason})
     ws.cache_put(root, 'board', None)
-
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
     try:
         return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
@@ -53,10 +51,8 @@ def adopted(root, repo, prs, keep):
             return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
     return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
-
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
-
 def running(root, hours=6, hosted=False):
     """Live seats started within hours, unmatched by a stop for that session and identity. Sessionless stops close only non-path legacy ids; stale seats hold nothing (1180-probe).
     hosted adds the builder of each open --host session item with a recorded session: its record is the seat (builder-host). The hook's held check leaves it out, so gates launch here."""
@@ -64,15 +60,12 @@ def running(root, hours=6, hosted=False):
     return [d for r in ws.rows(root, 'seat.started') if r.get('ts', '') >= since and isinstance((d := r['data']).get('session'), str) and d['session'] and isinstance(a := d.get('agent'), str) and (d['session'], a) not in gone and (a.startswith('/') or ('', a) not in gone)] + [
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
-
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
-
 def shepherd(root):
     if 'auto-merge' in ws.config(root)['allow']:
         for ref in sorted({r['pr'] for r in compute(root, refs_only=True) if r['pr']}):
             merge(root, *ref.split('#'))
-
 def merge(root, repo, n):
     found, audit = evidence.check(root, repo, int(n))
     if found or not audit:
@@ -215,10 +208,8 @@ def job(root, path):  # only the Codex companion job file the planner registered
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
-
 def rows(root):
     return evidence._cached(root, 'board', lambda: [r for r in compute(root) if not notice(r)], TTL)
-
 def text(found, root=None):
     held = andons(root) if root is not None else {}
     cords = [f'ANDON {repo}: {reason}' for repo, reason in held.items()]
