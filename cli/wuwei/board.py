@@ -70,9 +70,8 @@ def running(root, hours=6, hosted=False):
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 
-def names(root, pr, repo, item_id):
-    named = {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
-    return item_id.lower() in named
+def names(root, pr, repo):
+    return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
 
 def compute(root, everything=False):
     out, answers = [], replies(root)
@@ -84,19 +83,19 @@ def compute(root, everything=False):
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
             slug = repo.replace('/', '__')  # a list read also drops PR and compare entries a day old (#1161)
-            prs = evidence._cached(root, 'prs-' + slug, lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*') or gh.open_prs(repo), TTL)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
             continue
         out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
         print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
-        links = [[pr for pr in prs if names(root, pr, repo, item['id'])] for item in mine]
+        links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
             read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(evidence.gaps(root, repo, pr['number'], pr)), want.values())))
         for item, linked in zip(mine, links):
-            done = [pr for pr in merged if names(root, pr, repo, item['id'])]
+            done = [pr for pr in merged if item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue

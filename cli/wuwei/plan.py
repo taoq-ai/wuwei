@@ -12,7 +12,6 @@ CLASSES = ('expedite', 'fixed-date', 'standard', 'intangible')  # Kanban classes
 SHOWN = ('title', 'goal', 'repo', 'tier', 'promise', 'acceptance')  # what an owner approves of an item: a change to one asks again (#1349)
 HOSTS = ('agent', 'session')  # where an item's builder runs: an Agent-tool seat here, or its own session; gates always here
 _held = threading.local()  # the handle this thread holds the plan lock with (lock); closed once it lets go
-
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
 
