@@ -3,9 +3,9 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import json, os, re, shlex, subprocess
+import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
 from tempfile import gettempdir
 from urllib.parse import quote, unquote
@@ -159,11 +159,14 @@ def heredocs(command):
             pending = []
     return ''.join(out)
 
-def segments(command, depth=0):
+def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
     if depth > 64:  # eval or sh -c nested 65 deep: bash() refuses it, rather than reading it slowly or overflowing Python's stack
         raise RecursionError('nested too deep')
     command = heredocs(command)
+    if stdout:  # Advice reads non-stdout redirects as inputs in each shell body.
+        command = re.sub(r"""'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|(?<![^\s;&|()<>])((?!1>)[0-9]+>(?:[>&|])?|(?:1)?>&(?=[0-9-]))""",
+                         lambda m: '<' if m[2] else m[0], command)
     try:
         lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
             lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
@@ -178,7 +181,7 @@ def segments(command, depth=0):
         out = [UNREAD] if dollar or glued else []
         for token in tokens:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
             if token in CONTROL:  # <( ;> &&( |& ); split into the operators sh reads
-                out[len(out):], current = _unwrap(current, depth) if current else [], []  # in place: a copy per token is quadratic
+                out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
@@ -186,12 +189,12 @@ def segments(command, depth=0):
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
                 t[t.find('$(') + 2:t.rfind(')')] if t.rfind(')') > t.find('$(') else None] * ('$(' in t) if t[:1] == '"' else []
             for s in subs:  # from the first $( to the last ): an over-read, never an under-read
-                out += n if s is not None and (n := segments(s, depth + 1)) is not None else [UNREAD]
+                out += n if s is not None and (n := segments(s, depth + 1, stdout)) is not None else [UNREAD]
         return out
     except ValueError:
         return None
 
-def _unwrap(tokens, depth=0):
+def _unwrap(tokens, depth, stdout):
     argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
         if tokens[i] in REDIRECTS and i + 1 < len(tokens):
@@ -216,7 +219,7 @@ def _unwrap(tokens, depth=0):
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
     if body and (program in ('eval', 'trap') or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
-        return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1)) is not None else [UNREAD]) + (
+        return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1, stdout)) is not None else [UNREAD]) + (
             [([], targets)] if targets else []) + unread  # eval runs its words joined, sh -c its body, and later trap its action
     return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
     # commands come from stdin or a file
@@ -510,34 +513,31 @@ def unquoted(text):  # quotes gone, then the escapes $'..' decodes that can spel
     return re.sub(r'\\', '', re.sub(r'\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3})', lambda e: chr(min(int(
         e[1].lstrip('xuU'), 8 if e[1][0] in '01234567' else 16), 0x10FFFF)), re.sub('\\$?[\'"]', '', text)))  # at any depth of quoting
 
-def _copies(program, args, targets):  # literal destinations only, for advice
+def _copies(program, args):  # literal destinations only, for advice
     if program == 'cp':
         flags = _flags(args, {'t', 'target-directory'})
         if any(n in ('r', 'R', 'a', 'recursive', 'archive') for n, _ in flags):
             return [v for n, v in flags if n in ('t', 'target-directory')] or [v for n, v in flags if not n][-1:]
     if program == 'git' and args[:1] == ['archive']:
-        return [v for n, v in _flags(args[1:], {'o', 'output'}) if n in ('o', 'output')] or targets[-1:]
+        return [v for n, v in _flags(args[1:], {'o', 'output'}) if n in ('o', 'output')][-1:] or None  # stdout
     if program == 'git' and (args[:1] == ['clone'] or args[:2] == ['worktree', 'add']):
-        valued = set('b B branch depth o origin reference reference-if-able reason c config filter template u upload-pack '
-                     'shallow-since shallow-exclude separate-git-dir j jobs server-option bundle-uri revision ref-format'.split())
-        paths = [v for n, v in _flags(args[1:], valued) if not n]
-        return paths[1:2] or ['.']
+        flags = _flags(args[1:], set('b B branch depth o origin reference reference-if-able reason c config filter template u upload-pack '
+                                     'shallow-since shallow-exclude separate-git-dir j jobs server-option bundle-uri revision ref-format'.split()))
+        return [v for n, v in flags if n == 'separate-git-dir'] + ([v for n, v in flags if not n][1:2] or ['.'])
     return []
 
 def _scratch(root, command, cwd, parts, copies):
-    # Only for advice, read non-stdout redirects like inputs so their paths stay out of archive output.
-    if '>' in command and 'archive' in command:
-        clean = re.sub(r"""'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|(?<![^\s;&|()<>])((?!1>)[0-9]+>(?:[>&|])?|(?:1)?>&(?=[0-9-]))""",
-                       lambda m: '<' if m[2] else m[0], command)
-        if clean != command:
-            parts = segments(clean)
-    home = os.path.expanduser('~')
-    for index, program, args, base in copies:
-        targets = parts[index][1] if parts and index < len(parts) else []
-        for dest in _copies(program, args, targets):
-            if dest and dest != '-' and not re.match(r'\$(?!HOME/|\{HOME\}/)', dest):
-                path = Path(normpath(join(cwd if dest in targets or base == cwd else join(cwd, base), re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: home, dest))))
-                if path.is_relative_to(root) or home != '~' and path.is_relative_to(Path(home, '.cache')):
+    parts = segments(command, stdout=True) if '>' in command and 'archive' in command else parts
+    outputs = (targets for argv, targets in parts or () if argv and progname(argv[0]) in ('git', 'cp'))
+    home = os.environ.get('HOME') or os.path.expanduser('~')
+    paths, pure = (ntpath, PureWindowsPath) if ntpath.splitdrive(str(root))[0] else (os.path, Path)
+    for (program, args, base), targets in zip(copies, outputs):
+        if (destinations := _copies(program, args)) is None:
+            destinations, base = targets[-1:], cwd  # shell redirects ignore git -C
+        for dest in destinations:
+            if dest and not re.match(r'\$(?!HOME/|\{HOME\}/)', dest):
+                path = pure(paths.normpath(paths.join(cwd, base, re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: home, dest))))
+                if path.is_relative_to(root) or home != '~' and path.is_relative_to(pure(home, '.cache')):
                     return 'WUWEI: keep copies and archives in the session scratchpad, outside the workspace and ~/.cache.'
 
 def bash(root, command, cwd, session, seat=False):  # seat: the payload names an agent_type, so OWNED is not its to write
@@ -558,7 +558,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
     deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
     copies = []
-    for index, (argv, targets) in enumerate(parts or ()):
+    for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
             program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
@@ -598,7 +598,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command))) and not scratch(cwd, rest[:i], rest[i + 1:], command):
                 return found
         if seat and program in ('git', 'cp'):
-            copies.append((index, program, rest[i:], here) if program == 'git' else (index, program, argv[1:], cwd))
+            copies.append((program, rest[i:], here) if program == 'git' else (program, argv[1:], cwd))
         found = gh_command(root, argv[1:], cwd, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
         if not found and program in INFRA and INFRA[program] & set(argv[1:]):
             said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'

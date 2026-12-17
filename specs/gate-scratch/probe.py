@@ -11,8 +11,10 @@ commands = ['git archive HEAD > {}', 'git archive --output={} HEAD', 'git archiv
             'git clone source {}', 'git worktree add --detach {} HEAD', 'cp -r source {}',
             'git clone -c core.filemode=false source {}', 'git clone --config core.autocrlf=false source {}',
             'git clone --filter blob:none source {}', 'cp -a source {} -v', 'cp -at {} source',
-            'git archive HEAD > {} 2>&1', 'git archive HEAD > {} 2>log', 'git archive HEAD 2>>log > {}']
-positions = ['{}', 'true && {}', '{} && true', 'cd . && {}', 'env -C . {}', 'sudo -D . {}']
+            'git clone --separate-git-dir {} source "$HOME/scratch/tree"', 'git clone --separate-git-dir={} source "$HOME/scratch/tree"',
+            'git archive HEAD >> {} 2>&1', 'git archive HEAD &> {}', 'git archive HEAD > {} 2>/dev/null',
+            'cp -a source {} 2>&1', 'git clone source {} > log', 'git archive HEAD > {} 2>&1', 'git archive HEAD > {} 2>log', 'git archive HEAD 2>>log > {}']
+positions = ['{}', "bash -c '{}'", 'true && {}', '{} && true', 'cd . && {}', 'env -C . {}', 'sudo -D . {}']
 targets = ['~/.cache/out', '$HOME/.cache/out', 'work//out', 'work/%78', 'work/./out', 'work/sub/../out', 'scratch/out']
 generated = ran = 0
 holes = []
