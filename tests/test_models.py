@@ -183,10 +183,11 @@ def test_a_tier_raised_by_the_cached_budget_is_the_one_advised_on(root, fake):
     assert fake.calls == []
 
 
-def test_the_item_is_read_from_a_wuwei_item_line_and_a_brief_without_one_reads_as_standard(root):
+@pytest.mark.parametrize('prompt', ['WUWEI-Item: I-1', 'Build the thing.'])
+def test_builder_advice_cannot_override_a_missing_item_line(root, prompt):
     plan_item(root, 'full')
-    assert launch(root, 'builder', 'opus', 'high', prompt='WUWEI-Item: I-1') is None
-    assert 'for builder at standard' in advice(launch(root, 'builder', 'sonnet', 'high', prompt='Build the thing.'))
+    out = launch(root, 'builder', 'sonnet', 'high', prompt=prompt)
+    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
 
 
 def test_the_task_tool_name_is_advised_too(root):
@@ -203,7 +204,7 @@ def test_the_brief_lines_are_read_within_their_own_line(root, prompt, item, reas
 
 def test_an_empty_model_reason_line_does_not_end_the_advice(root):
     plan_item(root, 'full')
-    assert 'for builder at full' in advice(launch(root, 'builder', 'sonnet', 'low', prompt='Item: I-1.\nModel reason:\nBuild it.'))
+    assert 'for builder at full' in advice(launch(root, 'builder', 'sonnet', 'low', prompt='Item: I-1\nModel reason:\nBuild it.'))
 
 
 @pytest.mark.parametrize('variable, model, effort', [('CLAUDE_CODE_EFFORT_LEVEL', 'sonnet', 'low'),
@@ -298,6 +299,9 @@ def test_a_codex_spawn_is_recorded_as_unmeasured(root):
 
 def test_the_transcript_launch_with_model_and_effort_records_both(root):
     payload = json.loads((PLUGIN / 'tests' / 'fixtures' / 'payloads' / 'claude-agent-post-model-effort.json').read_text())
+    assert 'permissionDecision' in str(hook.handle(root, 'PreToolUse', payload))  # inline Item mention
+    write_plan(root, [dict(id='X-1')])
+    payload['tool_input']['prompt'] = 'Item: X-1'
     assert hook.handle(root, payload['hook_event_name'], payload) is None
     data = ws.rows(root, 'seat.started')[0]['data']
     assert (data['model'], data['asked'], data['effort'], data['item'], data['role']) == (
@@ -311,10 +315,13 @@ def test_the_transcript_launch_with_model_and_effort_records_both(root):
                                   {'subagent_type': 'builder', 'model': ['opus'], 'effort': {'x': 1}, 'prompt': ['Item: I-1']},
                                   {'subagent_type': 'builder', 'model': '', 'effort': '', 'prompt': 'Item: \nModel: \nModel reason: '},
                                   {'subagent_type': 'sentinel-goal', 'model': 'opus', 'prompt': 'Item: NOPE'}])
-def test_a_malformed_launch_is_never_refused_and_never_a_hook_error(root, data):
+def test_a_malformed_launch_blocks_builders_and_gates_without_a_hook_error(root, data):
     plan_item(root, 'bogus-tier')
     out = hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': 'Agent', 'cwd': str(root), 'tool_input': data})
-    assert out is None or set(out['hookSpecificOutput']) == {'hookEventName', 'additionalContext'}
+    if data['subagent_type'] in ('builder', 'sentinel-goal'):
+        assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+    else:
+        assert out is None or set(out['hookSpecificOutput']) == {'hookEventName', 'additionalContext'}
     hook.handle(root, 'PostToolUse', {'tool_name': 'Agent', 'cwd': str(root), 'tool_input': data,
                                       'tool_response': {'agentId': 'a1', 'resolvedModel': ['x']}})
     assert ws.rows(root, 'hook.error') == [] and len(ws.rows(root, 'seat.started')) == 1

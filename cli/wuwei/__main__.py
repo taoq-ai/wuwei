@@ -21,13 +21,13 @@ def cmd_plan(args):
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
     if args.action == 'add':
         if args.source:
-            added = plan.add_from(root, args.source)
+            added = plan.add_from(root, args.source, args.lane)
         else:
             scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
             scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
             prs = [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else ()
             added = [plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
-                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host)]
+                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host, args.lane)]
         for item in added:
             print(f'{item["id"]} added with score {item["score"]}')
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
@@ -70,7 +70,7 @@ def cmd_plan(args):
             return print(json.dumps(rows, indent=1))
         for item in rows:
             print(f'{item["score"]:>7}  {item["id"]:<10} {item.get("status") or "open":<8} {item.get("tier") or "":<9} '
-                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.warning(item)}')  # a null field prints blank (#1209)
+                  f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.lane_label(item)}{plan.warning(item)}')  # a null field prints blank (#1209)
         if not rows:
             print('the plan is empty: run /wuwei-run')
     if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
@@ -438,13 +438,11 @@ def main(argv=None):
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = command('plan', cmd_plan, switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = command('plan', cmd_plan, '--goal', '--repo', '--why', '--reason', '--promise', '--pr', '--job', '--domain', '--lane', switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
                        description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
         p.add_argument(name, nargs='?')
-    for name in ('goal', 'repo', 'why', 'reason', 'promise', 'pr', 'job', 'domain'):
-        p.add_argument(f'--{name}')
     p.add_argument('--accept', action='append', help='an acceptance scenario; repeat for each')
     p.add_argument('--from', dest='source', help="with add: the lead's candidates file")
     p.add_argument('--tier', default='smart')

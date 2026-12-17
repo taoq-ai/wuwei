@@ -175,12 +175,14 @@ def test_a_warm_board_rereads_no_compare_and_no_spec_artifact(root, fake, monkey
 def test_reading_the_open_list_prunes_pr_entries_older_than_a_day(root, fake, monkeypatch):
     _eighteen(root, fake)
     cache = root / ws.DIR / 'cache'
-    for name in ('pr-acme__app-9', 'cmp-acme__app-' + OLD + '-' + HEAD, 'budget-other__repo'):
+    for name in ('launch-old', 'pr-acme__app-9', 'cmp-acme__app-' + OLD + '-' + HEAD, 'budget-other__repo'):
         ws.cache_put(root, name, {})
         os.utime(cache / f'{name}.json', (time.time() - 86400 - 60,) * 2)
+    ws.cache_put(root, 'launch-new', True)
     ws.cache_put(root, 'pr-acme__app-8', {})  # fresh entries of the pruned kinds stay
     ws.cache_put(root, f'cmp-acme__app-{HEAD}-{OLD}', {})
     board.compute(root)
+    assert not (cache / 'launch-old.json').exists() and (cache / 'launch-new.json').exists()
     assert not (cache / 'pr-acme__app-9.json').exists() and not (cache / f'cmp-acme__app-{OLD}-{HEAD}.json').exists()
     assert all((cache / f'{name}.json').exists() for name in ('budget-other__repo', 'pr-acme__app-8', f'cmp-acme__app-{HEAD}-{OLD}'))
 

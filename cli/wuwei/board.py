@@ -37,7 +37,7 @@ def replies(root):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
             when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
-            out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
+            out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
 
 ADOPT_DAYS = 7
@@ -101,8 +101,8 @@ def compute(root, everything=False, refs_only=False):
         mine = [item for item in open_items if item.get('repo') == repo]
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
-            slug = repo.replace('/', '__')  # a list read also drops PR and compare entries a day old (#1161)
-            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*') or gh.open_prs(repo), TTL)
+            slug = repo.replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
@@ -197,7 +197,7 @@ def flow(root, out):
             continue
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
-        row['score'] = plan.cost(item, rows, days)
+        row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']
         seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
                                            last.get((row['pr'] or '').lower())))), default=None)
         row['last'] = seen and seen.isoformat(timespec='seconds')
@@ -229,5 +229,5 @@ def text(found, root=None):
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'
         head = f'{row["item"]} {row["title"]}' + (f' ({row["pr"]})' if row['pr'] else '') + (f' [{row["class"]}{idle or ""}]' if row.get('class') else '')
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
-        lines.append(f'- {head}: {gaps}')
+        lines.append(f'- {head}{plan.lane_label(row)}: {gaps}')
     return '\n'.join(lines)

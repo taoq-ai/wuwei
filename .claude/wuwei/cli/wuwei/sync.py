@@ -48,6 +48,8 @@ def files(root):
 def _sendable(root):
     """files(), less each file holding a guards.SECRETS match or the canary: it stays here and the push names it."""
     found, canary = files(root), ws.canary(root).encode()
+    if 'plan.json' in found:
+        plan.parse(found['plan.json'])
     held = [name for name, data in found.items() if guards.SECRETS.search(data.decode('utf-8', 'replace')) or canary and canary in data]
     return {name: data for name, data in found.items() if name not in held}, held
 
@@ -72,6 +74,8 @@ def pull(root):
         local = here.get(name)
         if local == data or name == f'ledger/{ws.clone(root)}.jsonl' or name == 'plan.json' and local is not None and plan.merge(root, data):
             continue
+        if name == 'plan.json':
+            plan.parse(data)  # a fresh clone or a failed merge can take the file whole
         mine = local is not None and not _theirs(root, name) and _digests({name: local})[name] != synced.get(name)
         if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
@@ -100,7 +104,10 @@ def push(root):
     for attempt in (1, 2):
         parent = _fetch(top, state)
         names = set(_text(top, 'ls-tree', '-r', '--name-only', parent).splitlines()) if parent else set()
-        here = _sendable(root)[0] if 'plan.json' in names and plan.merge(root, _git(top, 'cat-file', 'blob', f'{parent}:plan.json')) else here
+        if 'plan.json' in names and 'plan.json' in here:
+            if not plan.merge(root, _git(top, 'cat-file', 'blob', f'{parent}:plan.json')):
+                raise ValueError('cannot merge plan.json, check the plan and its item IDs before pushing')
+            here = _sendable(root)[0]
         with tempfile.TemporaryDirectory() as temp:
             env = {'GIT_INDEX_FILE': str(Path(temp) / 'index'), **ident}
             _git(top, 'read-tree', *([parent] if parent else ['--empty']), env=env)

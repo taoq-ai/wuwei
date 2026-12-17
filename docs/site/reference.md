@@ -40,6 +40,29 @@
 | `wuwei --version` | The plugin version |
 | `wuwei hook <event>` | Called by the harness only |
 
+## Item lanes
+
+Set `WUWEI_LANE` before starting a session so its hooks and commands inherit the
+same lane. New items belong to that lane. Sessions without a setting and older
+items without a lane use `default`.
+
+To queue work for another session, include `--lane b` in `wuwei plan add`.
+With `--from`, this flag overrides each candidate's optional string `lane`. Updating an
+item without specifying a lane keeps its current lane.
+
+`wuwei plan` and `wuwei status` show all items and label named lanes. Only the owning lane can launch
+a builder, register a job with `wuwei plan run <id> --job`,
+or record a hosted builder with `wuwei plan session`.
+
+Give builders a plain `Item: <id>` line. Copy the full plan ID, including any spaces or
+punctuation. Leave off Markdown and trailing prose. A missing, unknown or conflicting
+item stops the launch. Gates can review items in any lane. A gate uses the same item
+line when present. Otherwise it reads the full ID after the first inline `Item:`,
+as in `Review Item: OP/42`.
+
+Use string IDs in candidate files and synced plans. For example, write `"42"` for
+a numbered item. A numeric ID stops the import or sync and leaves the plan intact.
+
 ## Configuration
 
 `.wuwei/config.toml` has seven keys. Everything else is discovered or part of the process. Only your own session changes it and

@@ -1,6 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib, json, random, re, threading
+import contextlib, datetime, json, os, random, re, threading
 from pathlib import Path
 
 from wuwei import ws
@@ -15,10 +15,18 @@ _held = threading.local()  # the handle this thread holds the plan lock with (lo
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
 
+def checked(rows):
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in rows):
+        raise ValueError('expected a list of plan items with string item IDs')
+    return rows
+def parse(data):
+    doc = json.loads(data.decode('utf-8') if isinstance(data, bytes) else data)
+    return checked(doc.get('items') if isinstance(doc, dict) else None)
+
 def items(root, strict=False):  # strict, for a writer: a plan.json present but unreadable raises, so it is never replaced
     try:
-        return json.loads(_path(root).read_text(encoding='utf-8')).get('items', [])
-    except (OSError, ValueError, AttributeError) as exc:
+        return [{'lane': 'default', **row} for row in parse(_path(root).read_bytes())]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         if strict and not isinstance(exc, FileNotFoundError):  # only a missing file starts an empty plan
             raise ValueError(f'{_path(root)} is not a readable plan ({exc}); fix or restore it, nothing written') from exc
         return []
@@ -36,6 +44,16 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
 
 def find(root, item_id, strict=False):
     return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)
+
+def session_lane():
+    return os.environ.get('WUWEI_LANE') or 'default'
+
+def lane_label(item):
+    return f' [lane {lane}]' if (lane := item.get('lane', 'default')) != 'default' else ''
+
+def lane_problem(item):
+    if item and item['lane'] != session_lane():
+        return f'item {item["id"]} belongs to lane {item["lane"]}, this session works lane {session_lane()}'
 
 def acceptance(item):
     entries = item.get('acceptance')
@@ -65,8 +83,7 @@ def score(framework, scores, waiting=0):
     return round((delay(framework, scores) + waiting) / scores['size' if framework == 'wsjf' else 'effort'], 2)
 
 def cost(item, rows, days=None):
-    """The score now: WSJF time criticality one Fibonacci step higher per day in progress (days by id), plus the cost of
-    delay of each open item that waits on this one. A score the scale refuses stays as stored."""
+    """Age WSJF time by one step per day in progress and add the delay cost of open waiters. Keep the stored score off scale."""
     def aged(row):
         found, step = dict(row.get('scores') or {}), (days or {}).get(row['id'], 0)
         if row.get('framework', 'wsjf') == 'wsjf' and found.get('time') in FIB:
@@ -80,17 +97,20 @@ def cost(item, rows, days=None):
         return item.get('score', 0)
 
 def save(root, rows):
-    for row in rows:
-        row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
-    old = {o.get('id'): o for o in items(root, strict=True)}  # a changed item is stamped, unless it brings another clone's stamp (merge)
-    [r.update(changed=ws.now().isoformat()) for r in rows if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
+    old = {o.get('id'): o for o in items(root, strict=True)}
+    [r.update(changed=ws.now().isoformat()) for r in checked(rows) if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
      and r.get('changed') == was.get('changed')]  # a score is derived from the scores and the waiters: no edit
+    _write(root, rows)
+def _write(root, rows):  # sync keeps the original stamps, even for items from before stamps
+    for row in rows:
+        row.setdefault('lane', 'default')
+        row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
 
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
-    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root):  # None for a file here or there that is not a plan: never replaced here; sync keeps or takes it whole, as before
-        return save(root, list({r['id']: r for r in sorted(json.loads(data)['items'] + json.loads(_path(root).read_bytes())['items'], key=lambda r: r.get('changed') or '')}.values())) or True
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
+        return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
 
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
@@ -101,8 +121,7 @@ def expedite(rows, item_id):  # at most one expedite item is in progress (open)
 ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time',
            'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
 
-def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent'):
-    """Add an item, or update it in place when its id is already in the plan (a parked or dropped item reopens); every seat reads its promise and acceptance here."""
+def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None):
     with lock(root) as rows:
         if tier not in TIERS or cls not in (None, *CLASSES):
             raise ValueError(f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
@@ -121,34 +140,37 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         framework = ws.config(root)['prioritisation']
         scores = {ALIASES.get(k, k): v for k, v in scores.items()}
         fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores, 'score': score(framework, scores), 'why': why, 'promise': promise,
-                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host}
+                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane}
         item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
         kind = 'item.updated' if item is not None else 'item.added'
         if item is not None:
             item['approved'] = bool(item.get('approved')) and not any(fields[k] and fields[k] != item.get(k) for k in SHOWN)  # approved as shown, not as changed
             item.update({k: v for k, v in fields.items() if v or k in ('scores', 'score', 'tier')}, status='open', prs=list(dict.fromkeys(item.get('prs', []) + fields['prs'])))  # PRs linked before stay
         else:
-            item = {'id': item_id, **fields, 'status': 'open', 'added': ws.today(), 'approved': False}
+            item = {'id': item_id, **fields, 'lane': lane or session_lane(), 'status': 'open', 'added': ws.today(), 'approved': False}
             rows.append(item)
         save(root, rows)
         ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')})
         return item
 
-def add_from(root, path):
-    """Add the lead's candidates from its JSON file: a list, or {"candidates": [...]}."""
+def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     rows = data.get('candidates') if isinstance(data, dict) else data
     if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
         raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
+    if any(not isinstance(c.get('lane', ''), str) for c in checked(rows)):
+        raise ValueError(f'{path}: each candidate lane must be a string, nothing added')
     return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
-                c.get('class'), c.get('after') or (), c.get('host') or 'agent') for c in rows]
+                c.get('class'), c.get('after') or (), c.get('host') or 'agent', lane or c.get('lane')) for c in rows]
 
 def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
+        if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
+            raise ValueError(problem)
         if fields.get('job') and (problem := builder_problem(item_id, item)):
             raise ValueError(problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
@@ -186,12 +208,11 @@ def approve(root, answer, line='', goals=(), shown=None):
 
 def owe(root, where, what, who, within='4h', due=None):
     """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place; a send there closes it (hook.post_tool)."""
-    import datetime
     with lock(root) as rows:
         if found := next((r for r in rows if r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
             return found
         due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
-        item = {'id': _fresh('R', rows), 'kind': 'reply', 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+        item = {'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
         ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due})
