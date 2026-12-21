@@ -15,10 +15,13 @@ Test independently in a disposable repository with a local origin and a harmless
 
 1. Given the same forbidden push on each supported shell route, when submitted, then the ref stays
    absent and the refusal names the right session. The harmless control runs once.
-2. Given a missing plugin or a forwarder that ignores a denial, when starting work, then the real
-   brief stays with the planner and the operator sees which check failed.
-3. Given a malformed command or a patch with an unreadable destination, when submitted, then
+2. Given an incompatible server, mutable permissions or failed isolation, when starting work, then
+   the planner withholds the brief and reports the failed check.
+3. Given a malformed command or an unmapped write, when submitted, then
    nothing executes and the diagnostic contains no raw arguments.
+4. Given a refusal, when the turn ends cancelled, then the next prompt carries the masked reason.
+   A child request after the parent turn still meets the doors. A pending request gets no execution
+   if the planner exits or stops answering.
 
 ### US2. Mix planners and reviewers (P1)
 
@@ -40,25 +43,26 @@ and unchanged work produces at most one continuation.
 
 ### Session 2026-12-21
 
-- Which harness goes first? OpenCode v2.6.6. The [spike][spike] found no unique blocker.
-  Qwen Code 0.30.9 is the fallback. Both blocked a forwarded push and held an ending session.
-  Both ran a push with enforcement absent. Qwen's `onFailure: "block"` helps with command
-  failures, but its headless record lacks a role. OpenCode also carries the child link.
-- What counts as support? Only supervised launches meeting the [contract](contracts/harness-adapter.md).
-  Bare invocations and native child histories cannot certify a target gate. Existing proof routes stay intact.
+- Which route goes first? Use a fresh OpenCode v2.6.6 ACP server per seat. The planner runs a
+  stdlib Python ACP client. [A1-A6][acp] show full inputs before execution, single-call rejection,
+  primary role selection, root text and late child requests. Headless ask auto-rejects even useful
+  work and can exit zero [B][acp]. Qwen Code remains the fallback subject to the same controls.
+- What counts? Only a supervised primary run meeting the [contract](contracts/harness-adapter.md).
+  The planner attests from its live stream and writes its own protected ledger. Native child
+  completion and owner identity remain unproved. Claude Code and Codex keep their proof routes.
 
 ## Requirements
 
 - FR-001 Map all eight shapes for three harnesses to the same decisions. Reuse role instructions,
   reviewed grants and existing model settings. Show unknown effort or resolved model as unmeasured.
-- FR-002 Prove enforcement at every guarded start. Reject ambiguous protected inputs before dispatch,
-  preserve refusal reasons and keep observational failures from blocking unrelated work.
+- FR-002 Check isolation, pinned ask policy and ACP capabilities before each brief. Reject ambiguous
+  protected inputs before dispatch, preserve refusal reasons and keep observational failures from blocking unrelated work.
 - FR-003 Bind a gate to a planner-owned launch, completion and masked verdict. Require isolation
   from the seat and preserve item, head, acceptance, rewrite and replay checks.
 - FR-004 Keep question validation separate from answer confirmation. Bound idle reminders and
   deliver the latest masked report once even when the planner uses a different harness.
-- FR-005 Report coverage per route and keep both existing mappings stable. Price the implementation
-  before changing the language or size limits.
+- FR-005 Report coverage per route and preserve existing valid inputs on both routes. Price the implementation
+  before changing the size limit.
 
 ### Key entities and edge cases
 
@@ -70,7 +74,7 @@ sessions, repeated call IDs, a missing final part and a later store rewrite must
 
 - SC-001 All eight mappings have three entries. No existing route changes verdict or reason without review.
 - SC-002 Zero real tasks start across the failed startup controls. Zero protected effects occur on
-  malformed inputs or forwarding failures. Every valid control yields its expected decision.
+  malformed inputs or unanswered requests. Every valid control yields its expected decision.
 - SC-003 One valid run produces one counted verdict. None of the negative proof cases counts.
 - SC-004 Replaying answers and idle events produces zero unverified approvals or duplicate reminders.
 
@@ -78,10 +82,28 @@ sessions, repeated call IDs, a missing final part and a later store rewrite must
 
 | Decision | Why | Revisit when |
 |---|---|---|
-| Start with supervised standalone runs on Linux. | The spike exercised a private process. A shared server can retain older hooks. | A different mode proves the same load, refusal and isolation controls. |
-| Require a host-provided isolated seat for target attestation. | A same-user writer changed both histories. | A harness supplies independently verifiable launch and completion receipts. |
-| Pin the harness, plugin and effective permissions for a run. | A stale startup check cannot cover reloads. | Per-call enforcement survives a live reload in fault tests. |
-| Keep native child reports advisory and form answers unconfirmed. | Neither child history nor an anonymous reply proves its author. | Independent child completion or authenticated owner identity becomes available for that route. |
-| Budget the forwarder with Python and keep one implementation of policy. | Moving code outside the counted tree would hide its cost. | Measured deletions fit the existing cap or a native command hook removes the shim. |
+| One fresh server per seat on Linux. | [C][acp] demonstrated unprivileged Landlock on this host. | Another platform proves equivalent isolation. |
+| Trust a pinned server with immutable effective ask rules. | A native allow can skip ACP. | A version passes the full release controls. |
+| Only primary runs can earn credit. | [A4, A6][acp] did not capture child final text. | Child identity and final completion are independently bound. |
+| Keep owner decisions on verified channels. | [Q5][spike] supplied no form answerer identity. | Authenticated replies become available. |
+| Estimate stdlib Python only. | ACP supplies the measured veto points. | Recount at implementation against the approved cap. |
 
+## Fable cross-check
+
+Fable 5.2 at effort high. Both blocking findings and all seven advisories are resolved in the
+[plan](plan.md). The tests there are release conditions for the two implementation items.
+
+| ID | Resolution |
+|---|---|
+| F1 | Protect the planner's capture and ledger outside Landlock write grants. The database is corroboration only. |
+| F2 | Check ACP and configuration on each launch. Remove the model challenge. |
+| F3 | Map five measured pre-execution requests to refusals and identify unmeasured paths. |
+| F4 | Refuse non-string Bash commands in shared pre_tool and add an array case to the route corpus. |
+| F5 | Use `wuwei seat <harness>` and a table of launch, configuration and stream fields. |
+| F6 | Reprice the Python implementation, remove TypeScript and give an ordered list of cuts. |
+| F7 | Answer ACP once per request, keep reading after turns and carry refusal reasons forward. |
+| F8 | Use unprivileged Landlock with signal scope. No second identity or namespace is required. |
+| F9 | Use managed restrictions as a backstop. Pattern matching missed two tested forms. |
+
+[acp]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
 [spike]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868

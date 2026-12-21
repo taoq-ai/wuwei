@@ -4,21 +4,19 @@
 
 | Requirement | Contract or plan coverage | Implementation tasks | Outcome |
 |---|---|---|---|
-| FR-001 | Eight shapes, three columns, shared charter rendering | D1, D2, D5, A1 | SC-001 |
+| FR-001 | Eight shapes, three columns, shared charter rendering | D1, D2, D3, D5, A1 | SC-001 |
 | FR-002 | Input and decision rules, door coverage, live admission | D2, D3, D4 | SC-002 |
-| FR-003 | Planner write boundary, launch, stream and verified finish | A1, A2, A3 | SC-003 |
+| FR-003 | Planner write boundary, launch, stream and verified finish | D4, A1, A2, A3 | SC-003 |
 | FR-004 | Question identity, bounded idle, delivery | D5, A3 | SC-004 |
 | FR-005 | Coverage diagnostics, three-way replay and counted sources | D1, D2, D4, A3 | SC-001, SC-002 |
 
-## Findings and disposition
+## Evidence limits
 
-| ID | Conflict | Resolution |
-|---|---|---|
-| F1 | A loaded plugin can deny while a missing one silently permits. | D4 withholds the task until the same process proves rejection. D3 rejects transport failures. |
-| F2 | A successful hook may be silent. Invalid input can be silent too. | D2 requires explicit success for this transport only. |
-| F3 | The stream omits role and the store permits rewrites. | A1 binds role before launch. A2 reads live output. A3 writes proof outside seat authority. |
-| F4 | A question result has no owner identity. | D5 leaves approvals pending even when an option matches. |
-| F5 | The plan exceeds the runtime cap and requires a different language. | Keep current rules in force. A single owner ruling conditions implementation. |
+The [nine cross-check findings](spec.md#fable-cross-check) are resolved in the design.
+The [ACP spike](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342)
+measured the permission boundary and local write isolation separately. D4 tests them together.
+A1-A3 must prove the planner can count a primary gate without accepting a child report, a
+database rewrite or a second completion. No existing gate gets a new source of credit in this PR.
 
-All five requirements have tests assigned. No unresolved design inconsistencies. The live admission
-and isolation controls remain implementation obligations. This review covers the design alone.
+Each requirement has tests assigned. The sole scope decision is the Python line budget.
+There are no unresolved design inconsistencies.

@@ -4,9 +4,10 @@
 
 ## Phase 1. HARNESS-DESIGN-WUWEI
 
-- [x] T001 Resolve the target and assumptions in `spec.md` against [research](research.md) and the [spike](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868).
+- [x] T001 Resolve the target and assumptions in `spec.md` against [research](research.md) and both spikes ([first](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868), [ACP](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342)).
 - [x] T002 Map three harnesses, failure behavior and write authority in `contracts/harness-adapter.md` and `plan.md`.
 - [x] T003 Price and sequence both implementation items below. Check traceability in `analysis.md` and `checklists/requirements.md`.
+- [x] T004 Resolve F1-F9 in [spec.md](spec.md#fable-cross-check) and revise the evidence boundary and budget.
 
 Only design work is checked here. The following tables are backlogs for separate items. Each row
 starts with a failing test, run for the stated reason before implementing the smallest change.
@@ -15,24 +16,30 @@ Paths are repository-relative. IDs match the line estimates in the plan.
 ## Phase 2. HARNESS-DOORS-WUWEI
 
 After owner approval, align `AGENTS.md`, `.specify/memory/constitution.md`, `docs/design.md` and
-the physical-line test in `tests/test_setup.py`. Count the one shipped shim once. Without approval
-the current limits stand.
+the physical-line test in `tests/test_setup.py` with the approved cap. Until then 4,400 stands.
 
 | ID | Story and implementation | Tests and expected results |
 |---|---|---|
-| D1 | US1. Add `--opencode` in `cli/wuwei/__main__.py`, render from `charters/` in `cli/wuwei/agents.py` and install roles, shim and restrictions in `cli/wuwei/setup.py`. | `tests/test_setup.py`, `tests/test_codex.py` check eight bodies, grant narrowing, settings preserved, no Claude side effects, repeat init, conflict and drift. |
-| D2 | US1. Normalize and reply in `cli/wuwei/hook.py` beside `codex()`. Feed existing `cli/wuwei/guards.py` checks. | `tests/test_hook.py`, `tests/test_guards.py` replay `tests/fixtures/harness-adapters.json` through handle and stdin. Compare three decisions, reasons and masked rows. Deny list commands, invalid cwd, partial moves, wrong roles, malformed MCP, unknown tools and unreadable evidence. |
-| D3 | US1. Register and forward in `hooks/opencode.ts` per contract. | `tests/test_opencode.py` exercises the installed plugin with a stub hook. Throw on missing binary, exit 1/2, signal, timeout, empty, malformed or miscorrelated reply and unsupported ask. Permit a real harmless call. |
-| D4 | US1. Add supervised startup in `cli/wuwei/__main__.py` and `cli/wuwei/opencode.py` and live coverage diagnostics in `cli/wuwei/setup.py`. | `tests/test_opencode.py` runs pinned root and child controls with a disposable origin. Prove refusal and row, then no task release on missing, broken or swallowing plugin, stale nonce, changed config or permission-only denial. Check no real ref changed. |
-| D5 | US3. Route start, completed parts, questions, idle and one-time delivery in `cli/wuwei/hook.py` and D3 callbacks. | `tests/test_hook.py`, `tests/test_opencode.py` cover out-of-order results, missing IDs, anonymous and cancelled answers, repeats, child idle, stop recursion, interruption and masked audit failure. |
+| D1 | US1. Share charter bodies in `cli/wuwei/agents.py`. Render primary roles, reviewed grants and immutable ask policy in `cli/wuwei/seat.py`. | `tests/test_setup.py`, `tests/test_codex.py` and `tests/test_seat.py` check role text, no grant widening, no changed native output and refusal on conflicting config. |
+| D2 | US1. Map shell, edit, write, MCP and subagent requests in `cli/wuwei/seat.py` for `cli/wuwei/hook.py`. Replace Bash coercion in `cli/wuwei/guards.py` pre_tool with a 2-3 line type check and dispatch. | `tests/test_hook.py` replays `tests/fixtures/harness-adapters.json` through handle on all routes for each door, comparing verdicts, masked reasons and rows. Reject bad cwd, missing arguments, unknown tools and unreadable evidence. Add an array command with verdict refusal to `tests/fixtures/routes.json`. In `tests/test_guards.py` use JSON for unique keys and test IDs and send that row through pre_tool, since direct bash skips validation. Test null, object and missing command too. |
+| D3 | US1. Implement bounded ACP stdio, pending IDs, permission dispatch and child tracking in `cli/wuwei/seat.py`. | `tests/test_seat.py` uses a fake server with shuffled options, interleaved calls and a late child under the parent ID. Verify only allow_once or reject_once, no fall-through on malformed frames, duplicate IDs, wrong child, lost pipe, missing option, stalled reader or timeout. |
+| D4 | US1. Expose `wuwei seat <harness>` in `cli/wuwei/__main__.py`. Add the per-harness table, Landlock launcher and ACP handshake in `cli/wuwei/seat.py`. Report coverage in `cli/wuwei/setup.py`. | `tests/test_seat.py` withholds the brief on unsupported ABI, writable policy, auto approval, stale grants, failed initialization or wrong mode, model or effort. Run live controls below. |
+| D5 | US3. Map SessionStart and PostToolUse, queue masked reasons and keep planner Stop behavior in `cli/wuwei/seat.py` and `cli/wuwei/hook.py`. | `tests/test_hook.py` and `tests/test_seat.py` check a cancelled turn followed by the reason once, repeated refusals, external interruption, anonymous answers, child events after end_turn, incomplete drains, audit faults and reminder recursion. |
+
+For D4 test each pinned release under Landlock with a disposable origin, stub programs and
+a logging MCP fixture. For each of the five classes require a request with complete raw input,
+a refusal with zero effects and a harmless control running once. Include late child shell,
+both argument orders missed by the config rule, exit and silence while awaiting permission,
+and attempts to widen permissions via role, project config, reload and persisted decisions.
+Test unmapped tools stay disabled. Do not send a probe on ordinary launches.
 
 ## Phase 3. HARNESS-ATTEST-WUWEI
 
 | ID | Story and implementation | Tests and expected results |
 |---|---|---|
-| A1 | US2. Bind planner launch, job, profile, argv, role and brief before release in `cli/wuwei/opencode.py` and `cli/wuwei/__main__.py`. | `tests/test_opencode.py` requires a real isolated host case. Seat can write its output but cannot create, append, rename or replace planner evidence, reach its handles or change the launch. Same-user and unavailable isolation get no credit. |
-| A2 | US2. Join ordered parts, idle, process completion and isolated verdict import in `cli/wuwei/opencode.py`. | `tests/test_opencode.py` rejects mixed sessions, tool text as final, truncation, nonzero exit, stale output, links and mismatched store. Rewrite SQLite after capture and verify the original row stays unchanged. Store alone never counts. |
-| A3 | US2. Share the external finish in `cli/wuwei/hook.py` using `cli/wuwei/ws.py` records and existing `cli/wuwei/evidence.py` readers. | `tests/test_companion.py`, `tests/test_codex.py`, `tests/test_evidence.py` and `tests/test_opencode.py` check both planner directions, strict gate, item, head, repo, quotes, changed path, masking, concurrent replay and exactly one counted pass and report. |
+| A1 | US2. Bind planner, brief, role, job, repository, head and root session around D4 admission in `cli/wuwei/seat.py`. | `tests/test_seat.py` on a real Linux host compares unrestricted and confined same-user writes. Permit seat output. Deny ledger append, truncate, create, link, rename, planner signal and access to planner handles. Reject a writable ancestor, inherited write handle or tool access to ACP descriptors. |
+| A2 | US2. Capture root chunks and completion in `cli/wuwei/seat.py`. Import one masked verdict snapshot via `cli/wuwei/ws.py`. | `tests/test_seat.py` rejects mixed roots, child text, tool output, cancelled or partial turns, pending work, failed exit, stale files, traversal, links, collisions and mismatched cross-checks. SQLite alone earns nothing. A later rewrite cannot change the planner record. |
+| A3 | US2. Share the external finish in `cli/wuwei/hook.py` using `cli/wuwei/ws.py` records and existing `cli/wuwei/evidence.py` readers. | `tests/test_companion.py`, `tests/test_codex.py`, `tests/test_evidence.py` and `tests/test_seat.py` cover both planners, gate, item, head, repo, PR, quotes, hash, rewrite, masking and simultaneous retries. Require one counted pass and one report on success, none on failed proof. |
 
 ## Dependencies and verification
 
