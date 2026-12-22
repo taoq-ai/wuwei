@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from conftest import footer, make_pr, write_plan
+from conftest import claude_record, footer, make_pr, write_plan
 from wuwei import board, hook, plan, ws
 
 
@@ -28,7 +28,7 @@ def order(root):
 
 
 def stop(root, session='s1'):
-    ws.record(root, 'plan.session', {'session': session})  # a planner session (#1276)
+    claude_record(root, 'plan.session', {'session': session})  # a planner session (#1276)
     return hook.handle(root, 'Stop', {'session_id': session, 'cwd': str(root)})
 
 

@@ -1307,15 +1307,22 @@ def door_reached(decision):
     return 'refusal' if decision['decision'] == 'deny' else decision['decision']
 
 
+@pytest.mark.parametrize('data', [{}, {'command': None}, {'command': ['private']}, {'command': {'private': 1}}, {'command': False}])
+def test_bad_bash_command_never_dispatches(root, monkeypatch, data):
+    monkeypatch.setattr(guards, 'bash', lambda *args: pytest.fail('dispatched'))
+    decision = guards.pre_tool(root, {**bash(''), 'tool_input': data})
+    assert decision['decision'] == 'deny' and 'private' not in decision['reason']
+
+
 def test_the_route_corpus_names_a_source_and_a_known_verdict_for_each_route():
     assert len(ROUTES) >= 30
     assert all(r['command'] and r['source'] and r['verdict'] in ('pass', 'merge', 'create', 'ready', 'push', 'refusal', 'ask')
                and r.get('seat', True) is True and set(r) <= {'command', 'source', 'verdict', 'seat'} for r in ROUTES)
-    assert len({r['command'] for r in ROUTES}) == len(ROUTES)
+    assert len({json.dumps(r['command']) for r in ROUTES}) == len(ROUTES)
     assert {'command': PING, 'verdict': 'pass'}.items() <= next((r for r in ROUTES if r['command'] == PING), {}).items()
 
 
-@pytest.mark.parametrize('route', ROUTES, ids=[r['command'] for r in ROUTES])
+@pytest.mark.parametrize('route', ROUTES, ids=[str(r['command']) for r in ROUTES])
 def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, route):
     """A guard change that moves a verdict edits tests/fixtures/routes.json, so its diff shows the move."""
     monkeypatch.setattr(guards, 'origin', lambda cwd: 'o/r')
@@ -1323,7 +1330,7 @@ def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, route):
     fake.prs['5'] = make_pr(number=5, files=('src/app.py',))  # a safety gap: every merge route meets its door
     fake.prs['7'] = {**make_pr(number=7, files=('src/app.py',)), 'isDraft': True}  # a draft with no gate passed
     branch(fake, ('src/app.py',))
-    assert door_reached(guards.bash(root, route['command'], '/repo', 's1', route.get('seat', False))) == route['verdict'], route['command']
+    assert door_reached(guards.pre_tool(root, {**bash(route['command']), 'agent_type': 'builder' if route.get('seat') else ''})) == route['verdict'], route['command']
 
 
 @pytest.mark.parametrize('command', [r['command'] for r in ROUTES if r['verdict'] == 'merge' and re.search(r'\b5\b', r['command'])])

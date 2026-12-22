@@ -2,6 +2,7 @@
 
 import contextlib, datetime, hashlib, json, os, re, threading, time, tomllib
 from pathlib import Path
+from contextvars import ContextVar
 
 if os.name == 'nt':
     import ctypes
@@ -204,7 +205,7 @@ def _parse(text):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict))):
+        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict), ('host', str))):
             rows.append(row)
     return rows
 def ledger(root):
@@ -212,15 +213,15 @@ def ledger(root):
     return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
-def _locked(handle):
+def _locked(handle, wait=True):
     if os.name != 'nt':
-        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the handle closes
+        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)  # released when the handle closes
         yield
         return
-    for _ in range(3):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
+    for _ in range(3 if wait else 1):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
         os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
         with contextlib.suppress(OSError):
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
             break
     else:
         raise OSError(f'{handle.name} stayed locked; retry once the other WUWEI process ends')
@@ -238,6 +239,67 @@ def take(root, path, to=None):
     with open(ledger, 'a+', encoding='utf-8', newline='') as handle, _locked(handle):
         os.replace(path, to) if to is not None else Path(path).unlink()
 
+CALLER = ContextVar('caller', default=None)
+def caller():
+    if current := CALLER.get():
+        return current
+    if 'OPENCODE_SESSION_ID' in os.environ or os.getenv('OPENCODE') == '1':
+        session = os.getenv('OPENCODE_SESSION_ID', '')
+        return 'opencode', session if re.fullmatch(r'[\w-]+', session, re.A) else None
+    native = [(host, os.environ[key]) for host, key in (('claude', 'CLAUDE_CODE_SESSION_ID'), ('codex', 'CODEX_THREAD_ID')) if os.getenv(key)]
+    return ('unknown', None) if len(native) > 1 else native[0] if native else ('cli', None)
+@contextlib.contextmanager
+def calling(identity):
+    token = CALLER.set(identity)
+    try:
+        yield
+    finally:
+        CALLER.reset(token)
+NATIVE = ('claude', 'codex')
+def event_caller(payload, event=None):
+    session = payload.get('session_id')
+    if not isinstance(session, str) or not session.strip():
+        return 'unknown', None
+    path = Path(str(payload.get('transcript_path')))
+    turn, agent = payload.get('turn_id'), payload.get('agent_id')
+    codex = isinstance(turn, str) and turn.strip() or isinstance(agent, str) and agent.startswith('/root/') or path.is_relative_to(SESSIONS)
+    if not path.is_relative_to(PROJECTS):
+        codex = codex or session == os.getenv('CODEX_THREAD_ID') or event == 'SessionStart' and (
+            payload.get('transcript_path', '') is None or os.getenv('CODEX_HOME') and path.is_relative_to(Path(os.environ['CODEX_HOME']) / 'sessions'))
+    codex = codex or payload.get('tool_name') in ('apply_patch', 'spawn_agent', 'collaborationspawn_agent', 'request_user_input')
+    return ('codex' if codex else 'claude'), session
+def session_key(payload=None):
+    host, session = CALLER.get() or (event_caller(payload) if payload else caller())
+    return f'{host}-{session}' if session else None
+def identity(row):
+    host, session = row.get('host'), row.get('session')
+    if 'host' not in row or host == 'cli':
+        session = row.get('data', {}).get('session')
+    return host, session if isinstance(session, str) else None
+def masked(root):
+    host, session = caller()
+    return host, session.replace(c, '***') if session and (c := canary(root)) else session
+def compatible(host):
+    return NATIVE if host is None else (host,)
+def owns(root, row):
+    host, session = identity(row)
+    current, key = masked(root)
+    return bool(key) and session == key and current in compatible(host)
+def delivery_key():
+    host, session = caller()
+    return host + '.' + re.sub(r'[^\w-]', '', session)
+def native_hosts(root, session):
+    """Only a sole native claimant can take an untagged delivery."""
+    hosts = {r['host'] for r in ledger(root) if r.get('host') in NATIVE and r.get('session') == session}
+    host, current = caller()
+    if current == session and host in NATIVE:
+        hosts.add(host)
+    if any(p.is_file() for p in PROJECTS.glob(f'*/{session}.jsonl')):
+        hosts.add('claude')
+    if any(p.is_file() for p in SESSIONS.glob(f'*/*/*/rollout-*-{session}.jsonl')):
+        hosts.add('codex')
+    return hosts
+
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
@@ -247,6 +309,9 @@ def record(root, kind, data):
         mine = _parse(handle.read())
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
                'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
+        row['host'], row['session'] = masked(root)
+        if isinstance(data, dict) and isinstance(data.get('session'), str) and (secret := canary(root)):
+            row['data'] = dict(data, session=data['session'].replace(secret, '***'))
         row['hash'] = _digest(row)
         handle.write(json.dumps(row, sort_keys=True) + '\n')
     return row
@@ -268,17 +333,37 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
+def settled(prompts, who, tid, question, answer):
+    """The one replay rule, for the recorder and the reader: a prompt row with this tool ID settles every answer from its
+    own host and session, and from anyone the same answer to the same question."""
+    return any((d := r.get('data') or {}).get('id') == tid and (identity(r) == who or isinstance(a := d.get('answers'), dict) and question in a and a[question] == answer)
+               for r in prompts)
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
-    found, left, done = {}, [], set()
+    found, left, done, refused, book = {}, [], set(), [], ledger(root)
+    prompts = [r for r in book if r.get('kind') == 'prompt']  # of every age, as the recorder reads them
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
-    recent = [(r.get('kind'), r.get('data') or {}, r.get('ts', '')) for r in ledger(root) if r.get('ts', '') >= since]
-    for kind, d, ts in reversed(recent):  # newest first: a later row with its id settles a pending answer
-        given = d['answers'] if kind == 'prompt' and isinstance(d.get('answers'), dict) else {}  # a ruling repeats its prompt row
-        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a} | found
-        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and d.get('id') not in done:
-            left.append(f'{ts[:10]} unrecorded, ask again: {d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
-        done.add(d.get('id'))
+    for row in reversed(book):
+        kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
+        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
+            continue
+        who, tid, given = identity(row), d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
+        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
+        questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
+        if kind == 'answer.unconfirmed':
+            refused += [(tid, q, given.get(q)) for q in questions]
+            asked = d.get('questions')
+        else:
+            if (*who, tid) in done:
+                continue
+            done.add((*who, tid))
+            if kind == 'prompt':
+                continue
+            asked = ([q for q, a in given.items() if (tid, q, a) not in refused and not settled(prompts, who, tid, q, a)] if given else
+                     [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
+            if not asked and (given or questions):
+                continue
+        left.append(f'{ts[:10]} unrecorded, ask again: {asked!s:.100} ({d.get("reason", "pending")!s:.100})')
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

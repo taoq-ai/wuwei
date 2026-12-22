@@ -211,7 +211,16 @@ and null. Preserve `data.session` and item host fields for their existing meanin
 Use the pair for session-local lookups, reminder state and report delivery.
 Keep the validated identity for the whole CLI invocation, including watch writes.
 Keep shared plan locks, lane ownership and cross-session duplicate checks global.
-Leave legacy rows unchanged and ineligible as liveness proof. `wuwei verify`
+New report versions and pending answers use a host and a dot before the session ID, so their names cannot match older files.
+For an older delivery, count each native host with a tagged row, its own transcript on disk or the current call for that ID.
+Only a sole host can claim it. If both qualify, neither gets it and the board names the session.
+An untagged seat stays held and active once, counting toward both native ceilings and never OpenCode's.
+A `prompt` row settles an answer when it has the same tool ID and either the same host and session, or the same question with the same answer, whatever its age.
+Record only the answers no `prompt` row settles, each question of a batch on its own.
+The latest pending row of a host and session stands for its tool ID.
+List it as unrecorded until a `prompt` row settles each answer it carries or a later `answer.unconfirmed` row names that tool ID, question and answer. For a row without answers, match the tool ID and listed questions.
+Among rows without a host the tool ID alone decides, as before.
+Leave those rows unchanged. `wuwei verify`
 still checks previous hashes and row digests per clone, including new tags.
 It cannot prove identity, missing events, uninterrupted enforcement or verdict
 validity. Evidence still rechecks the head and file.
