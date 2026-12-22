@@ -9,6 +9,7 @@
 | FR-003 | Rendered verdict path, planner write boundary, launch, stream and verified finish | D1, D4, A1, A2, A3 | SC-003 |
 | FR-004 | Question identity, bounded idle, delivery | D5, A3 | SC-004 |
 | FR-005 | Coverage diagnostics, three-way replay and counted sources | D1, D2, D4, A3 | SC-001, SC-002 |
+| FR-006 | Host detection, configuration precedence, planner fallback and switch record | D6 | SC-005 |
 
 ## Evidence limits
 

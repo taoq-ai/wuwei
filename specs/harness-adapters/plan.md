@@ -6,10 +6,26 @@ Branch `spec/harness-adapters` | 2026-12-21 | [Spec](spec.md) | [Research](resea
 
 ## One process per seat
 
-Either existing planner runs `wuwei seat <harness>` with the [resolved seat harness](spec.md)
-and a brief on stdin. If the harness refuses the work at launch, only a stated capability rule
-can redirect the seat to another configured harness. Record the switch on the item and repeat
-admission for the new launch.
+Follow [seat harness selection](spec.md#seat-harness-selection) on both planners.
+
+- At planner SessionStart, report `claude` or `codex` in orientation from the resolved
+  `transcript_path` under `ws.PROJECTS` or `ws.SESSIONS`, respectively. Otherwise match
+  `session_id` to a nonempty `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`. Require a unique
+  match or report unknown. This hint supplies a default only and proves no identity.
+- The charter tells the planner to call `wuwei config --harness <role> <tier>` using the
+  model advice tier. Check the raw rows before filtering. Return the first matching harness
+  or `unset` if absent. Reject a malformed match. Preserve single-word harness values on
+  config reads and writes. Ordinary model rows still split at the last whitespace for effort.
+- On `unset`, the planner applies standards, then the host. Stop if the needed default is
+  unknown. Use existing native or cross-harness routes for Claude Code and Codex. Only OpenCode
+  uses `wuwei seat opencode` with a brief on stdin.
+- The charter directs the planner to apply a matching capability rule only before work starts.
+  A door denial or failed isolation never qualifies. Before a retry run
+  `wuwei plan switch <id> --reason "<role> <from> to <to> because <capability>"`.
+  The CLI checks the item and nonblank reason and appends an item-linked `seat.switch` ledger
+  note with the masked reason. Leave plan state and run evidence untouched. The note records
+  the planner's decision. The runtime neither judges the prose rule nor reroutes launches.
+  If recording fails, stop. Repeat all admission checks on the alternate route.
 
 The planner-side Python 3.11+ stdlib ACP client in `cli/wuwei/seat.py` starts a fresh server
 over private stdio, checks each request through [the existing hook](../../cli/wuwei/hook.py)
@@ -170,13 +186,14 @@ Estimates include replacement code. Removals refer to 632f6056.
 | D3 ACP loop and replies | 102 | 0 | 102 | 87-line probe less logging and flags, plus strict framing, correlation and deadlines |
 | D4 CLI, admission and isolation | 95 | 0 | 95 | 37 for launch and config checks, 58 for the 34-line Landlock probe plus layout and error checks |
 | D5 Lifecycle | 25 | 0 | 25 | Reuse hook events and reminder state |
+| D6 Seat selection and switch | 35 | 3 | 32 | 8 for host detection, 16 for lookup and replacing ws.py:140,172, 11 for recording and replacing guards.py:36 |
 | A1 Launch binding | 26 | 0 | 26 | Reuse D4 process and profile |
 | A2 Capture and import | 42 | 0 | 42 | Reuse D3 reader and atomic writes |
 | A3 Verified finish | 45 | 12 | 33 | Extract hook.py:490-501 brief and verdict checks |
-| Total | 431 | 17 | 414 | Python only |
+| Total | 466 | 20 | 446 | Python only |
 
-4,348 + 414 = 4,762. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
-leaving 38 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
+4,348 + 446 = 4,794. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
+leaving 6 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
 using the existing next-free rule in `hook.py`. A2 already budgets for a checked snapshot and
 A3 reuses planner-relative lookup. The hand-off needs no additional runtime task.
 Count each task again before merge. Cut in order if needed, first optional database comparison,

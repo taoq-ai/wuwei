@@ -25,6 +25,13 @@ The owner approved 4,800 lines on 2026-12-21. Align `AGENTS.md`, `.specify/memor
 | D3 | US1. Implement bounded ACP stdio, pending IDs, permission dispatch and child tracking in `cli/wuwei/seat.py`. | `tests/test_seat.py` uses a fake server with shuffled options, interleaved calls and a late child under the parent ID. Verify only allow_once or reject_once, no fall-through on malformed frames, duplicate IDs, wrong child, lost pipe, missing option, stalled reader or timeout. |
 | D4 | US1. Expose `wuwei seat <harness>` in `cli/wuwei/__main__.py`. Add the per-harness table, Landlock launcher and ACP handshake in `cli/wuwei/seat.py`. Report coverage in `cli/wuwei/setup.py`. | `tests/test_seat.py` withholds the brief on unsupported ABI, writable policy, auto approval, stale grants, failed initialization or wrong mode, model or effort. Run live controls below. |
 | D5 | US3. Map SessionStart and PostToolUse, queue masked reasons and keep planner Stop behavior in `cli/wuwei/seat.py` and `cli/wuwei/hook.py`. | `tests/test_hook.py` and `tests/test_seat.py` check a cancelled turn followed by the reason once, repeated refusals, external interruption, anonymous answers, child events after end_turn, incomplete drains, audit faults and reminder recursion. |
+| D6 | US1. Add 32 net lines for [seat selection](plan.md#one-process-per-seat). Detect the host in `cli/wuwei/hook.py`, preserve harness rows in `cli/wuwei/ws.py`, implement config lookup and switch recording in `cli/wuwei/__main__.py` and cover switch in `cli/wuwei/guards.py` alongside other planner writes. Teach `charters/planner.md` the lookup, prose fallback, route and retry rules. | `tests/test_hook.py` checks both roots, environment fallback and unknown host. `tests/test_setup.py` and `tests/test_codex.py` check config round trips, tier over role, unset, invalid names and unchanged multiword models. `tests/test_plan.py` checks one masked note, unchanged item and no write for missing item or blank reason. `tests/test_guards.py` refuses a seat's switch. |
+
+For D6 replay a planner launch with conflicting config and standards, then remove config,
+then remove the standards default. Check the chosen routes in order. With a matching rule,
+simulate a missing primary mode and verify the item note precedes fresh admission. Repeat
+without the rule, with failed isolation and with a failed note write. Expect no retry in each
+case. This exercise checks charter use separately from runtime tests.
 
 ACP under Landlock is unmeasured. For D4 run each pinned ACP release under Landlock with a
 disposable origin, stub programs and a logging MCP fixture. For each of the five classes require a
@@ -64,7 +71,7 @@ rendered paths and leave the original bytes intact.
 
 ## Dependencies and verification
 
-D1 and D2 fixture work can proceed independently. D3 uses D2, D4 needs D1 and D3, D5 uses D4.
+D1 and D2 fixture work can proceed independently. D3 uses D2, D4 needs D1 and D3, D5 uses D4. Run D6 with D4 before release.
 Demonstrate US1 before granting any credit. A1 builds on D4, A2 needs A1 and D5, A3 needs A2.
 Keep the target disabled for credit until the live isolation and stream cases pass.
 

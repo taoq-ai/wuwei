@@ -2,15 +2,25 @@
 
 Branch `spec/harness-adapters` | 2026-12-21 | Proposed | G-22 | HARNESS-DESIGN-WUWEI | Full tier
 
-The owner chooses the host harness by starting the planner session there. When the owner runs
-`/wuwei-run`, WUWEI detects the host harness from hook payloads and the environment and adapts to it.
-A runtime may decide which harnesses are installed and signed in on the host. WUWEI only reads
-what is available.
+## Seat harness selection
 
-WUWEI resolves each seat's harness in the same order as models. It checks the owner's rows in
-`.wuwei/config.toml`, then `.wuwei/standards.md`, and defaults to the host harness. No seat,
-including the planner or lead, chooses a harness per item. Only a stated capability rule can
-switch a seat to another configured harness at launch. WUWEI records the switch on the item.
+The owner chooses the host by starting the planner session there. The SessionStart hook reports
+the host for `/wuwei-run`. The host environment determines what is installed and signed in.
+Availability alone never selects a seat. No seat, including the planner or lead, chooses per item.
+
+1. In `.wuwei/config.toml`, the owner can pair a model row with an independent harness row.
+   For example, under `[models]`, `"builder full" = "Opus 5.5 high"` can coexist with
+   `"harness builder full" = "claude"`. Use `"harness <role>[ <tier>]"` with exactly one of
+   `claude`, `codex` or `opencode`. The runtime looks up role plus effective model tier first,
+   then role alone. A model row without a harness row leaves the harness unspecified.
+2. Only when both harness rows are absent does the planner read the owner's role instructions
+   in `.wuwei/standards.md` for a default. Without one, use the detected host. The runtime
+   never parses these prose rules. They cannot override a configured default or relax a door.
+3. Only an explicit owner rule in standards naming the role, source, missing capability and
+   alternate configured harness can redirect a refused launch. For example, “If OpenCode lacks
+   the primary mode for sentinel-arch, use Codex for that role.” The planner records the switch
+   on the item before retrying. Ambiguous instructions or an unavailable route without a
+   matching rule leave the seat unlaunched.
 
 Door and verdict rules stay the same. This first open-source mapping ships no runtime,
 tests, second target or changes to the [research](research.md) from [#1391](https://github.com/taoq-ai/wuwei/pull/1391).
@@ -72,6 +82,8 @@ and unchanged work produces at most one continuation.
   deliver the latest masked report once even when the planner uses a different harness.
 - FR-005 Report coverage per route and preserve existing valid inputs on both routes. Price the implementation
   before changing the size limit.
+- FR-006 Apply [seat harness selection](#seat-harness-selection) before launch and record any
+  capability switch without changing the item or granting credit.
 
 ### Key entities and edge cases
 
@@ -86,6 +98,8 @@ sessions, repeated call IDs, a missing final part and a later store rewrite must
   malformed inputs or unanswered requests. Every valid control yields its expected decision.
 - SC-003 One valid run produces one counted verdict. None of the negative proof cases counts.
 - SC-004 Replaying answers and idle events produces zero unverified approvals or duplicate reminders.
+- SC-005 A tier row wins over a role row and standards. With no harness row or instruction,
+  the seat uses the host. A permitted retry leaves one switch record before fresh admission.
 
 ## Assumptions
 
