@@ -263,29 +263,20 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
 
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
-def push_credit(cwd, operands, head, branches, tags):
-    remote = operands[0] if operands else next((v for key in (f'branch.{head}.pushRemote', 'remote.pushDefault', f'branch.{head}.remote')
-                                               if (v := _git(cwd, 'config', '--get', key))), 'origin')
-    specs = operands[1:] or ([] if branches or tags else _git(cwd, 'config', '--get-all', f'remote.{remote}.push').splitlines() or ['HEAD'])
-    sources = {r.removeprefix('+').partition(':')[0] for r in specs if r != 'tag'} - {''}
-    if branches or ':' in specs:
-        sources.add('refs/heads/*')
-    if tags:
-        sources.add('refs/tags/*')
-    if not sources:
+def push_credit(cwd, refspecs, branches):
+    # Check written branch sources (default HEAD, --all/--branches selects all) minus remote-tracking history.
+    # Tags, followed tags, configured refspecs and push.default=matching are outside this check.
+    sources = {r.partition(':')[0] for r in refspecs} - {''}
+    if not sources and not branches:
         return
-    # Tags mark published history unless selected for publication themselves.
-    globs = {s for s in sources if '*' in s}
-    selected = [s.removeprefix('refs/').removeprefix('tags/') for s in sources if not s.startswith('refs/heads/')]
-    # A local remote can confirm a tag already exists without a network read.
-    url = (_git(cwd, 'remote', 'get-url', '--push', remote) or remote).removeprefix('file://')
-    published = _git(cwd, '-C', url, 'for-each-ref', '--format=%(objectname)', 'refs/tags').split() if Path(cwd, url).is_dir() else []
-    log = _git(cwd, '--no-replace-objects', 'log', '--ignore-missing', '--encoding=UTF-8', '-z', '--format=%h%x00%B', '--not', '--remotes',
-               *('--exclude=' + t for t in selected), '--tags', *published, '--not', *('--glob=' + g for g in globs),
-               '--end-of-options', *sorted(sources - globs), '--')
+    refs = ['--branches'] if branches else ['--branches=' + s.removeprefix('refs/heads/') for s in sources if '*' in s]
+    tips = [s if s in ('HEAD', '@') else 'refs/heads/' + re.sub('^(refs/)?heads/', '', s) for s in sources if '*' not in s]
+    log = _git(cwd, '--no-replace-objects', 'log', '--ignore-missing', '--encoding=UTF-8', '-z', '--format=%h%x00%B',
+               *refs, '--not', '--remotes', '--not', '--end-of-options', *tips, '--')
     for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log):
         if reason := evidence.credit(message):
-            return {**deny(f'amend {sha} to {reason}'), 'commit': sha}
+            return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch and push again. If {sha} is still named, it is unpublished, so "
+                           'amend it if it is the tip or reword it otherwise.'), 'commit': sha}
 
 def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
@@ -303,7 +294,7 @@ def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): t
         return deny('push refused: git could not read the refs in 5 s, so the door cannot tell whether it reaches the default branch. Push fewer refspecs.')
     (refs, targets), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
     targets += ['refs/heads/*'] if '--' in refspecs or any('all'.startswith(n) or 'branches'.startswith(n) for n in named) else []  # --all, --branches, --
-    if cwd and not deleting and (found := push_credit(cwd, operands, head, 'refs/heads/*' in targets, tags and tags[-1][0] == 't')):
+    if cwd and not deleting and (found := push_credit(cwd, refspecs, 'refs/heads/*' in targets)):
         return found
     for ref in refspecs:
         source, colon, destination = ref.rpartition(':')
@@ -389,7 +380,13 @@ def _api(args, cwd, alone=True):
     flags = _flags(args, API_VALUED)  # an empty attached value (-X=, --method=) is a value; a flag with none takes the next word
     opts, rest = [('-' * min(len(n), 2) + n, v or '') for n, v in flags if n], [v for n, v in flags if not n]
     pairs = [(f, *kv.split('=', 1)) for f, kv in opts if f in ('-f', '--raw-field', '-F', '--field') and '=' in kv]
-    fields = {k: _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v for f, k, v in pairs}
+    fields = {}
+    for f, k, v in pairs:
+        value = _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v
+        if '[]' in k:
+            fields.setdefault(k, []).append(value)
+        else:
+            fields[k] = value
     files = [v for f, v in opts if f == '--input']
     data = ''.join(_read(cwd, v) for v in files)
     fields |= dict(re.findall(r'"(head|base|body)"\s*:\s*"((?:\\.|[^"\\])*)"', data))  # the --input file's JSON
@@ -537,9 +534,11 @@ def credit(text):
         return deny(reason)
 
 def credit_fields(data):
-    for key in ('body', 'title', 'message', 'commit_message', 'commit_title'):
-        if found := credit(str(data.get(key, ''))):
-            return found
+    for key, value in data.items():
+        if key.rsplit('[', 1)[-1].rstrip(']') in ('body', 'title', 'message', 'commit_message', 'commit_title'):
+            for text in value if isinstance(value, list) else [value]:
+                if found := credit(str(text)):
+                    return found
     for comment in data.get('comments') or ():
         if isinstance(comment, dict) and (found := credit(str(comment.get('body', '')))):
             return found

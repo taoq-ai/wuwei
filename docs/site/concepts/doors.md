@@ -70,11 +70,19 @@ WUWEI checks these plain writes before they run.
   Git abbreviations count and the last sign-off setting wins. A message or trailer adding
   `Signed-off-by` is refused too. Where a DCO is required, the person signs before merge.
 
-Other forms pass the early credit check, including stdin, reused messages, curl and GraphQL,
-but push checks unpublished commit messages and PR evidence checks the title and body before ready.
+The early check skips stdin, reused messages, curl, GraphQL and abbreviated message and
+trailer flags such as `--mess` and `--trai`. A folded trailer with indented prose can escape
+the matcher. PR evidence checks the title and body before ready.
 
-Push excludes history reachable from remote-tracking branches and tags outside the push.
-Local refs can be stale. Human signatures in history pass. So do people who share a tool name
-and use an ordinary address, other bots, product discussion and fenced examples. A known tool
-address, product name or version in a trailer counts, as does a line advertising the tool or
-vendor. Describe substantial help and how it was checked without naming products.
+At push, WUWEI reads the source branches in the written refspecs, `HEAD` if none are given,
+or all local branches with `--all` or `--branches`. It excludes commits reachable from any
+remote-tracking ref (`--not --remotes`). It never reads the destination repository, configured
+push refspecs or `push.default`. Matching pushes, explicit tags and followed tags are outside
+the check. A local tag cannot hide a branch commit. Even a push that sends nothing can flag
+`HEAD`. Run `git fetch` and push again. If the same commit still appears, amend the tip or
+reword the earlier commit.
+
+Human signatures in history pass. So do people with a single name and an ordinary address,
+unrelated bots, product discussion and fenced examples. A known tool address, a product name
+with a version or another product word, or an advert for a tool or vendor counts.
+Describe substantial help and how it was checked without naming products.

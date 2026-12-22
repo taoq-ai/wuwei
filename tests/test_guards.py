@@ -3184,6 +3184,9 @@ def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github
 
 @pytest.mark.parametrize('command,line', [
     ("git commit -m title -m 'Co-Authored-By: Claude <noreply@anthropic.com>'", 'Co-Authored-By'),
+    *[(f"gh api repos/o/r/pulls/3/reviews -f '{key}=Generated with Codex'", 'Generated with')
+      for key in ('comments[][body]', 'review[commit][message]')],
+    ("gh api repos/o/r/pulls/3/reviews -f 'comments[][body]=Generated with Codex' -f 'comments[][body]=ok'", 'Generated with'),
     ("git commit --trailer='Assisted-by=OpenAI'", 'Assisted-by'),
     ("git commit --message 'Generated-by: Haiku'", 'Generated-by'),
     ('git commit --file=body', 'Reviewed-by'),
@@ -3216,6 +3219,7 @@ def test_credit_line_names_what_to_remove(root, command, line):
 
 
 @pytest.mark.parametrize('text', [
+    *[f'Co-authored-by: {name} <person@example.org>' for name in ('Ai', 'Kiro', 'Opus')],
     'Co-Authored-By: Taylor <t@example.org>', 'Co-authored-by: build[bot] <bot@example.org>',
     'Reviewed-by: Jane Doe <jane@google.com>', 'Co-authored-by: Sam <sam@microsoft.com>',
     'Tested-by: A <a@meta.com>', 'Reported-by: B <b@example.ai>',
@@ -3270,16 +3274,6 @@ def test_credit_applies_to_a_local_push_too(root, scratch):
     assert 'amend' in (guards.bash(root, 'git push origin HEAD:topic', cwd, 's') or {}).get('reason', '')
 
 
-def test_credit_in_a_tagged_commit_off_head(root, ahead):
-    cwd = str(ahead / 'c')
-    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m',
-                    'Assisted-by: OpenAI'], cwd=cwd, check=True)
-    subprocess.run(['git', 'tag', 'v2'], cwd=cwd, check=True)
-    subprocess.run(['git', 'switch', 'f/x'], cwd=cwd, check=True)
-    for args in ('--tags', 'refs/tags/*:refs/tags/*'):
-        assert 'amend' in (guards.bash(root, 'git push gh ' + args, cwd, 's') or {}).get('reason', '')
-
-
 def test_credit_only_on_github_writes_and_commits(root):
     body = 'Signed-off-by: Taylor'
     payload = mcp('add_issue_comment', body=body)
@@ -3293,6 +3287,7 @@ def test_credit_only_on_github_writes_and_commits(root):
 
 
 @pytest.mark.parametrize('body', [
+    'Generated with Codex CLI', 'Co-authored-by: GPT-5.2-Codex <bot@example.org>',
     'Generated-by: ordinary\n  Signed-off-by: Taylor', 'Assisted-by: Tool <noreply@anthropic.com>',
     'Reviewed-by:\nSigned-off-by: Taylor', 'Generated with Claude Code.', 'Assisted-by: GitHub\n Copilot',
     'Co-authored-by: Pat <copilot@github.com>', 'Generated with Claude Code https://example.org',
@@ -3330,7 +3325,7 @@ def test_credit_github_write_fields(root, tool, key):
 @pytest.mark.parametrize('field', ['body', 'title'])
 def test_credit_holds_ready(root, drafts, field):
     gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
-    drafts.prs['7'][field] = 'Generated with Codex\n' + drafts.prs['7'][field]
+    drafts.prs['7'][field] = 'Generated with Codex CLI\n' + drafts.prs['7'][field]
     assert any('Generated with' in g['text'] for g in guards.evidence.gaps(root, 'o/r', 7))
     assert 'Generated with' in guards.bash(root, 'gh pr ready 7', str(root), 's')['reason']
 
@@ -3338,7 +3333,7 @@ def test_credit_holds_ready(root, drafts, field):
 @pytest.mark.parametrize('command', ['git push origin --all', 'git push origin --branches', 'git push origin', 'git push',
                                       'git -C c push origin feature', 'cd c && git push origin feature', 'env -C c git push origin feature',
                                       'git push origin f/x feature', 'git push origin --delete feature', 'git push origin :feature',
-                                      'git push origin f/x', 'git push origin tag release', 'git push origin feature:new'])
+                                      'git push origin f/x', 'git push origin --follow-tags feature', 'git push origin refs/heads/*:refs/heads/*', 'git push origin feature:new'])
 def test_credit_real_push_sources(root, ahead, command):
     def git(*args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=ahead / 'c', text=True).strip()
@@ -3346,17 +3341,11 @@ def test_credit_real_push_sources(root, ahead, command):
     git('commit', '--allow-empty', '-m', 'Generated with Codex')
     sha = git('rev-parse', '--short', 'HEAD')
     git('tag', 'release')
-    if command.endswith(':new'):
-        git('push', 'origin', 'release')
-    elif 'tag release' not in command:
-        git('tag', '-d', 'release')
-    git('commit', '--allow-empty', '-m', 'café')
-    git('config', 'i18n.logOutputEncoding', 'ISO-8859-1')
-    git('config', 'remote.origin.push', 'feature:topic')
-    git('switch', 'f/x')
+    if command not in ('git push', 'git push origin'):
+        git('switch', 'f/x')
     cwd = ahead if ' c ' in command else ahead / 'c'
     result = guards.bash(root, command, str(cwd), 's')
-    if command.endswith((' f/x', ':new', ':feature', '--delete feature')):
+    if command.endswith((' f/x', ':feature', '--delete feature')):
         assert result is None
     else:
         assert sha in result['reason'] and 'Generated with' in result['reason']
@@ -3378,8 +3367,14 @@ def test_credit_push_decodes_invalid_bytes_and_skips_deletions(root, ahead):
     assert 'Generated with' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
-def test_credit_previously_pushed_tag_is_history(root, ahead):
+def test_credit_fetch_before_rewriting_published_history(root, ahead):
     cwd = ahead / 'c'
-    for args in (['commit', '--allow-empty', '-m', 'Generated with Codex'], ['tag', 'v2'], ['push', 'origin', 'v2']):
+    for args in (['commit', '--allow-empty', '-m', 'Generated with Codex'], ['push', '../s.git', 'feature']):
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, check=True)
-    assert guards.bash(root, 'git push origin --tags', str(cwd), 's') is None
+    sha = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=cwd, text=True).strip()
+    reason = guards.bash(root, 'git push origin feature:new', str(cwd), 's')['reason']
+    assert sha in reason and 'Generated with' in reason
+    assert reason.index('git fetch') < reason.index('push again') < reason.index('amend') < reason.index('reword')
+    subprocess.run(['git', 'fetch', 'origin'], cwd=cwd, check=True)
+    for source in ('feature', 'feature:new'):
+        assert guards.bash(root, 'git push origin ' + source, str(cwd), 's') is None
