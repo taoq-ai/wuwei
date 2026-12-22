@@ -3403,6 +3403,7 @@ def credited(ahead, monkeypatch):
     monkeypatch.setenv('HOME', str(ahead))
     monkeypatch.setenv('USERPROFILE', str(ahead))
     (ahead / 'c' / '~' / 'bad').mkdir(parents=True)
+    (ahead / 'c' / 'bad').mkdir()
     (ahead / 'none').mkdir()
     return ahead
 
@@ -3411,9 +3412,11 @@ def credited(ahead, monkeypatch):
     ('bad', 'env -C {c} -C {bad} git push origin feature'), ('bad', 'git -C {c} -C ~/bad push origin feature'), ('bad', '(cd {c}); git push origin feature'),
     ('bad', 'false && cd {c}; git push origin feature'), ('bad', 'cd {c} | true; git push origin feature'), ('bad', 'bash -c "cd {c}" && git push origin feature'),
     ('bad', 'if false; then cd {c}; fi; git push origin feature'), ('bad', 'cd {c} & git push origin feature'), ('bad', 'x="$(cd {c} && pwd)" && git push origin feature'),
-    ('c', 'cd {bad} && (cd {c} && git status) && git push origin feature'), ('none', 'cd ~/bad && (cd ~/c && git status) && git push origin feature')])
+    ('c', 'cd {bad} && (cd {c} && git status) && git push origin feature'), ('none', 'cd ~/bad && (cd ~/c && git status) && git push origin feature'),
+    ('.', '(cd ~/c && git status) && git -C bad push origin feature'), ('.', '(cd ~/c && git status) && cd bad && git push origin feature'),
+    ('.', '(cd ~/c && git status) && env -C bad git push origin feature'), ('.', '(cd ~/c && git status) && env -C . git -C bad push origin feature')])
 def test_credit_is_read_where_the_push_may_run(root, credited, start, command):
-    """Gates at 74e1cc5 and 6354556: a folder change the push never saw led WUWEI to a clean history."""
+    """Gates at 74e1cc5, 6354556 and 5958290: a folder change the push never saw led WUWEI to a clean history."""
     command = command.format(c=(credited / 'c').as_posix(), bad=(credited / 'bad').as_posix())
     assert 'Generated with' in guards.bash(root, command, str(credited / start), 's')['reason']
 
@@ -3425,8 +3428,9 @@ def test_credit_elsewhere_does_not_hold_a_clean_push(root, credited, start, comm
     assert guards.bash(root, command.format(c=(credited / 'c').as_posix()), str(credited / start), 's') is None
 
 
-def test_an_unsure_folder_need_not_be_a_repository(root, credited):
-    assert guards.bash(root, f"cd {(credited / 'c').as_posix()} && (git status) && git push origin feature", str(credited / 'none'), 's') is None
+@pytest.mark.parametrize('command', ['cd ~/c && (git status) && git push origin feature', '(cd ~/none && ls) && git -C ../c push origin feature'])
+def test_an_unsure_folder_need_not_be_a_repository(root, credited, command):
+    assert guards.bash(root, command, str(credited / 'none'), 's') is None
 
 
 def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeypatch):

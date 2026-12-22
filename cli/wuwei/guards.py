@@ -3,6 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
+from functools import reduce
 import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -645,15 +646,16 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return deny(OWNER_ONLY.strip())
         if program in NETWORK and (found := leak(root, ' '.join(argv))):
             return found
-        here, once = once or directory, None
+        here, moves, once = _enter(directory, once) if once and directory else directory, [once] if once else [], None
         if program in ('cd', 'pushd', 'popd'):
             directory = _enter(directory, argv[1]) if len(argv) == 2 and directory and argv[1] != '-' else ''
-            seen.append(directory)
-        if program == 'env' and directory:
-            once = ([_enter(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v] or [None])[-1]  # env takes the last
+            seen = [*dict.fromkeys(seen + [_enter(f, argv[1]) for f in seen if len(argv) == 2])][:64]  # moved or not: every folder it may be in
+        if program == 'env':
+            once = ([v for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v] or [None])[-1]  # env takes the last
         if program in ('git', 'git-clean'):
             rest, i, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
             while i < len(rest) and rest[i].startswith('-'):  # git 2.43's options (git.c): the first steering -c or other word is odd, an alias -c wins
+                moves += rest[i + 1:i + 2] if rest[i] == '-C' else []
                 here, m = _enter(here, rest[i + 1]) if here and rest[i] == '-C' and i + 1 < len(rest) else here, GIT_OPTS.match('\0'.join(rest[i:i + 2]) + '\0')
                 i, odd = (j := i + 1 + bool(m and m['pair'])), (m and m['run'] or not odd and (not m or m['steer'])) and ' '.join(rest[i:j]) or odd
             if odd and ((run := (m := GIT_OPTS.match(odd.replace(' ', '\0', 1) + '\0')) and m['run']) or 'push' in rest):  # alias or include: anywhere
@@ -667,7 +669,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             if rest[i:i + 1] and rest[i] in ('commit', 'merge', 'cherry-pick', 'revert', 'am') and (found := credit_flags(here, rest[i + 1:], rest[i])):
                 return found
             unsure = not directory or UNSURE.search(re.sub(r"""'[^']*'|"[^"$`]*\"""", '', command.strip()))
-            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command), seen if unsure else ())) and (
+            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command), [reduce(_enter, moves, f) for f in seen] if unsure else ())) and (
                     'commit' in found or not scratch(cwd, rest[:i], rest[i + 1:], command)):
                 return found
         if seat and program in ('git', 'cp'):

@@ -80,7 +80,7 @@ Except for pushes that only delete, WUWEI checks `HEAD --not --remotes` whatever
 push names. This covers commits reachable from HEAD that no remote-tracking ref
 contains. Other branches, tags and work pushed from another branch are outside this
 check. A push that sends nothing can still flag HEAD. When a `cd` may not
-move the push, as in a subshell, a pipeline or a condition, WUWEI reads each folder the command names.
+move the push, as in a subshell, a pipeline or a condition, WUWEI reads each folder the push may run in.
 
 A narrow fetch can miss a published branch. Fetch every branch with
 `git fetch <remote> '+refs/heads/*:refs/remotes/<remote>/*'` and push again.
