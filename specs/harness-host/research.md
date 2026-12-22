@@ -98,7 +98,10 @@ OpenCode shells carried `OPENCODE=1` and `OPENCODE_SESSION_ID`. Claude Code supp
 `CLAUDECODE` and `CLAUDE_CODE_SESSION_ID`, Codex supplied `CODEX_THREAD_ID`. OpenCode
 started from Claude Code kept both sets and the old `AI_AGENT`. Process ancestry
 was hidden in the Codex sandbox. Environment presence identifies a host, with
-precedence needed for nesting.
+precedence needed for nesting. Two additional standalone runs using the D6
+setup supplied a synthetic Claude Code session ID or Codex thread ID at launch.
+Each survived alongside the OpenCode markers. Neither run launched a native
+planner inside OpenCode. Test that direction with and without cleanup.
 
 ## D4
 
@@ -118,3 +121,25 @@ The [forwarder](plan.md#forwarder) therefore throws only before execution.
 One duplicate skill appeared, with the description from `.agents/skills` winning
 over `.claude/skills`. The TUI offered `@dup` and no `/dup`. Use a project command
 file for `/wuwei-run`. Plugin command registration was untested.
+
+## D6
+
+On 2026-12-22 a second Linux arm64 run used the checksum-verified v2.6.6 release,
+`run --standalone --auto`, a local scripted model and a temporary CLI. For two
+identical shell commands, changing `e.input.command` in `execute.before` to prefix
+an environment assignment on the first put the value in that process alone.
+`execute.after` saw the prefixed command and original call ID. The JSON tool
+event still showed the original input. No separate environment API was needed.
+
+With the [forwarder](plan.md#forwarder) and a stamp stub, an identical process
+without the token saw OFF both before and after the checked process consumed
+its stamp. Both checked entries passed. Skipping consumption and failing the
+after callback left a stamp. An identical untagged shell call within one second
+still saw OFF. A six-second delay before checking gave OFF, a six-second hold
+after entry left a simulated reply pending, and a fresh call passed. In ten
+parallel pairs of distinct arguments against the stub in one session, all 20
+entries passed and all 20 replays failed.
+
+These controls simulated missing issuance and cleanup. They measured neither
+live removal during overlap nor WUWEI writes, UI prompt timing, seat credit or
+a latency distribution. Repeat with the installed CLI in the [release matrix](tasks.md#release).

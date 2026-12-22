@@ -6,7 +6,8 @@ Branch `spec/harness-host` | 2026-12-22 | Proposed | G-22 | HARNESS-HOST-DESIGN-
 
 Run `wuwei init --opencode` once in the workspace. Each day type `opencode` there,
 then `/wuwei-run` in the OpenCode UI. The planner stays in that session. Claude Code,
-Codex and OpenCode can all work on the same plan. This proposal ships no runtime.
+Codex and OpenCode can all work on the same plan. The first Linux release requires
+the end-to-end OpenCode pass. This proposal ships no runtime.
 
 ## User Scenarios & Testing
 
@@ -18,8 +19,8 @@ Codex and OpenCode can all work on the same plan. This proposal ships no runtime
 2. Given a live plugin, when the planner tries a forbidden push, then the ref stays
    put. An allowed control executes once even if its after hook fails.
 3. Given a silently disabled plugin, when the next WUWEI command runs, then it says
-   the doors are off. No new gate credit, auto-approval, answer intake or WUWEI
-   merge follows. A live second planner cannot turn that warning green.
+   the doors are off. That unchecked call grants no gate credit, auto-approval,
+   answer intake or WUWEI merge. A live second planner cannot turn that warning green.
 
 ### US2. Settle a question once (P1)
 
@@ -40,22 +41,23 @@ produce at most one reminder.
 ### Session 2026-12-22
 
 - Use the same standard as Claude Code and Codex, [cooperative mistake prevention](../../SECURITY.md).
-  No supervisor, launcher, receipts or dedicated workspace. WUWEI checks its own
+  No supervisor, special launcher or dedicated workspace. WUWEI checks its own
   invocation independently of the model's claim. There is no continuous observer.
-- [D3 and D4](research.md#d3) support a per-session check. OpenCode wins over
-  inherited Claude markers. A missing stamp never selects another host.
+- [D3](research.md#d3) identifies OpenCode and [D6](research.md#d6) binds a
+  single-use token to a shell call. Apply the stamp rule only to OpenCode.
+  Keep native planner behavior unchanged. A missing stamp never changes hosts.
 - [D5](research.md#d5) distinguishes skill mentions from slash commands. Install a
   command file so the owner can type exactly `/wuwei-run`.
 - Use [GitHub](contracts/planner-host.md#decisions) for decisions. Retain the owner's
   existing auto-approval policy on live calls. [Seat selection and isolation](../harness-adapters/spec.md)
-  remain separate work, starting with read-only seats.
+  are specified separately in [#1395](https://github.com/taoq-ai/wuwei/pull/1395).
 
 ### Edge Cases
 
 If project configuration is disabled, the command itself may disappear. Treat no
 status as OFF. A missing hook cannot interrupt an idle session or stop a direct
 shell operation. The [admission check](contracts/planner-host.md#admission) defines
-the warning point, the short stale-stamp window and recovery.
+the warning point, the five-second entry limit and recovery.
 
 ## Requirements
 
@@ -63,13 +65,14 @@ the warning point, the short stale-stamp window and recovery.
 
 - FR-001 Install idempotently, preserve local edits and load the shared skill and
   charter in the chosen harness. Restore orientation after compaction.
-- FR-002 Check the current shell call at CLI entry. On loss withdraw only credit
+- FR-002 Check the OpenCode call token at CLI entry. On loss withdraw only credit
   and protected WUWEI operations. Keep jobs, history and resume.
 - FR-003 Rate each [planner shape](contracts/planner-host.md#coverage) against a
   dated measurement. Refuse pre-execution errors and never retry a completed tool
   because of an audit error.
 - FR-004 Keep all binding owner answers on the existing GitHub route.
-- FR-005 Require independent seat evidence, deliver masked reports and bound idle reminders.
+- FR-005 Under OpenCode require a persisted matching post-tool record and independent
+  seat proof before attestation. Deliver masked reports and bound idle reminders.
 - FR-006 Record host and session on every new row, preserve old ledgers and state
   verification limits. Price and test the design per supported pin.
 
@@ -83,7 +86,7 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
 - SC-001 One setup and the two inputs above start a pass. All six planner shapes
   have a cited rating. The live controls have zero forbidden effects.
 - SC-002 Every [loss case](tasks.md#release) yields an OFF signal on the next check,
-  zero protected effects without a fresh stamp and zero cancelled jobs.
+  zero protected effects on unchecked OpenCode calls and zero cancelled jobs.
 - SC-003 No local answer grants authority. A valid GitHub answer survives replay once.
 - SC-004 One report per proved completion, zero attestations on incomplete proof,
   no reminder loop and no cross-session credit in the mixed workspace test.
@@ -93,7 +96,7 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
 | Decision | Why | Revisit when |
 |---|---|---|
 | Start on local Linux arm64 with OpenCode v2.6.6 | The December runs used this setup | Another pin or platform passes the release matrix |
-| Use a plugin and a short stamp check at invocation | B2 shows silent loss and B5 shows a permission race | A supported hook supplies mandatory failure reporting or a shell call ID |
+| Bind each stamp to one command with a token | B2 shows silent loss and B5 shows a permission race | A supported hook supplies mandatory failure reporting or a shell call ID |
 | Give OpenCode markers precedence and clean child environments | D3 found inherited Claude variables and hidden ancestry | A reliable nearest-host identifier exists |
 | Keep GitHub decisions and a distinct writer | B4 found identical events for different respondents | A separate channel can bind an owner to the exact decision |
-| Count only proved seat routes and reserve 230 lines for seats | B6 proves launch and C1 measures a read-only route | The revised seat contract and actual combined count land |
+| Count only proved seat routes and reserve 228 lines for seats | B6 proves launch and C1 measures a read-only route | The revised seat contract and actual combined count land |

@@ -15,7 +15,7 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
 | Session start and resume | detected only | `context` supplies SessionStart orientation, `compaction` restores it and the command requests doctor. OpenCode opens even without hooks [B1][b1], [D2][d2], [D5][d5] |
 | Pre-tool door | refused | Await `execute.before` on raw calls and throw on denial, unreadable input or failure to judge [B2][b2], [D4][d4] |
 | Pre-tool without plugin | detected only | The next CLI check warns. Direct calls can run silently [B2][b2], [D3][d3], [D4][d4] |
-| Protected WUWEI actions without a fresh stamp | refused | The CLI itself withholds approval, intake and merge [D3][d3], [D4][d4] |
+| Protected WUWEI actions without a matching call stamp | refused | The CLI itself withholds approval, intake and merge [D3][d3], [D4][d4], [D6][d6] |
 | Post-tool | detected only | `execute.after` maps result and status to PostToolUse. Never throw or ask for a retry [B4][b4], [D4][d4] |
 | Seat launch | refused | Judge the shell call before it runs. Apply launch checks to recognized seat requests [B2][b2], [B6][b6], [D4][d4] |
 | Native subagent as a credited seat | unsupported | Refuse that launch and child calls. A parent ID proves no role or verdict [B2][b2], [D4][d4] |
@@ -33,45 +33,53 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
    Print the warning in CLI output even when the plugin is absent. A missing CLI,
    missing command or no status means OFF too. Init prints that rule and the
    fallback instruction to ask the session to run the installed doctor directly.
-2. Use the validated hook's host and session for hook work. For a CLI shell,
-   `OPENCODE_SESSION_ID` or `OPENCODE=1` selects OpenCode before inherited
-   `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`. Missing or malformed OpenCode
-   ID means OFF, including when a native stamp exists. Ignore `AI_AGENT` and
-   ancestry. Strip parent harness markers when starting a different seat.
-   Reverse nesting without cleanup can therefore lose credit. Removing every
-   marker defeats detection, as can any deliberate same-user forgery.
-3. After a successful root `execute.before` judgment for a plain foreground
-   `wuwei` invocation, write the local `hook-seen` cache entry immediately before
-   returning success. Key by workspace, host and session. Store the tool call ID,
-   timestamp and digest of the parsed argument vector after the executable.
-   Use the existing shell parser and reject ambiguous matches for stamping.
-   Use the installed executable or `wuwei`, one literal command at the workspace
-   root. No stamp for compounds, wrappers, arbitrary shell activity, a child,
-   a denied call or a different CLI. Refuse on unsafe cache path or write failure.
-4. The Python CLI checks the matching slot at entry, independently of the plugin
-   and model. Require a well-formed call ID, matching arguments and age from zero
-   through five seconds. Clear on read under the existing lock. Clear a leftover
-   on matching after. Never reuse the workspace-wide doctor timestamp. Qualify
-   native doctor stamps by host and session too. Outside a session, report
-   liveness unknown. A delayed permission prompt can require a fresh invocation.
-   In [D4][d4] the CLI could read the stamp. Only the hooks independently
-   know the call ID that joins before to after. A missed cleanup could briefly match an identical
-   overlapping command. Serialize protected calls in the skill. No bearer token
-   or second process mediates effects.
-5. Without a match, warn on every session CLI invocation. Keep reads, ordinary
+2. For hooks use the validated event host and session. For CLI calls use
+   [D3][d3] markers in order. Presence of `OPENCODE_SESSION_ID` or `OPENCODE=1`
+   selects OpenCode even with inherited native markers. A missing or malformed
+   OpenCode ID means OFF. Otherwise use `CLAUDE_CODE_SESSION_ID` or
+   `CODEX_THREAD_ID` for the native caller, unknown for conflicting markers
+   and CLI for a plain terminal. Ignore `AI_AGENT` and ancestry. Identification
+   alone never validates a planner for seat credit.
+   Only OpenCode gets steps 3-6. Claude Code and Codex keep their existing
+   doctor and action policies, including automatic approval, intake and merge.
+   Launch nested harnesses with outer markers stripped in either direction,
+   including `WUWEI_CALL`. When starting either native planner inside OpenCode,
+   clear all OpenCode markers first. Without cleanup the two directions can
+   look identical. An unmanaged mixed shell therefore selects OpenCode and
+   may report OFF. Stripping every marker can defeat detection.
+3. After allowing a single direct root foreground WUWEI command, Python issues
+   a fresh `secrets.token_hex(16)` in its before reply. First write a local
+   `hook-seen` entry keyed by workspace, OpenCode session and token, with call
+   ID, issue time and digest of literal argv after the executable. Use the
+   existing parser, require workspace root and the installed executable or
+   `wuwei`. Never stamp compounds, wrappers, ambiguous input, children, denied
+   calls or other programs. Refuse unsafe paths and write failures.
+   The [forwarder](../plan.md#forwarder) prefixes only that command with
+   `WUWEI_CALL=<token>` ([D6][d6]). Never set a session-wide variable.
+4. At entry pop the variable before starting children. Under the existing
+   lock consume only its slot once. Require the exact token format, valid
+   call ID, session and argv match and age 0 through 5 seconds. Never search
+   by arguments or accept a doctor timestamp. Clear matching leftovers on
+   after and prune expired entries on issuance. Parallel calls have distinct
+   slots. A missed after cannot lend a stamp to an untagged retry. The token
+   correlates calls and offers no protection against deliberate same-user
+   forgery. A delayed permission prompt can require a new invocation.
+5. Without a match, warn on every OpenCode CLI invocation. Keep reads, ordinary
    planning and job inspection available. Disable the `auto` branch on both
    `plan add` (including batch) and `plan view`. Refuse `watch --shepherd`
    before dispatch. Skip answer intake on normal watch, `--record`, `--due`
-   and `--wait`, including deferred writes in `_due`. Check the original stamp
-   time again before applying queued replies. After expiry let a wait signal
-   pending work for a new foreground watch. Never accept a local `--extend`
+   and `--wait`, including deferred writes in `_due`. Recheck the original issue
+   time before each queued write. On expiry warn OFF and leave replies pending.
+   Let a wait signal work for a new foreground watch. Never accept a local `--extend`
    as an owner answer. Run initial setup outside OpenCode. Refuse an in-session
    init without a match before it can import legacy approvals or attestations.
-6. Loss becomes visible on the next WUWEI invocation, never by polling while
+6. Loss becomes visible on the next unchecked WUWEI invocation, never by polling while
    idle. Direct Git or API operations may escape and gain no WUWEI check.
    Only a live hook judges direct merge and auto-merge requests or credits a
-   gate. A check cannot recall an already dispatched operation. Keep earlier
-   evidence, jobs, session and resume intact. Restore the plugin and run
+   gate. A checked call can finish past five seconds. Expiry governs entry
+   and queued intake. It cannot recall a dispatched operation or set the seat
+   completion deadline. Keep earlier evidence, jobs, session and resume intact.
+   Restore the plugin and run
    `/wuwei-run` again. A new checked call restores eligibility for that call.
    Never backfill an unwitnessed gate from history.
 
@@ -127,21 +135,44 @@ messages and local forms for every decision. Chat can give nonbinding context.
 [B6][b6] supports background work and later readback. Apply shared seat selection,
 lane, item, duplicate, andon, role and acceptance checks before recognized launches.
 A shell can start other programs, which acquire no seat identity by naming a role.
-For credited reviews require a direct foreground invocation and an untruncated
-result with confirmed exit zero. Record the allowed before with call ID, time,
-role, item, head and command and brief digests. Join once to a successful after
-in the same workspace, host, session and call. Require the exact command and a
-unique child whose first task matches the brief and whose final report matches
-the observed result within that interval. A detached start is only a start. Missing
-after, ambiguous output, lost proof or a bare result file leaves the gate open.
+
+For credit, persist the allowed foreground launch with workspace, host, session,
+call ID, time, role, item, head, command and brief digests. For `wuwei seat`,
+hash the private brief before dispatch and require the checked CLI to match
+those bytes and the call ID from its consumed stamp. Bind the exact assignment
+separately ([D6][d6]).
+
+Persist the matching successful `execute.after` post-tool record before granting
+credit. Match workspace, host, root session, call ID and command. Require
+confirmed zero exit, a complete untruncated result and one child matching the
+brief and result within the interval. Under the planner lock consume this pair
+once. A detached start, missing after, failed persistence,
+ambiguous proof or a result file alone leaves the gate open.
+
+When the planner is hosted in OpenCode, `wuwei seat` reports only and writes no
+attestation. For [#1395](https://github.com/taoq-ai/wuwei/pull/1395) it stages
+the masked candidate privately and returns only a bounded job and digest receipt.
+Match both to the captured job and post-tool output before publishing a verdict
+or releasing a builder result. Discard expired or orphaned candidates.
+Builders earn no gate credit.
+
+Both native child proofs and the staged seat route use [`hook._verdict_problem`][hook]
+as the single `attest` writer after the join. Keep top-level planner `host` and
+`session`. In `data`, bind `agent` to the job in `seat.started` and `source` to the
+child harness (`opencode` for #1395). Record `role`, `gate`, `item`, `pr`, full
+`head`, relative `path`, `sha256`, `verdict` and `confidence` with the existing
+model, effort and finding fields.
+A missing after leaves zero new `attest` rows even if the child succeeded.
 
 | Gate harness | Proof in addition to the parent join |
 |---|---|
 | Claude Code | `claude -p` with explicit new session ID and matching sentinel agent. Reuse [the native reader][hook] for account-root transcript, cwd, first brief, agent, time bounds and final assistant report |
 | Codex | `codex exec` with structured output identifying a fresh root thread. Reuse the rollout checks for unique account path, cwd, first task, time, last own final answer and file writes. Require completion matching the result. No assumption of a Claude companion job |
-| OpenCode | Use only the [separate seat design](../../harness-adapters/spec.md) when it can prove a protected verdict hand-off. The [C1 read-only run](../research.md#a-and-c) supplies report text only. Until then no OpenCode gate credit |
+| OpenCode | Require the qualified boxed seat capture and exclusive publication in #1395. The [C1 read-only run](../research.md#a-and-c) supplies report text only |
 
-Qualify each completion shape before enabling it. Check exact final verdict line,
+Qualify each completion shape before enabling it. Require the exact final verdict
+path line for native reports. For #1395 the planner supplies the path internally
+after exclusive publication and readback of the masked bytes. Check
 role, item, quotes, PR, head, timing, file hash and rewrite rules through
 `_verdict_problem`. Keep a masked report once through `_keep_report`. Return it
 via `deliver` at root Stop, never discard it on a before callback that cannot
@@ -181,3 +212,4 @@ validity. Evidence still rechecks the head and file.
 [d3]: ../research.md#d3
 [d4]: ../research.md#d4
 [d5]: ../research.md#d5
+[d6]: ../research.md#d6

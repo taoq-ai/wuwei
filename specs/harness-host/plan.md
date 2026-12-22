@@ -5,8 +5,8 @@
 ## Summary
 
 Keep OpenCode's normal UI. A small project plugin forwards calls to the existing
-Python doors. The CLI checks a session stamp, the ledger identifies the caller
-and GitHub supplies owner answers. [B2, B5 and D1-D4](research.md) explain why
+Python doors. The OpenCode CLI call consumes a single-use stamp. The ledger
+identifies the caller and GitHub supplies owner answers. [B2, B5 and D1-D6](research.md) explain why
 a second client, a permission veto and periodic probes add little here.
 
 ## Technical Context
@@ -100,16 +100,16 @@ export default { id: "wuwei", async setup(ctx) {
     })
     const r = JSON.parse(out)
     if (r?.kind !== kind || r.ok !== true || typeof r.text !== "string") throw Error()
+    if (r.token !== undefined && (kind !== "before" || tool !== "shell" || r.text ||
+        typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token))) throw Error()
+    if (r.token) input.command = `WUWEI_CALL=${r.token} ${input.command}`
     return r.text
   }
   await ctx.tool.hook("execute.before", async e => {
     const reason = await send("before", e).catch(() => "WUWEI doors are OFF. Hook failed.")
     if (reason) throw Error(reason)
   })
-  const audit = fn => async e => {
-    try { await fn(e) }
-    catch { try { console.warn("WUWEI audit unavailable") } catch {} }
-  }
+  const audit = fn => e => fn(e).catch(() => { try { console.warn("WUWEI audit unavailable") } catch {} })
   await ctx.tool.hook("execute.after", audit(e => send("after", e)))
   for (const kind of ["context", "compaction"]) await ctx.session.hook(kind, audit(async e => {
     e.system.push({type: "text", text: await send(kind, e)})
@@ -128,6 +128,9 @@ native pass. Emit one JSON object with matching `kind`, `ok: true` and string
 `text` only after a successful decision. For before, empty text permits a pass
 or note. Nonempty text is a masked refusal, including an unresolved ask. A failure
 to judge produces no success object. Audit-only stderr does not change a decision.
+Only a stamped pass includes `token`. Apply the assignment to that shell input
+alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
+launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.
 For other events return context or reminder text, otherwise an empty string.
 Qualify session lookup, event fields, CLI transport and timeouts on the real pin.
@@ -143,18 +146,23 @@ only in their own allocation.
 |---|---|---:|---:|---:|
 | H1 | Init, flag, command, skills and printed advice | 24 | 0 | 24 |
 | H2 | Caller identity, ledger tags and session keys | 15 | 0 | 15 |
-| H3 | Stamp, doctor and CLI refusal paths | 27 | 0 | 27 |
+| H3a | Issue and consume call stamps, expire leftovers, doctor | 17 | 0 | 17 |
+| H3b | Guard immediate and deferred CLI effects | 10 | 0 | 10 |
 | H4 | Forwarder and strict event dispatch | 15 | 36 | 51 |
 | H5 | Payload mapping, config protection and decisions | 34 | 0 | 34 |
 | H6 | GitHub routing and single-login warning | 5 | 0 | 5 |
-| H7 | Parent call join and existing child proofs | 30 | 0 | 30 |
+| H7a | Adapt Claude Code transcript proof | 6 | 0 | 6 |
+| H7b | Adapt Codex rollout proof | 8 | 0 | 8 |
+| H7c | Persist parent completion and join once to qualified proofs | 16 | 0 | 16 |
 | H8 | Context, reports and idle | 10 | 0 | 10 |
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
 | Total | Planner host | 160 | 36 | 196 |
 
-Use the post-#1394 planning baseline. 4,374 + 196 = 4,570. The remaining 230
-lines take read-only seats and harness selection to 4,800 exactly. The checkout
-still tests 4,400. Recount at each step. If estimates slip, trim supported routes
+Use the post-#1394 planning baseline. 4,374 + 196 = 4,570. Add 228 lines
+for [#1395](https://github.com/taoq-ai/wuwei/pull/1395), including candidate
+staging and shared verdict publication. The combined estimate is 4,798
+with two lines to spare under 4,800.
+The checkout still tests 4,400. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,
 existing jobs and local edits.
