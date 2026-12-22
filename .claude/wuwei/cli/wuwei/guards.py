@@ -119,7 +119,9 @@ def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also
     except (OSError, subprocess.SubprocessError):
         return failed
 
+CD_PUSH = re.compile(r'\s*((cd|pushd)\s+\S+\s*&&\s*)+(env|git)\b[^;&|()\n]*')  # a cd that surely ran, in the shell of the push
 def _enter(folder, path):  # where cd, env -C or git -C leads on this OS; Git Bash spells C:/x as /c/x
+    path = os.path.expanduser(path)
     return os.path.join(folder, re.sub('^/([A-Za-z])(/|$)', r'\1:/', path) if os.name == 'nt' else path)
 
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
@@ -277,7 +279,7 @@ def push_credit(cwd, remote):
                            f"and push again. If the fetch succeeded and {sha} is still named, it is on no branch of {remote}. "
                            "If unpublished elsewhere, amend the tip or reword the earlier commit."), 'commit': sha}
 
-def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
+def git_push(root, args, cwd, seat=False, remote='', start=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
     operands, named = [v for n, v in flags if not n], [n for n, v in flags if n]  # parse-options takes a unique prefix: --mirr is --mirror
     if any(a.startswith('--force') or re.match('-[^-]*f', a) for a in args) or any('mirror'.startswith(n) for n in named):  # git reads a cluster letter by letter: -4f, -qf6, -fo=x
@@ -290,8 +292,9 @@ def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): t
     name = (operands or [v for n, v in flags if n in ('rep', 'repo')][-1:] or [''])[0] or ''
     name = name if re.fullmatch(r'[\w][\w.-]*', name) else 'origin'
     deletes_only = deleting or refspecs and all(re.fullmatch(':[^:]+', r) for r in refspecs)
-    if cwd and not deletes_only and (found := push_credit(cwd, name)):
-        return found
+    for folder in dict.fromkeys(filter(None, (cwd, start))) if not deletes_only else ():
+        if found := push_credit(folder, name):
+            return found
     # rev-parse reads no word after one it cannot resolve, where git push fails too; tag, ^x and globs are not sources. A ref named --
     words = [r for r in refspecs if not re.search('^\\^|[:*]', r) and r != 'tag']  # is read per worktree and only plumbing writes one: refused
     if (read := _sources(cwd, words)) is None:
@@ -646,7 +649,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
         if program in ('cd', 'pushd', 'popd'):
             directory = _enter(directory, argv[1]) if len(argv) == 2 and directory and argv[1] != '-' else ''
         if program == 'env' and directory:
-            once = next((_enter(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v), None)
+            once = ([_enter(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v] or [None])[-1]  # env takes the last
         if program in ('git', 'git-clean'):
             rest, i, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
             while i < len(rest) and rest[i].startswith('-'):  # git 2.43's options (git.c): the first steering -c or other word is odd, an alias -c wins
@@ -662,7 +665,8 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return deny(LEDGER_DENIED)
             if rest[i:i + 1] and rest[i] in ('commit', 'merge', 'cherry-pick', 'revert', 'am') and (found := credit_flags(here, rest[i + 1:], rest[i])):
                 return found
-            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command))) and (
+            if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command),
+                                                                       '' if directory == cwd or CD_PUSH.fullmatch(command) else cwd)) and (
                     'commit' in found or not scratch(cwd, rest[:i], rest[i + 1:], command)):
                 return found
         if seat and program in ('git', 'cp'):

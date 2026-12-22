@@ -3395,6 +3395,21 @@ def test_credit_follows_a_folder_change_by_the_rules_of_the_os(path, unix, windo
     assert guards._enter('/a', path) == (windows if os.name == 'nt' else unix)
 
 
+@pytest.mark.parametrize('command', ['env -C {c} -C {bad} git push origin feature', 'git -C {c} -C ~/bad push origin feature', '(cd {c}); git push origin feature',
+                                     'false && cd {c}; git push origin feature', 'cd {c} | true; git push origin feature', 'bash -c "cd {c}" && git push origin feature'])
+def test_credit_is_read_where_the_push_may_run(root, ahead, monkeypatch, command):
+    """Gate at 74e1cc5: a folder change the push never saw led WUWEI to a clean history."""
+    bad = ahead / 'bad'
+    subprocess.run(['git', 'clone', '-q', str(ahead / 'c'), str(bad)], check=True, capture_output=True)
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x\n\nGenerated with Codex'], cwd=bad, check=True)
+    monkeypatch.setenv('HOME', str(ahead))
+    monkeypatch.setenv('USERPROFILE', str(ahead))
+    (ahead / 'c' / '~' / 'bad').mkdir(parents=True)
+    command = command.format(c=(ahead / 'c').as_posix(), bad=bad.as_posix())
+    assert 'Generated with' in guards.bash(root, command, str(bad), 's')['reason']
+    assert guards.bash(root, f"cd {(ahead / 'c').as_posix()} && git push origin feature", str(bad), 's') is None  # the push surely runs in the clean one
+
+
 def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=tmp_path, text=True).strip()
