@@ -1,5 +1,5 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import datetime, hashlib, html, json, os, re, shlex, sys, time
+import contextlib, datetime, hashlib, html, json, os, re, shlex, sys, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -633,8 +633,12 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             continue  # a Stop leaves an unrecorded answer to the next call, so its note never blocks the stop (#1231)
         if (lock := ws._cached(root, 'answers', '.lock')) is None:
             continue
-        # Answers before plan and ledger. A lock timeout leaves the pending file for the next call.
-        with open(lock, 'a+', encoding='utf-8') as handle, ws._locked(handle):
+        # Answers before plan and ledger. A busy lock leaves the pending file for the next call.
+        with open(lock, 'a+', encoding='utf-8') as handle, contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(ws._locked(handle, wait=False))
+            except OSError:
+                continue
             try:
                 ws.take(root, path)  # of two racing hooks, one records the answer
             except OSError:

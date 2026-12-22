@@ -4045,7 +4045,7 @@ def test_concurrent_answer_replay(root, monkeypatch):
         hook.handle(root, 'PostToolUse', dict(payload, **change))
     installed(ASK, ASK_FLOW)
     paused, resume = Event(), Event()
-    record, lock = hook._answers, ws._locked
+    record = hook._answers
 
     def pause_first(*args):
         if not paused.is_set():
@@ -4053,30 +4053,66 @@ def test_concurrent_answer_replay(root, monkeypatch):
             assert resume.wait(10)
         return record(*args)
 
-    def signal_waiter(handle):
-        if paused.is_set() and Path(handle.name).name == 'answers.lock':
-            resume.set()
-        return lock(handle)
-
     monkeypatch.setattr(hook, '_answers', pause_first)
-    monkeypatch.setattr(ws, '_locked', signal_waiter)
+    read = {'session_id': ASK['session_id'], 'turn_id': 't', 'tool_name': 'Read'}
     with ThreadPoolExecutor() as pool:
         first = pool.submit(planner_read, root)
-        assert paused.wait(10)
-        hook.handle(root, 'PreToolUse', {'session_id': ASK['session_id'], 'turn_id': 't', 'tool_name': 'Read'})
-        answer(root, REAL_Q, 'No')
-        resume.set()  # without the lock the delayed writer now repeats Yes after the correction
+        try:
+            assert paused.wait(10)
+            pending_file, = (root / ws.DIR / 'cache').glob('answer-*.json')
+            pool.submit(hook.handle, root, 'PreToolUse', read).result(timeout=4)
+            assert pending_file.exists()
+            assert not kinds(root) and not ws.rows(root, 'ruling')
+        finally:
+            resume.set()
         first.result()
+    answer(root, REAL_Q, 'No')
+    hook.handle(root, 'PreToolUse', read)
+    assert not pending_file.exists()
     assert [r['data']['answer'] for r in ws.rows(root, 'ruling')] == ['Yes', 'No']
+
+
+def test_stop_returns_while_another_answer_waits_for_the_plan(root, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW[:1]))
+    installed(ASK, ASK_FLOW)
+    waiting, approve = Event(), plan.approve
+
+    def approving(*args, **kwargs):
+        waiting.set()
+        return approve(*args, **kwargs)
+
+    monkeypatch.setattr(plan, 'approve', approving)
+    with ThreadPoolExecutor() as pool:
+        with plan.lock(root):
+            writer = pool.submit(answer, root, 'plan: approve digest 000000000000', 'Yes')
+            assert waiting.wait(10)
+            pool.submit(stop_at, root, ASK['session_id']).result(timeout=4)
+            assert not writer.done()
+        writer.result()
+    planner_read(root)
+    assert [r['data']['answer'] for r in ws.rows(root, 'ruling')] == ['Yes']
+    assert not ws.rows(root, 'hook.error')
+
+
+def test_recording_error_reaches_the_hook(root, monkeypatch):
+    def fail(*args):
+        raise OSError('record failed')
+
+    monkeypatch.setattr(hook, '_answers', fail)
+    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
+    assert ws.rows(root, 'hook.error')
 
 
 def test_busy_answer_lock_leaves_pending_for_retry(root, monkeypatch):
     lock = ws._locked
 
-    def busy(handle):
+    def busy(handle, wait=True):
         if Path(handle.name).name == 'answers.lock':
             raise OSError('stayed locked')
-        return lock(handle)
+        return lock(handle, wait=wait)
 
     with monkeypatch.context() as patch:
         patch.setattr(ws, '_locked', busy)

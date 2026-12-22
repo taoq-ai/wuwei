@@ -213,15 +213,15 @@ def ledger(root):
     return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
-def _locked(handle):
+def _locked(handle, wait=True):
     if os.name != 'nt':
-        fcntl.flock(handle, fcntl.LOCK_EX)  # released when the handle closes
+        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)  # released when the handle closes
         yield
         return
-    for _ in range(3):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
+    for _ in range(3 if wait else 1):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
         os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
         with contextlib.suppress(OSError):
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
             break
     else:
         raise OSError(f'{handle.name} stayed locked; retry once the other WUWEI process ends')
