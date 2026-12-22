@@ -4,12 +4,12 @@
 Checks cover the written design only.
 
 - [x] CHK001 Each story has observable acceptance cases and explicit exclusions.
-- [x] CHK002 The [plan](../plan.md) compares safety, cost, usefulness, upstream assumptions and a zero-tool fallback.
-- [x] CHK003 The [contract](../contracts/harness-adapter.md) maps eight shapes and rates each route with [dated evidence](../research.md#measurements-2026-12-22).
-- [x] CHK004 The reader profile names three tools, live inventory tests, helper settings, sibling export and kernel requirements.
-- [x] CHK005 Arch credit requires supplied measurements, bound launch, successful final message and exclusive planner publication.
-- [x] CHK006 Proc, network, model key and judgment limits are explicit.
-- [x] CHK007 Claude Code and Codex retain planner duties, selection, answer checks and reminders. Bash requires a string.
-- [x] CHK008 Boxed output has import checks and no gate credit. Executing reviewers have separate reopening tests.
+- [x] CHK002 The [plan](../plan.md) compares same-account risks and states the credit standard.
+- [x] CHK003 The [contract](../contracts/harness-adapter.md) maps eight shapes and rates both routes with citations.
+- [x] CHK004 Every seat requires a qualified box. The inventory and refusal tests cover all five roles.
+- [x] CHK005 Gate credit requires a bound launch, live stop, OpenCode post-tool proof and exclusive planner file.
+- [x] CHK006 The [Linux example](../podman.md) names relay, disclosure, resource and teardown limits.
+- [x] CHK007 Selection, typed Bash, owner decisions and reminders retain independent tests.
+- [x] CHK008 Builder publication requires strict ancestry and a receiving comparison including absence.
 - [x] CHK009 [Analysis](../analysis.md) traces each requirement to [tasks](../tasks.md) and outcomes.
-- [x] CHK010 Stage 1 fits alongside the host and ships without stage 2. Configuration cannot enable execution.
+- [x] CHK010 One shared estimate covers the full release. Provider tests and a confirmed four-gate merge are required.

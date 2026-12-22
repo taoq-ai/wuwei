@@ -237,7 +237,8 @@ race. Stopping the process that owned the server stopped the session.
   and effort. A high variant reached the provider request. Stdin delivered the brief.
   Omitting `--title` sent the brief again to name the session.
 - C1 helper trace. A cold grep downloaded ripgrep, Git on PATH ran discovery and three
-  local providers probed loopback by default. With the [profile switches](plan.md#reader-profile)
+  local providers probed loopback by default. With project config, watcher, model fetch, local provider plugins,
+  snapshots, LSP, formatter and updates disabled, pinned rg and Git off PATH,
   only the provider and run server received connections. No snapshot, watcher, language
   server, formatter, pty runtime or npm process was observed with those settings.
 - C2. The harness rejected external home, state and proc reads. With its path rule opened
@@ -266,3 +267,24 @@ of the headless seat.
 
 [first-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
 [acp-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
+
+## Publication replay
+
+On 2026-12-22 Git 2.43.0 pushed a full OID to one branch of a disposable local
+bare repository. A trusted pre-push hook required one row matching new OID,
+destination and advertised old OID (forty zeros for creation). Creation and
+fast-forward succeeded. Creation at the assigned base before push and a no-op
+with no update row failed in the hook. In separate runs the test advanced the
+destination to an intermediate ancestor or created it at the base from inside
+the hook after advertisement. Both pushes failed at the receiver's ref lock.
+This exercises [the transaction](contracts/harness-adapter.md#publication) on
+local Git only. The import checks and production transport still need B2.
+
+## Scope of the evidence
+
+C1 measured three readers. C4 measured an auto-approved builder. Neither measured
+the combined four-tool profile, a gate's output channel under execution, the
+[reference command](podman.md) or live OpenRouter behavior. The [credit standard](plan.md#credit-standard)
+is a comparison with existing gate guarantees. A2 remains a warning against
+claiming hostile-code attribution. Run [both live suites](tasks.md#release-checks)
+before enabling any pin.
