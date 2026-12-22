@@ -182,7 +182,8 @@ create) while [ "$1" != --name ]; do shift; done
   : > "$FAKE/creating"; test -z "$STALL" || read -r _ < "$STALL"
   sleep "${SLOW:-0}"; : > "$FAKE/$2"; : > "$FAKE/made"; exit "${CREATED:-0}" ;;
 start) read -r brief
-  test -z "$MONITOR" || { setsid sleep "$MONITOR" </dev/null >/dev/null 2>&1 & }  # as the engine's monitor: a session of its own
+  test -z "$MONITOR" || { setsid sh -c ': > "$FAKE/apart"; exec sleep "$MONITOR"' </dev/null >/dev/null 2>&1 &
+    while [ ! -e "$FAKE/apart" ]; do sleep 0.01; done; }  # as the engine's monitor: a session of its own
   echo '{"type":"step_start"}'; test -z "$LATE" || exec sleep "$LATE"
   case $brief in end*) unlink "$box"; exit "${brief#end}" ;; esac
   while [ -e "$box" ]; do sleep 0.05; done; exit 137 ;;
@@ -669,6 +670,43 @@ def test_a_child_of_the_launcher_has_the_exit_code_of_its_command_or_126():
     for share, sees in (('shared', 0), ('apart', 1)):  # the command looks for the descriptor of the claim
         assert box.child(('sh', '-c', f'test -e /proc/self/fd/{held}'), [held], share=share).returncode == sees
     os.close(held)
+
+
+def test_a_child_that_cannot_start_leaves_no_descriptor(monkeypatch):
+    """A sweep at the host's limit of processes goes on with the next job, so a failed start must not use up its descriptors."""
+    box, before = box_rig.load('box'), len(os.listdir('/proc/self/fd'))
+
+    def busy(*_, **__):
+        raise BlockingIOError(11, os.strerror(11))
+    monkeypatch.setattr(box.subprocess, 'Popen', busy)
+    for _ in range(3):
+        with pytest.raises(BlockingIOError):
+            box.child(('true',), [])
+    assert len(os.listdir('/proc/self/fd')) == before
+
+
+def test_a_blocked_alarm_does_not_hold_back_the_deadline():
+    box, start = box_rig.load('box'), time.time()
+    kept = signal.pthread_sigmask(signal.SIG_BLOCK, box.SIGNALS)
+    try:
+        assert box.child(('sleep', '20'), [], 1).returncode == 126 and time.time() - start < 5
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, kept)
+
+
+def test_a_removal_has_one_deadline_for_all_its_steps(tmp_path, monkeypatch):
+    box, limits = box_rig.load('box'), []
+    monkeypatch.setattr(box, 'LIMIT', 1)
+    monkeypatch.setattr(box, 'child', lambda words, held, limit, **_: limits.append(limit) or time.sleep(0.6))
+    assert not box.remove(tmp_path, [], boxed=False)
+    assert len(limits) == 2 and limits[0] <= 1 and limits[1] <= 0.4
+
+
+def test_a_client_that_ignores_its_children_still_gets_the_exit_code(standin):
+    standin.env['CREATED'] = '3'
+    job = standin.prepare()
+    code, out, _ = standin.call(*standin.run_words(job), preexec_fn=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+    assert code == 1 and not out and not standin.boxes() and not (standin.jobs / job).exists()
 
 
 MIDDLE = """import os, subprocess, sys, time

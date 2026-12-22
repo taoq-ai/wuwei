@@ -19,7 +19,8 @@ ENGINE = {'CONTAINERS_CONF': '/dev/null', 'CONTAINERS_CONF_OVERRIDE': '/dev/null
 # The leader of a process group runs one command and answers for the whole group. SIGTERM goes on to the group, and the
 # kernel sends it too when the parent is lost. SIGKILL follows five seconds later or at the deadline, whichever is first.
 # The wrapper never ends by itself: it reports the exit code of its command and waits, and its parent kills the whole
-# group. A lost parent, a SIGTERM or the deadline make the wrapper do that. No tool of the host is involved.
+# group. A lost parent, a SIGTERM or the deadline make the wrapper do that, whatever signals the caller had blocked. No tool
+# of the host is involved.
 BOUND = """import ctypes, os, signal, subprocess, sys
 kill = lambda *_: os.killpg(0, signal.SIGKILL)
 def end(*_):
@@ -29,7 +30,8 @@ def end(*_):
 sys.excepthook = kill
 signal.signal(signal.SIGALRM, kill)
 signal.signal(signal.SIGTERM, end)
-signal.setitimer(signal.ITIMER_REAL, int(sys.argv[2]))
+signal.pthread_sigmask(signal.SIG_SETMASK, ())
+signal.setitimer(signal.ITIMER_REAL, float(sys.argv[2]))
 ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 if os.getppid() != int(sys.argv[1]):
     kill()
@@ -79,24 +81,29 @@ def child(words, held, limit=120, end=None, share='shared', **options):
     group. When the wrapper has reported or is gone, its whole group is killed. Returns the process with the exit code of
     the command, or 126 when there is none."""
     said, say = os.pipe()
-    wrapped = (sys.executable, '-I', '-c', BOUND, str(os.getpid()), str(limit), share, str(say)) + words
-    process = subprocess.Popen(wrapped, pass_fds=[*held, say], process_group=0, **options)
-    os.close(say)
-    over = [said, os.pidfd_open(process.pid)]  # the report of the wrapper, and its end without one
+    over = [said]  # the report of the wrapper, and below its end without one
     try:
-        while not select.select(over, [], [], 0.2)[0]:
-            if end:
-                watch()
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            if end and not select.select(over, [], [], 0)[0]:
-                os.killpg(process.pid, end)
-            select.select(over, [], [])
-            os.killpg(process.pid, signal.SIGKILL)  # the wrapper is there or not yet reaped, so this is its group
-        code = os.read(said, 20) if select.select([said], [], [], 0)[0] else b''
+        try:
+            wrapped = (sys.executable, '-I', '-c', BOUND, str(os.getpid()), str(limit), share, str(say)) + words
+            process = subprocess.Popen(wrapped, pass_fds=[*held, say], process_group=0, **options)
+        finally:
+            os.close(say)
+        over.append(os.pidfd_open(process.pid))
+        try:
+            while not select.select(over, [], [], 0.2)[0]:
+                if end:
+                    watch()
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                if end and not select.select(over, [], [], 0)[0]:
+                    os.killpg(process.pid, end)
+                select.select(over, [], [])
+                os.killpg(process.pid, signal.SIGKILL)  # the wrapper is there or not yet reaped, so this is its group
+            code = os.read(said, 20) if select.select([said], [], [], 0)[0] else b''
+            process.wait()
+    finally:  # also when no process could be started: a sweep goes on with the next job
         for item in over:
             os.close(item)
-        process.wait()
     process.returncode = int(code or 126)
     return process
 
@@ -113,14 +120,15 @@ def unbox(name, held):
 
 def remove(root, held, boxed=True):
     """The box first and the folder last, so that a sweep still finds what is left. True when both are gone."""
+    until = time.monotonic() + LIMIT  # for all of it: the claim is held meanwhile
     if boxed and not unbox('seat-' + root.name, held):
         return False
     # a box may have left closed folders and any depth, width or length of path. find opens each closed folder before it
     # goes in, and neither tool follows a link. rm comes once more for a file that the relay's thread wrote meanwhile
     opened = ('find', root, '-type', 'd', '!', '-perm', '-u=rwx', '-execdir', 'chmod', 'u+rwx', '{}', ';')
     for words in (opened, ('rm', '-rf', root), ('rm', '-rf', root)):
-        if os.path.lexists(root):
-            child(words, held, LIMIT, env={'PATH': '/usr/bin:/bin'}, stderr=subprocess.DEVNULL)
+        if os.path.lexists(root) and (rest := until - time.monotonic()) > 0.01:
+            child(words, held, rest, env={'PATH': '/usr/bin:/bin'}, stderr=subprocess.DEVNULL)
     return not os.path.lexists(root)
 
 
@@ -319,17 +327,19 @@ def relay(root, cfg, model, key):
                 conn.close()
 
         def answer(self, response):
-            text, ended, routes = '', False, []
+            text, ends, routes = '', set(), []
             try:
                 for line in response:
                     event = json.loads(line[5:]) if line.startswith(b'data:') and line[5:].lstrip()[:1] == b'{' else {}
                     choices = event.get('choices') or []
                     more = [delta for delta in (choice.get('delta') or {} for choice in choices) if delta.get('content') or delta.get('tool_calls')]
-                    if len(choices) > 1 or any(choice.get('index') for choice in choices) or ended and more:
+                    if len(choices) > 1 or any(choice.get('index') for choice in choices) or 'stop' in ends and more:
                         raise ValueError('more than one answer')  # OpenRouter's last chunk repeats the end with an empty delta
+                    ends |= {choice['finish_reason'] for choice in choices if choice.get('finish_reason')} | ({'error'} if event.get('error') else set())
+                    if len(ends) > 1:
+                        raise ValueError('more than one end')
                     for choice in choices:
                         text += (choice.get('delta') or {}).get('content') or ''
-                        ended |= choice.get('finish_reason') == 'stop'
                     if key.encode() in line or key in text:
                         raise ValueError('key reflected')
                     if 'openrouter_metadata' in event:  # which provider served the request
@@ -338,7 +348,7 @@ def relay(root, cfg, model, key):
             finally:
                 with open(root / 'route', 'a') as record:  # host-only, as final: one line per answer
                     record.write(json.dumps(routes) + '\n')
-            if ended:  # host-only: the box has no path to this file. A pair of escapes may come in two pieces
+            if ends == {'stop'}:  # host-only: the box has no path to this file. A pair of escapes may come in two pieces
                 text = text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace')
                 (root / 'final').write_text(sha(text.encode()))
 
@@ -452,5 +462,6 @@ if __name__ == '__main__':
     if len(words) not in counts:
         stop('usage: box prepare <job> <role> <repository> <base> <head> <brief-sha256> <config> [<data>]\n'
              '       box <job> <profile> <role> <head> <model>\n       box sweep [<seconds>]')
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)  # a client that ignores it would make every exit code 0
     call(*words)
     os._exit(0)  # at once: a kill after the commit leaves the folder to sweep

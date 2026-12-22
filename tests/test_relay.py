@@ -182,8 +182,10 @@ def choices(*pairs):
 
 
 @pytest.mark.parametrize('raw', [choices((0, 'A'), (1, 'B')), choices((0, 'A')) + choices((1, 'B')), choices((1, 'B')), choices((0, 'A'), (0, 'B')),
-                                 choices((0, 'A')) + choices((0, 'B')), choices((0, 'A')) + CALL])
-def test_an_answer_with_more_than_one_choice_has_no_digest(relay, raw, capfd):
+                                 choices((0, 'A')) + choices((0, 'B')), choices((0, 'A')) + CALL,
+                                 *(choices((0, 'A')) + choices((0, '')).replace(b'stop', end) for end in (b'length', b'error', b'tool_calls')),
+                                 choices((0, 'A')) + b'data: {"error": {"code": 502}, "choices": []}\n\n'])
+def test_an_answer_with_more_than_one_choice_or_end_has_no_digest(relay, raw, capfd):
     relay.model.raw = raw
     relay(RECORDED)
     assert final(relay) is None and capfd.readouterr().err == 'relay: answer cut, ValueError\n'
