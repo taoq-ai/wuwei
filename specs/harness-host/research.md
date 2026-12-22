@@ -143,3 +143,19 @@ entries passed and all 20 replays failed.
 These controls simulated missing issuance and cleanup. They measured neither
 live removal during overlap nor WUWEI writes, UI prompt timing, seat credit or
 a latency distribution. Repeat with the installed CLI in the [release matrix](tasks.md#release).
+
+## E1
+
+On 2026-12-22, a 135-second shell command on v2.6.6 moved to the background
+at the default 120 seconds in both the interactive UI and standalone run.
+`execute.after` fired once, at the move. Its status was `completed`, yet
+`result.metadata.status` was `running`, `metadata.exit` was absent and
+`result.output.exitCode` was null. The later exit 3 reached `shell.exited`
+and a synthetic message. Neither produced a second after callback.
+Explicit `background: true` gave the same early callback.
+
+Beside two background jobs a short foreground call returned its full receipt,
+completed metadata and zero in both exit fields. A control exiting 3 also had
+outer status `completed`, with 3 in both fields. These shell controls explain
+why the [seat contract](contracts/planner-host.md#seats-and-stop) requires a
+separate join. The installed seat commands still need [qualification](tasks.md#release).

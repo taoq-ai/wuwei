@@ -20,8 +20,9 @@ Test with pytest, a stub plugin context, fake GitHub and a real terminal per pin
 
 [Principle I](../../.specify/memory/constitution.md) governs `cli/`, which stays
 stdlib Python. The dependency-free harness file lives outside it. No language
-exception or process amendment is needed there. Before shipping runtime, reflect
-the approved **combined** 4,800 cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
+exception or process amendment is needed there. The approved 4,800 cap covers both designs.
+Resolve the single `scope:` question in [#1395](https://github.com/taoq-ai/wuwei/pull/1395)
+before shipping runtime. Reflect the agreed cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
 and the physical-line test in `tests/test_setup.py`. Update the Python-only wording
 in AGENTS.md and §11 to include exactly one JS forwarder in the budget. Document the additional refusals in §§7-8 under III.
 Keep II, IV, V and VII intact through evidence reuse, existing decision classes,
@@ -31,11 +32,10 @@ test first and least privilege. This proposal changes none of those files.
 
 The seven files here specify the change. Future code extends `cli/wuwei/setup.py`,
 `__main__.py`, `ws.py`, `hook.py` and `guards.py`, with one template in the signed
-release under `hooks/wuwei.js`. Reuse the [seat selection rules](../harness-adapters/spec.md#seat-harness-selection).
-This design supplies `opencode` where that proposal currently returns `unknown`.
-A role and tier override a role default, then owner standards apply, then the
-current host. Record any explicitly authorized fallback. Leave unsupported seats
-waiting. Never silently change the model or the planner.
+release under `hooks/wuwei.js`.
+In this release every seat uses the planner's own harness. A missing capability
+leaves the seat waiting. Defer H7a (Claude Code) and H7b (Codex) under OpenCode,
+including their long-call proofs. Keep existing native planners unchanged.
 
 ### Installation
 
@@ -55,7 +55,8 @@ logins, owner instructions and OpenCode configuration untouched.
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
 If missing, failed or OFF, say "WUWEI doors are OFF" and stop this pass.
 Load the wuwei-run skill and follow it here. Use GitHub for owner decisions.
-Run each WUWEI command separately in the foreground and show any OFF warning.
+Run each WUWEI command separately and show any OFF warning. A seat start may
+continue in the background. Use a short foreground wuwei seat join JOB for its receipt.
 ```
 
 Type `opencode`, then `/wuwei-run`. Skill mentions such as `@wuwei-watch` work
@@ -139,29 +140,38 @@ Qualify session lookup, event fields, CLI transport and timeouts on the real pin
 
 Estimated net physical runtime lines by [review item](tasks.md). Count the JS
 source once, check generated parity and charge all Python, including setup text.
-No deletion credit. Reuse shared handlers and count seat selection and isolation
-only in their own allocation.
+No deletion credit. #1395 owns job admission, execution, private staging,
+the join CLI and shared verdict publication. H7c alone consumes the proof.
 
 | Item | Change | Python | JS | Total |
 |---|---|---:|---:|---:|
 | H1 | Init, flag, command, skills and printed advice | 24 | 0 | 24 |
 | H2 | Caller identity, ledger tags and session keys | 15 | 0 | 15 |
-| H3a | Issue and consume call stamps, expire leftovers, doctor | 17 | 0 | 17 |
+| H3a | Call stamps, expiry and doctor (17), command and brief digests, early callbacks (8) | 25 | 0 | 25 |
 | H3b | Guard immediate and deferred CLI effects | 10 | 0 | 10 |
 | H4 | Forwarder and strict event dispatch | 15 | 36 | 51 |
 | H5 | Payload mapping, config protection and decisions | 34 | 0 | 34 |
 | H6 | GitHub routing and single-login warning | 5 | 0 | 5 |
-| H7a | Adapt Claude Code transcript proof | 6 | 0 | 6 |
-| H7b | Adapt Codex rollout proof | 8 | 0 | 8 |
-| H7c | Persist parent completion and join once to qualified proofs | 16 | 0 | 16 |
+| H7a | Claude Code seat under OpenCode, deferred | 0 | 0 | 0 |
+| H7b | Codex seat under OpenCode, deferred | 0 | 0 | 0 |
+| H7c | Persist join records (12), match admission, child and receipt (20), consume once and dispatch release (14) | 46 | 0 | 46 |
 | H8 | Context, reports and idle | 10 | 0 | 10 |
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
-| Total | Planner host | 160 | 36 | 196 |
+| Total | Planner host | 184 | 36 | 220 |
 
-Use the post-#1394 planning baseline. 4,374 + 196 = 4,570. Add 228 lines
-for [#1395](https://github.com/taoq-ai/wuwei/pull/1395), including candidate
-staging and shared verdict publication. The combined estimate is 4,798
-with two lines to spare under 4,800.
+After #1394 the base is 4,378 lines. With this host alone the estimate is
+4,598. Reserve 10% of each addition, 22 lines here and 44 for the seats.
+
+| Shared budget | Estimate | Margin | With margin |
+|---|---:|---:|---:|
+| Base | 4,378 | 0 | 4,378 |
+| Planner host | 220 | 22 | 242 |
+| Seats (#1395) | 440 | 44 | 484 |
+| Total | 5,038 | 66 | 5,104 |
+
+The combined estimate exceeds the approved 4,800 by 238 lines before margin.
+[#1395](https://github.com/taoq-ai/wuwei/pull/1395) carries the single `scope:`
+question for both designs. The full release waits for that decision.
 The checkout still tests 4,400. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,

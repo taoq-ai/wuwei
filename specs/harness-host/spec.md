@@ -31,9 +31,10 @@ keep the decision pending. Previously approved work can proceed.
 
 ### US3. Keep the work through a plugin failure (P2)
 
-Start a background review. Disable the plugin, read the result, restore the plugin
-and resume. The session and job survive. A missing proof leaves the gate open.
-A fresh, fully witnessed review counts once. Two idle events on unchanged work
+Start a review that runs past ten minutes. Join while it runs and see a nonzero
+exit with running status. Disable the plugin, inspect the job, restore the plugin
+and resume. The session and job survive. A missing join record leaves the gate
+open. A fresh, fully witnessed review counts once. Two idle events on unchanged work
 produce at most one reminder.
 
 ## Clarifications
@@ -49,8 +50,9 @@ produce at most one reminder.
 - [D5](research.md#d5) distinguishes skill mentions from slash commands. Install a
   command file so the owner can type exactly `/wuwei-run`.
 - Use [GitHub](contracts/planner-host.md#decisions) for decisions. Retain the owner's
-  existing auto-approval policy on live calls. [Seat selection and isolation](../harness-adapters/spec.md)
-  are specified separately in [#1395](https://github.com/taoq-ai/wuwei/pull/1395).
+  existing auto-approval policy on live calls.
+- Every seat uses its planner's harness in this release. No switching or fallback.
+  [#1395](https://github.com/taoq-ai/wuwei/pull/1395) specifies seat isolation.
 
 ### Edge Cases
 
@@ -71,8 +73,10 @@ the warning point, the five-second entry limit and recovery.
   dated measurement. Refuse pre-execution errors and never retry a completed tool
   because of an audit error.
 - FR-004 Keep all binding owner answers on the existing GitHub route.
-- FR-005 Under OpenCode require a persisted matching post-tool record and independent
-  seat proof before attestation. Deliver masked reports and bound idle reminders.
+- FR-005 Under OpenCode require recorded start admission, independent seat proof
+  and matching persisted before and after records for a successful foreground
+  [join](contracts/planner-host.md#seats-and-stop) before attestation or bundle
+  release. Deliver masked reports and bound idle reminders.
 - FR-006 Record host and session on every new row, preserve old ledgers and state
   verification limits. Price and test the design per supported pin.
 
@@ -89,7 +93,7 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
   zero protected effects on unchecked OpenCode calls and zero cancelled jobs.
 - SC-003 No local answer grants authority. A valid GitHub answer survives replay once.
 - SC-004 One report per proved completion, zero attestations on incomplete proof,
-  no reminder loop and no cross-session credit in the mixed workspace test.
+  no premature bundle release, reminder loop or cross-session credit in the mixed workspace test.
 
 ## Assumptions
 
@@ -99,4 +103,4 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
 | Bind each stamp to one command with a token | B2 shows silent loss and B5 shows a permission race | A supported hook supplies mandatory failure reporting or a shell call ID |
 | Give OpenCode markers precedence and clean child environments | D3 found inherited Claude variables and hidden ancestry | A reliable nearest-host identifier exists |
 | Keep GitHub decisions and a distinct writer | B4 found identical events for different respondents | A separate channel can bind an owner to the exact decision |
-| Count only proved seat routes and reserve 228 lines for seats | B6 proves launch and C1 measures a read-only route | The revised seat contract and actual combined count land |
+| Keep seats on the planner's harness | B6 proves launch and readback only | Another harness passes the full start and join controls |
