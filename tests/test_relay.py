@@ -32,15 +32,16 @@ def relay(tmp_path, model, monkeypatch):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
 
-    def send(body, path='/v1/chat/completions', method='POST', headers='', raw=None):
+    def send(body, path='/v1/chat/completions', method='POST', headers='', raw=None, short=0):
         body = raw if raw is not None else json.dumps(body).encode()
         client = socket.socket(socket.AF_UNIX)
         client.settimeout(20)
         here = os.open(tmp_path / 'relay', os.O_RDONLY)
         client.connect(f'/proc/self/fd/{here}/model')
         os.close(here)
-        length = '' if 'Transfer-Encoding' in headers or 'Content-Length' in headers else f'Content-Length: {len(body)}\r\n'
+        length = '' if 'Transfer-Encoding' in headers or 'Content-Length' in headers else f'Content-Length: {len(body) + short}\r\n'
         client.sendall(f'{method} {path} HTTP/1.1\r\nHost: x\r\n{length}{headers}\r\n'.encode() + body)
+        client.shutdown(socket.SHUT_WR)
         answer = b''
         while piece := client.recv(65536):
             answer += piece
@@ -113,6 +114,10 @@ def test_only_one_path_method_and_framing(relay, request_, status):
     assert relay({}, raw=b'', **request_)[0] == status and not relay.model.requests
 
 
+def test_a_body_shorter_than_announced_is_refused(relay):
+    assert relay(RECORDED, short=20)[0] == 400 and not relay.model.requests
+
+
 def test_headers_from_the_box_go_no_further(relay):
     assert relay(RECORDED, headers='Authorization: Bearer mine\r\nHTTP-Referer: x\r\nX-Session-Id: y\r\n')[0] == 200
     assert not {'mine', 'x', 'y'} & {v.removeprefix('Bearer ') for v in relay.model.requests[0]['headers'].values()}
@@ -158,6 +163,19 @@ def test_no_digest_without_a_complete_stop(relay, raw):
     assert final(relay) is None
 
 
+def choices(*pairs):
+    return b'data: ' + json.dumps({'choices': [{'index': at, 'delta': {'content': text}, 'finish_reason': 'stop'} for at, text in pairs]}).encode() + b'\n\n'
+
+
+@pytest.mark.parametrize('raw', [choices((0, 'A'), (1, 'B')), choices((0, 'A')) + choices((1, 'B')), choices((1, 'B')), choices((0, 'A'), (0, 'B'))])
+def test_an_answer_with_more_than_one_choice_has_no_digest(relay, raw, capfd):
+    relay.model.raw = raw
+    relay(RECORDED)
+    assert final(relay) is None and capfd.readouterr().err == 'relay: answer cut, ValueError\n'
+    relay.model.raw = choices((0, 'A'))  # control
+    assert relay(RECORDED)[0] == 200 and final(relay) == sha(b'A')
+
+
 @pytest.mark.parametrize('raw', [events({'content': 'the key is ' + KEY}), events({'content': KEY[:9]}, {'content': KEY[9:]}),
                                  b': ' + KEY.encode() + b'\n\n' + events({'content': 'x'}),
                                  b'data: {"choices": [{"delta": {"content": "' + ''.join('\\u%04x' % ord(c) for c in KEY).encode() + b'"}}]}\n\n'])
@@ -171,8 +189,14 @@ def test_a_reflected_key_never_reaches_the_box(relay, raw, capfd):
     assert err == 'relay: answer cut, ValueError\n'
 
 
-def test_the_route_that_served_the_request_is_recorded_for_the_host(relay):
+def test_every_answer_leaves_its_own_route_line_for_the_host(relay):
     relay(RECORDED)
+    relay.model.raw = events({'content': 'x'}).replace(b'openrouter_metadata', b'other')
+    relay(RECORDED)
+    relay.model.raw = b'data: {broken\n\n'
+    relay(RECORDED)
+    relay.model.status = 500  # no answer, no line
     relay(RECORDED)
     rows = [json.loads(line) for line in (relay.root / 'route').read_text().splitlines()]
-    assert len(rows) == 2 and rows[0]['endpoints']['available'][0] == {'provider': 'Lab', 'model': 'lab/scripted', 'selected': True}
+    assert [len(row) for row in rows] == [1, 0, 0]
+    assert rows[0][0]['endpoints']['available'][0] == {'provider': 'Lab', 'model': 'lab/scripted', 'selected': True}

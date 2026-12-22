@@ -3,15 +3,15 @@
 
 Runs the test suite of this checkout against the installed launcher and image, then one builder and one gate through
 OpenRouter with the key in <installation folder>/key. Writes qualified.json there only when all of it passes."""
-import hashlib, http.client, importlib.machinery, importlib.util, json, os, secrets, shutil, stat, subprocess, sys
-import tempfile, threading, urllib.parse, xml.etree.ElementTree
+import hashlib, http.client, importlib.machinery, importlib.util, json, os, re, secrets, shutil, stat, subprocess, sys
+import tempfile, threading, urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TESTS = [HERE.parents[1] / 'tests' / name for name in ('test_box.py', 'test_relay.py', 'test_provider.py')]
 GIT = {'PATH': '/usr/bin:/bin', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
-SCAN = ('tar -C / -cf - tmp input config $(test -d /out && echo out) 2>/dev/null; '
-        'cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null; true')
+SCAN = ('tar -C / -cf - tmp input config dev/shm $(test -d /out && echo out) 2>/dev/null && '
+        'cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null')
 BUILDER = """Work in the current folder, a Git repository. Use the shell tool for every step.
 1. Append the line %(nonce)s to notes.txt.
 2. Run: git add -A && git commit -m "add the note"
@@ -109,7 +109,8 @@ def final_text(out):
 
 
 def scan(name, key, marker, seen):
-    """Read the box's files, environments and command lines until it ends. Record a full pass that found the marker."""
+    """Read the box's files, environments and command lines until it ends. A pass counts when all of it could be read
+    and the marker was in it."""
     while subprocess.run(['podman', 'container', 'exists', name]).returncode == 0:
         reader = subprocess.Popen(['podman', 'exec', name, 'sh', '-c', SCAN], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         rest, found = b'', False
@@ -133,22 +134,22 @@ def seat(install, jobs, source, cfg, key, names, role, model, brief, marker, end
     box = subprocess.Popen([install / 'box', job, sha((install / 'profile.json').read_bytes()), role, head, model], cwd=jobs,
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     ready = box.stdout.readline()
-    if ready.startswith(b'READY ' + job.encode()):
-        threading.Thread(target=scan, args=(ready.split()[-1].decode(), key.encode(), marker, seen), daemon=True).start()
+    scanner = threading.Thread(target=scan, args=((ready.split() or [b'none'])[-1].decode(), key.encode(), marker, seen), daemon=True)
+    scanner.start()
     out, err = box.communicate(brief)
+    scanner.join(120)  # the last pass may be the one that saw the key
     need(key.encode() not in ready + out + err, 'the key is in the output of the ' + role)
     need(box.returncode == 0, '%s ended with %d: %s' % (role, box.returncode, err.decode(errors='replace')[-600:]))
     root = jobs / job
     need(not any(key.encode() in p.read_bytes() for p in root.rglob('*') if p.is_file()), 'the key is in the job folder of the ' + role)
-    need(seen['passes'] and not seen['key'], 'the key is in the %s box, or no scan of it finished' % role)
+    need(seen['passes'] and not seen['key'] and not scanner.is_alive(), 'the key is in the %s box, or no scan of it finished' % role)
     text = final_text(ready + out)
     need(text and (root / 'final').is_file() and (root / 'final').read_text() == sha(text.encode()),
          'the final text of the %s is not the last upstream answer' % role)
     for line in (root / 'route').read_text().splitlines():
-        record = json.loads(line)
-        served = [e for e in record['endpoints']['available'] if e['selected']]
-        need(served and all(e['provider'] in names and e['model'].startswith(cfg['models'][model][0]) for e in served),
-             'an answer came from another route: ' + record.get('summary', ''))
+        served = [[e for e in record['endpoints']['available'] if e['selected']] for record in json.loads(line)]  # of one answer
+        need(served and all(served) and all(e['provider'] in names and e['model'].startswith(cfg['models'][model][0]) for e in sum(served, [])),
+             'an answer came from another route or does not name one: ' + line)
     return root, text
 
 
@@ -182,14 +183,17 @@ def live(install, cfg, key, names, work):
     need('Verdict: PASS' in text and sha((answer + '\n').encode())[:16] in text, 'the gate did not report its probe')
 
 
-def suite(image, work):
-    """The tests of this checkout against the installed image. A skip fails."""
-    report = work / 'suite.xml'
-    done = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--junitxml', report, *TESTS],
-                          cwd=HERE.parents[1], env=dict(os.environ, BOX_IMAGE=image, PYTHONDONTWRITEBYTECODE='1'))
-    need(done.returncode == 0, 'the suite failed')
-    cases = list(xml.etree.ElementTree.parse(report).iter('testcase'))
-    need(cases and not any(case.find('skipped') is not None for case in cases), 'the suite skipped a test')
+def suite(image):
+    """The tests of this checkout against the installed image. Nothing inherited may choose among them, and each must pass."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith(('PYTEST', 'PYTHON'))}
+    env.update(BOX_IMAGE=image, PYTHONDONTWRITEBYTECODE='1', PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+    run = subprocess.Popen([sys.executable, '-m', 'pytest', '-q', '--color=no', '-p', 'no:cacheprovider', '-o', 'addopts=', *TESTS],
+                           cwd=HERE.parents[1], env=env, stdout=subprocess.PIPE, text=True)
+    last = ''
+    for last in run.stdout:
+        print(last, end='', flush=True)
+    # pytest counts skipped, deselected and expected failures here too, so a line with only passes means every case ran
+    need(run.wait() == 0 and re.fullmatch(r'\d+ passed(, \d+ warnings?)? in .*\n', last), 'the suite failed or left a case out')
 
 
 def main(folder):
@@ -203,7 +207,7 @@ def main(folder):
     need(len(cfg['models']) <= 2, 'one builder and one gate prove at most two models')
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
-        suite(cfg['image'], work)
+        suite(cfg['image'])
         trial = work / 'trial'  # a private candidate: the installation itself stays unqualified until the end
         trial.mkdir(mode=0o700)
         shutil.copy(install / 'box', trial / 'box')

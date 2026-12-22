@@ -95,6 +95,7 @@ class Model:
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(self.cert, folder / 'tls.key')
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.endpoint = 'https://localhost:%d/api/v1/chat/completions' % self.server.server_port

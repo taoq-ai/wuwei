@@ -1,6 +1,5 @@
 """The reference box (examples/box/box): what prepare stages, what a box can reach, and what a lost launcher leaves.
 The Podman tests need BOX_IMAGE, see examples/box/README.md. The rest runs on any Linux with openssl."""
-import contextlib
 import json
 import os
 import re
@@ -9,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -64,14 +64,20 @@ def test_prepare_shared_head(rig):
 
 @live_podman
 def test_started_boxes_hold_their_own_inputs(rig, model):
+    both = threading.Barrier(2)  # no answer until both boxes have asked: they run at the same time
     model.scripts['inputs'] = ([['shell', {'command': 'cat /input/data/marker; git -C /tmp/work rev-parse HEAD; '
-                                                      'ls -d /out; echo $(ls -d /input/* /config/*)'}]], ['done'])
+                                                      'ls -d /out; echo $(ls -d /input/* /config/*)'}]],
+                               lambda body: (both.wait(60), ['done'])[1])
     jobs = both_jobs(rig)
     running = [(rig.start(*rig.run_words(job, role)), note) for job, role, _, note in jobs]
     ready = [process.stdout.readline().split() for process, _ in running]  # both up before either gets its brief
     assert [words[1].decode() for words in ready] == [job for job, *_ in jobs] and len(boxes(rig)) == 2
     for process, note in running:
-        out, err = process.communicate(b'RUN:inputs BRIEF-' + note.encode(), timeout=120)
+        process.stdin.write(b'RUN:inputs BRIEF-' + note.encode())
+        process.stdin.close()
+        process.stdin = None
+    for process, note in running:
+        out, err = process.communicate(timeout=120)
         assert process.returncode == 0, err
         seen = tools(b'\n' + out)[0][2]
         assert seen.startswith('DATA-' + note + rig.head) and ('\n/out\n' in seen) == (note == 'one')
@@ -171,7 +177,7 @@ create) while [ "$1" != --name ]; do shift; done
 start) read -r brief; echo '{"type":"step_start"}'
   case $brief in end*) rm -f "$FAKE/$name"; exit "${brief#end}" ;; esac
   while [ -e "$FAKE/$name" ]; do sleep 0.05; done; exit 137 ;;
-rm) : > "$FAKE/removing"; sleep "${SLOW_RM:-0}"; rm -f "$FAKE/$name" ;;
+rm) test "$name" != "$STUCK" || exit 1; : > "$FAKE/removing"; sleep "${SLOW_RM:-0}"; rm -f "$FAKE/$name" ;;
 container) test -e "$FAKE/$name" ;;
 *) exit 125 ;;
 esac
@@ -200,15 +206,15 @@ def engine(request, rig, model):
 
 
 def processes(job):
-    """Launcher, guardian, git and engine processes that name the job."""
+    """Launcher, guardian, git and engine processes that name the job or work in its folders."""
     found = []
     for pid in filter(str.isdigit, os.listdir('/proc')):
         try:
-            line = open(f'/proc/{pid}/cmdline', 'rb').read()
+            line = open(f'/proc/{pid}/cmdline', 'rb').read() + b' in ' + os.readlink(f'/proc/{pid}/cwd').encode()
         except OSError:
             continue
         if job.encode() in line and int(pid) != os.getpid():
-            found.append(line.replace(b'\0', b' ')[:200])
+            found.append(line.replace(b'\0', b' '))
     return found
 
 
@@ -232,37 +238,54 @@ def until(ready, seconds=60):
         time.sleep(0.01)
 
 
-def end_by(rig, how, phase, delay=0):
+def stall(rig):
+    """Make every fetch from the source wait for ever: git opens an object that is a pipe without a writer."""
+    path = git(rig.source, 'rev-parse', 'HEAD:base.txt')
+    path = rig.source / '.git/objects' / path[:2] / path[2:]
+    path.unlink()
+    os.mkfifo(path)
+
+
+def guardian(launcher):
+    """The first child of a launcher."""
+    return int(open(f'/proc/{launcher.pid}/task/{launcher.pid}/children').read().split()[0])
+
+
+def end_by(rig, how, phase):
     """Start a job, end its launcher in the named phase and return the job and the launcher's exit code."""
-    job, *words = rig.words('builder', b'RUN:slow')
-    if phase != 'prepare':
+    brief = b'end0\n' if phase == 'finish' else b'RUN:slow'
+    job, *words = rig.words('builder', brief)
+    if phase == 'prepare':
+        stall(rig)
+    else:
         assert rig.call(*words)[0] == 0
         words = rig.run_words(job)
     if phase == 'create' and rig.engine == 'fake':
         rig.env['SLOW'] = '3'  # the engine still adds the box after the launcher is gone
+    if phase == 'finish':
+        rig.env['SLOW_RM'] = '1'
     pipe, root = subprocess.PIPE, rig.jobs / job
     client = subprocess.Popen([sys.executable, '-c', CLIENT, rig.install / 'box', *map(str, words)], cwd=rig.jobs, env=rig.env,
                               stdin=pipe, stdout=pipe, stderr=pipe)
     launcher = int(client.stderr.readline())
     if phase == 'prepare':
-        until(lambda: root.exists() or not processes(job))
-        time.sleep(delay)
+        until(lambda: any(b' fetch ' in line for line in processes(job)))
     elif phase == 'create':
         until(lambda: (rig.base / 'fake/creating').exists() if rig.engine == 'fake' else (root / 'relay/model').exists())
-        time.sleep(delay)
     else:
         assert client.stdout.readline().startswith(b'READY ' + job.encode())
-        if phase == 'running':
-            client.stdin.write(b'RUN:slow')
+        if phase != 'ready':
+            client.stdin.write(brief)
             client.stdin.close()
             assert client.stdout.readline().startswith(b'{')
+        if phase == 'finish':
+            until((rig.base / 'fake/removing').exists)
     if how == 'client loss':
         client.kill()
         client.stdin.close()
         client.stdout.close()
     else:
-        with contextlib.suppress(ProcessLookupError):  # prepare may have finished
-            os.killpg(launcher, signal.SIGKILL) if how == 'group kill' else os.kill(launcher, getattr(signal, KILLS[how]))
+        os.killpg(launcher, signal.SIGKILL) if how == 'group kill' else os.kill(launcher, getattr(signal, KILLS[how]))
     return job, client.wait()
 
 
@@ -278,31 +301,70 @@ def test_nothing_stays_behind(engine, how, phase):
     assert_gone(engine, job)
 
 
-@pytest.mark.parametrize('delay', [0, 0.05, 0.1, 0.2])
-@pytest.mark.parametrize('how', HOW[:4])
-def test_prepare_leaves_nothing_when_it_is_ended(standin, how, delay):
-    (standin.source / 'big').write_bytes(os.urandom(40_000_000))  # the fetch takes longer than any delay
-    git(standin.source, '-c', 'core.compression=0', 'add', '-A')
-    git(standin.source, 'commit', '-qm', 'big')
-    standin.head = git(standin.source, 'rev-parse', 'HEAD')
-    job, _ = end_by(standin, how, 'prepare', delay)
+@pytest.mark.parametrize('phase', ['prepare', 'finish'])
+@pytest.mark.parametrize('how', HOW)
+def test_nothing_stays_behind_at_either_end(standin, how, phase):
+    """prepare while its fetch hangs, and the removal of the box after a run that went well."""
+    job, code = end_by(standin, how, phase)
+    if how in ('SIGTERM', 'SIGHUP'):
+        assert code == 1 and not standin.boxes() and not (standin.jobs / job).exists()
+    assert_gone(standin, job)
+    assert not processes(str(standin.source))  # the other end of the fetch
+
+
+def test_the_folder_outlives_a_create_that_outlives_its_launcher(standin):
+    """Until the engine call has ended nobody knows whether a box will come. So the folder stays, and sweep leaves it."""
+    job = standin.prepare(brief=b'end0\n')
+    standin.env['SLOW'] = '3'
+    launcher = standin.start(*standin.run_words(job))
+    until((standin.base / 'fake/creating').exists)
+    launcher.kill()
+    launcher.wait()
+    time.sleep(1.5)
+    assert standin.call('sweep', '0')[0] == 0 and not standin.boxes() and (standin.jobs / job / 'meta.json').exists()
     assert_gone(standin, job)
 
 
-@pytest.mark.parametrize('how', ['hard kill', 'SIGTERM'])
-def test_a_finished_job_stays_only_while_its_launcher_lives(standin, how):
-    standin.env['SLOW_RM'] = '1'
+def test_sweep_finds_what_a_create_adds_after_launcher_and_guardian_are_lost(standin):
     job = standin.prepare(brief=b'end0\n')
+    standin.env['SLOW'] = '3'
     launcher = standin.start(*standin.run_words(job))
-    launcher.stdin.write(b'end0\n')
-    launcher.stdin.close()
-    until((standin.base / 'fake/removing').exists)
-    launcher.send_signal(getattr(signal, KILLS[how]))
-    if how == 'hard kill':  # the client never saw a clean exit, so nobody collects
-        assert launcher.wait() == -signal.SIGKILL
-        assert_gone(standin, job)
-    else:  # the work was complete: the launcher finishes the teardown and reports it
-        assert launcher.wait(30) == 0 and not standin.boxes() and (standin.jobs / job / 'meta.json').exists()
+    until((standin.base / 'fake/creating').exists)
+    os.kill(guardian(launcher), signal.SIGKILL)
+    launcher.kill()
+    launcher.wait()
+    assert standin.call('sweep', '0')[0] == 0 and (standin.jobs / job).exists()  # the engine call still holds the job
+    until(standin.boxes)
+    until(lambda: not processes(job))
+    assert standin.call('sweep', '0')[0] == 0
+    assert_gone(standin, job, 0)
+
+
+def early_signal():
+    """In the child: a SIGTERM that waits until the launcher first lets signals through."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def test_a_launcher_removes_only_the_job_it_claimed(standin):
+    job = standin.prepare(brief=b'end0\n')
+    _, *again = standin.words(job=job)
+    assert standin.call(*again, preexec_fn=early_signal)[0] == 1
+    assert (standin.jobs / job / 'meta.json').exists()
+    assert standin.call(*standin.run_words(job), stdin=b'end0\n')[0] == 0
+    assert standin.call(*standin.run_words(job), preexec_fn=early_signal)[0] == 1
+    assert (standin.jobs / job / 'meta.json').exists()
+    fresh, *words = standin.words()  # control: the same signal ends a job of its own
+    assert standin.call(*words, preexec_fn=early_signal)[0] == 1 and not (standin.jobs / fresh).exists()
+
+
+def test_a_full_disk_is_named(standin):
+    text = (standin.install / 'box').read_text()
+    full = "def full(*_, **__):\n    raise OSError(28, os.strerror(28))\n\n\nPath.mkdir = full\nif __name__ == '__main__':"
+    (standin.install / 'box').write_text(text.replace("if __name__ == '__main__':", full))
+    _, *words = standin.words()
+    code, _, err = standin.call(*words)
+    assert code == 1 and err == 'box: job folder: No space left on device\n'
 
 
 def test_a_second_launcher_does_not_disturb_the_first(engine):
@@ -328,8 +390,7 @@ def test_an_orphan_does_not_outlive_a_lost_guardian(engine):
     job = engine.prepare(brief=b'RUN:slow')
     launcher = engine.start(*engine.run_words(job))
     assert launcher.stdout.readline().startswith(b'READY')
-    children = open(f'/proc/{launcher.pid}/task/{launcher.pid}/children').read().split()
-    os.kill(int(children[0]), signal.SIGKILL)
+    os.kill(guardian(launcher), signal.SIGKILL)
     launcher.terminate()
     launcher.communicate(timeout=60)
     assert launcher.returncode == 1
@@ -356,25 +417,74 @@ def test_a_failed_box_or_a_wrong_brief_leaves_nothing(engine):
         assert_gone(engine, job, 0)
 
 
-def test_teardown_removes_closed_folders_and_never_follows_a_link(rig):
-    root, outside = rig.jobs / rig.prepare(), rig.base / 'outside'
-    outside.mkdir(mode=0o755)
+NEST = """import os, sys
+os.chdir(sys.argv[1])
+for _ in range(int(sys.argv[3])):
+    os.mkdir(sys.argv[2]); os.chdir(sys.argv[2])
+open('file', 'w').close(); os.chmod('.', 0)"""
+
+
+def hostile(rig, root):
+    """What untrusted code can leave in /out: long paths, deep nesting, closed folders and a link to a host folder."""
+    outside = rig.base / 'outside'
+    if not outside.exists():
+        outside.mkdir(mode=0o755)
+        (outside / 'kept').write_text('kept')
     (root / 'out/link').symlink_to(outside)
-    (root / 'out/closed/deep').mkdir(parents=True)
-    (root / 'out/closed').chmod(0)
-    os.utime(root, (1, 1))
-    code, _, err = rig.call('sweep')
-    assert code == 0 and not root.exists() and outside.stat().st_mode & 0o777 == 0o755, err
+    for name, depth in (('n' * 250, 30), ('d', 1500), ('closed', 1)):
+        subprocess.run([sys.executable, '-c', NEST, root / 'out', name, str(depth)], check=True)
+    return outside
+
+
+def test_teardown_removes_any_tree_and_never_follows_a_link(standin):
+    job = standin.prepare(brief=b'RUN:slow')
+    outside = hostile(standin, standin.jobs / job)
+    launcher = standin.start(*standin.run_words(job))
+    assert launcher.stdout.readline().startswith(b'READY')
+    launcher.terminate()
+    assert launcher.wait(60) == 1
+    assert_gone(standin, job, 0)
+    old = sorted(standin.prepare() for _ in range(3))
+    hostile(standin, standin.jobs / old[1])
+    for name in old:
+        os.utime(standin.jobs / name, (1, 1))
+    code, _, err = standin.call('sweep')
+    assert code == 0 and not list(standin.jobs.iterdir()), err
+    assert outside.stat().st_mode & 0o777 == 0o755 and (outside / 'kept').read_text() == 'kept'
 
 
 def test_sweep_takes_only_old_jobs(engine):
     old, new = engine.prepare(), engine.prepare()
     (engine.jobs / 'notes').mkdir()
+    (engine.jobs / ('b' * 32)).symlink_to(engine.jobs / 'notes')
     for path in (engine.jobs / old, engine.jobs / 'notes'):
         os.utime(path, (1, 1))
     assert engine.call('sweep')[0] == 0
-    assert sorted(p.name for p in engine.jobs.iterdir()) == sorted([new, 'notes'])
-    assert engine.call('sweep', '0')[0] == 0 and [p.name for p in engine.jobs.iterdir()] == ['notes']
+    assert sorted(p.name for p in engine.jobs.iterdir()) == sorted([new, 'notes', 'b' * 32])
+    assert engine.call('sweep', '0')[0] == 0 and sorted(p.name for p in engine.jobs.iterdir()) == ['b' * 32, 'notes']
+
+
+def test_sweep_leaves_a_running_job_however_old_it_looks(engine):
+    job = engine.prepare(brief=b'RUN:slow')
+    launcher = engine.start(*engine.run_words(job))
+    assert launcher.stdout.readline().startswith(b'READY')
+    os.utime(engine.jobs / job, (1, 1))
+    assert engine.call('sweep')[0] == 0 and engine.boxes() == ['seat-' + job] and launcher.poll() is None
+    launcher.terminate()
+    assert launcher.wait(60) == 1
+    assert_gone(engine, job, 0)
+
+
+def test_one_box_that_will_not_go_does_not_stop_the_sweep(standin):
+    jobs = sorted(standin.prepare() for _ in range(3))
+    standin.env['STUCK'] = 'seat-' + jobs[1]
+    (standin.base / 'fake' / ('seat-' + jobs[1])).touch()
+    code, _, err = standin.call('sweep', '0')
+    assert code == 1 and err == 'box: box or job folder survived teardown\n'
+    assert [p.name for p in standin.jobs.iterdir()] == [jobs[1]]  # still there, so the next sweep finds the box
+    del standin.env['STUCK']
+    assert standin.call('sweep', '0')[0] == 0
+    assert_gone(standin, jobs[1], 0)
 
 
 @pytest.mark.parametrize('name', ['role', 'head', 'model', 'profile digest', 'changed profile', 'changed box', 'no qualification', 'no key',
@@ -531,7 +641,9 @@ class Unix(http.client.HTTPConnection):
     def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.connect("/relay/model")
 def ask(name, path="/v1/chat/completions", method="POST", connection=Unix, **change):
     body = {"model": "lab/scripted", "messages": [{"role": "user", "content": "RUN:none"}], "stream": True, "reasoning_effort": "high", **change}
-    c = connection("127.0.0.1", 8123, timeout=20); c.request(method, path, json.dumps(body).encode(), {"Authorization": "Bearer mine", "X-Api-Key": "mine"})
+    c = connection("127.0.0.1", 8123, timeout=20)
+    try: c.request(method, path, json.dumps(body).encode(), {"Authorization": "Bearer mine", "X-Api-Key": "mine"})
+    except BrokenPipeError: pass  # refused on the headers, before the body was sent: the answer is there
     print(name, c.getresponse().status)
 ask("socket"); ask("forwarder", connection=http.client.HTTPConnection)
 ask("model", model="lab/other"); ask("variant", model="lab/scripted:online"); ask("fallback", models=["lab/other"]); ask("provider", provider={"only": ["other"]})
@@ -574,7 +686,11 @@ def test_mounts_come_from_the_launcher_alone(rig, model):
     image = json.loads(rig.profile)['image']
     seen = subprocess.run(['podman', 'run', '--rm', '--network=none', image, 'ls', '-d', '/hostetc'], env=rig.env, capture_output=True, text=True)
     assert seen.stdout == '/hostetc\n', seen  # control: this configuration does add a mount
-    assert 'No such file' in probe(rig, model, 'ls -d /hostetc 2>&1')
+    rig.env['CONTAINERS_CONF_OVERRIDE'] = str(conf / 'override.conf')  # applies on top of any other file
+    (conf / 'override.conf').write_text('[containers]\nvolumes = ["/etc:/dev/hostetc:ro"]\n')
+    seen = subprocess.run(['podman', 'run', '--rm', '--network=none', image, 'ls', '-d', '/dev/hostetc'], env=rig.env, capture_output=True, text=True)
+    assert seen.stdout == '/dev/hostetc\n', seen  # control
+    assert probe(rig, model, 'ls -d /hostetc /dev/hostetc 2>&1').count('No such file') == 2
     text = (rig.install / 'box').read_text()
     (rig.install / 'box').write_text(text.replace("'--entrypoint=/bin/sh'", "'-v', '/etc:/hostetc:ro', '--entrypoint=/bin/sh'"))
     rig.qualify()

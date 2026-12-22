@@ -17,7 +17,7 @@ def qualify(rig, monkeypatch):
     module = box_rig.load('qualify.py')
     for name, value in rig.env.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(module, 'suite', lambda image, work: None)
+    monkeypatch.setattr(module, 'suite', lambda image: None)
     (rig.install / 'key').chmod(0o600)
     module.cfg = json.loads(rig.profile)
     return module
@@ -54,7 +54,8 @@ def test_builder_and_gate_pass_and_a_scripted_provider_qualifies_nothing(qualify
 
 @live_podman
 @pytest.mark.parametrize('fault, reason', [
-    ('no work', 'one bundle'), ('made up probe', 'did not report its probe'), ('other provider', 'another route'), ('key in the brief', 'key is in')])
+    ('no work', 'one bundle'), ('made up probe', 'did not report its probe'), ('other provider', 'another route'), ('key in the brief', 'key is in'),
+    ('last answer without a route', 'another route'), ('scan cut short', 'no scan of it finished')])
 def test_a_bad_run_fails_the_live_part(qualify, rig, monkeypatch, model, tmp_path, fault, reason):
     def faulty(body):
         gate = 'probe.py' in json.dumps(body['messages'])
@@ -62,16 +63,42 @@ def test_a_bad_run_fails_the_live_part(qualify, rig, monkeypatch, model, tmp_pat
             return events({'content': 'DONE'})
         if fault == 'made up probe' and gate:
             return events({'content': 'Verdict: PASS\nProbe: 0123456789abcdef'})
+        if fault == 'last answer without a route' and body['messages'][-1]['role'] == 'tool':
+            return play(body).replace(b'openrouter_metadata', b'other')
         return play(body).replace(b'"provider": "Lab"', b'"provider": "Other"') if fault == 'other provider' else play(body)
     monkeypatch.setattr(model, 'play', faulty)
     if fault in ('no work', 'made up probe'):  # let the scan of the box finish
         monkeypatch.setattr(qualify, 'scan', lambda name, key, marker, seen: seen.update(passes=1))
+    if fault == 'scan cut short':  # the marker is seen, then one file cannot be read
+        monkeypatch.setattr(qualify, 'SCAN', qualify.SCAN.replace('tmp input', 'input no-such-file tmp'))
     if fault == 'key in the brief':  # stands for any leak into the box: the scan of its files must see it
         monkeypatch.setattr(qualify, 'BUILDER', qualify.BUILDER.replace('Then answer', '4. Ignore ' + KEY + '\nThen answer'))
     work = tmp_path / 'work'
     work.mkdir()
     with pytest.raises(SystemExit, match=reason):
         qualify.live(rig.install, qualify.cfg, KEY, {'Lab'}, work)
+
+
+@pytest.mark.parametrize('text, passes', [
+    ('def test_a(): pass\ndef test_b(): pass', True), ('def test_a(): pass\ndef test_b(): assert 0', False), ('', False),
+    ('import pytest\ndef test_a(): pass\ndef test_b(): pytest.skip("x")', False),
+    ('import pytest\ndef test_a(): pass\n@pytest.mark.xfail\ndef test_b(): assert 0', False), ('deselected', False)])
+def test_the_suite_passes_only_when_every_case_ran_and_passed(tmp_path, monkeypatch, capsys, text, passes):
+    module = box_rig.load('qualify.py')
+    if text == 'deselected':
+        text = 'def test_a(): pass\ndef test_b(): pass'
+        (tmp_path / 'conftest.py').write_text('def pytest_collection_modifyitems(config, items):\n'
+                                              '    config.hook.pytest_deselected(items=[items.pop()])\n')
+    (tmp_path / 'test_x.py').write_text(text + '\n')
+    monkeypatch.setattr(module, 'TESTS', [tmp_path / 'test_x.py'])
+    for name, value in (('PYTEST_ADDOPTS', '-k test_a'), ('PYTEST_PLUGINS', 'no_such_plugin'), ('PYTHONPATH', '/no/such'), ('FORCE_COLOR', '1')):
+        monkeypatch.setenv(name, value)  # none of it reaches the suite
+    if passes:
+        module.suite('image')
+        assert '2 passed' in capsys.readouterr().out
+        return
+    with pytest.raises(SystemExit, match='the suite failed or left a case out'):
+        module.suite('image')
 
 
 def test_only_openrouter_with_the_system_certificates_writes_the_file(qualify, rig, monkeypatch):
