@@ -15,11 +15,6 @@ back. Everything else passes and is recorded. Adding a door is a design change, 
 | Your attention | an owner question (AskUserQuestion, or `request_user_input` in Codex) without an owner class | a question the process answers costs you for nothing |
 | Infrastructure | asked, not refused: terraform, tofu, pulumi, kubectl and helm writes go to the harness's own prompt | a one-way door you decide |
 
-Use the configured human or bot identity. A push checks commits absent from all local remote-tracking
-branches and names the commit to amend. Published history, human and bot co-authors, product discussion
-and fenced examples pass. For substantial help, describe the work and how it was checked in the PR
-without naming products.
-
 Eligible default-branch pushes, direct writes and merges defer to GitHub when WUWEI verifies
 a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
 specify its repository with `-R` or `--repo` in a plain command.
@@ -58,3 +53,28 @@ until the cord is cleared with `--clear`; other repositories keep flowing.
 
 **Why:** building on a broken base multiplies the damage. Stopping one stream, by the agents'
 own judgment, is responsible autonomy; stopping everything is not.
+
+## Authorship
+
+No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.
+
+Use the configured human or bot identity. Leave out any credit line the harness would add.
+WUWEI checks these plain writes before they run.
+
+- `git commit` with `-m`, `--message`, `-F <file>`, `--file` or `--trailer`.
+- `gh pr` and `gh issue` with title or body flags, including `-F <file>` and `--body-file <file>`.
+- REST writes through `gh api` and GitHub MCP writes with body, title or message fields,
+  including commit titles and messages and each review comment body. Queries and file contents pass.
+- `wuwei ask` checks the assembled comment.
+- `git commit`, `merge`, `cherry-pick`, `revert` and `am` with sign-off enabled.
+  Git abbreviations count and the last sign-off setting wins. A message or trailer adding
+  `Signed-off-by` is refused too. Where a DCO is required, the person signs before merge.
+
+Other forms pass the early credit check, including stdin, reused messages, curl and GraphQL,
+but push checks unpublished commit messages and PR evidence checks the title and body before ready.
+
+Push excludes history reachable from remote-tracking branches and tags outside the push.
+Local refs can be stale. Human signatures in history pass. So do people who share a tool name
+and use an ordinary address, other bots, product discussion and fenced examples. A known tool
+address, product name or version in a trailer counts, as does a line advertising the tool or
+vendor. Describe substantial help and how it was checked without naming products.

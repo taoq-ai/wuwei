@@ -3,7 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import contextlib, json, ntpath, os, re, shlex, subprocess
+import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -83,12 +83,15 @@ PR_STANDARD = ws.PLUGIN / 'charters' / '_pr.md'
 def records(path, below=LEDGER, cap=512, name=ws.DIR, bare=True):  # .wuwei (or name), or what lies below it (None: anything), as sh expands it
     win = windows(path)  # a backslash is / on Windows and a name character elsewhere: either reading that names it counts
     return win != path and _records(win, below, cap, name, bare) or _records(path, below, cap, name, bare)
+
 def windows(path):  # as Windows reads a path: \ is /, a drive-relative X: goes, and a name drops its :stream, trailing dots and spaces
     parts = re.sub(r'^[A-Za-z]:', '', path.replace('\\', '/')).split('/')
     return '/'.join(p if p in ('.', '..') else re.sub(r':.*', '', p).rstrip('. ') or p for p in parts)
+
 def named(n, p):  # p names n as sh globs it, in any case (macOS and Windows), or as a Windows 8.3 short name (WUWEI~1 for .wuwei)
     short = re.fullmatch(r'([^~.]{1,6})~[0-9]+(\.[^.]*)?', p)
     return fnmatchcase(n, p) or fnmatchcase(n, p.lower()) or bool(short) and n.replace('.', '').upper().startswith(short[1].upper())
+
 def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in a spelling with more than . * ? (a regex .* is no path)
     if m := re.search(r'\{(?:([^{},]*,[^{}]*)|(\w)\.\.(\w)(\.\.-?[0-9]+)?)\}', path):  # brace expansion, innermost first: {a,b}, {z..a..2}
         alts = m[1].split(',') if m[1] is not None else [*map(chr, range(lo := ord(min(m[2], m[3])), min(ord(max(m[2], m[3])), lo + cap) + 1))]
@@ -103,18 +106,23 @@ def harness(path, cap=512, keep=False):  # protected transcript roots and their 
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
     return records(path, ('sessions',), cap, '.codex') or records(path, ('projects',), cap, '.claude') and not (keep and re.fullmatch(r'([A-Za-z]:)?/[\w./@+-]*' if WINDOWS else r'/[\w./@+-]*', full) and (  # resolves, links read
         real := Path(realpath(full))).parent.name == 'memory' and real.parent.parent.parent == Path(realpath(ws.PROJECTS)))
+
 def progname(word):  # the program a word runs: macOS and Windows find it in any case, Windows by name.exe and a backslash path too
     return re.sub(r'\.exe$', '', PurePosixPath(word.replace('\\', '/')).name.lower())
+
 def deny(reason):
     return {'decision': 'deny', 'reason': reason}
+
 def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish in 5 s gives
     try:
-        return subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=5).stdout.decode('utf-8', 'replace').strip()
+    except (OSError, subprocess.SubprocessError):
         return failed
+
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
     match = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$', _git(cwd, 'remote', 'get-url', 'origin'))
     return match[1] if match else ''
+
 def current_branch(cwd):
     return _git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
 
@@ -213,9 +221,8 @@ def _unwrap(tokens, depth, stdout):
     if body and (program in ('eval', 'trap') or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
         return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1, stdout)) is not None else [UNREAD]) + (
             [([], targets)] if targets else []) + unread  # eval runs its words joined, sh -c its body, and later trap its action
-    if fed and program in ('git', 'gh') and '-' in argv and ('commit' in argv or 'pr' in argv or 'issue' in argv):
-        argv += [('--message=' if program == 'git' else '--body=') + code]  # literal stdin for -F -
-    return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)
+    return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
+    # commands come from stdin or a file
 
 def _staged(parts):  # a file this command writes, then names to any program but git or a reader (a wrapper, cp, gh -F may run it)
     staged, name = set(), lambda w: PurePosixPath(re.sub('^[^=@]*[=@]', '', w)).name
@@ -232,9 +239,11 @@ def _branch(root, repo):
     return evidence._cached(root, 'default-' + repo.replace('/', '__'), lambda: gh.default_branch(repo), 30)
 
 def _default(root, repo):
-    with contextlib.suppress(gh.GhError):
+    try:
         if repo and (branch := _branch(root, repo)):
             return {branch}
+    except gh.GhError:
+        pass
     return {'main', 'master'}
 
 def _delegated(root, repo):
@@ -254,6 +263,30 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
 
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
+def push_credit(cwd, operands, head, branches, tags):
+    remote = operands[0] if operands else next((v for key in (f'branch.{head}.pushRemote', 'remote.pushDefault', f'branch.{head}.remote')
+                                               if (v := _git(cwd, 'config', '--get', key))), 'origin')
+    specs = operands[1:] or ([] if branches or tags else _git(cwd, 'config', '--get-all', f'remote.{remote}.push').splitlines() or ['HEAD'])
+    sources = {r.removeprefix('+').partition(':')[0] for r in specs if r != 'tag'} - {''}
+    if branches or ':' in specs:
+        sources.add('refs/heads/*')
+    if tags:
+        sources.add('refs/tags/*')
+    if not sources:
+        return
+    # Tags mark published history unless selected for publication themselves.
+    globs = {s for s in sources if '*' in s}
+    selected = [s.removeprefix('refs/').removeprefix('tags/') for s in sources if not s.startswith('refs/heads/')]
+    # A local remote can confirm a tag already exists without a network read.
+    url = (_git(cwd, 'remote', 'get-url', '--push', remote) or remote).removeprefix('file://')
+    published = _git(cwd, '-C', url, 'for-each-ref', '--format=%(objectname)', 'refs/tags').split() if Path(cwd, url).is_dir() else []
+    log = _git(cwd, '--no-replace-objects', 'log', '--ignore-missing', '--encoding=UTF-8', '-z', '--format=%h%x00%B', '--not', '--remotes',
+               *('--exclude=' + t for t in selected), '--tags', *published, '--not', *('--glob=' + g for g in globs),
+               '--end-of-options', *sorted(sources - globs), '--')
+    for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log):
+        if reason := evidence.credit(message):
+            return {**deny(f'amend {sha} to {reason}'), 'commit': sha}
+
 def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
     operands, named = [v for n, v in flags if not n], [n for n, v in flags if n]  # parse-options takes a unique prefix: --mirr is --mirror
@@ -270,14 +303,8 @@ def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): t
         return deny('push refused: git could not read the refs in 5 s, so the door cannot tell whether it reaches the default branch. Push fewer refspecs.')
     (refs, targets), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
     targets += ['refs/heads/*'] if '--' in refspecs or any('all'.startswith(n) or 'branches'.startswith(n) for n in named) else []  # --all, --branches, --
-    sources = {r.split(':', 1)[0] for r in refspecs if r != 'tag'} - {''}
-    globs = {s for s in sources if '*' in s} | ({'refs/tags/*'} if tags and tags[-1][0] == 't' else set())
-    if (sources or globs) and not deleting:  # one range, excluding every remote-tracking branch
-        log = _git(cwd, '--no-replace-objects', 'log', '-z', '--format=%h%x00%B', '--not', '--remotes', '--not',
-                   *('--glob=' + g for g in globs), '--end-of-options', *sorted(sources - globs), '--')
-        for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log):
-            if found := credit(message, sha):
-                return {**found, 'commit': sha}
+    if cwd and not deleting and (found := push_credit(cwd, operands, head, 'refs/heads/*' in targets, tags and tags[-1][0] == 't')):
+        return found
     for ref in refspecs:
         source, colon, destination = ref.rpartition(':')
         deleting = deleting or bool(colon and not source and destination)
@@ -342,15 +369,18 @@ def _flags(args, valued, ends=('--',)):  # (name, value) per flag as pflag reads
                 out.append((name, rest[1:] if rest[:1] == '=' else (rest or next(words, None)) if name in valued else None))
                 rest = '' if rest[:1] == '=' or name in valued else rest
     return out
+
 def _repo_number(flags, cwd=None):  # the last -R (or the URL's repository) and the first positional
     url = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)/?', word := next((v for n, v in flags if not n), ''))
     repo = url[1] if url else ([v for n, v in flags if n in ('R', 'repo') and v] or [''])[-1]
     return repo or (origin(cwd) if cwd is not None else ''), int(url[2]) if url else int(word) if word.isascii() and word.isdigit() else None
+
 def _draft(args):
     """gh pr create's --draft as pflag reads it (the last wins); a reviewer, --recover, a bad flag or value or a positional: no."""
     flags = _flags(args, VALUED)
     return not any(n not in VALUED | UNVALUED or n in VALUED and v is None or n in ('d', 'draft') and v not in (None, *TRUE, *FALSE)
                    for n, v in flags) and ([v in (None, *TRUE) for n, v in flags if n in ('d', 'draft')] or [False])[-1]
+
 def _read(cwd, path):
     return Path(cwd, path).read_text(encoding='utf-8') if path != '-' and Path(cwd, path).is_file() else ''  # gh reads - as stdin
 
@@ -381,7 +411,7 @@ def gh_command(root, args, cwd, session, command=''):
         path += [i] if args[i][:1] not in ('', '-') else []
         i += 2 if re.fullmatch(r'-[^-=]|--[^=]+', args[i]) and args[i] not in ('-h', '--help') else 1  # a flag with no value in it takes the next word
     args = [args[j] for j in path] + [a for j, a in enumerate(args) if j not in path]
-    if args[:1] in (['pr'], ['issue']) and (found := credit_flags(cwd, args[2:], {'b', 'body', 't', 'title', 'subject', 'F', 'body-file'})):
+    if args[:1] in (['pr'], ['issue']) and (found := credit_flags(cwd, args[2:])):
         return found
     if args[:2] == ['pr', 'merge']:
         valued = (VALUED | PR_VALUED) - {'m', 'r'}  # merge's -m and -r are bools; the last --admin or --auto pflag reads wins
@@ -404,7 +434,7 @@ def gh_command(root, args, cwd, session, command=''):
     if args[:1] == ['api'] and len(args) > 1:
         method, endpoint, fields, draft, unread, write = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
             re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
-        if method in WRITE and (found := credit('\n'.join(str(v) for k, v in (write or fields).items() if k in ('body', 'title', 'commit_message', 'message')))):
+        if method in WRITE and endpoint.lower() != 'graphql' and (found := credit_fields(write or fields)):
             return found
         if endpoint.lower() == 'graphql' and unread:
             return deny('a gh api graphql query WUWEI cannot read (stdin, a missing file, a file outside one plain gh call): pass -f query=...')
@@ -441,7 +471,8 @@ def gh_command(root, args, cwd, session, command=''):
         opening = door == 'create' and (m[1], fields.get('head', ''), fields.get('base', ''), fields.get('body', ''), draft)
     if opening:
         repo, head, base, body, draft = opening  # a draft opens before its gates (#1050, #1074); the flip to ready waits
-        if not draft and (found := create_door(root, repo, head or current_branch(cwd), base, command + body)):
+        found = None if draft else create_door(root, repo, head or current_branch(cwd), base, command + body)
+        if found:
             return found
         key = f'notes-{session}'
         if 'pr-standard' not in (ws.cache_get(root, key, 7 * 86400) or []):
@@ -473,17 +504,19 @@ def ready_door(root, repo, number):
         return deny(f'cannot read {repo}#{number} ({exc}): a draft {READY}.')
     if not pr['isDraft']:
         return None
-    ci = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
+    ci = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable', 'PR credit'))]
     return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in ci)) if ci \
         else create_door(root, repo, pr['headRefName'], pr['baseRefName'], pr['body'], READY, f'{repo}#{number}')
 
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
     if repo and number is not None and delegate and (branch := _delegated(root, repo)):
-        with contextlib.suppress(gh.GhError, KeyError, TypeError):
+        try:
             if gh.run(['api', f'repos/{repo}/pulls/{number}'])['base']['ref'] == branch:
                 ws.record(root, 'merge.checked', {'pr': f'{repo}#{number}', 'auto': auto, 'delegated': True})
                 return None
+        except (gh.GhError, KeyError, TypeError):
+            pass
     if not repo or number is None:
         return deny('name the PR by number or URL (and --repo when outside its checkout) so WUWEI can read '
                     'its evidence before the merge.')
@@ -498,30 +531,36 @@ def mask(text, canary=''):  # the canary first: a token glued to it would take i
     return mask(text.decode('utf-8', 'surrogateescape'), canary).encode('utf-8', 'surrogateescape') if isinstance(text, bytes) \
         else SECRETS.sub('***', text.replace(canary, '***') if canary else text)  # bytes (a verdict file) keep every byte that is no match
 
-def credit_flags(cwd, args, names, git=False):
-    args = ('-S=' if git and a == '-S' else a for a in args)  # Git takes a signing key only attached to -S
-    for name, value in _flags(args, names | ({'c', 'C', 't', 'S'} if git else {'R', 'repo'})):
-        if git and name in ('s', 'signoff'):
-            return credit('Signed-off-by:')
-        if value and name in names and (found := credit(_read(cwd, value) if name in ('F', 'file', 'body-file') else value)):
+def credit(text):
+    if reason := evidence.credit(text, signing=True):
+        return deny(reason)
+
+def credit_fields(data):
+    for key in ('body', 'title', 'message', 'commit_message', 'commit_title'):
+        if found := credit(str(data.get(key, ''))):
+            return found
+    for comment in data.get('comments') or ():
+        if isinstance(comment, dict) and (found := credit(str(comment.get('body', '')))):
             return found
 
-def credit(text, sha=''):
-    text = re.sub(r'(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*\r?$', '', text)
-    for line in re.finditer(r'(?im)^[ \t]*(?:\U0001f916\ufe0f?[ \t]*)?([\w-]+-by(?=[ \t]*[:=])|(?:generated|created) +(?:with|by)\b)[ \t]*[:=]?(.*(?:\n[ \t]++(?![\w-]+-by[ \t]*[:=]).*)*)', text):
-        sign, trailer = line[1].lower() == 'signed-off-by', '-' in line[1]
-        name, _, address = ' '.join(line[2].split()).partition('<')
-        if not trailer:
-            name = re.sub(r'(?i)^(?:(?:the|an?)\s+|\U0001f916\ufe0f?\s*)*\[?', '', name).partition(']')[0].rstrip('.!')
-        if sign or re.fullmatch(r'(?i)(claude|codex|chatgpt|gpt[0-9]*o?|gemini|(?:github )?copilot|cursor|opencode|aider|windsurf|codeium|deepseek|grok|'
-                                r'mistral|qwen|llama|sonnet|opus|haiku|devin|amazon q|kiro|cline|ai)'
-                                r'(?:[ -](?:v?[0-9][0-9.]*[a-z]?|opus|sonnet|haiku|pro|max|mini|flash|code|assist|agent|bot))*(?:\[bot\])?', name.strip()) or trailer and (
-                name.strip().lower() in ('anthropic', 'openai', 'google', 'microsoft', 'meta', 'xai') or re.fullmatch(
-                    r'(?i)(?:(?:no-?reply|claude)@anthropic|(?:no-?reply|codex|chatgpt)@openai|gemini@google|copilot@github)\.com>?', (address or name).strip())):
-            return deny((f'amend {sha} to ' if sha else '') + f'remove the {line[1]} line' + (' because only a person signs off.' if sign else ' that credits AI.'))
+def credit_flags(cwd, args, git=''):
+    names = {'m', 'message', 'F', 'file', 'trailer'} if git else {'b', 'body', 't', 'title', 'subject', 'F', 'body-file'}
+    args = ('-S=' if git and a == '-S' else a for a in args)  # Git takes a signing key only attached to -S
+    sign = False
+    for name, value in _flags(args, names | ({'c', 'C', 't', 'S'} if git else {'R', 'repo'})):
+        if git and (name == 's' and git != 'merge' or len(name) >= 2 and 'signoff'.startswith(name)):
+            sign = True
+        elif git and name.startswith('no-si') and 'no-signoff'.startswith(name):
+            sign = False
+        if git in ('', 'commit') and value and name in names and (found := credit(_read(cwd, value) if name in ('F', 'file', 'body-file') else value)):
+            return found
+    if sign:
+        return credit('Signed-off-by:')
 
 def leak(root, text):
-    if (canary := _read(root, ws.DIR + '/canary').strip()) and canary in text:
+    canary_file = Path(root) / ws.DIR / 'canary'
+    canary = canary_file.read_text(encoding='utf-8').strip() if canary_file.is_file() else ''
+    if canary and canary in text:
         return deny('the workspace canary is in this outward call: workspace content would leave the machine.')
     if found := SECRETS.search(text):
         return deny(f'a secret ({found[0][:6]}...) is in this outward call; remove it before sending.')
@@ -565,7 +604,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
     if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
-        return ('\r' in command and credit(command)) or deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
+        return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
                     'and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
@@ -574,7 +613,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
     deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
-    copies = []
+    copies, directory, once = [], cwd, None
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
@@ -597,13 +636,17 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return deny('wuwei hook is called by the harness, never by a session: a hand-made call would forge the record.')
         if seat and re.search(SEAT_CLI, '\0'.join([program, *argv[1:]])):
             return deny(OWNER_ONLY.strip())
-        if program in NETWORK and (found := leak(root, ' '.join(argv)) or any(re.match(r'(?i)(?:https?://)?api\.github\.com(?:[:/?]|$)', a) for a in argv)
-                                   and credit('\n'.join(argv[1:]))):
+        if program in NETWORK and (found := leak(root, ' '.join(argv))):
             return found
+        here, once = once or directory, None
+        if program in ('cd', 'pushd', 'popd'):
+            directory = join(directory, argv[1]) if len(argv) == 2 and directory and argv[1] != '-' else ''
+        if program == 'env' and directory:
+            once = next((join(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v), None)
         if program in ('git', 'git-clean'):
-            rest, i, here, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, cwd, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
+            rest, i, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
             while i < len(rest) and rest[i].startswith('-'):  # git 2.43's options (git.c): the first steering -c or other word is odd, an alias -c wins
-                here, m = rest[i + 1] if rest[i] == '-C' and i + 1 < len(rest) else here, GIT_OPTS.match('\0'.join(rest[i:i + 2]) + '\0')
+                here, m = join(here, rest[i + 1]) if here and rest[i] == '-C' and i + 1 < len(rest) else here, GIT_OPTS.match('\0'.join(rest[i:i + 2]) + '\0')
                 i, odd = (j := i + 1 + bool(m and m['pair'])), (m and m['run'] or not odd and (not m or m['steer'])) and ' '.join(rest[i:j]) or odd
             if odd and ((run := (m := GIT_OPTS.match(odd.replace(' ', '\0', 1) + '\0')) and m['run']) or 'push' in rest):  # alias or include: anywhere
                 return deny(f'git {odd}: ' + ('an alias or include can run a command the guard cannot read: set it with git config first.' if run else
@@ -613,7 +656,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(
                     not plain(w) for w in dirs + paths) or any(re.match(r'\.{0,2}(/|$)', normpath(p := join(top, w))) or records(p, None) for w in paths))):
                 return deny(LEDGER_DENIED)
-            if rest[i:i + 1] == ['commit'] and (found := credit_flags(here, rest[i + 1:], {'m', 'message', 'F', 'file', 'trailer'}, git=True)):
+            if rest[i:i + 1] and rest[i] in ('commit', 'merge', 'cherry-pick', 'revert', 'am') and (found := credit_flags(here, rest[i + 1:], rest[i])):
                 return found
             if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command))) and (
                     'commit' in found or not scratch(cwd, rest[:i], rest[i + 1:], command)):
@@ -628,11 +671,13 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
         if found and found['decision'] == 'deny':
             return found
         soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
-    with contextlib.suppress(OSError, RuntimeError, ValueError):  # advice must never interrupt a permission decision
+    try:  # advice must never interrupt a permission decision
         if copies and (note := _scratch(root, command, cwd, parts, copies)):
             if soft and soft['decision'] != 'note':
                 return {**soft, 'additionalContext': note}
             return {'decision': 'note', 'reason': (soft['reason'] + '\n' if soft else '') + note}
+    except (OSError, RuntimeError, ValueError):
+        pass
     return soft
 
 def pre_tool(root, payload):
@@ -675,7 +720,10 @@ def pre_tool(root, payload):
                 raise
             return deny("owner questions go to GitHub (owner-on-github), and this one could not be read: send it with wuwei ask.")
     if tool.startswith('mcp__'):
-        if found := leak(root, json.dumps(data)) or re.search(r'(?i)(^|[-_])github($|[-_])', tool.split('__')[1]) and credit('\n'.join(map(str, data.values()))):
+        if found := leak(root, json.dumps(data)):
+            return found
+        if re.search(r'(?i)(^|[-_])github($|[-_])', tool.split('__')[1]) and re.search(
+                r'^(add|create|update|edit|delete|push|merge|submit|reply|comment)_|_write$', tool.split('__')[-1]) and (found := credit_fields(data)):
             return found
         repo = f'{data.get("owner")}/{data.get("repo")}' if data.get('owner') and data.get('repo') else ''
         number = int(n) if (n := str(data.get('pullNumber', data.get('pull_number')))).isascii() and n.isdigit() else None

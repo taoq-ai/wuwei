@@ -1,4 +1,5 @@
-WUWEI PR standard. Start from this body (keep the repository's own template sections too):
+WUWEI PR standard. No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.
+Start from this body (keep the repository's own template sections too):
 
 ## What and why
 <what changed and why, in two or three sentences>
