@@ -190,3 +190,79 @@ locations below. Tests and historical documentation are outside the inventory.
 | `charters/planner.md:72-83` | Native Codex and companion evidence instructions alongside Claude gate handling. | already mapped for Codex |
 | `charters/planner.md:147-181` | Claude model IDs, escalation order, independence, effort floor and environment precedence remain literal in shared prose. | Claude only |
 | `charters/_gate.md:21`, `charters/_gate.md:41-42`, `charters/builder.md:60-63`, `charters/planner.md:94`, `charters/shepherd.md:7-8`, `charters/shepherd.md:64`, `charters/steward.md:25`, `charters/steward.md:39-40`, `charters/steward.md:57` | CLAUDE.md references, Bash call boundaries, cloud GraphQL limits and project skills under `.claude/skills/`. | Claude only |
+
+## Measurements 2026-12-22
+
+These results update the earlier survey above. OpenCode v2.6.6 ran on Linux 7.0 arm64
+with Landlock ABI 8, Yama scope 1, private home and XDG directories. A local scripted
+OpenAI-compatible endpoint selected calls and recorded requests. A cloud run repeated
+the A4 shell pair. The results describe those fixtures. The [release tests](tasks.md)
+must establish the WUWEI integration. See also the [first spike][first-run] and the
+[separate ACP tests][acp-run] on #1363.
+
+### A. Approval and execution
+
+- A1. Wildcard ask missed worktree and session actions. Deny first removed those tools
+  except worktree removal under edit. Default MCP Code Mode exposed computed code.
+  Explicit servers with `codemode:false` exposed names and arguments.
+- A2. With bridge, server and tool code together, a rejection could lose to a competing
+  approval and apparent assistant text could enter the stream. Planner files stayed
+  protected. Restricting only the shell missed a server helper. Direct HTTP with TCP
+  limits held for the shell pair but the permission event lacked the full command.
+- A3. Project config could start processes. Disabling it and using read-only global config
+  with policy denies for auto, save and plugin use held against the tested role, plugin,
+  reload and stored grant changes. Higher-priority integration settings remain untested.
+- A4. Keeping the ACP bridge outside and restricting the server and descendants with
+  Landlock files, TCP and scopes plus seccomp held against the tested shell, helper and
+  MCP cases. Landlock alone left local sockets and alternate transports open. Shell,
+  edit, write, explicit MCP, subagent and late child shell produced full requests,
+  zero effects on reject and one on allow once. The bridge relied on undocumented
+  executable lookup. Server secrets, allowed-port services, UDP and DNS remained exposed.
+  Cache loading, database event integrity and outside preview reads still need controls.
+
+### B. Interactive planner
+
+B1-B6 found instruction and skill discovery, an idle continuation and background launches.
+A loaded plugin could veto tools, including nested calls. Project changes could remove it
+silently. A form reply lacked authenticated identity. A second client could lose the decision
+race. Stopping the process that owned the server stopped the session.
+
+### C. Headless seats
+
+- C1. With deny first, the wire inventory was exactly `glob`, `grep`, `read`. Forced shell,
+  write, skill, execute and configured MCP names were unavailable. Tool errors could exit 0.
+  Provider failure, even mid-run, and unknown agent exited 1. Timeout and signals produced
+  empty streams and nonzero exits. There was no result event. Final text shared the
+  `messageID` of the last `step_finish` with `reason:"stop"`. The stream lacked role, model
+  and effort. A high variant reached the provider request. Stdin delivered the brief.
+  Omitting `--title` sent the brief again to name the session.
+- C1 helper trace. A cold grep downloaded ripgrep, Git on PATH ran discovery and three
+  local providers probed loopback by default. With the [profile switches](plan.md#reader-profile)
+  only the provider and run server received connections. No snapshot, watcher, language
+  server, formatter, pty runtime or npm process was observed with those settings.
+- C2. The harness rejected external home, state and proc reads. With its path rule opened
+  for a control, Landlock still protected home and state. A link escaped the harness rule
+  alone. The runtime needed proc access. Status was readable and the harness rejected
+  `/proc/self/environ` as binary. The kernel allowed that file. No network restriction.
+- C3. A child export passed the initial prompt check but reading a source file brought
+  root and nested `AGENTS.md` into instructions. With a sibling export and a scoped
+  external-directory grant, neither turn picked up those instructions, `CLAUDE.md`,
+  skills or project config. The tool list stayed fixed.
+- C4. Rootless Podman 4.9.3 ran `opencode run --auto` with read-only root, dropped
+  capabilities, no new privileges, scratch storage, a remote-free clone and no external
+  interface. A Unix socket relayed one model endpoint. No publication credentials were
+  visible. The builder wrote, committed and returned a bundle that verified and fetched.
+  Resource limits, TLS, relay-side key insertion and hostile bundle checks were untested.
+
+### D. Planner observations
+
+D1-D2 found that the location-specific plugin registry and a canary reflected current
+activation, including removal mid-session. Neither predicted the next call. Standalone
+runs lacked service registration. D3 found nested harness environment markers ambiguous.
+D4 saw raw inputs and session IDs before execution. Parent and directory needed a lookup.
+A same-user stamp could be forged and throwing after execution made a success look failed.
+D5 saw one duplicate skill, with the agents directory winning. Host work is independent
+of the headless seat.
+
+[first-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
+[acp-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342

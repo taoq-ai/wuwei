@@ -1,140 +1,109 @@
 # Feature Specification: WUWEI harness adapters
 
-Branch `spec/harness-adapters` | 2026-12-21 | Proposed | G-22 | HARNESS-DESIGN-WUWEI | Full tier
+Branch `spec/harness-isolation` | 2026-12-22 | Proposed | G-22 | HARNESS-ISOLATION-WUWEI | Full tier
+
+## Decision
+
+Ship a Linux read-only reviewer first. The planner can ask another model to inspect a fixed
+head through three tools, `read`, `glob` and `grep`. Only an architecture review can count.
+A builder can work separately in a host-provided box and return commits. Keep reviewers
+that run code on existing routes until a separate confinement test passes.
+
+This corrects [#1393](https://github.com/taoq-ai/wuwei/pull/1393) before implementation.
+Treat any code a seat's tools run, including helpers started on repository input, as hostile
+to the approval channel. In the [2026-12-22 measurements](research.md#measurements-2026-12-22)
+a protected ledger could still receive forged evidence and a rejected action could run.
+A reviewer needs trustworthy attribution. A builder needs a safe way to return untrusted work.
 
 ## Seat harness selection
 
-The owner starts the planner in Claude Code or Codex, the only supported hosts in this change.
-SessionStart reports the host to `/wuwei-run`. Host detection returns `unknown` for OpenCode.
-The host environment determines what is installed and signed in.
-Availability alone never selects a seat. No seat, including the planner or lead, chooses per item.
+The owner starts the planner in Claude Code or Codex. These are the only planner hosts in
+this change. Installation and login determine availability. The owner chooses the route.
 
-1. In `.wuwei/config.toml`, the owner can pair a model row with an independent harness row.
-   For example, under `[models]`, `"builder full" = "Opus 5.5 high"` can coexist with
-   `"harness builder full" = "use claude"`. Set `"harness <role>[ <tier>]"` to exactly
-   `"use claude"`, `"use codex"` or `"use opencode"`. The two words survive unrelated config
-   writes by WUWEI 5.12.0. Only planners that implement D6 honor the choice.
-   The runtime checks role plus effective model tier first, then role alone. A malformed match
-   stops launch. A model row without a harness row leaves the harness unspecified.
-2. Only when both harness rows are absent does the planner read the owner's role instructions
-   in `.wuwei/standards.md` for a default. Without one, use the detected host. The runtime
-   never parses these prose rules. They cannot override a configured default or relax a door.
-3. Only an explicit owner rule in standards naming the role, source, missing capability and
-   alternate configured harness can redirect a refused launch. For example, “If OpenCode lacks
-   the primary mode for sentinel-arch, use Codex for that role.” The planner records the switch
-   on the item before retrying. Ambiguous instructions or an unavailable route without a
-   matching rule leave the seat unlaunched.
-
-Hosting the planner in OpenCode needs a separate design. An ACP client controls only the server
-it launches. A session the owner opens needs WUWEI hooks inside it for session start and stop,
-door checks and owner questions with verifiable answers. The ACP seat launcher does not depend
-on that work.
-
-Door and verdict rules stay the same. This first open-source mapping ships no runtime,
-tests, second target or changes to the [research](research.md) from [#1391](https://github.com/taoq-ai/wuwei/pull/1391).
+1. In `.wuwei/config.toml` under `[models]`, pair an optional `"harness <role>[ <tier>]"`
+   with exactly `"use claude"`, `"use codex"` or `"use opencode"`. For example,
+   `"harness sentinel-arch full" = "use opencode"` leaves `"sentinel-arch full"` model
+   advice independent. Check the effective model tier first, then the role alone. Stop on
+   a malformed match. Two words survive a WUWEI 5.12.0 config rewrite.
+2. With neither row present, the planner reads the owner's role default in
+   `.wuwei/standards.md`, then defaults to its own host. Stop if that host is unknown.
+   Runtime code never interprets prose or guesses from installed binaries.
+3. Only an explicit standards rule naming role, source, missing capability and configured
+   alternate permits a switch before work starts. Record the reason with the item's brief
+   and repeat admission. A denied action or failed isolation check ends the attempt.
+   Never fall through to a raw command, auto-approval or another harness.
 
 ## User Scenarios & Testing
 
-### US1. Start a guarded session (P1)
+### US1. Inspect a head from either planner
 
-An operator needs to know whether a protected call can run before entrusting work to a new harness.
-Test independently in a disposable repository with a local origin and a harmless control.
+Given an admitted review, when a reader opens a source file next to project instructions,
+then it gets file data and no automatic project instructions. Given a broader grant, a builder
+request or missing Landlock, when the planner tries the same launcher, then it sends no brief.
 
-1. Given the same forbidden push on each supported shell route, when submitted, then the ref stays
-   absent and the refusal names the right session. The harmless control runs once.
-2. Given an incompatible server, mutable permissions or failed isolation, when starting work, then
-   the planner withholds the brief and reports the failed check.
-3. Given a malformed command or an unmapped write, when submitted, then
-   nothing executes and the diagnostic contains no raw arguments.
-4. Given a refusal, when the turn ends cancelled, then the next prompt carries the masked reason.
-   A child request after the parent turn still meets the doors. A pending request gets no execution
-   if the planner exits or stops answering.
+### US2. Count a review
 
-### US2. Mix planners and reviewers (P1)
+Given a primary `sentinel-arch` launch with planner measurements, when one complete verdict
+matches that launch and the current head, then the planner writes and attests it once.
+Given identical PASS text from goal, any other role, a saved stream or a box, then no gate
+changes. A failed or partial run cannot replace a finding.
 
-A planner needs independent evidence before a passing gate can clear a gap. Test with one fixed
-item and head, a real final report, then a different final line written to the session store.
+### US3. Return a build
 
-1. Given a protected reviewer launch, when the complete report and verdict agree with the launch,
-   then either existing planner can count that gate exactly once.
-2. Given only a store, an interrupted run, a writable proof location or a mismatched role, when
-   checking evidence, then no pass counts. A later store edit cannot replace the captured report.
+Given a host box with no publication authority, when it returns a bundle, then the planner
+can inspect a descendant of the assigned base before pushing the assigned branch. A wrong
+base or extra ref leaves the destination unchanged. No box report counts as a review.
 
-### US3. Ask and finish safely (P2)
+### US4. Request an executing gate
 
-A planner needs to distinguish an answer from an approval. Replay a question and two idle turns
-without launching a seat. An anonymous Yes grants nothing, a cancelled question stays unanswered,
-and unchanged work produces at most one continuation.
+Given a quality or security gate that needs to run code, when a row selects OpenCode,
+then the read-only launcher refuses the execution request. Until the separate proof exists,
+only a capable existing route can satisfy the gate.
 
 ## Clarifications
 
-### Session 2026-12-21
+### Session 2026-12-22
 
-- Which route goes first? Use a fresh OpenCode v2.6.6 ACP server per seat. The planner runs a
-  stdlib Python ACP client. [A1-A6][acp] show full inputs before execution, single-call rejection,
-  primary role selection, root text and late child requests. Headless ask auto-rejects even useful
-  work and can exit zero [B][acp]. Qwen Code remains the fallback subject to the same controls.
-- What counts? Only a supervised primary run meeting the [contract](contracts/harness-adapter.md).
-  The planner attests from its live stream and writes its own protected ledger. Native child
-  completion and owner identity remain unproved. Claude Code and Codex keep their proof routes.
+- Stage 1 uses headless `run` and file-only Landlock. A sibling export avoids instruction
+  discovery after reads. Content the reviewer explicitly requests can still mislead it.
+- Gate eligibility is a constant, `sentinel-arch` alone. The planner supplies the measurements
+  required by the architecture and common gate charters. Goal needs live probes. Advice
+  never clears a gap or creates a gate finding.
+- Stage 2 has two independent paths. The box contract needs no WUWEI container runtime.
+  The Agent Client Protocol (ACP) experiment for executing reviewers remains disabled.
+  Neither path adds OpenCode planner support here.
 
 ## Requirements
 
-- FR-001 Map all eight shapes for three harnesses to the same decisions. Reuse role instructions,
-  reviewed grants and existing model settings. Show unknown effort or resolved model as unmeasured.
-- FR-002 Check isolation, pinned ask policy and ACP capabilities before each brief. Reject ambiguous
-  protected inputs before dispatch, preserve refusal reasons and keep observational failures from blocking unrelated work.
-- FR-003 Bind a gate to a planner-owned launch, completion and masked verdict. Require isolation
-  from the seat and preserve item, head, acceptance, rewrite and replay checks.
-- FR-004 Keep question validation separate from answer confirmation. Bound idle reminders and
-  deliver the latest masked report once even when the planner uses a different harness.
-- FR-005 Report coverage per route and preserve existing valid inputs on both routes. Price the implementation
-  before changing the size limit.
-- FR-006 Apply [seat harness selection](#seat-harness-selection) before launch and record any
-  capability switch without changing the item or granting credit.
-
-### Key entities and edge cases
-
-A call belongs to one run, session and tool invocation. A launch binds a role to a brief and item.
-A report is seat-authored content. An attestation records what the planner verified. Concurrent
-sessions, repeated call IDs, a missing final part and a later store rewrite must never join two runs.
+- FR-001 Keep owner selection, shared charter text, reviewed grants and the Bash string
+  check. Give each compatible reader harness one table entry.
+- FR-002 Enforce the three-reader ceiling and the [launch profile](plan.md#reader-profile)
+  before the brief. Document disclosure limits. No configuration can add execution.
+- FR-003 Bind arch credit to planner measurements, launch, live completion and a
+  planner-created masked verdict. Preserve strict evidence and replay rules.
+- FR-004 Keep existing planner questions, answer proof and reminders. Map the eight event
+  shapes and rate every [door](contracts/harness-adapter.md#door-coverage) by route.
+- FR-005 Separate host isolation from bundle acceptance and normal publication checks.
+- FR-006 Specify when to reconsider ACP. Price independent, testable changes within the
+  shared runtime budget.
 
 ## Success Criteria
 
-- SC-001 All eight mappings have three entries. No existing route changes verdict or reason without review.
-- SC-002 Zero real tasks start across the failed startup controls. Zero protected effects occur on
-  malformed inputs or unanswered requests. Every valid control yields its expected decision.
-- SC-003 One valid run produces one counted verdict. None of the negative proof cases counts.
-- SC-004 Replaying answers and idle events produces zero unverified approvals or duplicate reminders.
-- SC-005 A tier row wins over a role row and standards. With no harness row or instruction,
-  the seat uses the host. A permitted retry leaves one switch record before fresh admission.
+- SC-001 Tier, role, standards and host win in that order. Invalid Bash types never dispatch.
+- SC-002 `test_read_only_tool_surface` sees exactly three readers on every request and no
+  seat-directed write, execution, outside marker or injected instruction.
+- SC-003 One valid arch run yields one attestation. All negative cases yield zero.
+- SC-004 Replayed answers and idle events produce no unverified approval or duplicate reminder.
+- SC-005 Only the validated tip reaches the normal push path. Zero box attestations.
+- SC-006 Failed confinement controls leave execution disabled. Stage 1 fits alongside the host.
 
 ## Assumptions
 
 | Decision | Why | Revisit when |
 |---|---|---|
-| One fresh server per seat on Linux. | [C][acp] demonstrated unprivileged Landlock separately. ACP under Landlock remains unmeasured until [release testing](tasks.md#gate-hand-off-release-test-d1-d4-a1-a3). | Another platform proves equivalent isolation. |
-| Trust a pinned server with immutable effective ask rules. | A native allow can skip ACP. | A version passes the full release controls. |
-| Only primary runs can earn credit. | [A4, A6][acp] did not capture child final text. | Child identity and final completion are independently bound. |
-| Keep owner decisions on verified channels. | [Q5][spike] supplied no form answerer identity. | Authenticated replies become available. |
-| Estimate stdlib Python only. | ACP supplies the measured veto points. | Recount at implementation against the approved cap. |
-
-## Fable cross-check
-
-Fable 5.2 at effort high. Both blocking findings and all seven advisories are resolved in the
-[plan](plan.md). The tests there are release conditions for the two implementation items.
-
-| ID | Resolution |
-|---|---|
-| F1 | Protect the planner's capture and ledger outside Landlock write grants. The database is corroboration only. |
-| F2 | Check ACP and configuration on each launch. Remove the model challenge. |
-| F3 | Map five measured pre-execution requests to refusals and identify unmeasured paths. |
-| F4 | Refuse non-string Bash commands in shared pre_tool and add an array case to the route corpus. |
-| F5 | Use `wuwei seat <harness>` and a table of launch, configuration and stream fields. |
-| F6 | Reprice the Python implementation, remove TypeScript and give an ordered list of cuts. |
-| F7 | Answer ACP once per request, keep reading after turns and carry refusal reasons forward. |
-| F8 | Use unprivileged Landlock with signal scope. No second identity or namespace is required. |
-| F9 | Use managed restrictions as a backstop. Pattern matching missed two tested forms. |
-
-[acp]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
-[spike]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
+| Start with provider-cleared reviews on Linux. | C1-C3 measured these readers and the file boundary. Network and process secrets remain exposed. | Another platform proves equivalent isolation or a zero-tool profile passes separate tests. |
+| Count only arch with planner measurements. | Architecture can inspect supplied results. Goal, quality and security require independent execution. | A tested executing route meets their charters. |
+| Accept only work from a host box. | C4 returned commits without giving the builder push authority. | Import or relay controls fail, in which case disable the route. |
+| Keep ACP for a later experiment. | A4 preserved full requests but still trusts a shared server. | The [reopening tests](plan.md#executing-reviewers) pass and a new estimate fits. |
+| Retain existing planner hosts and verified owner channels. | B and D found mutable plugin state and unauthenticated answers. | A separate host design establishes its guarantees. |
+| Share 4,800 lines from the post-#1394 baseline. | Both designs use the same runtime. | Recount at each build and adjust scope before shipping. |

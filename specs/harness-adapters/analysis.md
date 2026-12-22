@@ -1,23 +1,24 @@
 # Cross-artifact analysis
 
-2026-12-21 · [Requirements](spec.md) · [Contract](contracts/harness-adapter.md) · [Plan](plan.md) · [Tasks](tasks.md)
+2026-12-22 · [Requirements](spec.md) · [Contract](contracts/harness-adapter.md) · [Plan](plan.md) · [Tasks](tasks.md)
 
-| Requirement | Contract or plan coverage | Implementation tasks | Outcome |
+| Requirement | Design decision | Verification | Outcome |
 |---|---|---|---|
-| FR-001 | Eight shapes, three columns, shared charter rendering | D1, D2, D3, D5, A1 | SC-001 |
-| FR-002 | Input and decision rules, door coverage, live admission | D2, D3, D4 | SC-002 |
-| FR-003 | Rendered verdict path, planner write boundary, launch, stream and verified finish | D1, D4, A1, A2, A3 | SC-003 |
-| FR-004 | Question identity, bounded idle, delivery | D5, A3 | SC-004 |
-| FR-005 | Coverage diagnostics, three-way replay and counted sources | D1, D2, D4, A3 | SC-001, SC-002 |
-| FR-006 | Host detection, configuration precedence, planner fallback and switch record | D6 | SC-005 |
+| FR-001 | Raw two-word selection, typed Bash and one reader entry | R1-R2 lookup, rewrite, route corpus and renders | SC-001 |
+| FR-002 | Deny first, sibling export and file-only Landlock | R2-R5 admission, kernel controls and live inventory | SC-002 |
+| FR-003 | Arch constant, supplied measurements and planner publication | R3, R5-R6 final message, negative proofs and strict evidence | SC-003 |
+| FR-004 | Native planner duties stay separate from the eight seat mappings | R1 replay and R6 delivery | SC-004 |
+| FR-005 | Host isolation, bundle checks and planner publication doors | B1 disposable origin and invalid imports | SC-005 |
+| FR-006 | Independent reader release, execution withheld | R1-R6 line counts, E1 combined controls | SC-006 |
 
-## Evidence limits
+## Consistency
 
-The [nine cross-check findings](spec.md#fable-cross-check) are resolved in the design.
-The [ACP spike](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342)
-measured the permission boundary and local write isolation separately. D4 tests them together.
-A1-A3 must prove the planner can count a primary gate without accepting a child report, a
-database rewrite or a second completion. No existing gate gets a new source of credit in this PR.
+The [2026-12-22 results](research.md#measurements-2026-12-22) separate three claims.
+C1-C3 measured a restricted reader surface. They did not measure WUWEI attestation.
+R6 must prove it. C4 measured a good bundle transfer. B1 must prove import refusal.
+A4 measured specific decisions in a split layout. E1 must still establish channel
+integrity when server state is writable by hostile code.
 
-Each requirement has tests assigned. The owner approved the 4,800-line Python budget on 2026-12-21.
-There are no unresolved design inconsistencies.
+R1-R6 add an estimated 226 lines to 4,374. B1 and E1 add zero runtime lines.
+The remaining 200 belong to the separate host design. No stage 2 dependency, credit
+exception or cap increase is required. This review covers the design only.
