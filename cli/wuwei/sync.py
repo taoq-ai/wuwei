@@ -49,7 +49,7 @@ def _plain(name):
 def _show(name):
     return name if len(name) <= 80 and name.isascii() and name.isprintable() else ascii(name)[:80]
 def _names(names):
-    return ', '.join(_show(n) for n in names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
+    return ', '.join(map(_show, names))
 
 def files(root):
     """The durable files under .wuwei/, by their path inside it; a verdict masked for secrets and the canary (wuwei/state may be public)."""
@@ -79,8 +79,12 @@ def pull(root):
     base = Path(root) / ws.DIR
     for name, blob in _tree(top, commit):
         if not blob or not _plain(name) or name not in here and not name.endswith('.tmp') and os.path.lexists(base / name):
-            skipped.add(name)
-            continue
+            old = next((n for n in here if n.lower() == name), None) if blob and name in OWNER else None
+            if not old or not os.path.samestat((base / old).lstat(), (base / name).lstat()):
+                skipped.add(name)
+                continue
+            (base / old).rename(base / name)
+            here[name] = here.pop(old)
         data = _git(top, 'cat-file', 'blob', blob)
         branch[name] = hashlib.sha256(data).hexdigest()
         local = here.get(name)
@@ -102,7 +106,7 @@ def pull(root):
             raise OSError(exc.errno, f'{_show(exc.strerror or str(exc))} at {ws.DIR}/{_show(name)}; a link there is never followed') from exc
         took += [name] * mine
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
-    note = f'; kept local {_names(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
+    note = f'; kept local {_names(sorted(kept, key=lambda n: n != "config.toml"))} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {_names(took)} (an owner file changed on the branch wins)' if took else ''
     note += f'; skipped {_names(sorted(skipped))}' if skipped else ''
     return f'pulled {state} at {commit[:7]}{note}'

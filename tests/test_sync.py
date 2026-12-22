@@ -632,9 +632,9 @@ def test_sync_compares_names_without_case():
     assert sync._fold('Config.toml') == sync._fold('config.toml')
 
 
-def test_sync_bounds_each_name_and_counts_the_rest():
+def test_sync_bounds_each_name_and_lists_them_all():
     names = ['a\n\x1b', 'b' * 100, 'c', 'd', 'e', 'f', 'g']
-    assert sync._names(names) == ", ".join(ascii(n)[:80] for n in names[:2]) + ', c, d, e and 2 more'
+    assert sync._names(names) == ", ".join(ascii(n)[:80] for n in names[:2]) + ', c, d, e, f, g'
 
 
 @pytest.mark.parametrize('upgraded', [False, True])
@@ -828,7 +828,7 @@ def test_pull_updates_report_tmp(remote, tmp_path):
 def test_exact_state_names_arrive_after_variants(remote, tmp_path, monkeypatch, ignore_case):
     root = workspace(clone(remote, tmp_path / 'a'))
     base = root / ws.DIR
-    variants = ['Standards.md', 'Verdicts/x', 'Ledger/x']
+    variants = ['Plan.json', 'Goals.md', 'Standards.md', 'Verdicts/x', 'Ledger/x']
     exact = [name.lower() for name in variants]
     if ignore_case:
         exists, write = os.path.lexists, ws.atomic_write
@@ -842,12 +842,13 @@ def test_exact_state_names_arrive_after_variants(remote, tmp_path, monkeypatch, 
         monkeypatch.setattr(os.path, 'lexists', lambda p: exists(resolve(p)))
         monkeypatch.setattr(ws, 'atomic_write', lambda p, *args: write(resolve(p), *args))
 
-    state_tree(remote, variants, data=b'first')
+    data = b'{"items":[]}'
+    state_tree(remote, variants, data=data)
     note = sync.pull(root)
-    state_tree(remote, variants + exact)
+    state_tree(remote, variants + exact, data=data)
     sync.pull(root)
     files = sync.files(root)
-    assert all(files.get(name) == b'state' for name in exact)
+    assert all(files.get(name) == data for name in exact)
     assert all(name in note and name not in files for name in variants)
 
 
@@ -862,3 +863,60 @@ def test_push_note_omits_other_ledgers(remote, tmp_path):
             (root / ws.DIR / name).write_text(root.name)
     sync.push(a)
     assert sync.push(b).endswith('; skipped config.toml, goals.md, standards.md')
+
+
+@pytest.mark.parametrize('length', [1, 60])
+def test_pull_and_restore_name_conflicts_and_skips(remote, tmp_path, capsys, length):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    kept = ['a' * length + str(i) for i in range(5)]
+    for name in kept:
+        (root / ws.DIR / name).write_bytes(b'local')
+    kept.append('config.toml')
+    skipped = [f'cache/{i}' for i in range(6)]
+    state_tree(remote, kept + skipped)
+    assert sync.restore(root) == root
+    err = capsys.readouterr().err
+    assert 'kept local config.toml' in err
+    if length == 1:
+        assert all(name in err for name in kept + skipped)
+    state_tree(remote, kept + skipped, data=b'next')
+    note = sync.pull(root)
+    assert all(name in note for name in kept + skipped)
+
+
+@pytest.mark.parametrize('ignore_case', [False, True])
+def test_pull_upgrades_owner_spelling(remote, tmp_path, monkeypatch, ignore_case):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    old, exact = base / 'Standards.md', base / 'standards.md'
+    state_tree(remote, [old.name], data=b'v1')
+    with monkeypatch.context() as legacy:
+        legacy.setattr(sync, '_plain', lambda name: True)  # older pulls accepted both spellings
+        sync.pull(root)
+    assert old.read_bytes() == b'v1'
+    if not ignore_case and exact.exists():
+        pytest.skip('test volume ignores case')
+    exists, write = os.path.lexists, ws.atomic_write
+    writes = []
+
+    def resolve(path):
+        return old if ignore_case and path == exact and exists(old) else path
+
+    def mapped_write(path, *args):
+        writes.append(path)
+        write(resolve(path), *args)
+
+    monkeypatch.setattr(os.path, 'lexists', lambda p: exists(resolve(p)))
+    lstat = type(base).lstat
+    monkeypatch.setattr(type(base), 'lstat', lambda p: lstat(resolve(p)))
+    monkeypatch.setattr(ws, 'atomic_write', mapped_write)
+    for data in (b'v2', b'v3'):
+        state_tree(remote, [exact.name], data=data)
+        sync.pull(root)
+        assert sync.files(root)[exact.name] == data
+        assert sync.files(root).get(old.name) == (None if ignore_case else b'v1')
+        writes.clear()
+        assert '; ' not in sync.pull(root)
+        assert exact not in writes
+        sync.push(root)
+        assert old.name not in git(remote, 'ls-tree', '--name-only', 'wuwei/state').splitlines()
