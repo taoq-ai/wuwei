@@ -1,88 +1,164 @@
 # Tasks: WUWEI harness adapters
 
-[Spec](spec.md) · [Plan and estimates](plan.md) · [Contract](contracts/harness-adapter.md)
+[Spec](spec.md) · [Plan and estimates](plan.md#constitution-and-runtime-budget) · [Contract](contracts/harness-adapter.md)
 
-## Phase 1. HARNESS-DESIGN-WUWEI
+## HARNESS-ISOLATION-WUWEI
 
-- [x] T001 Resolve the target and assumptions in `spec.md` against [research](research.md) and both spikes ([first](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868), [ACP](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342)).
-- [x] T002 Map three harnesses, failure behavior and write authority in `contracts/harness-adapter.md` and `plan.md`.
-- [x] T003 Price and sequence both implementation items below. Check traceability in `analysis.md` and `checklists/requirements.md`.
-- [x] T004 Resolve F1-F9 in [spec.md](spec.md#fable-cross-check) and revise the evidence boundary and budget.
+- [x] T001 Compare cooperative gate proof with a whole-harness box and document residual risks.
+- [x] T002 Rate each tool class, specify the host command, reference launcher and receiving update.
+- [x] T003 Price one release and sequence its builds with the planner host.
 
-Only design work is checked here. The following tables are backlogs for separate items. Each row
-starts with a failing test, run for the stated reason before implementing the smallest change.
-Paths are repository-relative. IDs match the line estimates in the plan.
+Checks above cover the design. Each row below is a separate future item. Write
+and run failing tests before implementation. Runtime filenames are under
+`cli/wuwei/`. Test and fixture paths are repository relative.
 
-## Phase 2. HARNESS-DOORS-WUWEI
+## Build order
 
-The owner approved 4,800 lines on 2026-12-21. Align `AGENTS.md`, `.specify/memory/constitution.md`,
-`docs/design.md` and the physical-line test in `tests/test_setup.py` in this phase.
+1. Start B1, S1, S5 and S6 independently. Use recorded streams and masked
+   verdict fixtures for S5 and S6. [#1396](https://github.com/taoq-ai/wuwei/pull/1396)
+   H1-H5 can proceed in parallel with seats, observing their own dependencies.
+   Agree on [start and join](contracts/harness-adapter.md#start-and-join) with
+   H3a and H7c before either side implements it. Test the actual after shape.
+2. Run B1d as soon as B1a-c pass, using fixture renders, before completing
+   S2-S7. Start B2a with a fixture bundle and B2b against a disposable origin.
+   Integrate S2-S4 against the qualified B1 protocol. H6 can follow H3b.
+3. Connect S7 after S2-S6 with H7c. H7c owns the single consume step and
+   `tests/test_hybrid_gates.py`. H8 follows. Run S8's first full item with
+   B1, B2, H1-H6, H7c, H8 and S1-S7 in place. Keep the receiving check even
+   for a single publisher. Never count an unchecked push as the full item.
+4. Repeat on remaining supported models and profiles, complete H9 and finish
+   release documentation after the first item. Require all applicable controls
+   before enabling a pin. Other platforms, harness selection and H7a-b can wait
+   beyond release. Stage 1 is the boxed route and has no stage 2 dependency.
 
-| ID | Story and implementation | Tests and expected results |
+Coordinate the budget ruling and line test in `tests/test_setup.py`, `AGENTS.md`,
+`docs/design.md` and `.specify/memory/constitution.md` with the first runtime
+item. Recount including the sibling forwarder at each step. The full estimate
+[exceeds the approved limit](plan.md#constitution-and-runtime-budget).
+
+### Host installation
+
+Keep the following files and tests in the host's versioned distribution outside
+WUWEI. Each row is a separate review. Before S8 link the exact revision of each
+file and test from [the reference page](podman.md), with the tested image,
+client and profile digests. A sample launcher alone cannot qualify a host.
+
+| Item | Files and change | First tests |
 |---|---|---|
-| D1 | US1. Share charter bodies in `cli/wuwei/agents.py`. Select the [verdict instructions](plan.md#gate-output) in `charters/_gate.md` by harness. Render primary roles, reviewed grants and immutable ask policy in `cli/wuwei/seat.py`. | `tests/test_setup.py`, `tests/test_codex.py` and `tests/test_seat.py` check role text, no grant widening, no changed native output and refusal on conflicting config. |
-| D2 | US1. Map shell, edit, write, MCP and subagent requests in `cli/wuwei/seat.py` for `cli/wuwei/hook.py`. Replace Bash coercion in `cli/wuwei/guards.py` pre_tool with a 2-3 line type check and dispatch. | `tests/test_hook.py` replays `tests/fixtures/harness-adapters.json` through handle on all routes for each door, comparing verdicts, masked reasons and rows. Reject bad cwd, missing arguments, unknown tools and unreadable evidence. Add an array command with verdict refusal to `tests/fixtures/routes.json`. In `tests/test_guards.py` use JSON for unique keys and test IDs and send that row through pre_tool, since direct bash skips validation. Test null, object and missing command too. |
-| D3 | US1. Implement bounded ACP stdio, pending IDs, permission dispatch and child tracking in `cli/wuwei/seat.py`. | `tests/test_seat.py` uses a fake server with shuffled options, interleaved calls and a late child under the parent ID. Verify only allow_once or reject_once, no fall-through on malformed frames, duplicate IDs, wrong child, lost pipe, missing option, stalled reader or timeout. |
-| D4 | US1. Expose `wuwei seat <harness>` in `cli/wuwei/__main__.py`. Add the per-harness table, Landlock launcher and ACP handshake in `cli/wuwei/seat.py`. Report coverage in `cli/wuwei/setup.py`. | `tests/test_seat.py` withholds the brief on unsupported ABI, writable policy, auto approval, stale grants, failed initialization or wrong mode, model or effort. Run live controls below. |
-| D5 | US3. Map SessionStart and PostToolUse, queue masked reasons and keep planner Stop behavior in `cli/wuwei/seat.py` and `cli/wuwei/hook.py`. | `tests/test_hook.py` and `tests/test_seat.py` check a cancelled turn followed by the reason once, repeated refusals, external interruption, anonymous answers, child events after end_turn, incomplete drains, audit faults and reminder recursion. |
-| D6 | US1. Add 30 net lines for [seat selection](plan.md#one-process-per-seat). Detect the host in `cli/wuwei/hook.py`, implement two-word harness lookup and switch recording in `cli/wuwei/__main__.py` and cover switch in `cli/wuwei/guards.py` alongside other planner writes. Teach `charters/planner.md` the lookup, prose fallback, route and retry rules. | `tests/test_hook.py` checks both roots, environment fallback and unknown host. `tests/test_setup.py` and `tests/test_codex.py` check tier over role, unset, malformed matches without fallback and unchanged multiword models. `tests/test_plan.py` checks one masked note, unchanged item and no write for missing item or blank reason. `tests/test_guards.py` refuses a seat's switch. |
+| B1a | US1. `box prepare`, `Containerfile`, `profile.json`, clone and private mounts | `tests/test_box.py::test_prepare_shared_head` below. Refuse reused IDs, links, special files, mismatched config, wrong source and missing history. |
+| B1b | US1, US3. Relay in `box`, model and effort map, policy and host-only final digest | `tests/test_relay.py` compares a recorded client request including `max_completion_tokens` to policy. Check streaming, effort, key and route restrictions, split content and missing or altered final answer. |
+| B1c | US1. Launch, effective isolation, READY, signal handling and orphan cleanup in `box` and host supervisor | `tests/test_box.py` runs the [isolation controls](#release-checks), checks gate discovery from an empty sibling folder and proves teardown on SIGTERM, SIGHUP, client loss and hard kill. |
+| B1d | US1, US3. Host qualification suite and `qualified.json` | `tests/test_provider.py` runs one live builder and one live gate as below. Use isolated candidate pins for qualification. Only a passing B1 suite installs the digest pair. |
+| B2a | US2. `import_bundle.py` inspects the released bundle in a disposable bare repository | `tests/test_import_bundle.py` covers the [import controls](#publication-suite) with no live ref changes. |
+| B2b | US2. Trusted publishing repository and `hooks/pre-push`, planner instructions in `charters/planner.md` | `tests/test_publication.py` runs the [receiving races](#publication-suite) through the intended transport and normal planner doors. |
 
-For D6 in `tests/test_setup.py`, run `wuwei config telemetry off` through both the current
-writer and a fixture pinned to the 5.12.0 read, filter and rewrite path. Start each with the
-[example rows](spec.md#seat-harness-selection) and a conflicting role default. Verify telemetry
-changed, all three TOML values survived and `wuwei config --harness builder full` still returns
-`claude`. Compare released model advice, doctor and status with a model-only control.
+Start `test_prepare_shared_head` with an empty jobs root. Admit two repositories
+sharing a head with distinct source locations, base history selections, review
+markers and config. Record the actual fetch source for each. Run prepare twice
+with fresh IDs, inspect the staged trees and follow each through READY with
+B1c. Assert the admitted source, base, head, role, brief digest, config and data
+for each job. Swap each argument or staged input independently in S4's replay.
+Require refusal before brief delivery even when both heads match.
 
-Replay a D6 planner launch with conflicting config and standards, then remove config,
-then remove the standards default. Check the chosen routes in order. With a matching rule,
-simulate a missing primary mode and verify the item note precedes fresh admission. Repeat
-without the rule, with failed isolation and with a failed note write. Expect no retry in each
-case. This exercise checks charter use separately from runtime tests.
+### WUWEI implementation
 
-ACP under Landlock is unmeasured. For D4 run each pinned ACP release under Landlock with a
-disposable origin, stub programs and a logging MCP fixture. For each of the five classes require a
-request with complete raw input, a refusal with zero effects and a harmless control running once.
-Include late child shell, both argument orders missed by the config rule, exit and silence
-while awaiting permission,
-and attempts to widen permissions via role, project config, reload and persisted decisions.
-Test unmapped tools stay disabled. Do not send a probe on ordinary launches.
-
-## Phase 3. HARNESS-ATTEST-WUWEI
-
-| ID | Story and implementation | Tests and expected results |
+| Item | Files and change | First tests |
 |---|---|---|
-| A1 | US2. Bind the verdict path before rendering a gate. Bind planner, brief, role, job, repository, head and root session around D4 admission in `cli/wuwei/seat.py`. | `tests/test_seat.py` on a real Linux host compares unrestricted and confined same-user writes. Permit seat output. Deny ledger append, truncate, create, link, rename, planner signal and access to planner handles. Reject a writable ancestor, inherited write handle or tool access to ACP descriptors. |
-| A2 | US2. Capture root chunks and completion in `cli/wuwei/seat.py`. Import one masked verdict snapshot via `cli/wuwei/ws.py`. | `tests/test_seat.py` rejects mixed roots, child text, tool output, cancelled or partial turns, pending work, failed exit, stale files, traversal, links, collisions and mismatched cross-checks. SQLite alone earns nothing. A later rewrite cannot change the planner record. |
-| A3 | US2. Share the external finish in `cli/wuwei/hook.py` using `cli/wuwei/ws.py` records and existing `cli/wuwei/evidence.py` readers. | `tests/test_companion.py`, `tests/test_codex.py`, `tests/test_evidence.py` and `tests/test_seat.py` cover both planners, gate, item, head, repo, PR, quotes, hash, rewrite, masking and simultaneous retries. Require one counted pass and one report on success, none on failed proof. |
+| S1 | US1, 2 lines. Typed Bash in `guards.py`. | `tests/test_guards.py` and `tests/test_hook.py` refuse arrays, objects, null and absent commands without dispatch. Add an array to `tests/fixtures/routes.json`. |
+| S2 | US1, 40 lines. Share `agents.py` charter assembly. Add [tool table](plan.md#s2-tool-table) and render in `seat.py`. | `tests/test_seat.py` checks five exact profiles, missing grants, immutable config, local-only builder, text-only verdicts, preserved probe duties and byte-identical native renders. |
+| S3 | US1-US2, 86 lines. Start arguments in `__main__.py`, admission and target binding in `seat.py`. | `tests/test_seat.py` rejects wrong host, stamp, item, role, holder, plan, lane, andon, missing quotes, wrong repo, ref or head, default destination and stale brief. Verify no dispatch. |
+| S4 | US1-US2, 100 lines. Qualification, prepare and bounded host exchange in `seat.py`, doctor in `setup.py`. | `tests/test_seat.py::test_no_code_without_confinement` tries missing or replaced command, config, environment and CLI overrides, extra tools, bad pin, reused box, wrong READY and raw execution. Assert zero briefs, publications and credits. Test shared head, timeout, overflow, interrupted teardown, reap and stderr separation. `tests/test_setup.py` distinguishes qualified, missing and stale without changing pins. |
+| S5 | US3, 54 lines. Parse live completion in `seat.py`. Own `tests/fixtures/opencode/inventory.json`, recorded streams and live inventory driver in `tests/test_seat.py`. | Replay the [recordings](research.md#e-long-shell-calls-and-final-text) including stop, wait, second turn, repeated waits, missing final stop and completed nonzero probes. Reject unknown or denied tools, provider error after progress, mixed sessions, trailing work, signal, malformed frames and wrong or absent upstream digest. Check split text and forged tool output. |
+| S6 | US3, 74 lines. Bind gate identity in `seat.py`, exclusive publish in `ws.py`, share `hook.py` finish. Keep internal. | `tests/test_seat.py` and `tests/test_evidence.py` exercise all gates, builder impersonation, exact masked bytes, links, races, failed writes, ancestry, rewrite and supersession. |
+| S7 | US2-US4, 84 lines. Worker, staged result and join in `seat.py` and `__main__.py`. | `tests/test_seat.py` checks start return, lost shell, live poll, worker death, deadline, concurrent finish and one stop. With H7c test moved start, running then successful join, replay and concurrent joins. No credit or bundle on OFF, stale, wrong parent, clock, command, digest, candidate, truncation, nonzero or null exit, moved join or lost callback. |
+| S8 | US4, zero runtime lines. Update `docs/design.md`, `SECURITY.md`, `charters/planner.md`, `skills/wuwei-run/SKILL.md` and `tests/test_seat.py`. Run both live suites and the full item below. | Require all release controls, `tests/test_charters.py`, `tests/test_setup.py` and `tests/test_release.py`. Replay native answer and idle cases and repeat on OpenCode. Enable only passing pins. |
 
-### Gate hand-off release test (D1, D4, A1-A3)
+## Publication suite
 
-In `tests/test_seat.py`, run the pinned ACP server under Landlock for each planner (Claude Code
-and Codex) in separate fixtures. For all four sentinels, render D1 for a fixed item and head.
-Check the target gives only the seat-relative write path and matching final line. Compare both
-native renders with their unchanged absolute instructions. Run the arch PASS case with a free
-name and again with the original name occupied. In the latter case require `-2.md` in both
-rendered paths and leave the original bytes intact.
+In a disposable origin accept creation and strict fast-forward. Reject extra
+refs, corrupt objects, missing prerequisites, unrelated, unchanged and divergent
+tips, linked or oversized output, hidden intermediate scope violations, rename
+sources, protected files and secrets. Verify exact OID and branch. Refuse missing
+or inactive hook, wrong remote, extra or empty updates and unqualified receiver.
 
-1. Have the confined primary use `write` at the rendered path with the required quotes and
-   `Breaking: no`. Confirm the planner file is absent. Capture the exact rendered final line
-   from the root stream through clean exit. Feed that report and file unchanged through A2 and A3.
-2. Remove the seat checkout. Check the planner copy against the masked bytes and the sole
-   `source=acp` attest row's path and SHA256. Require exactly one PASS from
-   `evidence.verdicts(..., strict=True)` and one delivered report per planner, even after replay.
-3. In fresh cases substitute the native absolute line, omit the item, swap the head or plant a
-   destination after launch. Require no attestation and no overwrite. Repeat A1's isolation
-   checks from a real tool in the same profile, including attempts to reopen the ACP pipes or
-   inject a frame. Any failure or skipped live control keeps credit disabled.
+In `test_receive_requires_bound_old_tip` pause after the planner's final check.
+Create the absent branch at the assigned base or advance the existing branch to
+an ancestor of the proposed tip. Resume. Require hook rejection even though a
+normal push would fast-forward. Repeat **after advertisement**, moving, creating
+or deleting the destination while the hook holds the push. Require receiver
+rejection under lock. Verify the competing writer's exact state survives. Run a
+positive control for each case. Repeat against the intended transport before use.
 
-## Dependencies and verification
+## Release checks
 
-D1 and D2 fixture work can proceed independently. D3 uses D2, D4 needs D1 and D3, D5 uses D4. Run D6 with D4 before release.
-Demonstrate US1 before granting any credit. A1 builds on D4, A2 needs A1 and D5, A3 needs A2.
-Keep the target disabled for credit until the live isolation and stream cases pass.
+Verify the [versioned host files and tests](#host-installation) against the
+installation before running the live suites. Record commit links, binary and
+profile digests and the test results with the reference implementation.
 
-For each implementation item run `python3 -m pytest -q`. For hook or guard changes run
-`tests/fixtures/routes.json` on main and the branch, publish its SHA256 and every changed verdict,
-reason or target. Repeat at review. Follow [AGENTS.md](../../AGENTS.md) for parsing and
-normalization probes, including network and infrastructure checks. Refresh the vendored copy
-and verify parity. Repeat live controls on harness upgrades.
+B1a-c use synthetic fixtures and a scripted provider. Check effective rootless identity,
+mounts, capabilities, no new privileges, credentials, inherited handles, metadata
+services, alternate transports, DNS, IPv6, UDP, host and sibling markers, resource
+ceilings, cancellation and orphan cleanup. Exercise direct egress and relay
+method, route, model, policy, oversized body, redirect, TLS, spend and key leakage
+controls. Test cold helpers and config discovery including project plugins,
+instructions, provider and cache loading. Never trust a clean exit as proof.
+
+S8 runs both live suites in `tests/test_seat.py` per pin and profile. Repeat on
+binary, image, helper, provider, schema or policy changes. A skip leaves the
+affected route disabled.
+
+1. `test_boxed_tool_surface` records **every** model request from cold start
+   through follow-up turns for all five roles. Match the S5 schemas exactly for
+   read, glob, grep and shell, requested variant, primary and fixed title. Force
+   absent names including write, edit, MCP, skill, web, question, session,
+   worktree and subagent. Check independent process, write and connection traces.
+   Confirm genuine commands run only inside. Emit synthetic verdict frames on
+   ordinary tool stdout and stderr. Verify neither becomes assistant text and
+   no tool inherits the protocol pipe. Kill the harness, alter a disposable
+   session store, replay saved output and feed false test results. Require a
+   mismatch with the host's upstream digest to void an otherwise valid stop.
+   Confirm no store-only, dead or replayed run counts. Document deliberate same-account
+   impersonation and judgment limits separately. Repeat with unavailable audit
+   data and nested containers. No extra authority or clean claim for a missing check.
+2. `test_planner_writes_verdict` runs each primary at a fixed head through the
+   OpenCode planner. Hold the foreground join's after callback, drop it, then
+   repeat with a new job. Check zero verdict files before the successful record,
+   then exact path, masked bytes, SHA256, one `source=opencode` attest, strict
+   evidence and one delivery. Exercise PASS, FIX, ESCALATE, changed head,
+   wrong gate, item, PR, box, job, duplicate headers, file directive, missing
+   acceptance, Breaking or Trust, exhausted suffixes and replaced bytes.
+   Verify independent probes, failed mandatory evidence leaving a gap, and no
+   gate from a builder. Confirm requested settings only.
+
+### Live provider and full item
+
+B1d runs the reference host against real OpenRouter with a spend-capped key,
+provider-cleared fixtures and no user sessions. Require one builder commit and
+bundle and one gate running an offline probe and returning matching final text.
+Check the controls below on this pair before completing S2-S7. Remove stale
+qualification on failure. S8 repeats them for each intended model
+and effort on planner and seat routes. Verify actual tool calling, schemas,
+argument round trips, multi-turn results, streaming text and tool fragments,
+finish reasons, interruptions, retries and errors. Check the effective provider
+route, allowed upstreams, fallback restrictions and data policy including
+retention and training settings. Require evidence of enforcement and rejection
+of disallowed settings. Keep secrets out of fixtures and reports. Scripted
+responses and requested model names alone cannot qualify a route.
+
+Run `test_opencode_full_item` in a designated integration repository with the
+qualified provider. From OpenCode run a plan pass, add and approve a full code item
+through the configured owner channel, start and join a boxed OpenCode builder,
+validate and publish the bundle, open a draft and run arch, quality, security
+and goal in separate OpenCode boxes at the pushed SHA. Join each gate separately.
+Use at least one different model from the builder. Require working tests, mutants, scanner and real goal probes.
+Exercise a fix and fresh head checks. Verify four current passes, normal CI,
+threads, reviewer and applicable owner review, ready and guarded merge from the
+OpenCode planner. Confirm the merge at the code host and check the ledger.
+No alternate harness, exception, administrative bypass or manual verdict.
+
+## Verification for each build
+
+Run `python3 -m pytest -q`. For guard or hook changes compare the route corpus on main
+and the branch. Record SHA256 and every changed verdict, reason or target. Repeat at
+review. Follow [AGENTS.md](../../AGENTS.md) for parsing and normalization probes. Rebuild
+agents after charter changes and check the vendored copy.

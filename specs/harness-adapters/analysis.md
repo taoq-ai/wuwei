@@ -1,23 +1,34 @@
 # Cross-artifact analysis
 
-2026-12-21 · [Requirements](spec.md) · [Contract](contracts/harness-adapter.md) · [Plan](plan.md) · [Tasks](tasks.md)
+2026-12-22 · [Requirements](spec.md) · [Contract](contracts/harness-adapter.md) · [Plan](plan.md) · [Tasks](tasks.md)
 
-| Requirement | Contract or plan coverage | Implementation tasks | Outcome |
+| Requirement | Design decision | Verification | Outcome |
 |---|---|---|---|
-| FR-001 | Eight shapes, three columns, shared charter rendering | D1, D2, D3, D5, A1 | SC-001 |
-| FR-002 | Input and decision rules, door coverage, live admission | D2, D3, D4 | SC-002 |
-| FR-003 | Rendered verdict path, planner write boundary, launch, stream and verified finish | D1, D4, A1, A2, A3 | SC-003 |
-| FR-004 | Question identity, bounded idle, delivery | D5, A3 | SC-004 |
-| FR-005 | Coverage diagnostics, three-way replay and counted sources | D1, D2, D4, A3 | SC-001, SC-002 |
-| FR-006 | Host detection, configuration precedence, planner fallback and switch record | D6 | SC-005 |
+| FR-001 | Same harness, typed Bash and shared charters | S1-S3 corpus, renders and host checks | SC-001 |
+| FR-002 | Qualified prepare and launch for every primary | B1, S2-S5, S8 live inventory and isolation | SC-002 |
+| FR-003 | Admission, live text, upstream digest, join and exclusive planner file | H7c, S5-S8 negative proofs, strict evidence and delivery | SC-003 |
+| FR-004 | Native doors preserved, OpenCode planner joins the call | S1, H1-H9, S7-S8 replay | SC-004 |
+| FR-005 | Untrusted bundle, strict ancestry and old-value check at receive | B2 disposable origin races and S8 publication | SC-005 |
+| FR-006 | One release shared with the planner host | S8 full item and combined count | SC-006 |
 
-## Evidence limits
+## Acceptance mapping
 
-The [nine cross-check findings](spec.md#fable-cross-check) are resolved in the design.
-The [ACP spike](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342)
-measured the permission boundary and local write isolation separately. D4 tests them together.
-A1-A3 must prove the planner can count a primary gate without accepting a child report, a
-database rewrite or a second completion. No existing gate gets a new source of credit in this PR.
+1. The [door table](contracts/harness-adapter.md#door-coverage) rates both shipped
+   seat classes. Local attempts and remote effects have separate rows.
+2. Stage 1 is the boxed route. Every role can run code and write files inside
+   the box with `shell`. `test_boxed_tool_surface`
+   proves the exact four-name inventory on each request and checks actual effects.
+3. [Attestation](plan.md#attestation) binds the start admission to the foreground
+   join records, role, item, head and planner-selected file. A malicious same-account
+   process can still falsify content inside its own review.
+4. No stage 2 tasks exist. `test_no_code_without_confinement` covers refusal
+   before brief delivery. The host command and sibling join are release dependencies.
+5. The [combined estimate](plan.md#constitution-and-runtime-budget) is 5,038
+   plus a reserve of 66, within the combined cap of 5,200 lines the owner approved
+   on 2026-12-22.
+6. `test_opencode_full_item` requires a confirmed merge after a real build and
+   all four gates in OpenCode. A docs-only item would miss the execution proof.
 
-Each requirement has tests assigned. The owner approved the 4,800-line Python budget on 2026-12-21.
-There are no unresolved design inconsistencies.
+This is a design review. [C4](research.md#c-headless-seats) showed transport.
+The [Git replay](research.md#publication-replay) exercised a local ref transaction.
+Neither qualifies the integrated host, relay, provider, importer or evidence writer.

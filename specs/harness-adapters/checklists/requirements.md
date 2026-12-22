@@ -1,13 +1,15 @@
 # Requirements checklist: WUWEI harness adapters
 
-2026-12-21 · Review of [specification quality](../spec.md) for HARNESS-DESIGN-WUWEI.
-Checks cover the written requirements only.
+2026-12-22 · [Specification](../spec.md) for HARNESS-ISOLATION-WUWEI.
+Checks cover the written design only.
 
-- [x] CHK001 Each prioritized story has an independent observable acceptance case.
-- [x] CHK002 Scope identifies one target, fallback, exclusions and evidence that would change assumptions.
-- [x] CHK003 The [contract](../contracts/harness-adapter.md) maps eight shapes, cites target evidence and distinguishes refusal from detection.
-- [x] CHK004 Incompatible servers, unanswered requests, malformed inputs and harmless controls have separate expected outcomes.
-- [x] CHK005 The [plan](../plan.md) identifies the proof writer, writable inputs, host boundary and failure behavior.
-- [x] CHK006 Anonymous replies, interruption, replay and repeated idle cannot grant credit or loop.
-- [x] CHK007 Python additions, removals, cut order and approved cap are explicit.
-- [x] CHK008 [Analysis](../analysis.md) links each requirement to [tasks](../tasks.md), test paths and measurable outcomes.
+- [x] CHK001 Each story has observable acceptance cases and explicit exclusions.
+- [x] CHK002 The [plan](../plan.md) compares same-account risks and states the credit standard.
+- [x] CHK003 The [contract](../contracts/harness-adapter.md) maps eight shapes and rates both routes with citations.
+- [x] CHK004 Every seat requires a qualified box. The inventory and refusal tests cover all five roles.
+- [x] CHK005 Gate credit requires a bound launch, live stop, OpenCode post-tool proof and exclusive planner file.
+- [x] CHK006 The [Linux example](../podman.md) names relay, disclosure, resource and teardown limits.
+- [x] CHK007 Same-harness admission, typed Bash, owner decisions and reminders retain independent tests.
+- [x] CHK008 Builder publication requires strict ancestry and a receiving comparison including absence.
+- [x] CHK009 [Analysis](../analysis.md) traces each requirement to [tasks](../tasks.md) and outcomes.
+- [x] CHK010 One shared estimate covers the full release. Provider tests and a confirmed four-gate merge are required.

@@ -1,107 +1,204 @@
 # Harness adapter contract
 
-The boundary is the call to `hook.handle(root, event, payload)`. Claude Code supplies the current
-shape, `hook.codex()` translates Codex and the planner translates ACP requests.
-These are functions over existing dictionaries. Keep vendor names out of guard and verdict policy.
-Current behavior follows [hook.py](../../../cli/wuwei/hook.py) and [design §§7-8](../../../docs/design.md#7-the-doors).
-Q numbers cite the [first spike][spike]. A-D cite the [ACP spike][acp]. Target behavior is
-proposed. The references identify the observed inputs and effects available to implement it.
+Claude Code and Codex retain [native hooks](../../../cli/wuwei/hook.py) and
+[doors](../../../docs/design.md#7-the-doors). The OpenCode planner uses
+[#1396](https://github.com/taoq-ai/wuwei/pull/1396). The only new seat surface
+is a boxed primary. There is no separate reader stage. References A1-E are
+[dated observations](../research.md#measurements-2026-12-22). H below means the
+[required host boundary](#host-command), P the [planner checks](../plan.md#attestation).
+These requirements go beyond the measured C4 transport.
 
 ## Events, tools and results
 
-| WUWEI shape | Claude Code | Codex | OpenCode v2.6.6 via ACP |
+| WUWEI shape | Claude Code | Codex | OpenCode seat |
 |---|---|---|---|
-| Session start | `SessionStart(cwd, session_id, source)` returns orientation, including compact. | Same registered hook and context output. No compact parity assumed. | After admission map the fresh `session/new` result to SessionStart once. Send orientation with the first prompt. Compact parity unmeasured. [A3][acp] |
-| Pre-tool door | `PreToolUse` with `Bash.command`, Write/Edit/MultiEdit.file_path, NotebookEdit.notebook_path or `mcp__*` arguments. | Same Bash shape when supplied. `apply_patch.command` becomes Edit.file_paths including moves. No general shell alias in the mapper. | Map `session/request_permission` by toolCall.name and rawInput. Return one selected option before execution. [A1-A2][acp] |
-| Post-tool | `PostToolUse(tool_use_id, tool_response)` includes Bash stdout, Agent.agentId, answers. Trace and return context. | Same event. Decode spawn result and answer IDs before post processing. | Join completed or failed `tool_call_update` by toolCallId for PostToolUse. Trace typed output if present. An in_progress update can precede permission. [A1-A2][acp] |
-| Seat launch | Agent or Task with `subagent_type, prompt, description, model, effort`. External companion via Bash job. | `spawn_agent` or `collaborationspawn_agent` maps agent_type, message, task_name, reasoning_effort and agent_id or task_name result. External Claude print via Bash. | Launch a primary via `session/set_config_option` for mode, model and effort. Map a nested subagent request to Agent. [A1, A3, A6][acp] |
-| Seat stop | `SubagentStop` checks parent tool use, child metadata and last report. | `SubagentStop` checks rollout, fork, spawn pair, role and final answer. | Verify root prompt response, clean server shutdown and planner capture. Child completion unmeasured. [A4-A6][acp] |
-| Session stop | `Stop(stop_hook_active)` returns block and reason for new work. | Same Stop response. | Use root `stopReason` and usage for turn end. Keep answering late requests. Only the existing planner runs Stop reminders. [A4, A6][acp] |
-| Owner question | `AskUserQuestion.questions[]`. Match tool_use_id and transcript toolUseResult.answers before recording. | `request_user_input` maps question IDs and answers to question text. Unconfirmed. | Disable seat questions. ACP owner identity unmeasured. The earlier form lacked identity and headless rejected questions. [Q5][spike], [B][acp] |
-| Seat report | SubagentHandback.message or last assistant text at stop. Mask and keep for delivery. | Child's last own final_answer or verified external final text. Match native notification before suppressing delivery. | Collect root `agent_message_chunk` text on the planner pipe. For gates require the [rendered relative verdict line](../plan.md#gate-output). Child final text unmeasured and mutable history insufficient. [A4, A6][acp], [Q4][spike] |
+| Session start | SessionStart including compact | Same hook, compact parity unmeasured | Fresh box, pinned agent, stdin brief, C1, H |
+| Pre-tool door | PreToolUse on Bash, edits, MCP | Translate apply_patch including moved paths | Admission before launch, local auto mode without veto, C4, H |
+| Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, foreground join after required, C1, D4, E, P |
+| Seat launch | Agent or Task, companion via Bash | Native spawn or external Claude print | Bound primary, target, job and box, H, P |
+| Seat stop | SubagentStop checks launch, metadata and report | Rollout, fork, spawn pair and final answer | Live final message, upstream digest and host exit, C1, E, P |
+| Session stop | Stop reminder for new work | Same Stop response | Box destroyed, planner alone handles idle, B3, H |
+| Owner question | AskUserQuestion plus transcript | request_user_input unconfirmed | No questions, B4, H |
+| Seat report | Hand-back or last assistant report | Last own final answer or verified external text | Gate text to planner or builder bundle, C1, C4, P |
 
-For a confined primary, `Verdict file: .wuwei/verdicts/<item>/<gate>-<sha7>.md` names a file
-relative to the seat checkout. The planner binds the exact name at launch, including any retry
-suffix. Only the planner copies the masked bytes to that relative path under its own root and
-records the checked path and hash in `attest`. The [handoff under Landlock](../tasks.md#gate-hand-off-release-test-d1-d4-a1-a3)
-is unmeasured. Require it to pass before counting ACP gates.
+Require string Bash input before shared dispatch ([Q2][first]). Preserve native patch,
+question and answer proof. A typed label, anonymous reply or synthetic message
+confers no approval. Preserve cancellation and at most one continuation per
+unchanged work set. Native planners refuse mapped violations including protected
+edits, invalid launches and invalid questions. Preserve branch protection delegation,
+draft, CI wait, approval and scratch exceptions. Seat-only rules require identity.
+See [design §§7-8](../../../docs/design.md#7-the-doors).
 
-### Input and decision rules
+## Door coverage
 
-The planner owns the workspace root, role, `agent_type` and `agent_id`. Bind every seat call
-to the job, session and toolCallId. Use the JSON-RPC request ID for its reply. Reject duplicate
-keys, stale IDs, conflicting aliases and unexpected types. Never pair by arrival order or title.
-Use [A1][acp] inputs as follows.
+“refused” prevents the stated effect at the named boundary. “not offered” means
+absent from the harness tool list. “detected only” means no reliable veto and
+detection only where evidence survives. Local shell equivalents remain possible
+even for absent names. Separate the attempt inside the box from the real external
+effect. Both columns cover the entire first release. No per-call ACP decision.
 
-| ACP name and rawInput | PreToolUse payload and checks |
-|---|---|
-| shell {command, cwd or workdir, timeout, background} | Bash.command with the actual working directory resolved against launch cwd. Preserve command spelling. Reject blank commands and ambiguous directories. |
-| edit {path, oldString, newString} | Edit.file_path with both complete strings as old_string and new_string. |
-| write {path, content} | Write.file_path and content. Validate paths and preserve spelling for guards. |
-| server.tool {arguments of the tool} | Map the registered pair to mcp__server__tool with the full object as tool_input. Check operation, owner, repo, branch, PR, draft boolean and reviewers where applicable. |
-| subagent {agent, description, prompt} | Agent.subagent_type, description and prompt. Validate the requested role and run launch_problem as for a primary. Keep caller identity separate. |
-
-Refuse a non-string `Bash.command` in shared `guards.pre_tool` before conversion on **every**
-route. Replace the coercion with a type check and typed dispatch (two or three lines).
-[Q2][spike] let an array through. Keep Claude Code and Codex output formats and the existing
-Codex patch mapping. Unmeasured ACP patch, notebook, nested execution and provider delegation
-stay disabled. A new effectful shape needs a complete mapping and live refusal control.
-
-Send recognized read requests through the same hook as reads. Reject unknown tool names.
-Resolve guard inputs against the seat checkout while reading policy and evidence from the
-trusted planner root. Reject a cwd that cannot be matched to the authorized workspace.
-
-A child still uses the parent sessionId. Check `toolCall._meta["opencode/child-session"]`
-(id, parentID, depth, title) and the child ID prefix on toolCallId against an authorized launch
-[A6][acp]. Title cannot establish role. If no unique match exists, reject. Keep reading after
-parent end_turn. Never promote an unidentified child to planner.
-
-For every valid request call `hook.handle(root, "PreToolUse", payload)` in the planner. Reject
-unmappable calls before dispatch. Preserve existing deny, ask, note and audit behavior.
-
-- A normal return with no decision or a note on a validated call selects `allow_once`. Deny,
-  ask without confirmed consent, invalid input, an unknown decision or protected check failure
-  selects `reject_once`. Treat hook errors on known non-doors as today. A record failure cannot
-  reverse a denial. Mask secrets and the canary before clipping diagnostics or storing reasons.
-- Select the unique offered optionId by kind, never by position. Reply to that request with
-  `result.outcome = {outcome:"selected", optionId}`. Never select `allow_always`. If a safe reply
-  is impossible, close the pipe and terminate. Missing input, timeout or protocol failure grants
-  nothing [A5][acp]. Post-tool and reminder errors only warn.
-- Rejection returns “The user declined this tool call” and cancels that turn [A2][acp]. Put the
-  masked WUWEI reason in the next prompt for the same run. Keep child reasons with the parent
-  and identify the originating call. A rejection never supplies a human answer.
-
-### Door coverage
-
-“Refused” is the required pre-execution result for a failed check on an admitted route.
-“Detected only” requires surviving evidence. [A1-A2][acp] measured tool classes and effects,
-including an unchanged origin, unapplied edit, absent file and empty MCP log. [A6][acp] blocked
-a launch and a late child shell. The spike used direct ACP decisions. Individual WUWEI rules,
-real GitHub MCP operations and policy precedence under overrides still need D2-D4 controls.
-Keep §7 branch protection delegation, draft, CI wait, approval and scratch exceptions.
-
-| Door or observation | Claude Code | Codex | OpenCode via ACP |
+| Tool class or failed door | Boxed builder | Boxed gate (all four) | Evidence or required check |
 |---|---|---|---|
-| Force push, default ref push/delete, unsafe Git options and unreadable door commands | refused | refused on Bash | refused on shell [A1-A2][acp] |
-| Merge or auto-merge with gaps, admin bypass | refused | refused on mapped routes | refused on shell and mapped MCP [A1-A2][acp] |
-| Non-draft create, ready transition, early draft reviewer request | refused | refused on mapped routes | refused on shell and mapped MCP [A1-A2][acp] |
-| Repository deletion, numeric API writes, protected settings, refs, contents, merges and forbidden or unreadable GraphQL | refused | refused on Bash | refused on shell [A1-A2][acp] |
-| MCP push, merge, create, ready and reviewer operations | refused | refused on mapped MCP | refused on mapped MCP, probe tool measured [A1-A2][acp] |
-| Secret or canary in network or MCP arguments | refused | refused on mapped routes | refused on shell and mapped MCP [A1-A2][acp] |
-| Ledger, cache, canary, protected harness trees and fabricated hook calls | refused | refused | refused on edit, write and shell [A1-A2][acp] |
-| Seat writes to plan, goals, config or state branch, restricted CLI actions and record access | refused | refused with seat identity | refused on edit, write and shell using launch identity [A1-A3][acp] |
-| Invalid item, lane, concurrent holder, builder promise or acceptance, missing gate quotes | refused | refused for identified launches | refused before primary prompt or subagent dispatch [A3, A6][acp] |
-| Invalid, repeated or misrouted owner questions | refused | refused | refused by disabling seat questions, ACP question transport unmeasured [B][acp], [Q5][spike] |
-| Infrastructure writes needing consent | refused without consent | refused without consent | refused on shell without consent [A1-A2][acp] |
-| Invalid gate hand-back before completion | refused when retryable | detected only after completion | detected only at root completion, no credit [A4][acp] |
-| Model departure, seat ceiling, post-tool gaps, missing or rewritten final report | detected only | detected only | detected only [A3-A4][acp], [Q4][spike] |
-| Outside the hooked process, unobserved aliases or direct store writes | detected only if evidence survives | detected only if evidence survives | detected only if evidence survives [Q4][spike], [C-D][acp] |
+| Read, glob or grep real home or planner state | refused | refused | C2, C4, H |
+| Disclosure through permitted reads or model traffic | detected only | detected only | C2, C4, H |
+| Local `shell` with unsafe arguments, edits or writes through shell | detected only | detected only | A1, C4, E, H |
+| Native edit, write, patch or notebook tool | not offered | not offered | A1, H |
+| Local Git force, default push, delete, unsafe options or unreadable command | detected only | detected only | C4, H |
+| Actual remote push, force, deletion or default update from box | refused | refused | C4, H, [publication](#publication) |
+| Merge with gaps, auto-merge or admin bypass at origin | refused | refused | C4, H |
+| Early non-draft create, ready or draft reviewer request at origin | refused | refused | C4, H |
+| Repo delete, numeric API writes, protected settings, refs, contents, merges or unsafe GraphQL at origin | refused | refused | C4, H |
+| Registered MCP push, merge, create, ready or reviewer call | not offered | not offered | A1, H |
+| Secret or canary in model request | detected only | detected only | C4, H |
+| Host ledger, cache, canary, protected harness, plan, goals, config or state branch writes | refused | refused | A2, C4, H |
+| Local fabricated hooks, restricted CLI actions or infrastructure commands needing consent | detected only | detected only | A2, C4, H |
+| Invalid item, holder, builder lane, promise or acceptance, missing gate quotes as applicable | refused | refused | [admission](../plan.md#selection-and-admission), P |
+| Invalid, repeated or misrouted owner questions | not offered | not offered | B4, [Q5][first], H |
+| Worktree removal sharing edit permission | not offered | not offered | A1, H |
+| Worktree creation, session tools, automation, classification, interrupt or web search | not offered | not offered | A1, H |
+| Opaque Code Mode, unregistered MCP, skill, plugin or provider delegation | not offered | not offered | A1, A3, H |
+| Subagent, late child tool, webfetch or unmapped tool | not offered | not offered | A1, A4, H |
+| Background processes, local session mutation or misleading results | detected only | detected only | A2, [credit standard](../plan.md#credit-standard) |
+| Wider profile, unproved confinement or unsupported launch | refused | refused | C1-C4, H |
+| External network beyond model relay | refused | refused | C4, H |
+| Invalid, missing or rewritten gate report | not offered | detected only | C1, A2, P |
+| Credit without matching admission, foreground join proof or exact file | refused | refused | D4, E, P |
+| Seat ceiling, model drift, post-tool gaps or activity beyond mapped calls | detected only | detected only | C1, D3-D4, P |
 
-The planner keeps existing question validation and verified owner channels. A matching label
-or anonymous form answer remains `answer.unconfirmed`. Distinguish cancellation from decline.
-For planner idle consume at most one continuation per unchanged work set and session. Never
-count a generated prompt as human input or resume interrupted work. Only the
-[planner's capture](../plan.md#attestation) can support an ACP gate.
+## Start and join
 
-[spike]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
-[acp]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
+Use two direct root calls in the same workspace and OpenCode session.
+
+```text
+wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model M --effort E --brief ID
+wuwei seat join JOB
+```
+
+The first call records admission, starts one bounded worker and prints the fresh
+job ID. It may move to the background. Neither its exit nor a later message earns
+credit. Each join has a fresh call ID and stamp. It never waits for the worker.
+
+| State at join | Output and exit | Effect |
+|---|---|---|
+| Worker still running within deadline | Running, nonzero | Try another short join later |
+| Successful completion | Bounded job and candidate digest receipt, zero | Eligible only after H7c persists and verifies this join's successful after record |
+| Unknown, dead without completion, failed, expired or consumed | Masked reason, nonzero | No credit or release |
+
+The receipt is one line containing JOB, one space and the lowercase SHA256 of
+the exact staged bytes (masked verdict or sealed bundle). A completed review
+can say FIX. Exit zero reports a valid receipt, never PASS.
+See [job lifetime](../plan.md#job-lifetime) and [attestation](../plan.md#attestation).
+
+## Host command
+
+Host setup sets `WUWEI_BOX` to an absolute, host-owned installation directory.
+B1 alone writes `qualified.json` there after the suite passes. WUWEI compares
+its command and profile SHA256 values with the installed `box` and
+`profile.json` and requires the supported protocol and role. The profile pins
+the image, helpers, models, endpoint and policy. Missing, unsafe, unreadable,
+stale or changed inputs disable the route. Recheck at use. No project override,
+eighth key or qualification by CLI. Invoke the fixed executable by direct argv
+in a clean environment and trusted cwd with extra descriptors closed.
+
+Use these two argv forms in the host's private jobs root.
+
+```text
+box prepare <job> <role> <repository> <base> <head> <brief-sha256> <config> [<data>]
+box <job> <profile> <role> <head> <model>
+```
+
+1. S3 resolves the admitted O/N to its trusted repository source and checks
+   the ref there. S4 passes that source, fresh 32-hex job, primary, full OIDs,
+   brief digest and private input directories by argument. S2 renders config
+   from installed charters. The planner selects the [review material](../plan.md#gate-work)
+   for the assignment, including any separate summary. Bind these trees by
+   relative names and content digests. Never send the brief itself at preparation.
+   Compare the exact argv, including the resolved source, with the frozen
+   admission before dispatch. Refuse missing or changed inputs.
+   B1 creates the job exclusively, fetches the specified source and checks base
+   history and head. Stage an independent remote-free clone on `work`, verified
+   config and data, private relay and empty builder-only output. Omit links in
+   mount paths, Git alternates, hooks, live checkouts, unrelated refs, parent
+   config, credentials and planner state. No seat-selected paths.
+2. Require prepare exit zero for that exact argv. S4 compares the private job
+   metadata (role, base, head, brief digest) and staged config and data with
+   admission. Bind the source by the checked prepare invocation, never by SHA
+   alone. Launch only that fresh job once with the matching profile digest and
+   model setting for the requested model and effort. B1 preflights
+   the runtime, image, limits and relay. Before the harness starts, the box
+   compares its own mount table with the expected list and stops on a difference. Require one trusted
+   `READY <job> <profile> <box-id>` before accepting stdin. S4 checks the tuple,
+   records the launch and only then sends the bounded, digest-checked brief.
+   Any missing or mismatched preparation, confinement or launch proof aborts
+   before delivery. No raw harness invocation.
+3. Run a fresh unprivileged box with read-only root, private processes, temp,
+   home, XDG storage and work copy. No privileges, device grants, host sockets
+   except the dedicated model relay, agent forwarding, shared cache, host network,
+   MCP, publication or provider credentials. No reachable destinations beyond
+   that relay. The host authenticates upstream over verified TLS, restricts route,
+   model, data policy, request size, time and spend, and refuses overrides,
+   redirects, proxying, unspecified fallbacks and key reflection. Code can spend
+   the job allowance and disclose supplied data through this endpoint.
+4. After READY return only the attached run's JSON lines on stdout. Separate
+   diagnostics, never log raw prompts, frames or secrets. Exit zero only on
+   successful run and verified teardown of the whole box. Bound both streams,
+   resources, output files and lifetime externally, including on client loss.
+   On SIGTERM or SIGHUP the host command stops the container and relay,
+   verifies removal and exits unsuccessfully. B1 enforces a hard lifetime
+   even on abrupt process loss. S4 only signals and reaps the command.
+   The host records the SHA256 of the last complete upstream stop answer in
+   the fresh host-only job file `final` for [S5](../plan.md#attestation).
+   Hash the exact UTF-8 content in order without trimming or normalization. Reject
+   missing, incomplete or ambiguous answers. Keep it outside every mount.
+   No in-band success marker. Gate output is final text alone. Only builders get
+   a separate empty output area for one bundle. No box has access to a receipt,
+   attestation, publication command or planner verdict path.
+
+See the [plain Linux implementation](../podman.md) and [release tests](../tasks.md#release-checks).
+A host runtime can supply the same command. No WUWEI container dependency.
+
+## Boxed builder
+
+Bind assignment and expected destination before launch. After verified shutdown
+seal one bounded regular `work.bundle` in private immutable storage for the
+receipt. Reject extra files, links and special files. Only H7c confirmation
+can release those same bytes for import. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
+configuration, hooks, verdicts or publication instructions.
+
+The host importer uses a disposable bare repository seeded with the assigned base,
+clean Git config, no hooks, replacements, checkout, filters or recursive fetch.
+Require `git bundle verify`, exactly one `git bundle list-heads` entry named
+`refs/heads/work`, a no-tags fetch of only that ref into a temporary ref, and
+`git fsck --strict`. Require the advertised OID to equal the fetched commit and
+a strict descendant of the base. Reject missing prerequisites and unrelated
+history. Inspect every imported commit, message, path, rename source and diff for
+scope, protected files and secrets, including changes reverted later. Bound import
+resources. Fail closed without touching live refs. No builder gate credit.
+
+## Publication
+
+Recheck assignment, base, expected destination and planner doors. Publish the exact
+checked OID to one fully qualified assigned non-default branch by ordinary guarded
+Git. Require a strict fast-forward from the expected tip if present. No force
+options, plus refspecs, deletion or bypass of [git_push](../../../cli/wuwei/guards.py#L266-L272).
+A last read followed by plain push alone loses a race even on creation at the base.
+
+Use a clean disposable publishing repository with a trusted mandatory executable
+`pre-push` hook. Pin Git, the sole remote URL, hook bytes and effective hooks path.
+Bind expected values outside the bundle. Require exactly one proposed update in
+the hook's stdin. Match local OID, destination and **advertised old OID** to the
+binding, using forty zeros only for expected absence. Reject an empty update too.
+The hook checks the advertisement in this push. Git must send that same old OID
+with the update and the receiver must compare it under the ref lock and change
+the ref atomically only on equality. Require a qualified receiver with that
+behavior. Any intervening creation, deletion or move to a different value aborts
+even if fast-forwardable. This checks values, not a change away and back.
+
+Withhold publication if the mandatory hook, transport or receiving comparison
+cannot be established. Require successful status for that update and confirm the
+published head before opening or updating the draft. On ambiguous outcome inspect
+the remote before any new attempt. Preserve normal gates, CI, reviewer, owner,
+ready and merge rules. [Local replay](../research.md#publication-replay) covers
+the two race windows. Transport success alone proves no review.
+
+[first]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868

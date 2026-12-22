@@ -190,3 +190,184 @@ locations below. Tests and historical documentation are outside the inventory.
 | `charters/planner.md:72-83` | Native Codex and companion evidence instructions alongside Claude gate handling. | already mapped for Codex |
 | `charters/planner.md:147-181` | Claude model IDs, escalation order, independence, effort floor and environment precedence remain literal in shared prose. | Claude only |
 | `charters/_gate.md:21`, `charters/_gate.md:41-42`, `charters/builder.md:60-63`, `charters/planner.md:94`, `charters/shepherd.md:7-8`, `charters/shepherd.md:64`, `charters/steward.md:25`, `charters/steward.md:39-40`, `charters/steward.md:57` | CLAUDE.md references, Bash call boundaries, cloud GraphQL limits and project skills under `.claude/skills/`. | Claude only |
+
+## Measurements 2026-12-22
+
+These results update the earlier survey above. OpenCode v2.6.6 ran on Linux 7.0 arm64
+with Landlock ABI 8, Yama scope 1, private home and XDG directories. A local scripted
+OpenAI-compatible endpoint selected calls and recorded requests. A cloud run repeated
+the A4 shell pair. The results describe those fixtures. The [release tests](tasks.md)
+must establish the WUWEI integration. See also the [first spike][first-run] and the
+[separate ACP tests][acp-run] on #1363.
+
+### A. Approval and execution
+
+- A1. Wildcard ask missed worktree and session actions. Deny first removed those tools
+  except worktree removal under edit. Default MCP Code Mode exposed computed code.
+  Explicit servers with `codemode:false` exposed names and arguments.
+- A2. With bridge, server and tool code together, a rejection could lose to a competing
+  approval and apparent assistant text could enter the stream. Planner files stayed
+  protected. Restricting only the shell missed a server helper. Direct HTTP with TCP
+  limits held for the shell pair but the permission event lacked the full command.
+- A3. Project config could start processes. Disabling it and using read-only global config
+  with policy denies for auto, save and plugin use held against the tested role, plugin,
+  reload and stored grant changes. Higher-priority integration settings remain untested.
+- A4. Keeping the ACP bridge outside and restricting the server and descendants with
+  Landlock files, TCP and scopes plus seccomp held against the tested shell, helper and
+  MCP cases. Landlock alone left local sockets and alternate transports open. Shell,
+  edit, write, explicit MCP, subagent and late child shell produced full requests,
+  zero effects on reject and one on allow once. The bridge relied on undocumented
+  executable lookup. Server secrets, allowed-port services, UDP and DNS remained exposed.
+  Cache loading, database event integrity and outside preview reads still need controls.
+
+### B. Interactive planner
+
+B1-B6 found instruction and skill discovery, an idle continuation and background launches.
+A loaded plugin could veto tools, including nested calls. Project changes could remove it
+silently. A form reply lacked authenticated identity. A second client could lose the decision
+race. Stopping the process that owned the server stopped the session.
+
+### C. Headless seats
+
+- C1. With deny first, the wire inventory was exactly `glob`, `grep`, `read`. Forced shell,
+  write, skill, execute and configured MCP names were unavailable. Tool errors could exit 0.
+  Provider failure, even mid-run, and unknown agent exited 1. Timeout and signals produced
+  empty streams and nonzero exits. There was no result event. Final text shared the
+  `messageID` of the last `step_finish` with `reason:"stop"`. The stream lacked role, model
+  and effort. A high variant reached the provider request. Stdin delivered the brief.
+  Omitting `--title` sent the brief again to name the session.
+- C1 helper trace. A cold grep downloaded ripgrep, Git on PATH ran discovery and three
+  local providers probed loopback by default. With project config, watcher, model fetch, local provider plugins,
+  snapshots, LSP, formatter and updates disabled, pinned rg and Git off PATH,
+  only the provider and run server received connections. No snapshot, watcher, language
+  server, formatter, pty runtime or npm process was observed with those settings.
+- C2. The harness rejected external home, state and proc reads. With its path rule opened
+  for a control, Landlock still protected home and state. A link escaped the harness rule
+  alone. The runtime needed proc access. Status was readable and the harness rejected
+  `/proc/self/environ` as binary. The kernel allowed that file. No network restriction.
+- C3. A child export passed the initial prompt check but reading a source file brought
+  root and nested `AGENTS.md` into instructions. With a sibling export and a scoped
+  external-directory grant, neither turn picked up those instructions, `CLAUDE.md`,
+  skills or project config. The tool list stayed fixed.
+- C4. Rootless Podman 4.9.3 ran `opencode run --auto` with read-only root, dropped
+  capabilities, no new privileges, scratch storage, a remote-free clone and no external
+  interface. A Unix socket relayed one model endpoint. No publication credentials were
+  visible. The builder wrote, committed and returned a bundle that verified and fetched.
+  Resource limits, TLS, relay-side key insertion and hostile bundle checks were untested.
+
+### D. Planner observations
+
+D1-D2 found that the location-specific plugin registry and a canary reflected current
+activation, including removal mid-session. Neither predicted the next call. Standalone
+runs lacked service registration. D3 found nested harness environment markers ambiguous.
+D4 saw raw inputs and session IDs before execution. Parent and directory needed a lookup.
+A same-user stamp could be forged and throwing after execution made a success look failed.
+D5 saw one duplicate skill, with the agents directory winning. Host work is independent
+of the headless seat.
+
+### E. Long shell calls and final text
+
+On v2.6.6 the `shell` schema gives a 120 s foreground default and a 600 s
+maximum. In a scripted 135 s run the tool completed at 120 s with running
+metadata and no exit code. The eventual result arrived as a user message.
+The standalone stream included a stop, `background_wait`, another turn and
+another stop. A completed probe could report exit 1 or 3. An unknown tool
+reported an error. Preserve those distinctions in [S5](tasks.md#build-order).
+
+In E1 both standalone and interactive runs got a single
+`execute.after` at the move with outer status completed, metadata running and
+null exit code. Later `shell.exited` and the user message supplied no second
+after. Alongside running jobs a short foreground call still gave completed
+metadata, explicit exit and output. Require both `result.metadata.exit` and
+`result.output.exitCode` zero on join, completed status at both levels and
+`truncated:false`. A synthetic wake-up cannot prove completion.
+
+In a separate rootless fixture with a scripted TLS endpoint the client sent
+`max_completion_tokens`. Once accepted, two roles showed `glob`, `grep`,
+`read` and `shell` on the wire. The reviewed grant name Bash did not enable
+the tool verbatim. Ordinary tool output remained tool data, but replacing the
+in-box model endpoint could produce an apparent final answer with a clean exit.
+Require the host's independent upstream digest. The earlier launcher also left
+a box running on SIGTERM. Repeat the controls against the revised implementation.
+
+[first-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
+[acp-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
+
+## Publication replay
+
+On 2026-12-22 Git 2.43.0 pushed a full OID to one branch of a disposable local
+bare repository. A trusted pre-push hook required one row matching new OID,
+destination and advertised old OID (forty zeros for creation). Creation and
+fast-forward succeeded. Creation at the assigned base before push and a no-op
+with no update row failed in the hook. In separate runs the test advanced the
+destination to an intermediate ancestor or created it at the base from inside
+the hook after advertisement. Both pushes failed at the receiver's ref lock.
+This exercises [the transaction](contracts/harness-adapter.md#publication) on
+local Git only. The import checks and production transport still need B2.
+
+## Reference command run 2026-12-22
+
+A cross-check extracted the Python block from [podman.md](podman.md) and ran it
+unchanged on Linux arm64 with rootless Podman 4.9.3, OpenCode v2.6.6, a scripted
+TLS model and a synthetic key. The image was a local import of the harness, Git,
+a shell and a Python stand-in for socat, without rg. Every job started from an
+empty jobs folder through `prepare`.
+
+First, the command as proposed at 5cfc13d:
+
+- Every model request got 403 from the relay, because the client sends
+  `max_completion_tokens`. With that field allowed the run completed.
+- The shell tool is named `shell`. A config allowing `bash` gave the wire list
+  `glob`, `grep`, `read`.
+- Started inside the clone, a read next to a nested `AGENTS.md` put that file
+  into the next request as instructions.
+- Frames printed on tool stdout and stderr stayed tool output. The tool process
+  had its own pipe and no protocol descriptor. A non-zero exit was a completed
+  tool event with its exit status, never a failed one.
+- A tool process could write lines into the harness's output through the
+  process table, and could read the local server's credential there.
+- A tool process could replace the in-box forwarder and answer as the model.
+  The harness emitted a well-formed final message, clean stop and exit 0, with
+  one upstream request seen by the host.
+- A shell call over its foreground wait (120 seconds by default, capped at 600)
+  returned as completed without an exit status. Its result arrived later as a
+  user message, followed by a `background_wait` event and a second final answer.
+- SIGTERM to the launcher left the box running. `/etc/hosts` in the box named a
+  host address. `/dev/shm` was read-only. `podman inspect` did not list a volume
+  added by `containers.conf`.
+
+Then the revised command, 34 checks, all passing:
+
+- One builder and one gate end to end. The builder committed and returned one
+  bundle that verified on the host. Both final texts hashed to the relay's digest.
+- Gate: four tools on every request, effort and policy on every upstream request,
+  start in the empty folder, read, glob and shell reaching the clone, no
+  instruction text from the pull request, no hosts file, writable `/dev/shm`,
+  6 GiB memory limit, read-only root and inputs, no `/out`, no egress.
+- Relay refusals: unlisted field, non-function tool, other or missing effort,
+  other model, non-streaming request.
+- `prepare` refusals: `bash` as tool name, a wider tool list, a gate config
+  without the clone rule, a link in the config, a head that does not descend
+  from the base, a reused job folder, a jobs path too long for the socket.
+- Run refusals before READY: wrong role, head, model setting or profile digest,
+  changed `profile.json` or launcher without new qualification. After READY: a
+  brief with another digest, with no model request.
+- A volume from user `containers.conf` was not applied. A mount added to the
+  launcher on purpose ended the box with status 97 before any model request.
+- SIGTERM to the launcher removed the box.
+- With the in-box fake model the stream was clean and carried the forged text.
+  No digest matched it.
+
+Not run: OpenRouter or any live provider, a production image, real socat, rg,
+SELinux, a quota, a supervisor for a killed launcher, a real charter, and a
+forged write to the output handle placed after the real final answer.
+
+## Scope of the evidence
+
+C1 measured three readers. C4 measured an auto-approved builder. The
+[run above](#reference-command-run-2026-12-22) measured the four-tool profile,
+a gate's output channel and the [reference command](podman.md) against a
+scripted model. Nothing has measured live OpenRouter behavior. The [credit standard](plan.md#credit-standard)
+is a comparison with existing gate guarantees. A2 remains a warning against
+claiming hostile-code attribution. Run [both live suites](tasks.md#release-checks)
+before enabling any pin.

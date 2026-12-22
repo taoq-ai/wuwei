@@ -1,209 +1,281 @@
 # Implementation Plan: WUWEI harness adapters
 
-Branch `spec/harness-adapters` | 2026-12-21 | [Spec](spec.md) | [Research](research.md) | [Tasks](tasks.md)
+Branch `spec/harness-isolation` | 2026-12-22 | [Spec](spec.md) | [Contract](contracts/harness-adapter.md) | [Tasks](tasks.md)
 
-[Fable cross-check](spec.md#fable-cross-check) records a resolution for each of F1-F9.
+## One release
 
-## One process per seat
+Use the [planner host](https://github.com/taoq-ai/wuwei/pull/1396) and one boxed
+seat route. The planner runs outside the seat boxes. Use a new box for every build,
+gate and retry, including arch. All four sentinels can measure the actual head.
+The reader stage would add a second launcher yet still leave three gates missing.
+C1-C3 remain [historical controls](research.md#measurements-2026-12-22). There is
+no read-only seat to configure or advertise. No Landlock or ACP prerequisite.
 
-Follow [seat harness selection](spec.md#seat-harness-selection) on both planners.
+For the first item use the single-item path in the run skill. The OpenCode planner
+reads the goal and requirement, writes the scored promise and acceptance with
+`plan add`, shows `plan view` and uses H6 for approval. It handles draft, checks,
+review requests and guarded merge itself. Document this path in S8 so it needs
+no separate lead or shepherd launch. Use [start and join](contracts/harness-adapter.md#start-and-join)
+for every seat. Only join must finish in the foreground.
 
-- At planner SessionStart, report `claude` or `codex` in orientation from the resolved
-  `transcript_path` under `ws.PROJECTS` or `ws.SESSIONS`, respectively. Otherwise match
-  `session_id` to a nonempty `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`. Require a unique
-  match or report unknown. This hint supplies a default only and proves no identity.
-- The charter tells the planner to call `wuwei config --harness <role> <tier>` using the
-  model advice tier. Read `ws.raw_config` before filtering. Check the tier key, then the role
-  key. On the first match, validate the entire two-word value and return the harness name
-  without `use `. Reject a malformed match. Return `unset` only if both keys are absent.
-- Keep both `ws.py` filters unchanged. WUWEI 5.12.0 drops single-word values on rewrite but
-  preserves `"use claude"`. Its model readers look up exact role keys and ignore the
-  `harness ` prefix. Ordinary model rows still split at the last whitespace for effort.
-- On `unset`, the planner applies standards, then the host. Stop if the needed default is
-  unknown. Use existing native or cross-harness routes for Claude Code and Codex. Only OpenCode
-  uses `wuwei seat opencode` with a brief on stdin.
-- The charter directs the planner to apply a matching capability rule only before work starts.
-  A door denial or failed isolation never qualifies. Before a retry run
-  `wuwei plan switch <id> --reason "<role> <from> to <to> because <capability>"`.
-  The CLI checks the item and nonblank reason and appends an item-linked `seat.switch` ledger
-  note with the masked reason. Leave plan state and run evidence untouched. The note records
-  the planner's decision. The runtime neither judges the prose rule nor reroutes launches.
-  If recording fails, stop. Repeat all admission checks on the alternate route.
+## Credit standard
 
-The planner-side Python 3.11+ stdlib ACP client in `cli/wuwei/seat.py` starts a fresh server
-over private stdio, checks each request through [the existing hook](../../cli/wuwei/hook.py)
-and retains the stream in memory until completion.
-No daemon, TypeScript plugin, new configuration key or second policy engine.
+Count a gate if the trusted planner can show which primary it launched, for which
+item and head, what final text that run returned, that the pinned upstream model
+ended its last answer with that same text, and exactly which masked bytes the
+planner published. Require ordinary test output, tool events, files and replays
+to be unable to supply a verdict. As on Claude Code and Codex, accept that a
+determined process sharing the harness account can falsify the review inside that
+run. Require a hard boundary around host state, credentials and other sessions.
+This meets WUWEI's cooperative mistake-prevention standard. Anyone requiring proof
+against hostile code impersonating its own reviewer should reject this design for
+that workload.
 
-Use one dictionary in `seat.py`. Qwen Code, Goose and Gemini can add entries after the same
-[contract](contracts/harness-adapter.md) tests. Ship only this entry. Bind role at launch even
-if the server omits it from later updates.
+[SECURITY.md](../../SECURITY.md#what-does-not-count) and [design §8](../../docs/design.md#8-hooks)
+leave deliberate same-user record replacement open. Native hooks correlate the
+launch and last report with account-root transcripts or rollouts. They can refuse
+recognized commands, including obvious record edits. The box gives up those local
+vetoes. It removes the affected host objects from reach instead.
 
-| Per-harness data | OpenCode v2.6.6 |
-|---|---|
-| Executable, version, argv, config roots and policy format | Pinned absolute binary, `opencode acp`, isolated home and config, wildcard ask with narrower denies |
-| Role rendering and config selectors | Primary charter name via `mode`, model via `model`, effort via `effort` [A3][acp] |
-| Tool names, argument aliases and child identity | `toolCall.name`, `rawInput`, [five mappings](contracts/harness-adapter.md#input-and-decision-rules), `_meta["opencode/child-session"]` [A1, A6][acp] |
-| Update, text, completion and usage fields | `sessionUpdate`, `agent_message_chunk` with `content.text`, `tool_call_update.status`, prompt result `stopReason` and `usage` [A1, A4][acp] |
+| Code under test | Claude Code or Codex today | Boxed primary and required control |
+|---|---|---|
+| Print apparent assistant JSON | Ordinary tool output is distinct from a transcript turn. Replacing the transcript alone fails on Claude Code, because the report in the stop payload must equal the transcript's last report ([hook.py](../../cli/wuwei/hook.py#L237)). | Measured on v2.6.6 in the box: frames printed on tool stdout and stderr stayed tool output and the tool process inherited no protocol descriptor. Keep that as a live test per pin. |
+| Change the record that is counted | The gate writes its own verdict file. A same-user process can change it before the hook hashes and attests it ([hook.py](../../cli/wuwei/hook.py#L318-L347)), or append a ledger row. | No verdict file, ledger or hook record is in reach. The planner writes the file from the captured text. |
+| Answer in place of the model | No comparable path. The harness talks to its provider directly. | New and the cheapest forgery: the model endpoint inside the box is a local forwarder owned by the same user. Code can replace it and answer as the model. The harness then emits a genuine, well-formed final message with a clean stop. Measured. Stream checks cannot see it. Control: the [host relay digest](podman.md#the-two-verbs). |
+| Write into the harness's output or drive its local server | Not needed today, the files above are easier. | Possible for a same-user process that opens the harness's output handle or reads the local server's credential from the process table. Same control: the digest. |
+| Change session data | Same account can rewrite a transcript or rollout despite path guards. | Local store is disposable and unguarded. Changes may steer or corrupt the live run. Never import it, resume it or read it as proof. |
+| Kill the harness | A lost stop or incomplete rollout fails proof. | Require clean exit, complete final stop and host teardown. Abort on signal, timeout, lost output or ambiguity. |
+| Fake test results or instructions | Both can mislead the model even with real launch proof. | Independent fresh clones and probes limit carryover. A gate starts beside the clone, so instruction files in the pull request are data. A lying test can still induce PASS. No claim that a reported command ran honestly. |
 
-Reuse charter assembly in `agents.py` and render reviewed primary roles into planner-controlled
-config before launch. Apply existing model settings or explicit selections. Narrow native tools
-to reviewed grants. If grants cannot be represented separately, withhold the broader capability.
-Record requested and confirmed settings separately. Provider resolution remains unmeasured.
+The digest check: the host relay, outside the box, records the SHA256 of the text
+of the last answer the upstream ended with `stop`. The planner counts a verdict
+only if the hash of the captured final text equals it. A final text the pinned
+model never produced through the relay therefore earns nothing, whichever way it
+entered the stream. The fake model was run against it and earned nothing. A
+write to the output handle fails the same comparison and was only run mid-stream.
 
-### Gate output
+What remains open, deliberately. Code under test can still talk to the model
+through the relay itself and try to make the real model emit the text it wants
+as the last answer, and then also place that text in the stream. That takes two
+cooperating steps aimed at this design, and its content is still bound to the
+launched role, item and head. Code can also mislead an honest reviewer, exhaust
+the allowance or make the run fail. None of that is prevented. The claim is only
+that an accident, a stray print or a single local trick cannot produce a
+counted verdict.
 
-Give the path paragraph under “The verdict” in `charters/_gate.md` a native and a confined
-variant. D1 selects exactly one during charter assembly. Keep the verdict format and review
-rules shared. Claude Code and Codex retain the absolute workspace instructions byte for byte.
-For an OpenCode primary, replace the entire paragraph, including the native retry instructions.
-Render the following with the launch values filled in before sending the brief.
+The box keeps the host ledger, real verdicts, other sessions, home, agent
+sockets and publication keys away from code that currently shares a host account.
+It cannot keep supplied material from the model relay. Treat everything inside as
+disclosable. If ordinary output can become a frame on some pin, disable credit
+there until the harness isolates its output descriptor from tools.
 
-> Use `write` once to create `.wuwei/verdicts/<item>/<gate>-<sha7>.md` relative to the seat
-> checkout. Leave existing files untouched. End your report with this exact line:
->
-> `Verdict file: .wuwei/verdicts/<item>/<gate>-<sha7>.md`
+Named later upgrade, not in the first release: run **all** repository execution
+and helpers under a second user inside the box, with no access to the harness's
+store, process handles, local server credential, forwarder or output channel,
+and repeat these controls. That closes the remaining paths instead of detecting
+them. It needs a privileged broker inside a box that today drops every
+capability, and splitting just the shell missed a helper in A2, so it is a
+design of its own. ACP alone adds no such proof.
 
-Before D1 renders the role, A1 derives the path from the bound item, gate and first seven
-characters of the head SHA. Require a single safe item component without whitespace. If the
-planner already holds that name, use the next free suffix (`-2.md` through `-998.md`) in both
-places. Abort if no name is available. Bind the path to the job and pin the empty item directory
-under the fresh seat checkout. Use that checkout as the ACP session's working directory.
-Only a fresh launch can retry a failed hand-off. A brief cannot override the path.
+## Selection and admission
 
-## Admission
+Use [the planner's own harness](spec.md#seat-harness-selection). H2 supplies
+host identity. No config lookup or switching. Keep existing native routes.
+At `guards.pre_tool` require a string Bash command before dispatch, unchanged,
+without coercion or echoing invalid input ([Q2](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868)).
 
-1. Check the planner's proposed Agent launch through `hook.handle` (item, lane, holder, promise,
-   acceptance and gate quotes). Bind the run to the authorized brief and role. Start only the
-   pinned executable under the [Landlock profile](#attestation). Pass no publication or planner
-   state credentials. Close unrelated descriptors and isolate stderr from the protocol.
-2. Require immutable effective `{"action":"*","resource":"*","effect":"ask"}` for every enabled
-   tool, including child tools, with native denies for ungranted or unmapped operations. Exclude
-   auto approval, saved grants, plugins, project overrides and reloads that could widen access.
-   Require a release-tested configuration with those sources disabled or outside write grants.
-   Refuse unsupported layouts. A config option list alone cannot certify permission precedence.
-   Put specific denies after the wildcard because the last matching rule wins. Managed
-   [policies][policy] can further restrict access. [D][acp] blocked two prefix matches
-   but allowed a trailing force flag and a Git directory option. Patterns cannot replace guards.
-3. Before sending the brief, require successful ACP `initialize` (protocol 1), `session/new` for
-   the expected cwd with a fresh sessionId, and the expected primary role, model and effort in
-   `configOptions`. Select them with `session/set_config_option` and verify effective values
-   after changes. A subagent-only role is ineligible [A3][acp]. Abort on drift, mismatch, restart,
-   error or timeout. Record the masked reason. Never reuse admission or fall back to raw launch.
-4. Reject any tool request before admission. Send orientation and the brief in the first
-   `session/prompt`. Route each `session/request_permission` through the
-   [decision rules](contracts/harness-adapter.md#input-and-decision-rules).
-   Only `allow_once` can release a pending ask. Use `reject_once` for refusals, never
-   `allow_always`. Without a client answer the pending tool cannot run. [A5][acp] saw no
-   effect on stdin close or after 45 seconds of silence. Terminate on timeout.
-   Longer waits and a stalled reader were unmeasured. Admission needs no plugin handshake,
-   force-push challenge or model turn.
-5. Keep the read loop independent of prompt completion. Queue each masked refusal for the next
-   prompt on that root, identifying the child when applicable. [A2][acp] returned only a generic
-   decline and `cancelled`. Allow one corrective prompt per distinct refusal within the run
-   deadline. Stop on repeats or external cancellation. Never attest a cancelled turn.
+Use the [literal start arguments](contracts/harness-adapter.md#start-and-join).
+H3a binds the root `execute.before` to the command and hashes the private
+brief under a safe ID. S3 requires its own live entry stamp, reads that file
+once without following links and checks the same digest. Keep the exact bytes
+for delivery. Require one matching role and item. Reuse `hook.launch_problem`
+with Agent-shaped input for item, holder, builder lane, promise, acceptance and
+gate quotes. Under the plan lock recheck holds and reserve the job before
+dispatch. Include pending admissions in duplicate and holder checks through
+launch or abandonment. Apply approval and andon to builders. Gates skip
+the lane check. Unreadable proof stops admission.
 
-[A6][acp] observed parent `end_turn` before a child's request. Keep serving requests until
-all authorized work finishes or the run deadline expires. Track outstanding launches from approval,
-even before a child ID appears. Require explicit correlated completion to clear each one. If the
-server supplies no reliable terminal event, cancel and reap at the deadline, report incomplete
-and give no credit. Never infer completion from silence. Disable native delegation for counted
-gates and launch each reviewer as its own primary seat. Do not mix child text into a root report.
+Resolve O/N against the item and allowed repositories. For builders verify the
+assigned non-default branch and starting SHA against the assignment and remote.
+Bind that SHA as the bundle base and record the destination tip or absence
+separately. For gates resolve the branch to the item's pushed PR head and take
+the review base from its merge base with the target branch. Require matching
+full OIDs. Bind the plan, selected data, brief and rendered config by digest.
+S3 supplies this snapshot to S4 for
+[host preparation and launch](contracts/harness-adapter.md#host-command).
+
+### S2 tool table
+
+For all five primaries intersect [reviewed grants](../../agents/allowlist.json)
+with this table in `seat.py`. Require all four names and exact schemas on every
+model request. Refuse an unsupported profile. The shipped table pins the
+protocol and event schema. Host-specific digests belong to B1.
+
+| Reviewed grant | OpenCode v2.6.6 tool | In the box |
+|---|---|---|
+| Read | `read` | Read files |
+| Glob | `glob` | List matching paths |
+| Grep | `grep` | Search contents |
+| Bash | `shell` | Run probes, write files and commit locally |
+
+Omit native write and edit tools, including the shared worktree permission
+(A1), subagents, questions, dynamic plugins, MCP and remote tools. Auto-approve
+only inside the box. Even an inspection request needs confinement. A shell can
+perform arbitrary local actions. A missing grant cannot silently narrow the test.
+
+## Job lifetime
+
+OpenCode can move a long shell call to the background without an exit code
+([E](research.md#e-long-shell-calls-and-final-text)). Give the job its own
+lifetime. S7 stores S3's admission and a deadline in a fresh private planner
+record and starts one worker in a new OS session with standard streams detached.
+Pass only private job inputs and an already locked job descriptor. Close the
+starter's copy after spawn. Return the ID without waiting for the seat. No
+inherited shell pipe, call token, shared daemon or planner lock held during work.
+If the ID message is lost, recover the ID from the recorded admission.
+
+The worker holds an exclusive Linux `flock` through S4-S5 until it atomically
+records success or failure. Never pass that descriptor on to the host. A short join
+checks the matching admission and terminal record under the planner lock.
+With no terminal record, try the job lock without blocking. Contention before
+the deadline means running. Acquisition means the worker died without a result.
+Recheck terminal state after acquisition to cover a concurrent finish. Missing
+state, expired deadline or uncertain ownership fails closed. Reconcile abandoned
+jobs on join or the next launch before checking duplicates. Record one stop
+for each started seat, invalidate late output and discard expired private data.
+B1 bounds orphan lifetime independently. A PID or elapsed time alone cannot prove liveness.
+
+S4 compares the host qualification and calls prepare before launch. Bound
+stdin, READY, JSON lines, both output streams and total elapsed time, including
+preparation. Drain stdout and stderr independently while writing the brief.
+On overflow, timeout, interruption or protocol failure close the exchange,
+signal the host command, allow bounded teardown and reap it. Withhold credit
+even if it later exits zero. B1 alone owns container teardown and its backstop.
+`wuwei doctor` reuses the comparison and reports boxed seats qualified, missing
+or stale with the failing component and a direction to rerun B1. Keep this line
+separate from H3a's live hook status. Neither check substitutes for the other.
+
+## Gate work
+
+Render installed charter bodies via `agents.py`. Supply the plan extract, standards,
+goal, review target, base, diff context and applicable repository requirements as
+data. Replace host plan reads, publication, verdict file and hand-back directions
+with supplied inputs, local commits for builders and one final text verdict for
+sentinels. Preserve [common rules](../../charters/_gate.md), archive copies, delta
+review, failure cases and mandatory reruns. Keep native renders unchanged.
+
+- Arch measures affected budgets and dependencies and classifies Breaking.
+- Quality inspects collected tests, reverses guards and reports kills and Simplicity.
+- Security probes changed trust paths, runs applicable scanners and reports Trust.
+- Goal names its own three risks before reading the builder summary, then probes
+  both sets. Stage the summary as a separate input for later reading.
+
+Preinstall pinned dependencies, scanner and dated advisory snapshot in the image
+where adequate. Record versions and freshness. A live dependency audit or nested
+container probe gets no extra egress, privileged mode or host engine socket. Report
+unavailable checks as unmeasured with reason and impact. Follow charter-permitted
+skips only. If mandatory evidence is missing, withhold PASS, leave the gap and
+retry in a qualified profile or use independently verified head-bound CI evidence
+only where the requirement allows it. A required independent run still needs that
+run. The reviewer and planner check coverage against the brief. Text lint cannot
+prove coverage. Never silently reroute a failed launch.
 
 ## Attestation
 
-The counted record is the planner's `attest` append in `.wuwei/ledger/<clone>.jsonl`, derived
-from its own launch, ACP capture and checked verdict. The seat supplies the report and verdict
-content. Only the planner can bind them to a run and append the record.
+The authoritative record is the planner's `attest` row in
+`.wuwei/ledger/<clone>.jsonl`. Only primary `sentinel-` roles in `verdict.GATES`
+qualify. No builder, nested session or command run inside a box can issue that row.
 
-### Why the seat cannot write the record
-
-Run a small stdlib `ctypes` launcher in the child before exec. Probe Landlock (ABI 8 measured,
-require the tested rights including truncate, refer and signal scope), set no-new-privileges,
-install filesystem restrictions plus signal and abstract socket scopes, then exec the server.
-Any setup failure exits before exec. No root, user namespace or PID namespace is required.
-[C][acp] found namespace creation unusable on the test host.
-
-- Grant writes only to a fresh seat checkout including its empty verdict output, scratch and
-  isolated writable runtime data. Keep the planner checkout, code, config, ledger, state and
-  other seats outside every writable tree. Reject overlaps, aliases and inherited write handles.
-  Grant only necessary reads and execution, including runtime access to `/proc`, `/sys` and
-  `/run/systemd/resolve`. Never grant a writable ancestor of protected state.
-- [C, layout A][acp] allowed the same user's unsandboxed writes. With the state directory a
-  read-only sibling, append, overwrite, truncate, create, mkdir, link, delete and rename of
-  files or the directory failed. OpenCode itself failed to append or create there while writing
-  successfully in its workspace. Layout B allowed writes under a writable parent despite a
-  read-only child rule. Landlock grants add together.
-- Signal scope denied both signal zero and TERM to an outside process. Reading its environment
-  failed. Process names and command lines remained visible, chmod succeeded and networking was
-  unrestricted. This protects local record contents against the confined seat. It cannot prove
-  availability, prevent remote writes or stop an unconstrained same-user process. Exclude
-  access to outside writers and never import seat-controlled state or sync history as proof.
-- OpenCode needs a writable database. [Q4][first] rewrote a completed report and the API served
-  the change. SQLite, API and export are cross-checks only. Today's Claude Code and Codex routes
-  correlate same-user transcripts or rollouts with launches and reports. OpenCode requires stricter
-  local write isolation. Existing routes keep their current guarantees.
-
-Trust the pinned server for framing and attribution. Landlock does not authenticate stdout.
-Require that tools cannot inherit or reopen the ACP pipes or inject protocol frames. Test this
-before enabling credit. [C][acp] ran headless OpenCode under Landlock and A tested ACP separately.
-ACP under Landlock and descriptor isolation are unmeasured. Withhold credit until D4 and the
-[live gate hand-off](tasks.md#gate-hand-off-release-test-d1-d4-a1-a3) pass for the pinned release.
-
-### Record and verification
-
-1. Before spawn bind a fresh job ID, planner session, harness, executable, cwd, repository, PR,
-   full head, role, item, brief digest and acceptance quotes. On admission bind the process handle,
-   root session and confirmed settings. Record `seat.started`. Never take authority from tool data.
-2. Accept only bounded ordered frames for that run. Assemble text chunks from the last successful
-   root prompt, excluding prior turns, thoughts and tool results. Require one unambiguous final
-   verdict line, matching `end_turn`, no pending calls, then close stdin and require EOF and clean
-   exit. Reject truncation, foreign roots, child activity on a gate or conflicting evidence.
-   A database disagreement holds credit if checked. A database match cannot repair missing proof.
-3. Match the last line exactly to the [rendered line](#gate-output). A2 opens the bound filename
-   under the pinned seat directory, never a path chosen by the report. Require one fresh regular
-   file. Reject traversal, symlinks, multiple hard links or changes during read. The planner masks
-   the snapshot and atomically creates the same relative path under its own workspace root.
-   Reject any collision or symlink without overwriting. Never reopen the seat path as evidence.
-4. Share the verified finish of `_external_gate`, `_verdict_problem`, `_keep_report` and `ws.record`.
-   A3 passes the planner root and matched line to the shared check. Validate and hash the masked
-   planner copy. Match gate, item, repo/PR, head and verbatim probes. Preserve ancestry and rewrite
-   checks. Store the planner-relative path as `attest.path` so `evidence.verdicts` reads and
-   checks the same bytes under the planner root.
-   Record `source=acp`, harness, job as agent, both sessions, role, launch and masked report digests,
-   gate, item, head, PR, verdict path, sha256, decision and confidence. Serialize completion per
-   job, deduplicate retries, record `verdict.rewritten` for changed content and deliver the masked
-   report once. Record `seat.stopped` on completion. Failed proof yields masked `seat.unconfirmed`
-   and no credit. A poll or replay cannot manufacture a completion.
+1. Bind the start admission outside the box to the job, workspace, host,
+   root session, start call, command, assignment, role, item, repository, ref,
+   base, full head, input digests and qualification. At READY record
+   `seat.started` with agent equal to job, role, session, item, head, box and
+   requested model and effort. C1 events cannot confirm role, model, effort or
+   provider resolution. The seat cannot edit the admission, ledger or real files.
+2. Require the attached live stdout, one session, EOF, host exit zero and
+   verified teardown. S5 selects the last `step_finish` with `reason:"stop"`
+   after the last `background_wait`, or the last stop if there was no wait.
+   Join only its ordered assistant text by `part.messageID` and `sessionID`.
+   Earlier stops, reasoning, tool output and wake-ups supply no verdict.
+   Reject missing post-wait stops, mixed sessions, malformed or ambiguous
+   frames, unfinished or trailing work, empty answers, unknown or denied tools,
+   tool errors and provider errors even on clean exit. A completed `shell`
+   event with nonzero probe exit remains evidence for the reviewer to assess.
+   Before masking, require the exact text SHA256 to match the host-only digest
+   of this job's last upstream answer. A match cannot establish probe accuracy.
+3. S7 privately stages the masked candidate or sealed bundle, bound to admission,
+   box and completion, and exposes only a bounded receipt on successful join.
+   H7c in #1396 alone persists and consumes the join proof under the planner
+   lock. Match the original admission and one completed job to this join's
+   root workspace, host, session, before call ID, command, job and successful
+   `execute.after`. Require a consumed join stamp, completed tool and metadata
+   status, no truncation and both exit fields zero ([E](research.md#e-long-shell-calls-and-final-text)).
+   Match the sole receipt to the job and candidate digest. The receipt read
+   falls within the join call. The seat may have finished before join began.
+   Recheck assignment and qualification. After saving both records H7c claims
+   the job once and invokes S6 or releases the bound bundle for B2. Neither
+   CLI call publishes or grants credit. A running poll leaves the job eligible.
+   A missing or failed callback for a receipt, backgrounded join, mismatch,
+   stale proof or replay earns nothing.
+   Bind the first receipt read to that join call so a lost callback cannot
+   turn into a second chance. Refuse concurrent claims.
+   Expire orphaned candidates and require a fresh job after failed proof.
+4. Mask secrets and canary before persistence. Recheck plan, assignment and current
+   head. Require one strict verdict, unique headers, no path directive, exact Gate,
+   Item, PR or repository and full Head, acceptance quotes under Probes, Breaking
+   for arch and Trust for security. Compare to the bound launch. A forged matching
+   statement can lie about the work, never choose a different target or file.
+5. The planner alone derives `.wuwei/verdicts/<item>/<gate>-<sha7>.md`, with the
+   first free suffix -2 through -998 on collision. Require a safe single item
+   component. Extend `ws.atomic_write`'s rooted descriptor walk for exclusive
+   publication, no links or replacement. Share [hook._verdict_problem](../../cli/wuwei/hook.py#L297-L357)
+   validation and finish on those exact bytes. Require expected relative path and
+   SHA256 on readback before recording role, agent, item, PR, gate, head, hash,
+   verdict, confidence and `source=opencode`. Preserve ancestry, strict evidence,
+   rewrite and supersession rules. Keep one masked report for H8 delivery. On
+   failure record masked `seat.unconfirmed` where possible. Pair every started job
+   with one `seat.stopped` on completion or abandonment, including failed proof.
+   Retry with a fresh job.
 
 ## Constitution and runtime budget
 
-The design changes no runtime. Implementation retains stdlib Python, seven keys, existing door
-policy and test-first delivery. Count physical lines in `cli/wuwei/*.py` as in `tests/test_setup.py`.
-Estimates include replacement code. Removals refer to 632f6056.
+Count physical runtime lines of stdlib Python 3.11+ under `cli/wuwei/` and
+the single JS forwarder in [#1396](https://github.com/taoq-ai/wuwei/pull/1396).
+Keep seven keys. No WUWEI daemon or engine dependency. These are estimates
+with no deletion credit. Share charter rendering, `hook.launch_problem`,
+`ws.atomic_write` and the existing verdict finish.
 
-| Task | Added | Removed | Net | Basis |
-|---|---:|---:|---:|---|
-| D1 Role and profile | 36 | 4 | 32 | Share agents.py:22-24,38 charter assembly |
-| D2 Translation and shared validation | 60 | 1 | 59 | Replace guards.py:675 coercion with typed dispatch |
-| D3 ACP loop and replies | 102 | 0 | 102 | 87-line probe less logging and flags, plus strict framing, correlation and deadlines |
-| D4 CLI, admission and isolation | 95 | 0 | 95 | 37 for launch and config checks, 58 for the 34-line Landlock probe plus layout and error checks |
-| D5 Lifecycle | 25 | 0 | 25 | Reuse hook events and reminder state |
-| D6 Seat selection and switch | 31 | 1 | 30 | 8 for host detection, 12 for CLI lookup and validation, 11 for recording and replacing guards.py:36 |
-| A1 Launch binding | 26 | 0 | 26 | Reuse D4 process and profile |
-| A2 Capture and import | 42 | 0 | 42 | Reuse D3 reader and atomic writes |
-| A3 Verified finish | 45 | 12 | 33 | Extract hook.py:490-501 brief and verdict checks |
-| Total | 462 | 18 | 444 | Python only |
+| Item | Lines | Work included |
+|---|---:|---|
+| S1 Typed Bash | 2 | Refuse a missing or non-string command before dispatch |
+| S2 Role profile | 40 | Share charter assembly 12, grant mapping and config render 28 |
+| S3 Admission | 86 | Parse and check arguments and brief 22, launch and plan checks 18, resolve repo, base, head and destination 26, bind inputs and admission 20 |
+| S4 Host exchange | 100 | Qualification comparison 18, doctor output 6, prepare arguments and staged checks 22, bounded duplex I/O and READY 36, deadline, signal and reap 18 |
+| S5 Final message | 54 | Decode and validate frames and tools 28, track waits, session and final parts 24, compare upstream digest 2 |
+| S6 Evidence | 74 | Gate and target validation 30, rooted exclusive publication and readback 20, shared finish and report 24 |
+| S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and receipt 16 |
+| S8 Qualification | 0 | Integration tests, docs and charter changes |
+| Seats total | 440 | One boxed route for all five roles |
 
-4,348 + 444 = 4,792. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
-leaving 8 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
-using the existing next-free rule in `hook.py`. A2 already budgets for a checked snapshot and
-A3 reuses planner-relative lookup. The hand-off needs no additional runtime task.
-Count each task again before merge. Cut in order if needed, first optional database comparison,
-then extra doctor detail beyond supported/unsupported and the failure reason, then optional
-usage summaries. These cuts carry no advance savings. If still over, defer shipment. Preserve
-validation, refusal delivery, child handling and isolation. Roll back by reverting adapter commits.
+B1a-d and B2a-b each add zero WUWEI lines. The administrator supplies and
+versions that host implementation separately. Charge any helper shipped with
+WUWEI to this count. H3a prices the call stamps and before digests. The host
+estimate includes H7c's 46 lines for saving and matching the join records,
+consuming once and dispatching release. S7 provides the result to that code.
 
-[acp]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
-[first]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
-[policy]: https://opencode.ai/docs/permissions/
+| Shared budget | Estimate | Reserve (10%) | Including reserve |
+|---|---:|---:|---:|
+| Post-#1394 base | 4,378 | 0 | 4,378 |
+| Planner H1-H9 (184 Python + 36 JS) | 220 | 22 | 242 |
+| Seats S1-S8 | 440 | 44 | 484 |
+| Total | 5,038 | 66 | 5,104 |
+
+The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
+4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner
+foundations would fit, without boxed builds or gate credit.
+
+The checkout still enforces 4,400. Coordinate the approved limit once across
+the test, design, constitution and AGENTS.md. Document refusals and evidence in
+design §§6-8 before enabling. Recount each build and stop before overrun.
+Never remove boundary checks to fit. Roll back by disabling the profile and
+reverting the build.
