@@ -119,6 +119,9 @@ def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also
     except (OSError, subprocess.SubprocessError):
         return failed
 
+def _enter(folder, path):  # where cd, env -C or git -C leads on this OS; Git Bash spells C:/x as /c/x
+    return os.path.join(folder, re.sub('^/([A-Za-z])(/|$)', r'\1:/', path) if os.name == 'nt' else path)
+
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
     match = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$', _git(cwd, 'remote', 'get-url', 'origin'))
     return match[1] if match else ''
@@ -641,13 +644,13 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return found
         here, once = once or directory, None
         if program in ('cd', 'pushd', 'popd'):
-            directory = join(directory, argv[1]) if len(argv) == 2 and directory and argv[1] != '-' else ''
+            directory = _enter(directory, argv[1]) if len(argv) == 2 and directory and argv[1] != '-' else ''
         if program == 'env' and directory:
-            once = next((join(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v), None)
+            once = next((_enter(directory, v) for n, v in _flags(argv[1:], {'C', 'chdir'}) if n in ('C', 'chdir') and v), None)
         if program in ('git', 'git-clean'):
             rest, i, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
             while i < len(rest) and rest[i].startswith('-'):  # git 2.43's options (git.c): the first steering -c or other word is odd, an alias -c wins
-                here, m = join(here, rest[i + 1]) if here and rest[i] == '-C' and i + 1 < len(rest) else here, GIT_OPTS.match('\0'.join(rest[i:i + 2]) + '\0')
+                here, m = _enter(here, rest[i + 1]) if here and rest[i] == '-C' and i + 1 < len(rest) else here, GIT_OPTS.match('\0'.join(rest[i:i + 2]) + '\0')
                 i, odd = (j := i + 1 + bool(m and m['pair'])), (m and m['run'] or not odd and (not m or m['steer'])) and ' '.join(rest[i:j]) or odd
             if odd and ((run := (m := GIT_OPTS.match(odd.replace(' ', '\0', 1) + '\0')) and m['run']) or 'push' in rest):  # alias or include: anywhere
                 return deny(f'git {odd}: ' + ('an alias or include can run a command the guard cannot read: set it with git config first.' if run else

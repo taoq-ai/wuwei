@@ -3389,6 +3389,12 @@ def test_credit_push_decodes_invalid_bytes_and_skips_deletions(root, ahead):
     assert 'Generated with' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
+@pytest.mark.parametrize('path, unix, windows', [('C:/x', '/a/C:/x', 'C:/x'), ('/c/x', '/c/x', 'c:/x'), ('/c', '/c', 'c:/'), ('b', '/a/b', '/a\\b')])
+def test_credit_follows_a_folder_change_by_the_rules_of_the_os(path, unix, windows):
+    """Windows CI: a posix join put C:/x below the current folder, so WUWEI read no history there and refused the push."""
+    assert guards._enter('/a', path) == (windows if os.name == 'nt' else unix)
+
+
 def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=tmp_path, text=True).strip()
