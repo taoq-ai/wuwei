@@ -1,0 +1,59 @@
+import json
+import shutil
+import subprocess
+
+import pytest
+from wuwei import ws
+
+
+@pytest.mark.skipif(not shutil.which('node') or not shutil.which('sh'), reason='needs node and sh')
+def test_opencode_forwarder(tmp_path):
+    cli = tmp_path / 'stub'
+    module = (ws.PLUGIN / 'hooks/wuwei.js').read_text().replace('"WUWEI_BIN"', json.dumps(str(cli)))
+    (tmp_path / 'plugin.mjs').write_text(module.replace('30000', '500'))
+    subprocess.run(['node', '--input-type=module'], cwd=tmp_path, check=True, timeout=15, text=True, input=r"""
+import plugin from './plugin.mjs'
+import assert from 'node:assert/strict'
+import {writeFileSync, readFileSync} from 'node:fs'
+const hooks = {}, session = {id:'root',location:{directory:process.cwd()}}
+const event = {sessionID:'root', id:'call', agent:'build', tool:'shell', codemode:false, input:{command:'pwd'}}
+await plugin.setup({tool:{hook:(k,f)=>hooks[k]=f}, session:{get:async q=>{
+  assert.deepEqual(q,{sessionID:'root'})
+  return {data:session}
+}}})
+const before = () => hooks['execute.before'](event)
+const after = () => hooks['execute.after']({...event,status:'completed',result:{}})
+async function blocked() {
+  await assert.rejects(before, /WUWEI doors are OFF/)
+  await after()
+}
+await blocked()
+const good = {kind:'before',ok:true,text:''}
+function stub(body) {
+  writeFileSync('stub', '#!/bin/sh\ntest "$*" = "hook OpenCode" || exit 1\ncat > request\n'+body,{mode:0o755})
+}
+const answer = r => "echo '"+JSON.stringify(r)+"'"
+for (const body of ['exit 1', 'exec sleep 3', 'echo bad', 'echo "{\"ok\":"',
+  answer(good)+'; exit 1', answer(good)+'; head -c 1048577 /dev/zero | tr "\\000" " "',
+  ...[{kind:'after'},{ok:false},{ok:1},{text:0},{token:'bad'}].map(x=>answer({...good,...x}))]) {
+  stub(body)
+  await blocked()
+}
+stub(answer({...good,text:'refused'}))
+await assert.rejects(before,/refused/)
+stub('echo diagnostic >&2\n'+answer(good))
+await before()
+assert.deepEqual(JSON.parse(readFileSync('request')),{...event,kind:'before',directory:process.cwd(),parentID:null})
+await after()
+assert.equal(JSON.parse(readFileSync('request')).kind,'after')
+session.id='other'
+await blocked()
+session.id='root'
+session.location.directory=process.cwd()
+stub(answer(good))
+await plugin.setup({tool:{hook:(k,f)=>hooks[k]=f}, session:{get:()=>new Promise(()=>{})}})
+const timer=setTimeout(()=>process.exit(1),2000)
+await blocked()
+clearTimeout(timer)
+assert.equal(event.input.command,'pwd')
+""")

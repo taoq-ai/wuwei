@@ -4177,3 +4177,112 @@ def test_busy_first_answer_defers_the_correction(root, monkeypatch):
     assert not ws.rows(root, 'ruling')
     planner_read(root, 'sessionB')
     assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+def oc(root, tool='shell', data=None, **changes):
+    return {'kind': 'before', 'sessionID': 'root', 'id': 'call', 'agent': 'build', 'parentID': None, 'directory': str(root),
+            'tool': tool, 'input': {'command': 'pwd'} if data is None else data, 'codemode': False, **changes}
+
+
+@pytest.mark.parametrize('bad', [
+    {'parentID': 'child'}, {'directory': '.'}, {'directory': '/'}, {'sessionID': []}, {'id': ''}, {'agent': None},
+    {'codemode': 0}, {'codemode': True}, {'tool': 'execute'}, {'tool': 'question'}, {'tool': 'subagent'},
+    {'tool': 'x_y_push_files'}, {'tool': 'x_unknown'}, {'tool': 'x_push_files'}, {'input': {'command': 1}},
+    {'input': {'command': '  '}}, {'tool': 'write', 'input': {'path': '', 'content': 'private'}},
+    {'input': {'command': 'pwd', 'workdir': '..'}}, {'input': []}, {'tool': 'edit', 'input': {'path': 'private'}},
+    {'tool': 'write', 'input': {'path': 'private', 'content': False}}, {'tool': 'read', 'input': {'path': []}},
+    {'kind': 'invalid'}, {'kind': 'before', 'status': 'completed'},
+])
+def test_opencode_bad_call(root, bad):
+    reply = hook.handle(root, 'OpenCode', oc(root, **bad))
+    assert reply['text'] and 'private' not in reply['text']
+
+
+def test_opencode_requires_each_field(root):
+    for key in oc(root):
+        event = oc(root)
+        del event[key]
+        assert hook.handle(root, 'OpenCode', event)['text']
+
+
+@pytest.mark.parametrize(('tool', 'data'), [('read', {'path': 'a'}), ('skill', {'id': 'doc'}),
+                                           ('glob', {'pattern': '*'}), ('grep', {'pattern': 'x'})])
+def test_opencode_reads(root, monkeypatch, tool, data):
+    monkeypatch.setattr(hook, '_confirm', lambda *args: pytest.fail('local answer'))
+    assert hook.handle(root, 'OpenCode', oc(root, tool, data)) == {'kind': 'before', 'ok': True, 'text': ''}
+
+
+def test_opencode_after_only_records_a_successful_pass(root):
+    for code in (None, 1, False, 0):
+        result = {'output': {'exitCode': code, 'output': 'plan pass recorded'}, 'metadata': {'exit': code}}
+        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status='completed', result=result)
+        hook.handle(root, 'OpenCode', event)
+        assert len(list(ws.rows(root, 'plan.session'))) == int(type(code) is int and code == 0)
+    assert ws.identity(next(iter(ws.rows(root, 'plan.session')))) == ('opencode', 'root')
+
+
+def test_opencode_entry(root, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(root))))
+    hook.main('OpenCode')
+    assert json.loads(capsys.readouterr().out) == {'kind': 'before', 'ok': True, 'text': ''}
+
+
+@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item',
+                                     'wuwei watch --shepherd', 'env X=yes wuwei doctor'])
+def test_unavailable_opencode_admission(root, command):
+    assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+
+
+@pytest.mark.parametrize('data', [
+    {'owner': 'o', 'repo': 'r', 'pullNumber': True}, {'owner': 'o', 'repo': 'r', 'pullNumber': '1', 'draft': 'false'},
+    {'owner': 'o', 'repo': 'r', 'pullNumber': 1, 'reviewers': False},
+])
+def test_bad_opencode_mcp_types(root, data):
+    assert hook.handle(root, 'OpenCode', oc(root, 'github_update_pull_request', data))['text']
+
+
+def test_opencode_mask_and_caller(root, monkeypatch):
+    (root / ws.DIR / 'canary').write_text('private')
+    monkeypatch.setattr(guards, 'pre_tool', lambda *_: guards.deny('private'))
+    reply = hook.handle(root, 'OpenCode', oc(root))
+    assert reply['text'] == 'WUWEI: ***'
+    row = list(ws.rows(root, 'refused'))[-1]
+    assert ws.identity(row) == ('opencode', 'root') and row['data']['reason'] == '***'
+
+
+def test_opencode_after_masks_canary(root):
+    (root / ws.DIR / 'canary').write_text('private')
+    event = oc(root, data={'command': 'echo private'}, kind='after', status='completed',
+               result={'output': {'exitCode': 0, 'output': ''}, 'metadata': {'exit': 0}})
+    hook.handle(root, 'OpenCode', event)
+    assert list(ws.traces(root))[-1]['target'] == 'echo ***'
+
+
+def test_opencode_rejects_ambiguous_mcp_even_with_valid_arguments(root):
+    event = oc(root, 'a_b_push_files', {'owner': 'o', 'repo': 'r', 'branch': 'feature'})
+    assert hook.handle(root, 'OpenCode', event)['text']
+
+
+def test_opencode_ordinary_plan_pass_and_reads(root):
+    for command in ('wuwei plan', 'wuwei plan pass', 'wuwei status', 'wuwei watch --help'):
+        assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text'] == ''
+
+
+@pytest.mark.parametrize('bad', [[], None, 'private', 0])
+def test_opencode_bad_envelope(root, bad):
+    assert hook.handle(root, 'OpenCode', bad)['ok'] is False
+
+
+@pytest.mark.parametrize('data', [{'command': 'pwd', 'workDir': '..'}, {'command': 'pwd', 'cwd': '..'},
+                                  {'command': 'pwd', 'timeout': '1'}, {'command': 'pwd', 'timeout': True}])
+def test_opencode_shell_overrides(root, data):
+    assert hook.handle(root, 'OpenCode', oc(root, data=data))['text']
+
+
+def test_opencode_incomplete_after_never_records_a_pass(root):
+    for result in ({}, {'output': {}}, {'output': {'exitCode': 0, 'output': ''}, 'metadata': {'exit': False}},
+                   {'output': {'exitCode': 0, 'output': []}, 'metadata': {'exit': 0}}):
+        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status='completed', result=result)
+        hook.handle(root, 'OpenCode', event)
+    assert not list(ws.rows(root, 'plan.session'))
