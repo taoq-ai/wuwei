@@ -362,11 +362,11 @@ words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
 The owner can opt into one exception by adding `repo-settings` to `allow` by hand
 in `.wuwei/config.toml`. One plain REST write to `rulesets[/<id>]`, `branches/<branch>/protection` or
-`environments[/<name>]` under a literal repository asks through the harness for that command.
+`environments[/<name>[/deployment-branch-policies[/<id>]]]` under a literal repository asks through the harness for that command.
 Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode without `owner-on-github`
 can ask. Omit the body or pass one JSON object with `--input file.json`.
 The prompt shows the method, endpoint and complete JSON body with ASCII escapes.
-Unreadable or oversize bodies, duplicate keys and detected leaks stay refused.
+Unreadable or oversize bodies, duplicate keys, numbers that are not whole and detected leaks stay refused.
 Sync carries the config unchanged. No answer is reused.
 
 Infrastructure writes to terraform, tofu, pulumi, kubectl and helm also ask through the harness.

@@ -10,5 +10,7 @@ WUWEI-OWNER-REPO-SETTINGS · G-22 · full · minor
 ## Clarifications
 
 A host without a supported prompt refuses the write. Only literal REST targets qualify.
-Environment children stay closed. A request file holds one JSON object of at most 4096 UTF-8 bytes.
+Of an environment's children only its deployment branch policies qualify, since limiting an
+environment to one branch needs one. Secrets, variables and protection rules stay closed. A request file holds one JSON object of at most 4096 UTF-8 bytes,
+with whole numbers only, so the preview never rounds.
 The preview preserves key order and escapes non-ASCII characters.

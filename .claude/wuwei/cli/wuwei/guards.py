@@ -3,7 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import json, ntpath, os, re, shlex, subprocess
+import json, ntpath, os, re, shlex, subprocess, tomllib
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -399,18 +399,18 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
         method = ([v.upper() for f, v in opts if f in ('-X', '--method')] or ['POST' if pairs or files else 'GET'])[-1]
         endpoint = '/'.join(p for p in unquote(re.sub(r'(?i)^[a-z][\w+.-]*://[^/]*|[?#].*$', '', rest[0] if rest else '')).split('/') if p not in ('', '.'))
         alone = (words := shlex.split(command))[:1] == ['gh'] and all(re.fullmatch(r'[\w./=@:-]+', w) for w in words)
-        if method in WRITE and '..' not in endpoint.split('/') and re.fullmatch(REPO + r'/(rulesets(/[0-9]+)?|branches/[^/]+/protection|environments(/[^/]+)?)', endpoint, re.I):
+        if method in WRITE and '..' not in endpoint.split('/') and re.fullmatch(REPO + r'/(rulesets(/[0-9]+)?|branches/[^/]+/protection|environments(/[^/]+(/deployment-branch-policies(/[0-9]+)?)?)?)', endpoint, re.I):
             if 'repo-settings' not in ws.config(root)['allow']:
                 return deny(SETTINGS)
             if not interactive or GITHUB(root):
                 return deny('repo-settings needs an interactive owner prompt without owner-on-github. Park this as an owner-run step.')
             retry = deny(('Replace -f/-F with' if pairs else 'Use one plain gh api call with a literal endpoint and at most one') +
-                         ' --input file.json (a readable UTF-8 JSON object up to 4096 bytes, never stdin).')
-            if not (plain and alone) or ':' in endpoint or rest not in ([endpoint], ['/' + endpoint]) or len(files) > 1 or set(dict(opts)) - {'-X', '--method', '--input'}:
+                         ' --input file.json (a readable UTF-8 JSON object up to 4096 bytes with unique keys and whole numbers, never stdin).')
+            if not (plain and alone and endpoint.isascii()) or ':' in endpoint or rest not in ([endpoint], ['/' + endpoint]) or len(files) > 1 or set(dict(opts)) - {'-X', '--method', '--input'}:
                 return retry
             try:
                 raw = _read(cwd, files[0], 4097) if files else ''
-                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique), dict)):
+                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique, parse_float=int), dict)):
                     return retry
                 body = json.dumps(obj, allow_nan=False) if files else '(none)'
             except (OSError, ValueError, RecursionError):
@@ -601,7 +601,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
         call = '\0'.join([program, *argv[1:]])
-        cli = r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?'
+        cli = r'(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?'
         if re.search(cli + r'hook(\0|$)', call):
             return deny('wuwei hook is called by the harness, never by a session: a hand-made call would forge the record.')
         if seat and re.search(SEAT_CLI, call):
@@ -653,8 +653,14 @@ def pre_tool(root, payload):
         if not seat and any(records(p, OWNED[:1]) for p in paths) and 'repo-settings' not in ws.config(root)['allow']:
             content = data['content'] if 'content' in data else _read(cwd, paths[0])
             for edit in data.get('edits', [data]):
-                content = content.replace(old, edit['new_string']) if (old := edit.get('old_string')) else content + edit.get('new_string', '')
-            if 'repo-settings' in unquoted(content):
+                content = content.replace(old, edit['new_string']) if (old := edit.get('old_string')) and old in content else content + edit.get('new_string', '')
+            if 'file_paths' in data:  # a patch: the lines it adds, comments aside
+                content = '\n'.join(line for line in content.splitlines() if re.match(r'\+\s*[^\s#]', line))
+            try:
+                allow = str(tomllib.loads(content).get('allow'))
+            except ValueError:  # a patch, or a config no one can read yet
+                allow = unquoted(re.sub(r'\\\n[+\s]*', '', content))  # a line-ending backslash joins
+            if 'repo-settings' in allow:
                 return deny(SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':

@@ -38,10 +38,12 @@ In `auto`, Claude Code can still deny a call it independently flags.
 Only approve a file you control and leave it unchanged until the command finishes.
 
 Use an unquoted path starting with `repos/owner/repo/` and ending in a ruleset, branch
-protection or environment endpoint. Omit placeholders, hosts, percent escapes and headers.
+protection, environment or `environments/<name>/deployment-branch-policies` endpoint. Limiting an
+environment to one branch takes two writes, so it asks twice: the environment with custom branch
+policies on, then the policy that names the branch. Omit placeholders, hosts, percent escapes and headers.
 Omit the body or use `--input file.json` with one UTF-8 JSON object up to 4096 bytes
 in a regular file. The prompt shows the parsed object on one line with ASCII escapes.
-Duplicate keys, detected secrets and the workspace canary stop the request before the prompt.
+Duplicate keys, fractions, exponents, detected secrets and the workspace canary stop the request before the prompt.
 Field flags (`-f`, `-F` and their long forms), stdin,
 compound commands, environment secrets and variables, and GraphQL mutations that change
 rules stay refused. Seats, Codex, other modes and `owner-on-github` leave the change to you.
