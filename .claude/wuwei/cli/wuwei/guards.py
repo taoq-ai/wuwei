@@ -3,7 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import json, ntpath, os, re, shlex, subprocess
+import contextlib, json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -230,13 +230,13 @@ def _staged(parts):  # a file this command writes, then names to any program but
 
 def _branch(root, repo):
     return evidence._cached(root, 'default-' + repo.replace('/', '__'), lambda: gh.default_branch(repo), 30)
+
 def _default(root, repo):
-    try:
+    with contextlib.suppress(gh.GhError):
         if repo and (branch := _branch(root, repo)):
             return {branch}
-    except gh.GhError:
-        pass
     return {'main', 'master'}
+
 def _delegated(root, repo):
     if os.environ.get('GH_HOST', 'github.com') != 'github.com' or not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
         return ''
@@ -441,8 +441,7 @@ def gh_command(root, args, cwd, session, command=''):
         opening = door == 'create' and (m[1], fields.get('head', ''), fields.get('base', ''), fields.get('body', ''), draft)
     if opening:
         repo, head, base, body, draft = opening  # a draft opens before its gates (#1050, #1074); the flip to ready waits
-        found = None if draft else create_door(root, repo, head or current_branch(cwd), base, command + body)
-        if found:
+        if not draft and (found := create_door(root, repo, head or current_branch(cwd), base, command + body)):
             return found
         key = f'notes-{session}'
         if 'pr-standard' not in (ws.cache_get(root, key, 7 * 86400) or []):
@@ -481,12 +480,10 @@ def ready_door(root, repo, number):
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
     if repo and number is not None and delegate and (branch := _delegated(root, repo)):
-        try:
+        with contextlib.suppress(gh.GhError, KeyError, TypeError):
             if gh.run(['api', f'repos/{repo}/pulls/{number}'])['base']['ref'] == branch:
                 ws.record(root, 'merge.checked', {'pr': f'{repo}#{number}', 'auto': auto, 'delegated': True})
                 return None
-        except (gh.GhError, KeyError, TypeError):
-            pass
     if not repo or number is None:
         return deny('name the PR by number or URL (and --repo when outside its checkout) so WUWEI can read '
                     'its evidence before the merge.')
@@ -508,22 +505,27 @@ def credit_flags(cwd, args, names, git=False):
             return credit('Signed-off-by:')
         if value and name in names and (found := credit(_read(cwd, value) if name in ('F', 'file', 'body-file') else value)):
             return found
+
 def credit(text, sha=''):
     text = re.sub(r'(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*\r?$', '', text)
-    for line in re.finditer(r'(?im)^[ \t]*(?:\U0001f916\ufe0f?\s*)?([\w-]+-by(?=[ \t]*[:=])|(?:generated|created) (?:with|by)\b)(.*(?:\n[ \t]+.*)*)', text):
-        sign = line[1].lower() == 'signed-off-by'
-        if sign or re.search(r'(?i)\b(claude|anthropic|codex|openai|chatgpt|gpt[0-9]*o?|gemini|google|copilot|microsoft|cursor|opencode|aider|windsurf|'
-                             r'codeium|deepseek|grok|xai|mistral|qwen|llama|sonnet|opus|haiku|devin|amazon q|kiro|cline|meta|(?<!\.)ai)\b', line[2]):
+    for line in re.finditer(r'(?im)^[ \t]*(?:\U0001f916\ufe0f?[ \t]*)?([\w-]+-by(?=[ \t]*[:=])|(?:generated|created) +(?:with|by)\b)[ \t]*[:=]?(.*(?:\n[ \t]++(?![\w-]+-by[ \t]*[:=]).*)*)', text):
+        sign, trailer = line[1].lower() == 'signed-off-by', '-' in line[1]
+        name, _, address = ' '.join(line[2].split()).partition('<')
+        if not trailer:
+            name = re.sub(r'(?i)^(?:(?:the|an?)\s+|\U0001f916\ufe0f?\s*)*\[?', '', name).partition(']')[0].rstrip('.!')
+        if sign or re.fullmatch(r'(?i)(claude|codex|chatgpt|gpt[0-9]*o?|gemini|(?:github )?copilot|cursor|opencode|aider|windsurf|codeium|deepseek|grok|'
+                                r'mistral|qwen|llama|sonnet|opus|haiku|devin|amazon q|kiro|cline|ai)'
+                                r'(?:[ -](?:v?[0-9][0-9.]*[a-z]?|opus|sonnet|haiku|pro|max|mini|flash|code|assist|agent|bot))*(?:\[bot\])?', name.strip()) or trailer and (
+                name.strip().lower() in ('anthropic', 'openai', 'google', 'microsoft', 'meta', 'xai') or re.fullmatch(
+                    r'(?i)(?:(?:no-?reply|claude)@anthropic|(?:no-?reply|codex|chatgpt)@openai|gemini@google|copilot@github)\.com>?', (address or name).strip())):
             return deny((f'amend {sha} to ' if sha else '') + f'remove the {line[1]} line' + (' because only a person signs off.' if sign else ' that credits AI.'))
 
-def leak(root, text, bodies=None):
-    canary_file = Path(root) / ws.DIR / 'canary'
-    canary = canary_file.read_text(encoding='utf-8').strip() if canary_file.is_file() else ''
-    if canary and canary in text:
+def leak(root, text):
+    if (canary := _read(root, ws.DIR + '/canary').strip()) and canary in text:
         return deny('the workspace canary is in this outward call: workspace content would leave the machine.')
     if found := SECRETS.search(text):
         return deny(f'a secret ({found[0][:6]}...) is in this outward call; remove it before sending.')
-    return credit(text if bodies is None else '\n'.join(map(str, bodies)))
+
 def unquoted(text):  # quotes gone, then the escapes $'..' decodes that can spell a word (\x77, \167, \u0077), then backslashes
     return re.sub(r'\\', '', re.sub(r'\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3})', lambda e: chr(min(int(
         e[1].lstrip('xuU'), 8 if e[1][0] in '01234567' else 16), 0x10FFFF)), re.sub('\\$?[\'"]', '', text)))  # at any depth of quoting
@@ -595,7 +597,8 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             return deny('wuwei hook is called by the harness, never by a session: a hand-made call would forge the record.')
         if seat and re.search(SEAT_CLI, '\0'.join([program, *argv[1:]])):
             return deny(OWNER_ONLY.strip())
-        if program in NETWORK and (found := leak(root, ' '.join(argv), argv[1:] if program != 'gh' else ())):
+        if program in NETWORK and (found := leak(root, ' '.join(argv)) or any(re.match(r'(?i)(?:https?://)?api\.github\.com(?:[:/?]|$)', a) for a in argv)
+                                   and credit('\n'.join(argv[1:]))):
             return found
         if program in ('git', 'git-clean'):
             rest, i, here, plain, odd = ['clean'] * (program == 'git-clean') + argv[1:], 0, cwd, lambda w: re.fullmatch(r'[\w./-]+', w or ''), ''
@@ -625,13 +628,11 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
         if found and found['decision'] == 'deny':
             return found
         soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
-    try:  # advice must never interrupt a permission decision
+    with contextlib.suppress(OSError, RuntimeError, ValueError):  # advice must never interrupt a permission decision
         if copies and (note := _scratch(root, command, cwd, parts, copies)):
             if soft and soft['decision'] != 'note':
                 return {**soft, 'additionalContext': note}
             return {'decision': 'note', 'reason': (soft['reason'] + '\n' if soft else '') + note}
-    except (OSError, RuntimeError, ValueError):
-        pass
     return soft
 
 def pre_tool(root, payload):
@@ -674,7 +675,7 @@ def pre_tool(root, payload):
                 raise
             return deny("owner questions go to GitHub (owner-on-github), and this one could not be read: send it with wuwei ask.")
     if tool.startswith('mcp__'):
-        if found := leak(root, json.dumps(data), data.values()):
+        if found := leak(root, json.dumps(data)) or re.search(r'(?i)(^|[-_])github($|[-_])', tool.split('__')[1]) and credit('\n'.join(map(str, data.values()))):
             return found
         repo = f'{data.get("owner")}/{data.get("repo")}' if data.get('owner') and data.get('repo') else ''
         number = int(n) if (n := str(data.get('pullNumber', data.get('pull_number')))).isascii() and n.isdigit() else None

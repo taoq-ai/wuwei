@@ -110,7 +110,7 @@ def _ask(root, args):
         body = '\n\n'.join([f'@{owner} {cls} question `{qid}`' + (f' for item `{item["id"]}`' if item else ''), question.strip(), f'Recommendation: {args.recommend}']
                            + ([f'To say yes, approve this PR at {pr["headRefOid"]}; a push after this comment needs a new approval.'] if bound else [])
                            + [f'Reply with one of these lines, exactly; any other reply, an edited one or one by anyone but @{owner} is ignored:\n' + '\n'.join(f'- `{o} {qid}`' for o in args.option or ())] * bool(args.option) + [f'<!-- wuwei-ask {qid} -->'])
-        if found := guards.leak(root, body):
+        if found := guards.leak(root, body) or guards.credit(body):
             raise ValueError(f'{found["reason"]} Nothing posted.')
         if not (target := pr and pr['number'] or issue or pinned):
             target = gh.run(['api', f'repos/{repo}/issues', '-f', 'title=WUWEI: questions for the owner', '-f', 'body=Owner questions with no item (plan:, goal met).'])['number']
