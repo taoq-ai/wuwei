@@ -11,9 +11,11 @@ Availability alone never selects a seat. No seat, including the planner or lead,
 
 1. In `.wuwei/config.toml`, the owner can pair a model row with an independent harness row.
    For example, under `[models]`, `"builder full" = "Opus 5.5 high"` can coexist with
-   `"harness builder full" = "claude"`. Use `"harness <role>[ <tier>]"` with exactly one of
-   `claude`, `codex` or `opencode`. The runtime looks up role plus effective model tier first,
-   then role alone. A model row without a harness row leaves the harness unspecified.
+   `"harness builder full" = "use claude"`. Set `"harness <role>[ <tier>]"` to exactly
+   `"use claude"`, `"use codex"` or `"use opencode"`. The two words survive unrelated config
+   writes by WUWEI 5.12.0. Only planners that implement D6 honor the choice.
+   The runtime checks role plus effective model tier first, then role alone. A malformed match
+   stops launch. A model row without a harness row leaves the harness unspecified.
 2. Only when both harness rows are absent does the planner read the owner's role instructions
    in `.wuwei/standards.md` for a default. Without one, use the detected host. The runtime
    never parses these prose rules. They cannot override a configured default or relax a door.

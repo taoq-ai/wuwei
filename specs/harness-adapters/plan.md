@@ -13,9 +13,12 @@ Follow [seat harness selection](spec.md#seat-harness-selection) on both planners
   `session_id` to a nonempty `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`. Require a unique
   match or report unknown. This hint supplies a default only and proves no identity.
 - The charter tells the planner to call `wuwei config --harness <role> <tier>` using the
-  model advice tier. Check the raw rows before filtering. Return the first matching harness
-  or `unset` if absent. Reject a malformed match. Preserve single-word harness values on
-  config reads and writes. Ordinary model rows still split at the last whitespace for effort.
+  model advice tier. Read `ws.raw_config` before filtering. Check the tier key, then the role
+  key. On the first match, validate the entire two-word value and return the harness name
+  without `use `. Reject a malformed match. Return `unset` only if both keys are absent.
+- Keep both `ws.py` filters unchanged. WUWEI 5.12.0 drops single-word values on rewrite but
+  preserves `"use claude"`. Its model readers look up exact role keys and ignore the
+  `harness ` prefix. Ordinary model rows still split at the last whitespace for effort.
 - On `unset`, the planner applies standards, then the host. Stop if the needed default is
   unknown. Use existing native or cross-harness routes for Claude Code and Codex. Only OpenCode
   uses `wuwei seat opencode` with a brief on stdin.
@@ -186,14 +189,14 @@ Estimates include replacement code. Removals refer to 632f6056.
 | D3 ACP loop and replies | 102 | 0 | 102 | 87-line probe less logging and flags, plus strict framing, correlation and deadlines |
 | D4 CLI, admission and isolation | 95 | 0 | 95 | 37 for launch and config checks, 58 for the 34-line Landlock probe plus layout and error checks |
 | D5 Lifecycle | 25 | 0 | 25 | Reuse hook events and reminder state |
-| D6 Seat selection and switch | 35 | 3 | 32 | 8 for host detection, 16 for lookup and replacing ws.py:140,172, 11 for recording and replacing guards.py:36 |
+| D6 Seat selection and switch | 31 | 1 | 30 | 8 for host detection, 12 for CLI lookup and validation, 11 for recording and replacing guards.py:36 |
 | A1 Launch binding | 26 | 0 | 26 | Reuse D4 process and profile |
 | A2 Capture and import | 42 | 0 | 42 | Reuse D3 reader and atomic writes |
 | A3 Verified finish | 45 | 12 | 33 | Extract hook.py:490-501 brief and verdict checks |
-| Total | 466 | 20 | 446 | Python only |
+| Total | 462 | 18 | 444 | Python only |
 
-4,348 + 446 = 4,794. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
-leaving 6 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
+4,348 + 444 = 4,792. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
+leaving 8 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
 using the existing next-free rule in `hook.py`. A2 already budgets for a checked snapshot and
 A3 reuses planner-relative lookup. The hand-off needs no additional runtime task.
 Count each task again before merge. Cut in order if needed, first optional database comparison,
