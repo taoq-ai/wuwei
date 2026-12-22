@@ -120,3 +120,22 @@ def test_init_imports_no_day_decision_into_a_workspace_that_already_has_a_ledger
     planted.write_text(f'Verdict: PASS\nHead: {HEAD}\n')
     assert 'verdicts' not in '\n'.join(setup.init(root))
     assert not ws.rows(root, 'attest') and any('quality' in g['text'] for g in evidence.gaps(root, 'acme/app', 42))
+
+
+def test_two_upgrades_import_one_item_once(root, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    day = root / ws.DIR / 'days' / '2026-10-14'
+    day.mkdir(parents=True, exist_ok=True)
+    (day / 'state.json').write_text(json.dumps({'items': {'I-1': {}}}))
+    ready, lock = Barrier(2), plan.lock
+
+    def together(root):
+        ready.wait(5)
+        return lock(root)
+    monkeypatch.setattr(plan, 'lock', together)
+    with ThreadPoolExecutor(2) as pool:
+        reports = list(pool.map(upgrade.items, [root, root]))
+    assert [row['id'] for row in plan.items(root)] == ['I-1']
+    assert [row['data']['id'] for row in ws.rows(root, 'item.added')] == ['I-1']
+    assert sum(map(len, reports)) == 1

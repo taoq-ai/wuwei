@@ -51,28 +51,27 @@ def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
             'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
             'framework': framework, 'scores': scores, 'score': 0, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
     with plan.lock(root) as rows:
+        if any(r['id'].lower() == item_id.lower() for r in rows):
+            return 0
         plan.save(root, rows + [item])
     ws.record(root, 'item.added', {'id': item_id, 'goal': item['goal'], 'repo': item['repo'], 'imported': True})
+    return 1
 
 def items(root):
-    framework, known = ws.config(root)['prioritisation'], {i['id'].lower() for i in plan.items(root)}
-    before = len(known)  # each import adds one new id
+    framework, moved = ws.config(root)['prioritisation'], 0
     state = next((ws.read_json(d / 'state.json') for d in _days(root) if (d / 'state.json').is_file()), None) or {}
     for name, row in (state.get('items') or {}).items():
         if not isinstance(row, dict) or row.get('phase') in ('merged', 'parked') or row.get('status') == 'done':
             continue
-        if name.lower() not in known:
-            title = (row.get('approved_as') or name).split(';')[0].strip() or name
-            _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
-                 [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
-            known.add(name.lower())
+        title = (row.get('approved_as') or name).split(';')[0].strip() or name
+        moved += _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
+                      [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
     lead = next((ws.read_json(p) for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
     candidates = lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []
     for row in candidates:
-        if isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].lower() not in known:
-            _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
-            known.add(row['id'].lower())
-    return [f'plan: imported {len(known) - before} open items from 0.34'] if len(known) > before else []
+        if isinstance(row, dict) and isinstance(row.get('id'), str):
+            moved += _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
+    return [f'plan: imported {moved} open items from 0.34'] if moved else []
 
 def verdicts(root):
     ids = sorted((i['id'] for i in plan.items(root)), key=len, reverse=True)

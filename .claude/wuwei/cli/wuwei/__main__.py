@@ -1,6 +1,6 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
-import argparse, contextlib, datetime, hashlib, json, os, re, sys, threading, time, uuid
+import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, threading, time, uuid
 from concurrent import futures
 from functools import partial
 from pathlib import Path
@@ -404,7 +404,7 @@ def cmd_sync(args):
     try:
         print(sync.pull(root))
         print(sync.push(root))
-    except (RuntimeError, OSError) as exc:  # a pull stopped at a planted link is one more sync failure
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:  # a pull stopped at a planted link is one more sync failure
         print(f'wuwei sync: {exc}', file=sys.stderr)
         return 1
 
@@ -429,7 +429,7 @@ def main(argv=None):
     def command(name, func, *arguments, switches=(), **kwargs):
         subparser = sub.add_parser(name, **kwargs)
         for argument in arguments:
-            subparser.add_argument(argument)
+            subparser.add_argument(argument, help={'pr': 'owner/repo#number', 'where': 'the thread link or id'}.get(argument))
         for flag in switches:
             subparser.add_argument(flag, action='store_true')
         subparser.set_defaults(func=func)
