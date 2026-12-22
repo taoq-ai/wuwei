@@ -63,6 +63,8 @@ def retro_due(root):  # no retro this local day (the report and its retro are na
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
 def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
+    if '..' in (path if root is None else path.relative_to(root)).parts:
+        raise ValueError('parent step in write path')
     if root is None:  # by default the file's own folder, made first
         root, _ = path.parent, path.parent.mkdir(parents=True, exist_ok=True)
     if os.mkdir not in os.supports_dir_fd:

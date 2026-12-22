@@ -1,7 +1,10 @@
 import datetime
+import errno
 import json
+import os
 import re
 import subprocess
+import sys
 
 import pytest
 
@@ -564,3 +567,357 @@ def test_push_refuses_numeric_id(remote, tmp_path):
     with pytest.raises(ValueError, match='item ID'):
         sync.push(a)
     assert not git(a, 'ls-remote', '--heads', 'origin', ws.state_branch())
+
+
+def state_tree(remote, names, folders=(), links=(), data=b'state'):
+    blob = bytes.fromhex(sync._text(remote, 'hash-object', '-w', '--stdin', data=data))
+
+    def tree(entries):
+        raw = b''.join(mode + b' ' + name.encode(errors='surrogateescape') + b'\0' + oid for name, mode, oid in sorted(entries, key=lambda e: e[0] + ('/' if e[1] == b'40000' else '')))
+        return sync._text(remote, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally', data=raw)
+
+    child = bytes.fromhex(tree([('escaped', b'100644', blob)]))
+    top = tree([(name, b'40000', child) for name in folders] +
+               [(name, b'100644', blob) for name in names] +
+               [(name, b'160000', bytes.fromhex(git(remote, 'rev-parse', 'main'))) for name in links])
+    commit = git(remote, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', top, '-m', 'state')
+    git(remote, 'update-ref', 'refs/heads/wuwei/state', commit)
+
+
+@pytest.mark.parametrize('folders, other', [
+    (['..', '.', '.git', '.GiT', 'C:'], []),
+    ([], ['a\\b', 'D:relative', 'a//b', '/absolute']),
+    ([], ['x/../../escaped', 'verdicts/.git/config']),
+    ([], ['bad\udcff', 'line\n\x1b']),
+])
+def test_pull_takes_only_plain_synced_names(remote, tmp_path, folders, other):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, [*other, 'notes.md', 'café.md'], folders)
+    note = sync.pull(root)
+    assert not (root / 'escaped').exists()
+    assert set(sync.files(root)) == {'config.toml', 'notes.md', 'café.md'}
+    assert (root / ws.DIR / 'café.md').read_bytes() == b'state'
+    assert set(ws.cache_get(root, 'sync', float('inf'))) == {'notes.md', 'café.md'}
+    assert note.split('; skipped ')[1].split(', ') == [n if n.isprintable() else ascii(n) for n in sorted(other + [f'{name}/escaped' for name in folders])]
+
+
+def test_pull_and_push_leave_local_names_alone(remote, tmp_path):
+    a = clone(remote, tmp_path / 'a')
+    git(a, 'switch', '-qc', 'wuwei/state')
+    names = ['cache/x', 'canary', 'plan.html', 'executable', 'traces.jsonl']
+    (a / 'cache').mkdir()
+    for name in names:
+        (a / name).write_text('branch')
+    git(a, 'add', '-f', *names)
+    git(a, 'commit', '-qm', 'state')
+    git(a, 'push', '-q', 'origin', 'wuwei/state')
+    b = workspace(clone(remote, tmp_path / 'b'))
+    base = b / ws.DIR
+    (base / 'canary').write_text('local')
+    note = sync.pull(b)
+    assert (base / 'canary').read_text() == 'local'
+    for name in names:
+        assert note.count(name) == 1
+        if name != 'canary':
+            assert not (base / name).exists()
+    assert set(ws.cache_get(b, 'sync', float('inf'))) == {'README.md'}
+    assert sync.push(b).startswith('pushed')
+    for name in names:
+        assert git(remote, 'show', f'wuwei/state:{name}') == 'branch'
+
+
+def test_sync_compares_names_without_case():
+    for name in ['Executable', 'Canary', 'Cache/x', 'PLAN.HTML', 'Traces.jsonl', 'traceſ.jsonl', 'cache./x', 'Config.toml. ']:
+        assert not sync._plain(name)
+    assert sync._fold('Config.toml') == sync._fold('config.toml')
+
+
+def test_sync_bounds_each_name_and_lists_them_all():
+    names = ['a\n\x1b', 'b' * 100, 'c', 'd', 'e', 'f', 'g']
+    assert sync._names(names) == ", ".join(ascii(n)[:80] for n in names[:2]) + ', c, d, e, f, g'
+
+
+@pytest.mark.parametrize('upgraded', [False, True])
+def test_push_leaves_a_skipped_branch_copy_alone(remote, tmp_path, upgraded):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    name = 'Plan.html' if root.drive else 'C:note'
+    path = root / ws.DIR / name
+    if upgraded:
+        path.write_bytes(b'old')
+        ws.cache_put(root, 'sync', sync._digests({name: b'old'}))
+    state_tree(remote, [name])
+    assert name in sync.pull(root)
+    assert path.exists() == upgraded
+    (root / ws.DIR / 'ordinary').write_text('new')
+    assert sync.push(root).startswith('pushed')
+    assert git(remote, 'show', f'wuwei/state:{name}') == 'state'
+    assert git(remote, 'show', 'wuwei/state:ordinary') == 'new'
+    state_tree(remote, ['renamed'])
+    sync.pull(root)
+    (root / ws.DIR / 'ordinary').write_text('again')
+    note = sync.push(root)
+    assert name not in git(remote, 'ls-tree', '-r', '--name-only', 'wuwei/state').splitlines()
+    assert not upgraded or name in note
+    assert git(remote, 'show', 'wuwei/state:ordinary') == 'again'
+
+
+def test_pull_skips_gitlinks_and_long_components(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, ['a' * 300, 'notes.md'], links=['module'])
+    note = sync.pull(root)
+    assert "module" in note and 'a' * 79 in note
+    assert (root / ws.DIR / 'notes.md').read_bytes() == b'state'
+    assert set(ws.cache_get(root, 'sync', float('inf'))) == {'notes.md'}
+
+
+@pytest.mark.parametrize('winerror', [123, 206, None])
+def test_pull_skips_invalid_names(remote, tmp_path, monkeypatch, winerror):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, ['invalid', 'notes.md'])
+    write = ws.atomic_write
+
+    def checked(path, *args):
+        if path.name == 'invalid':
+            error = OSError(errno.EINVAL if winerror is None else errno.ENOENT, 'invalid name')
+            error.winerror = winerror
+            raise error
+        write(path, *args)
+
+    monkeypatch.setattr(ws, 'atomic_write', checked)
+    assert 'invalid' in sync.pull(root)
+    assert set(ws.cache_get(root, 'sync', float('inf'))) == {'notes.md'}
+    assert (root / ws.DIR / 'notes.md').read_bytes() == b'state'
+
+
+def test_local_files_replace_gitlinks(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    ws.record(root, 'local', {})
+    base = root / ws.DIR
+    (base / 'verdicts/I-1').mkdir(parents=True)
+    (base / 'verdicts/I-1/security-abc1234.md').write_text('local')
+    (base / 'standards.md').write_text('local')
+    (base / 'plan.json').write_text('{"items":[]}')
+    local = sync.files(root)
+    commit = git(root, 'rev-parse', 'HEAD')
+    for name in local.keys() - {'config.toml'}:
+        git(root, 'update-index', '--add', '--cacheinfo', f'160000,{commit},{name}')
+    git(root, 'commit', '-qm', 'links')
+    git(root, 'push', 'origin', 'HEAD:refs/heads/wuwei/state')
+    sync.pull(root)
+    sync.push(root)
+    for name, data in local.items():
+        assert sync._git(remote, 'show', f'wuwei/state:{name}') == data
+
+
+def test_pull_checks_existing_paths(remote, tmp_path, monkeypatch):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    aliases = ['CONFIG~1.TOM', 'Notes.md', 'cafe\u0301.md', 'Draft.TMP']
+    state_tree(remote, aliases + ['new'])
+    exists = os.path.lexists
+    monkeypatch.setattr(os.path, 'lexists', lambda p: p in [base / n for n in aliases] or exists(p))
+    note = sync.pull(root)
+    assert set(sync.files(root)) == {'config.toml', 'new'}
+    assert all((n if n.isascii() else ascii(n)) in note for n in aliases)
+
+
+def test_pull_uses_volume_case_rules(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    (base / 'notes.md').write_bytes(b'local')
+    insensitive = (base / 'Notes.md').exists()
+    if sys.platform in ('darwin', 'win32') and not insensitive:
+        pytest.skip('test volume distinguishes case')
+    state_tree(remote, ['Notes.md', '0A.md', '0a.md'])
+    note = sync.pull(root)
+    assert (base / 'notes.md').read_bytes() == b'local'
+    for name in ['Notes.md', '0a.md']:
+        assert (name in note) == insensitive
+        assert (name in sync.files(root)) != insensitive
+    assert (base / '0A.md').read_bytes() == b'state'
+
+
+def test_dotted_standard_does_not_change_exact_sync(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    state_tree(remote, ['standards.md.'])
+    sync.pull(root)
+    path = base / 'standards.md'
+    if path.exists() or sys.platform == 'win32':
+        pytest.skip('the volume ignores trailing dots, or Git refuses them (Windows)')
+    path.write_text('local')
+    sync.push(root)
+    assert git(remote, 'show', 'wuwei/state:standards.md') == 'local'
+    state_tree(remote, ['standards.md', 'standards.md.'])
+    sync.pull(root)
+    assert path.read_text() == 'state'
+    path.write_text('again')
+    sync.push(root)
+    assert git(remote, 'show', 'wuwei/state:standards.md') == 'again'
+    assert git(remote, 'show', 'wuwei/state:standards.md.') == 'state'
+
+
+def test_sync_reports_git_errors_on_one_line(remote, tmp_path, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, ['../line\n' + 'x' * 200, 'notes.md'])
+    monkeypatch.chdir(root)
+    assert cli.main(['sync']) == 1
+    out, err = capsys.readouterr()
+    assert 'skipped' in out and len(out.splitlines()) == 1
+    assert len(err.splitlines()) == 1 and len(err) < 120
+
+
+def test_restore_reports_skips_in_a_fresh_clone(remote, tmp_path, capsys):
+    root = clone(remote, tmp_path / 'a')
+    state_tree(remote, ['config.toml', 'Canary'])
+    assert sync.restore(root) == root
+    assert 'skipped Canary' in capsys.readouterr().err
+
+
+def test_push_keeps_distinct_local_spellings(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    names = ['draft', 'draft.', 'Notes.md', 'notes.md']
+    for name in names:
+        if (base / name).exists():
+            pytest.skip('volume treats these names as aliases')
+        (base / name).write_text(name)
+    state_tree(remote, names + ['line\nbreak'])
+    sync.pull(root)
+    sync.push(root)
+    for name in names:
+        assert git(remote, 'show', f'wuwei/state:{name}') == name
+    assert git(remote, 'show', 'wuwei/state:line\nbreak') == 'state'
+
+
+@pytest.mark.parametrize('name', ['x' * 245, 'notes.md'], ids=['long', 'replace'])
+def test_failed_update_stops_pull(remote, tmp_path, monkeypatch, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    b = workspace(clone(remote, tmp_path / 'b'))
+    for root in (a, b):
+        (root / ws.DIR / name).write_bytes(b'v1')
+    sync.push(a)
+    sync.pull(b)
+    (a / ws.DIR / name).write_bytes(b'v2')
+    sync.push(a)
+    replace = os.replace
+
+    def checked(src, dst, **kwargs):
+        if os.path.basename(dst) == 'notes.md':
+            raise OSError(errno.EINVAL, 'invalid replacement')
+        replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, 'replace', checked)
+    with pytest.raises(OSError):
+        sync.pull(b)
+    assert (b / ws.DIR / name).read_bytes() == b'v1'
+    sync.push(b)
+    assert git(remote, 'show', f'wuwei/state:{name}') == 'v2'
+
+
+def test_pull_updates_report_tmp(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    for data in (b'v1', b'v2', b'v3'):
+        state_tree(remote, ['report.tmp'], data=data)
+        sync.pull(root)
+        assert (root / ws.DIR / 'report.tmp').read_bytes() == data
+
+
+@pytest.mark.parametrize('ignore_case', [False, True])
+def test_exact_state_names_arrive_after_variants(remote, tmp_path, monkeypatch, ignore_case):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    variants = ['Plan.json', 'Goals.md', 'Standards.md', 'Verdicts/x', 'Ledger/x']
+    exact = [name.lower() for name in variants]
+    if ignore_case:
+        exists, write = os.path.lexists, ws.atomic_write
+
+        def resolve(path):
+            for name in variants:
+                if path == base / name.lower() and (base / name.split('/')[0]).exists():
+                    return base / name
+            return path
+
+        monkeypatch.setattr(os.path, 'lexists', lambda p: exists(resolve(p)))
+        monkeypatch.setattr(ws, 'atomic_write', lambda p, *args: write(resolve(p), *args))
+
+    data = b'{"items":[]}'
+    state_tree(remote, variants, data=data)
+    note = sync.pull(root)
+    state_tree(remote, variants + exact, data=data)
+    sync.pull(root)
+    files = sync.files(root)
+    assert all(files.get(name) == data for name in exact)
+    assert all(name in note and name not in files for name in variants)
+
+
+def test_push_note_omits_other_ledgers(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    b = workspace(clone(remote, tmp_path / 'b'))
+    ws.record(a, 'local', {})
+    sync.push(a)
+    sync.pull(b)
+    for root in (a, b):
+        for name in (*sync.OWNER, 'config.toml'):
+            (root / ws.DIR / name).write_text(root.name)
+    sync.push(a)
+    assert sync.push(b).endswith('; skipped config.toml, goals.md, standards.md')
+
+
+@pytest.mark.parametrize('length', [1, 60])
+def test_pull_and_restore_name_conflicts_and_skips(remote, tmp_path, capsys, length):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    kept = ['a' * length + str(i) for i in range(5)]
+    for name in kept:
+        (root / ws.DIR / name).write_bytes(b'local')
+    kept.append('config.toml')
+    skipped = [f'cache/{i}' for i in range(6)]
+    state_tree(remote, kept + skipped)
+    assert sync.restore(root) == root
+    err = capsys.readouterr().err
+    assert 'kept local config.toml' in err
+    if length == 1:
+        assert all(name in err for name in kept + skipped)
+    state_tree(remote, kept + skipped, data=b'next')
+    note = sync.pull(root)
+    assert all(name in note for name in kept + skipped)
+
+
+@pytest.mark.parametrize('ignore_case', [False, True])
+def test_pull_upgrades_owner_spelling(remote, tmp_path, monkeypatch, ignore_case):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    old, exact = base / 'Standards.md', base / 'standards.md'
+    state_tree(remote, [old.name], data=b'v1')
+    with monkeypatch.context() as legacy:
+        legacy.setattr(sync, '_plain', lambda name: True)  # older pulls accepted both spellings
+        sync.pull(root)
+    assert old.read_bytes() == b'v1'
+    native = exact.exists()
+    if native and not ignore_case:
+        pytest.skip('test volume ignores case')
+    exists, write = os.path.lexists, ws.atomic_write
+    writes = []
+
+    def resolve(path):
+        return old if ignore_case and not native and path == exact and exists(old) else path
+
+    def mapped_write(path, *args):
+        writes.append(path)
+        write(resolve(path), *args)
+
+    monkeypatch.setattr(os.path, 'lexists', lambda p: exists(resolve(p)))
+    lstat = type(base).lstat
+    monkeypatch.setattr(type(base), 'lstat', lambda p: lstat(resolve(p)))
+    monkeypatch.setattr(ws, 'atomic_write', mapped_write)
+    for data in (b'v2', b'v3'):
+        state_tree(remote, [exact.name], data=data)
+        sync.pull(root)
+        assert sync.files(root)[exact.name] == data
+        assert sync.files(root).get(old.name) == (None if ignore_case else b'v1')
+        writes.clear()
+        assert '; ' not in sync.pull(root)
+        assert exact not in writes
+        sync.push(root)
+        assert old.name not in git(remote, 'ls-tree', '--name-only', 'wuwei/state').splitlines()
