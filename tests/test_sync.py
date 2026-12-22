@@ -346,7 +346,7 @@ def test_a_failed_fetch_of_a_branch_origin_holds_still_fails_the_pull(remote, tm
     real = sync._git
     monkeypatch.setattr(sync, '_git', lambda cwd, *args, **kw: (_ for _ in ()).throw(RuntimeError('fetch broke')) if args[0] == 'fetch' else real(cwd, *args, **kw))
     with pytest.raises(RuntimeError, match='cannot read wuwei/state from origin: fetch broke'):
-        sync.pull(a)  # ls-remote exits 0 here: only its exit 2 (no such branch) means a first publication
+        sync.pull(a)  # origin advertises the exact branch
 
 
 def test_a_host_session_start_names_an_unreachable_origin_and_fails_open(remote, tmp_path, monkeypatch, capsys):
@@ -921,3 +921,40 @@ def test_pull_upgrades_owner_spelling(remote, tmp_path, monkeypatch, ignore_case
         assert exact not in writes
         sync.push(root)
         assert old.name not in git(remote, 'ls-tree', '--name-only', 'wuwei/state').splitlines()
+
+
+def test_first_sync_ignores_a_branch_with_the_same_suffix(remote, tmp_path, monkeypatch):
+    from wuwei import __main__ as cli
+    a = workspace(clone(remote, tmp_path / 'a'))
+    git(a, 'push', 'origin', 'HEAD:refs/heads/archive/refs/heads/wuwei/state')
+    monkeypatch.chdir(a)
+    assert cli.main(['sync']) == 0
+    assert git(remote, 'show-ref', '--verify', 'refs/heads/wuwei/state')
+
+
+@pytest.mark.parametrize('command', ['fetch', 'ls-remote', 'rev-parse', 'commit-tree'])
+def test_git_timeout_fails_sync_in_one_line(remote, tmp_path, monkeypatch, capsys, command):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(workspace(clone(remote, tmp_path / 'a')))
+    run = subprocess.run
+
+    def timeout(args, **kwargs):
+        if args[:2] == ['git', command]:
+            raise subprocess.TimeoutExpired(args, 60)
+        return run(args, **kwargs)
+    monkeypatch.setattr(subprocess, 'run', timeout)
+    assert cli.main(['sync']) == 1
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and err.startswith('wuwei sync: ') and 'timed out' in err
+    if command in ('fetch', 'ls-remote'):
+        assert 'cannot read wuwei/state from origin' in err
+
+
+def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    for role in ('AUTHOR', 'COMMITTER'):
+        for field in ('NAME', 'EMAIL'):
+            monkeypatch.delenv(f'GIT_{role}_{field}', raising=False)
+    sync.push(a)
+    identity = [git(a, 'config', key) for key in ('user.name', 'user.email')]
+    assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
