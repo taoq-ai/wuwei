@@ -894,13 +894,14 @@ def test_pull_upgrades_owner_spelling(remote, tmp_path, monkeypatch, ignore_case
         legacy.setattr(sync, '_plain', lambda name: True)  # older pulls accepted both spellings
         sync.pull(root)
     assert old.read_bytes() == b'v1'
-    if not ignore_case and exact.exists():
+    native = exact.exists()
+    if native and not ignore_case:
         pytest.skip('test volume ignores case')
     exists, write = os.path.lexists, ws.atomic_write
     writes = []
 
     def resolve(path):
-        return old if ignore_case and path == exact and exists(old) else path
+        return old if ignore_case and not native and path == exact and exists(old) else path
 
     def mapped_write(path, *args):
         writes.append(path)
