@@ -40,6 +40,7 @@ def bash(command):
 
 @pytest.fixture
 def repo(monkeypatch):
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: '')  # /repo has clean refs and no local commits
     monkeypatch.setattr(guards, 'origin', lambda cwd: 'acme/app')
     monkeypatch.setattr(guards, 'current_branch', lambda cwd: 'i-1-change')
 
@@ -1323,10 +1324,9 @@ def test_the_route_corpus_names_a_source_and_a_known_verdict_for_each_route():
 
 
 @pytest.mark.parametrize('route', ROUTES, ids=[str(r['command']) for r in ROUTES])
-def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, route):
+def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, repo, route):
     """A guard change that moves a verdict edits tests/fixtures/routes.json, so its diff shows the move."""
     monkeypatch.setattr(guards, 'origin', lambda cwd: 'o/r')
-    monkeypatch.setattr(guards, 'current_branch', lambda cwd: 'i-1-change')
     fake.prs['5'] = make_pr(number=5, files=('src/app.py',))  # a safety gap: every merge route meets its door
     fake.prs['7'] = {**make_pr(number=7, files=('src/app.py',)), 'isDraft': True}  # a draft with no gate passed
     branch(fake, ('src/app.py',))
@@ -3194,6 +3194,9 @@ def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github
     ("git commit --message 'Generated-by: Haiku'", 'Generated-by'),
     ('git commit --file=body', 'Reviewed-by'),
     ('gh issue edit 7 -F body', 'Reviewed-by'),
+    ("gh pr merge 7 --subject 'Generated with Codex'", 'Generated with'),
+    *[(f"gh api -X PUT repos/o/r/pulls/7/merge -f '{key}=Generated with Codex'", 'Generated with')
+      for key in ('commit_title', 'commit_message')],
     ("gh issue create --title 'Written by OpenAI'", 'Written by'),
     ("gh pr edit -t 'Generated with Anthropic'", 'Generated with'),
     *[(f"gh api repos/o/r/issues -f '{key}=Created by ChatGPT'", 'Created by') for key in ('title', 'message')],
@@ -3239,23 +3242,23 @@ def test_credit_examples_pass_but_a_credit_after_them_does_not(root, text):
         assert bool(guards.bash(root, 'gh pr comment -b ' + shlex.quote(body), str(root), 's')) == blocked
 
 
-def test_credit_push_checks_only_unpublished_ancestors_of_the_source(root, ahead):
-    cwd = str(ahead / 'c')
+@pytest.mark.parametrize('command', [
+    'cd sub && gh pr comment 3 -F body', 'env -C sub gh issue edit 3 --body-file body',
+    "gh api repos/o/r/pulls/3/reviews --input 'sub/data file'", 'true && gh api repos/o/r/pulls/3/reviews --input sub/data',
+])
+def test_credit_reads_gh_files(root, command):
+    sub = root / 'sub'
+    sub.mkdir()
+    text = 'intro\nGenerated with Codex'
+    (sub / 'body').write_text(text)
+    for name in ('data', 'data file'):
+        (sub / name).write_text(json.dumps({'comments': [{'body': text}, {'body': 'ok'}]}))
+    assert 'Generated with' in guards.bash(root, command, str(root), 's')['reason']
 
-    def git(*args):
-        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, text=True).strip()
 
-    git('commit', '--allow-empty', '-m', 'Generated with Codex')
-    sha = git('rev-parse', '--short', 'HEAD')
-    git('commit', '--allow-empty', '-m', 'next')
-    git('switch', 'f/x')
-    assert guards.bash(root, 'git push gh HEAD:topic', cwd, 's') is None
-    command = 'git push gh feature:topic'
-    result = guards.bash(root, command, cwd, 's')
-    assert result['decision'] == 'deny' and sha in result['reason'] and 'amend' in result['reason'].lower()
-    git('update-ref', 'refs/remotes/other/topic', sha)
-    assert guards.bash(root, command, cwd, 's') is None
-    assert guards.bash(root, 'git merge feature', cwd, 's') is None
+@pytest.mark.parametrize('cmd', ['git commit -m', 'gh issue create -b', 'gh pr comment -b'])
+def test_credit_ansi_quotes(root, cmd):
+    assert '-F' in guards.bash(root, cmd + r" $'fix\n\nGenerated with Codex'", str(root), 's')['reason']
 
 
 def test_credit_fence_at_start_of_body(root):
@@ -3333,25 +3336,41 @@ def test_credit_holds_ready(root, drafts, field):
     assert 'Generated with' in guards.bash(root, 'gh pr ready 7', str(root), 's')['reason']
 
 
-@pytest.mark.parametrize('command', ['git push origin --all', 'git push origin --branches', 'git push origin', 'git push',
-                                      'git -C c push origin feature', 'cd c && git push origin feature', 'env -C c git push origin feature',
-                                      'git push origin f/x feature', 'git push origin --delete feature', 'git push origin :feature',
-                                      'git push origin f/x', 'git push origin --follow-tags feature', 'git push origin refs/heads/*:refs/heads/*', 'git push origin feature:new'])
-def test_credit_real_push_sources(root, ahead, command):
+def test_credit_checks_head_whatever_the_push_names(root, ahead):
+    cwd = ahead / 'c'
+
     def git(*args):
-        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=ahead / 'c', text=True).strip()
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, text=True).strip()
 
     git('commit', '--allow-empty', '-m', 'Generated with Codex')
     sha = git('rev-parse', '--short', 'HEAD')
     git('tag', 'release')
-    if command not in ('git push', 'git push origin'):
-        git('switch', 'f/x')
-    cwd = ahead if ' c ' in command else ahead / 'c'
-    result = guards.bash(root, command, str(cwd), 's')
-    if command.endswith((' f/x', ':feature', '--delete feature')):
-        assert result is None
-    else:
-        assert sha in result['reason'] and 'Generated with' in result['reason']
+    git('commit', '--allow-empty', '-m', 'next')
+    for command in ('git push', 'git push ../s.git f/x', 'git push origin :topic f/x'):
+        reason = guards.bash(root, command, str(cwd), 's')['reason']
+        assert sha in reason and 'Generated with' in reason and 'git fetch origin ' in reason
+    assert guards.bash(root, 'git push origin :topic', str(cwd), 's') is None
+    git('switch', 'f/x')
+    assert guards.bash(root, 'git push origin feature', str(cwd), 's') is None
+
+
+def test_credit_missing_head_object_refuses(root, ahead):
+    cwd = ahead / 'c'
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=cwd, text=True).strip()
+    (cwd / '.git' / 'objects' / sha[:2] / sha[2:]).rename(ahead / 'missing')
+    assert 'retry' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
+
+
+def test_credit_log_timeout_refuses(root, ahead, monkeypatch):
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if 'log' in argv:
+            raise subprocess.TimeoutExpired(argv, 5)
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert 'retry' in guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason']
 
 
 def test_credit_signed_merge_passes(root, ahead):
@@ -3370,14 +3389,24 @@ def test_credit_push_decodes_invalid_bytes_and_skips_deletions(root, ahead):
     assert 'Generated with' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
-def test_credit_fetch_before_rewriting_published_history(root, ahead):
-    cwd = ahead / 'c'
-    for args in (['commit', '--allow-empty', '-m', 'Generated with Codex'], ['push', '../s.git', 'feature']):
-        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, check=True)
-    sha = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=cwd, text=True).strip()
-    reason = guards.bash(root, 'git push origin feature:new', str(cwd), 's')['reason']
+def test_credit_fetch_before_rewriting_published_history(root, tmp_path):
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=tmp_path, text=True).strip()
+
+    command = 'git push upstream topic'
+    git('init', '-b', 'main')
+    assert guards.bash(root, command, str(tmp_path), 's') is None
+    git('init', '--bare', '-b', 'main', 'remote.git')
+    git('commit', '--allow-empty', '-m', 'base')
+    git('switch', '-c', 'topic')
+    git('commit', '--allow-empty', '-m', 'Generated with Codex')
+    sha = git('rev-parse', '--short', 'HEAD')
+    git('push', './remote.git', 'main', 'topic')
+    git('remote', 'add', '-t', 'main', 'upstream', './remote.git')
+    git('fetch', 'upstream')
+    reason = guards.bash(root, command, str(tmp_path), 's')['reason']
     assert sha in reason and 'Generated with' in reason
-    assert reason.index('git fetch') < reason.index('push again') < reason.index('amend') < reason.index('reword')
-    subprocess.run(['git', 'fetch', 'origin'], cwd=cwd, check=True)
-    for source in ('feature', 'feature:new'):
-        assert guards.bash(root, 'git push origin ' + source, str(cwd), 's') is None
+    fetch = "git fetch upstream '+refs/heads/*:refs/remotes/upstream/*'"
+    assert reason.index(fetch) < reason.index('push again') < reason.index('amend') < reason.index('reword')
+    git(*shlex.split(fetch)[1:])
+    assert guards.bash(root, command, str(tmp_path), 's') is None

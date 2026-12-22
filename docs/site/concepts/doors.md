@@ -70,17 +70,22 @@ WUWEI checks these plain writes before they run.
   Git abbreviations count and the last sign-off setting wins. A message or trailer adding
   `Signed-off-by` is refused too. Where a DCO is required, the person signs before merge.
 
-The early check skips stdin, reused messages, curl, GraphQL and abbreviated message and
-trailer flags such as `--mess` and `--trai`. A folded trailer with indented prose can escape
-the matcher. PR evidence checks the title and body before ready.
+Use plain quotes or a message file instead of ANSI-C quotes (`$'...'`). The early check
+skips stdin, reused messages, curl, GraphQL and abbreviated flags such as `--mess` and
+`--trai`. It can miss `git commit -F=body` when the file is named `=body`. Use `-F ./=body`.
+A folded trailer with indented prose can escape the matcher. PR evidence checks the
+title and body before ready.
 
-At push, WUWEI reads the source branches in the written refspecs, `HEAD` if none are given,
-or all local branches with `--all` or `--branches`. It excludes commits reachable from any
-remote-tracking ref (`--not --remotes`). It never reads the destination repository, configured
-push refspecs or `push.default`. Matching pushes, explicit tags and followed tags are outside
-the check. A local tag cannot hide a branch commit. Even a push that sends nothing can flag
-`HEAD`. Run `git fetch` and push again. If the same commit still appears, amend the tip or
-reword the earlier commit.
+Except for pushes that only delete, WUWEI checks `HEAD --not --remotes` whatever the
+push names. This covers commits reachable from HEAD that no remote-tracking ref
+contains. Other branches, tags and work pushed from another branch are outside this
+check. A push that sends nothing can still flag HEAD.
+
+A narrow fetch can miss a published branch. Fetch every branch with
+`git fetch <remote> '+refs/heads/*:refs/remotes/<remote>/*'` and push again.
+Only if the fetch succeeds and the same commit is still named is it on no branch
+of that remote. Check any other place it may have been published before amending
+the tip or rewording an earlier commit.
 
 Human signatures in history pass. So do people named Ai, Claude, Cline, Devin, Gemini, Kiro
 or Opus with an ordinary address, unrelated bots, product discussion and fenced examples.

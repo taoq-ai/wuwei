@@ -113,9 +113,9 @@ def progname(word):  # the program a word runs: macOS and Windows find it in any
 def deny(reason):
     return {'decision': 'deny', 'reason': reason}
 
-def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish in 5 s gives
+def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also rejects a nonzero exit
     try:
-        return subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=5).stdout.decode('utf-8', 'replace').strip()
+        return subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
     except (OSError, subprocess.SubprocessError):
         return failed
 
@@ -263,20 +263,16 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
 
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
-def push_credit(cwd, refspecs, branches):
-    # Check written branch sources (default HEAD, --all/--branches selects all) minus remote-tracking history.
-    # Tags, followed tags, configured refspecs and push.default=matching are outside this check.
-    sources = {r.partition(':')[0] for r in refspecs} - {''}
-    if not sources and not branches:
-        return
-    refs = ['--branches'] if branches else ['--branches=' + s.removeprefix('refs/heads/') for s in sources if '*' in s]
-    tips = [s if s in ('HEAD', '@') else 'refs/heads/' + re.sub('^(refs/)?heads/', '', s) for s in sources if '*' not in s]
-    log = _git(cwd, '--no-replace-objects', 'log', '--ignore-missing', '--encoding=UTF-8', '-z', '--format=%h%x00%B',
-               *refs, '--not', '--remotes', '--not', '--end-of-options', *tips, '--')
-    for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log):
+def push_credit(cwd, remote):
+    # Only HEAD. Other branches, tags and work pushed from another branch are outside this check.
+    log = _git(cwd, '--no-replace-objects', 'log', '--encoding=UTF-8', '-z', '--format=%h%x00%B', 'HEAD', '--not', '--remotes', '--', failed=None)
+    if log is None and _git(cwd, 'rev-parse', '--revs-only', 'HEAD', failed=None) != '':  # an unborn HEAD has no revision
+        return {**deny('push refused: git could not read HEAD history. Check the repository and retry the push.'), 'commit': None}
+    for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log or ''):
         if reason := evidence.credit(message):
-            return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch and push again. If {sha} is still named, it is unpublished, so "
-                           'amend it if it is the tip or reword it otherwise.'), 'commit': sha}
+            return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch {remote} '+refs/heads/*:refs/remotes/{remote}/*' "
+                           f"and push again. If the fetch succeeded and {sha} is still named, it is on no branch of {remote}. "
+                           "If unpublished elsewhere, amend the tip or reword the earlier commit."), 'commit': sha}
 
 def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
@@ -294,7 +290,9 @@ def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): t
         return deny('push refused: git could not read the refs in 5 s, so the door cannot tell whether it reaches the default branch. Push fewer refspecs.')
     (refs, targets), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
     targets += ['refs/heads/*'] if '--' in refspecs or any('all'.startswith(n) or 'branches'.startswith(n) for n in named) else []  # --all, --branches, --
-    if cwd and not deleting and (found := push_credit(cwd, refspecs, 'refs/heads/*' in targets)):
+    name = operands[0] if operands and re.fullmatch(r'[\w][\w.-]*', operands[0]) else 'origin'
+    deletes_only = deleting or refspecs and all(re.fullmatch(':[^:]+', r) for r in refspecs)
+    if cwd and not deletes_only and (found := push_credit(cwd, name)):
         return found
     for ref in refspecs:
         source, colon, destination = ref.rpartition(':')
@@ -393,14 +391,14 @@ def _api(args, cwd, alone=True):
     fields |= {'query': fields.get('query', '') + data.encode().decode('unicode_escape', 'replace')} if alone and data else {}  # all of it, \u read
     unread = any(not (alone and _read(cwd, p)) for f, v in opts if (p := v if f == '--input' else v[7:] if f in ('-F', '--field')
                                                                      and v[:7] == 'query=@' else None) is not None)  # stdin, missing, cd
-    body = json.loads(data) if files and alone and data.lstrip().startswith('{') else None
-    draft = (bool(body and body.get('draft') is True) if files  # gh reads
+    body = json.loads(data) if files and data.lstrip().startswith('{') else None
+    draft = (bool(alone and body and body.get('draft') is True) if files  # gh reads
              else ([f in ('-F', '--field') and v == 'true' for f, k, v in pairs if k == 'draft'] or [False])[-1])  # the file in its own cwd
     method = ([v.upper() for f, v in opts if f in ('-X', '--method')] or ['POST' if fields or '--input' in dict(opts) else 'GET'])[-1]
     endpoint = '/'.join(p for p in unquote(re.sub(r'(?i)^[a-z][\w+.-]*://[^/]*|[?#].*$', '', rest[0] if rest else '')).split('/') if p not in ('', '.'))
     owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
     write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
-    return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write
+    return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write, body
 
 def gh_command(root, args, cwd, session, command=''):
     plain, i, path = command == shlex.join(['gh', *args]), 0, []
@@ -429,9 +427,9 @@ def gh_command(root, args, cwd, session, command=''):
     if args[:2] == ['pr', 'ready'] and not undo or args[:2] == ['pr', 'edit'] and any(a.startswith('--add-reviewer') for a in args):
         return ready_door(root, *_repo_number(_flags(args[2:], VALUED | PR_VALUED), cwd))
     if args[:1] == ['api'] and len(args) > 1:
-        method, endpoint, fields, draft, unread, write = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
+        method, endpoint, fields, draft, unread, write, body = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
             re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
-        if method in WRITE and endpoint.lower() != 'graphql' and (found := credit_fields(write or fields)):
+        if method in WRITE and endpoint.lower() != 'graphql' and (found := credit_fields(body or fields)):
             return found
         if endpoint.lower() == 'graphql' and unread:
             return deny('a gh api graphql query WUWEI cannot read (stdin, a missing file, a file outside one plain gh call): pass -f query=...')
@@ -602,8 +600,10 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
+    doors = DOOR_WORDS + SEAT_WORDS * seat
+    doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
     if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
-            w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
+            w, text, re.I)[0]).strip()[:40] for w in d) for d in doors if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
@@ -663,7 +663,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return found
         if seat and program in ('git', 'cp'):
             copies.append((program, rest[i:], here) if program == 'git' else (program, argv[1:], cwd))
-        found = gh_command(root, argv[1:], cwd, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
+        found = gh_command(root, argv[1:], here, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
         if not found and program in INFRA and INFRA[program] & set(argv[1:]):
             said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'
             found = deny(said + ', never a session (owner-on-github): park it as an owner-run step, wuwei plan park <id> --reason '
