@@ -12,7 +12,7 @@ import box_rig
 from box_rig import KEY, MODEL, events, linux, model, provider, sha  # noqa: F401
 
 pytestmark = linux
-RECORDED = json.loads((Path(__file__).parent / 'fixtures/box/request.json').read_text())  # OpenCode v2.6.6 through the relay
+RECORDED = json.loads((Path(__file__).parent / 'fixtures/box/request.json').read_text())  # OpenCode v2.6.6 through the relay, /tmp written as TMP
 
 
 @pytest.fixture

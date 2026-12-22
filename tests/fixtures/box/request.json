@@ -3,7 +3,7 @@
  "messages": [
   {
    "role": "system",
-   "content": "You are the builder seat. Follow the brief exactly.\n# Your Model\n- Name: lab/scripted\n- Provider ID: box\n- Model ID: lab/scripted\nToday's date: Tue Dec 22 2026\n\nHere is some useful information about the environment you are running in:\n<env>\n  Working directory: /tmp/work\n  Workspace root folder: /tmp/work\n  Is directory a git repo: yes\n  Platform: linux\n</env>\n\nPrefer /tmp/opencode over generic system temporary directories such as /tmp; it is pre-created and approved for external access."
+   "content": "You are the builder seat. Follow the brief exactly.\n# Your Model\n- Name: lab/scripted\n- Provider ID: box\n- Model ID: lab/scripted\nToday's date: Tue Dec 22 2026\n\nHere is some useful information about the environment you are running in:\n<env>\n  Working directory: TMP/work\n  Workspace root folder: TMP/work\n  Is directory a git repo: yes\n  Platform: linux\n</env>\n\nPrefer TMP/opencode over generic system temporary directories such as TMP; it is pre-created and approved for external access."
   },
   {
    "role": "user",

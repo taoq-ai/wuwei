@@ -9,14 +9,14 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
 import time
 
 import pytest
 
-from box_rig import KEY, KILLS, MODEL, boxes, commit, git, linux, live_podman, model, provider, rig, sha, tools  # noqa: F401
+from box_rig import KEY, MODEL, boxes, commit, git, linux, live_podman, model, provider, rig, sha, tools  # noqa: F401
 
 pytestmark = linux
+KILLS = {'SIGTERM': 'SIGTERM', 'SIGHUP': 'SIGHUP', 'hard kill': 'SIGKILL'}  # by name: Windows imports this file and lacks two
 
 
 def two_repositories(rig):
@@ -262,7 +262,7 @@ def end_by(rig, how, phase, delay=0):
         client.stdout.close()
     else:
         with contextlib.suppress(ProcessLookupError):  # prepare may have finished
-            os.killpg(launcher, signal.SIGKILL) if how == 'group kill' else os.kill(launcher, KILLS[how])
+            os.killpg(launcher, signal.SIGKILL) if how == 'group kill' else os.kill(launcher, getattr(signal, KILLS[how]))
     return job, client.wait()
 
 
@@ -297,7 +297,7 @@ def test_a_finished_job_stays_only_while_its_launcher_lives(standin, how):
     launcher.stdin.write(b'end0\n')
     launcher.stdin.close()
     until((standin.base / 'fake/removing').exists)
-    launcher.send_signal(KILLS[how])
+    launcher.send_signal(getattr(signal, KILLS[how]))
     if how == 'hard kill':  # the client never saw a clean exit, so nobody collects
         assert launcher.wait() == -signal.SIGKILL
         assert_gone(standin, job)

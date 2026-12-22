@@ -8,7 +8,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import ssl
 import subprocess
 import sys
@@ -230,6 +229,3 @@ def model(tmp_path_factory):
 def rig(model, tmp_path):
     model.scripts, model.requests, model.status, model.raw = {}, [], 200, None
     return Rig(tmp_path, model)
-
-
-KILLS = {'SIGTERM': signal.SIGTERM, 'SIGHUP': signal.SIGHUP, 'hard kill': signal.SIGKILL}
