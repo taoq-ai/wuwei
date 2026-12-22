@@ -1,5 +1,21 @@
 # Changelog
 
+## [5.12.1](https://github.com/taoq-ai/wuwei/compare/v5.12.0...v5.12.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **sync:** match the exact state ref, report timeouts and serialize plan imports ([#1397](https://github.com/taoq-ai/wuwei/issues/1397)) ([9d75512](https://github.com/taoq-ai/wuwei/commit/9d7551250f105d9bfda379ed1fcd5a1f61482925))
+* **sync:** take only plain synced names from the state branch ([#1394](https://github.com/taoq-ai/wuwei/issues/1394)) ([723d1fb](https://github.com/taoq-ai/wuwei/commit/723d1fb672a70fb7fdcc85309c2ab5552275ec70))
+
+
+### Documentation
+
+* compare harnesses and inventory Claude Code dependencies ([#1391](https://github.com/taoq-ai/wuwei/issues/1391)) ([4aae814](https://github.com/taoq-ai/wuwei/commit/4aae814dcd1aefe28e75e894b849acbc5b0a5ae6))
+* **spec:** design OpenCode as the planner's own harness ([#1396](https://github.com/taoq-ai/wuwei/issues/1396)) ([79151a8](https://github.com/taoq-ai/wuwei/commit/79151a8ac7cb74a907981efe471d0905e44b47b1))
+* **spec:** design WUWEI harness adapters with OpenCode over ACP ([#1393](https://github.com/taoq-ai/wuwei/issues/1393)) ([1918710](https://github.com/taoq-ai/wuwei/commit/1918710caeb9b34fd03691d4d99643a745b5e276))
+* **spec:** plan, build, review and merge one item in OpenCode ([#1395](https://github.com/taoq-ai/wuwei/issues/1395)) ([fba0df6](https://github.com/taoq-ai/wuwei/commit/fba0df6bad1fedd7299dd49246cb09c919274266))
+
 ## [5.12.0](https://github.com/taoq-ai/wuwei/compare/v5.11.0...v5.12.0) (2026-12-17)
 
 
