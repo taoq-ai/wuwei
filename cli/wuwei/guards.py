@@ -3,7 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
-import json, ntpath, os, re, shlex, subprocess, tomllib
+import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -34,7 +34,6 @@ LEDGER, CACHE, OWNED = ('ledger', 'ledger.jsonl', 'canary'), ('ledger', 'ledger.
 CLI = r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*'  # a wuwei call up to its first word, in an unreadable command's text
 SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (CLI + r'(config|plan|sync|ask|watch)\b',), (CLI + r'init\b', r'--r\w*'))  # door words for a seat only
 SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0)(--\0)?(config\0|ask\0|init\0([^\0]*\0)*--r(u(l(e(s(e(t(s)?)?)?)?)?)?)?(\0|$)|sync(\0|$)|watch(\0|$)|plan\0([\s\S]*\0)?(add|park|drop|done|restore|run|session|tier|approve)(\0|$))'  # a seat's wuwei calls that set a key, the plan or the day
-SETTINGS = 'Only the owner can enable this. Add repo-settings to allow in .wuwei/config.toml by hand.'
 WRITE, REPO = ('POST', 'PUT', 'PATCH', 'DELETE'), r'repos/([^/]+/[^/]+)'
 API = ((r'(.*/)?\.\.(/.*)?', WRITE, 'dots'), (REPO + '/pulls', ('POST',), 'create'), (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(merge|ccr/auto_merge)', ('PUT',), 'merge'),
        (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(ccr/ready_for_review|requested_reviewers)', ('POST',), 'ready'),  # 7abc, %207: PR 7
@@ -401,7 +400,7 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
         alone = (words := shlex.split(command))[:1] == ['gh'] and all(re.fullmatch(r'[\w./=@:-]+', w) for w in words)
         if method in WRITE and '..' not in endpoint.split('/') and re.fullmatch(REPO + r'/(rulesets(/[0-9]+)?|branches/[^/]+/protection|environments(/[^/]+(/deployment-branch-policies(/[0-9]+)?)?)?)', endpoint, re.I):
             if 'repo-settings' not in ws.config(root)['allow']:
-                return deny(SETTINGS)
+                return deny(ws.SETTINGS)
             if not interactive or GITHUB(root):
                 return deny('repo-settings needs an interactive owner prompt without owner-on-github. Park this as an owner-run step.')
             retry = deny(('Replace -f/-F with' if pairs else 'Use one plain gh api call with a literal endpoint and at most one') +
@@ -600,14 +599,10 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
             return deny(HARNESS)
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
-        call = '\0'.join([program, *argv[1:]])
-        cli = r'(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?'
-        if re.search(cli + r'hook(\0|$)', call):
+        if re.search(r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?hook(\0|$)', '\0'.join([program, *argv[1:]])):  # literal spellings
             return deny('wuwei hook is called by the harness, never by a session: a hand-made call would forge the record.')
-        if seat and re.search(SEAT_CLI, call):
+        if seat and re.search(SEAT_CLI, '\0'.join([program, *argv[1:]])):
             return deny(OWNER_ONLY.strip())
-        if re.search(cli + r'config\0(--\0)?allow\0', call) and 'repo-settings' in re.split(r'[,\s]+', ' '.join(argv[1:])):
-            return deny(SETTINGS)
         if program in NETWORK and (found := leak(root, ' '.join(argv))):
             return found
         if program in ('git', 'git-clean'):
@@ -653,15 +648,12 @@ def pre_tool(root, payload):
         if not seat and any(records(p, OWNED[:1]) for p in paths) and 'repo-settings' not in ws.config(root)['allow']:
             content = data['content'] if 'content' in data else _read(cwd, paths[0])
             for edit in data.get('edits', [data]):
-                content = content.replace(old, edit['new_string']) if (old := edit.get('old_string')) and old in content else content + edit.get('new_string', '')
-            if 'file_paths' in data:  # a patch: the lines it adds, comments aside
-                content = '\n'.join(line for line in content.splitlines() if re.match(r'\+\s*[^\s#]', line))
-            try:
-                allow = str(tomllib.loads(content).get('allow'))
-            except ValueError:  # a patch, or a config no one can read yet
-                allow = unquoted(re.sub(r'\\\n[+\s]*', '', content))  # a line-ending backslash joins
-            if 'repo-settings' in allow:
-                return deny(SETTINGS)
+                old, new = edit.get('old_string') or '', edit.get('new_string') or ''
+                if old not in content:  # the host matches some text loosely, so its result is unknown
+                    return deny('old_string is not in .wuwei/config.toml as written. Read the file and copy the text.')
+                content = content.replace(old, new) if old else f'{content}\n{new}'
+            if ws.owner_set(content):
+                return deny(ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':
         try:

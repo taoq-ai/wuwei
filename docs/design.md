@@ -361,7 +361,8 @@ inside a loop, an if or a brace group, a shell's `-c` body after combined flags 
 words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command, builtin, time,
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
 The owner can opt into one exception by adding `repo-settings` to `allow` by hand
-in `.wuwei/config.toml`. One plain REST write to `rulesets[/<id>]`, `branches/<branch>/protection` or
+in `.wuwei/config.toml`, spelled out on that line. Any other spelling TOML would accept is ignored,
+so the edit guard has one form to recognise, and `wuwei config` refuses to add it. One plain REST write to `rulesets[/<id>]`, `branches/<branch>/protection` or
 `environments[/<name>[/deployment-branch-policies[/<id>]]]` under a literal repository asks through the harness for that command.
 Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode without `owner-on-github`
 can ask. Omit the body or pass one JSON object with `--input file.json`.

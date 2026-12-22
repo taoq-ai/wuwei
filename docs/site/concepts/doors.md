@@ -28,8 +28,8 @@ seat stops are recorded as unconfirmed.
 
 ## Repository settings
 
-To review changes in your own Claude Code session, add `repo-settings` to `allow` in
-`.wuwei/config.toml` by hand. It starts off. Sync carries it with the rest of the config.
+To review changes in your own Claude Code session, add `repo-settings` to the `allow = [...]` line in
+`.wuwei/config.toml` by hand. Keep the list on one line, or it does not count. It starts off. Sync carries it with the rest of the config.
 In `default`, `acceptEdits` or `auto`, one plain command such as
 `gh api -X PUT repos/o/r/branches/main/protection --input rule.json` asks once. Check the
 repository, method, endpoint and full JSON body before saying yes. A PUT can replace a rule.

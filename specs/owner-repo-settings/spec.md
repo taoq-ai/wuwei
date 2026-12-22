@@ -13,4 +13,8 @@ A host without a supported prompt refuses the write. Only literal REST targets q
 Of an environment's children only its deployment branch policies qualify, since limiting an
 environment to one branch needs one. Secrets, variables and protection rules stay closed. A request file holds one JSON object of at most 4096 UTF-8 bytes,
 with whole numbers only, so the preview never rounds.
+The key counts only when the `allow = [...]` line of the config spells it out. The CLI never
+adds it, however it is called. The hook refuses an edit that leaves such a line, and one whose
+old text is not in the file, because its result is unknown. A shell command that writes the file
+is not judged. The owner's prompt on each write stays the protection.
 The preview preserves key order and escapes non-ASCII characters.

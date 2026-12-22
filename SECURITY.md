@@ -262,7 +262,8 @@ in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command na
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 
-The hook refuses `wuwei config allow` with `repo-settings` and edits that add the name.
+The name counts only when it is spelled out on the `allow = [...]` line of the file.
+`wuwei config allow` does not add it and the hook refuses an edit that leaves such a line.
 A program running as the owner can set the key. Each settings write still stops at the
 owner's prompt or is refused. The key records a preference to be asked.
 
