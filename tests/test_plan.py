@@ -445,31 +445,53 @@ def test_a_second_expedite_is_refused_naming_the_holder_and_the_commands_that_fr
     assert plan.find(root, 'E-2') is None
 
 
-@pytest.mark.parametrize('writer', ['owe', 'merge', 'approve', 'upgrade'])
+@pytest.mark.parametrize('writer', ['owe', 'merge', 'approve', 'upgrade', 'add', 'followup'])
 def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch, writer):  # #1351: a park and a second writer, in turn
     import threading
-    import time
+    from concurrent.futures import ThreadPoolExecutor
     from wuwei import upgrade
     plan.add(root, 'I-1', 'a', 'G-1', 'acme/app', 'light', scores())
     plan.add(root, 'I-2', 'b', 'G-1', 'acme/app', 'light', scores())
-    write, slow = ws.atomic_write, threading.Event()
+    ready, attempted = threading.Event(), threading.Event()
+    write, lock = ws.atomic_write, ws._locked
 
-    def held(path, data, *rest):  # the park holds its read rows a while before it replaces the file
-        threading.current_thread().name == 'park' and (slow.set(), time.sleep(0.3))
+    def held(path, data, *rest):
+        if not ready.is_set():
+            ready.set()
+            assert attempted.wait(5)
         return write(path, data, *rest)
+
+    def contend(handle):
+        if ready.is_set() and handle.name.endswith('plan.lock'):
+            attempted.set()
+        return lock(handle)
     monkeypatch.setattr(ws, 'atomic_write', held)
-    park = threading.Thread(target=plan.mark, args=(root, 'I-1', 'parked', 'later'), name='park')
-    park.start()
-    assert slow.wait(5)
-    second = {'owe': lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
+    monkeypatch.setattr(ws, '_locked', contend)
+    draws = iter([7, 8])
+    monkeypatch.setattr(plan.random, 'randrange', lambda a, b: next(draws))
+    second = {'add': lambda: plan.add(root, 'I-3', 'c', 'G-1', 'acme/app', 'light', scores()),
+              'followup': lambda: plan.followup(root, 'close it', 'acme/app', 'G-1', 'why'),
+              'owe': lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
               'merge': lambda: plan.merge(root, json.dumps({'items': [{'id': 'I-9', 'title': 'theirs', 'status': 'open'}]})),
               'approve': lambda: plan.approve(root, 'yes'), 'upgrade': lambda: upgrade._add(root, 'I-3', 't', {}, 'wsjf', 'why')}
-    second[writer]()
-    park.join(5)
+    with ThreadPoolExecutor(1) as pool:
+        if writer == 'followup':  # the first draw must see the ID the other writer just took
+            first = pool.submit(plan.add, root, 'X-7', 'first', 'G-1', 'acme/app', 'light', scores())
+        else:
+            first = pool.submit(plan.mark, root, 'I-1', 'parked', 'later')
+        assert ready.wait(5)
+        try:
+            second[writer]()
+        finally:
+            attempted.set()
+        first.result()
     found = {r['id']: r for r in plan.items(root)}
+    if writer == 'followup':
+        assert found['X-7']['title'] == 'first' and found['X-8']['approved']
+        return
     assert found['I-1']['status'] == 'parked' and ws.rows(root, 'item.parked')
     assert {'owe': lambda: [r['status'] for r in found.values() if r.get('kind') == 'reply'] == ['open'] and ws.rows(root, 'reply.owed'), 'merge': lambda: 'I-9' in found,
-            'approve': lambda: found['I-2']['approved'], 'upgrade': lambda: 'I-3' in found}[writer]()
+            'approve': lambda: found['I-2']['approved'], 'upgrade': lambda: 'I-3' in found, 'add': lambda: 'I-3' in found}[writer]()
 
 
 def test_a_followup_is_approved(root):
@@ -530,3 +552,37 @@ def test_save_refuses_numeric_id(root):
     with pytest.raises(ValueError, match='item ID'):
         plan.save(root, [dict(id=42)])
     assert not (root / ws.DIR / 'plan.json').exists()
+
+
+@pytest.mark.parametrize('command,hint', [('sent', 'owner/repo#number'), ('owe', 'the thread link or id')])
+def test_positional_help(command, hint, capsys):
+    from wuwei import __main__ as cli
+    with pytest.raises(SystemExit) as exit:
+        cli.main([command, '--help'])
+    assert exit.value.code == 0 and hint in ' '.join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize('stage', ['nested add', 'save', 'approval'])
+def test_a_failed_plan_reread_stops_the_writer(root, monkeypatch, stage):
+    from pathlib import Path
+    path = root / ws.DIR / 'plan.json'
+    path.write_text(json.dumps({'items': [{'id': 'I-1'}]}))
+    read, reads = Path.read_bytes, 0
+
+    def fail_once(file):
+        nonlocal reads
+        if file == path:
+            reads += 1
+            fail = ws.rows(root, 'item.added') if stage == 'approval' else reads == 2
+            if fail:
+                monkeypatch.setattr(Path, 'read_bytes', read)
+                raise OSError('read failed')
+        return read(file)
+    monkeypatch.setattr(Path, 'read_bytes', fail_once)
+    with pytest.raises(ValueError, match='not a readable plan'):
+        if stage == 'save':
+            plan.owe(root, 'thread', 'question', 'owner')
+        else:
+            plan.followup(root, 'close it', 'acme/app', 'G-1', 'why')
+    assert plan.find(root, 'I-1') is not None
+    assert len(plan.items(root)) == (2 if stage == 'approval' else 1)

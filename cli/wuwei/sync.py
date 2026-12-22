@@ -28,12 +28,16 @@ def _top(path):
         return None
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
+    ref = f'refs/heads/{branch}'
     try:
-        _git(top, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
-        return _text(top, 'rev-parse', f'refs/remotes/origin/{branch}')
-    except RuntimeError as exc:  # ls-remote exits 2 for a missing ref, 128 for an origin it cannot reach
-        if subprocess.run(['git', 'ls-remote', '--exit-code', 'origin', f'refs/heads/{branch}'], cwd=top, capture_output=True, timeout=60).returncode != 2:
-            raise RuntimeError(f'cannot read {branch} from origin: {exc}') from exc
+        try:
+            _git(top, 'fetch', '-q', 'origin', f'+{ref}:refs/remotes/origin/{branch}')
+            return _text(top, 'rev-parse', f'refs/remotes/origin/{branch}')
+        except RuntimeError:  # ls-remote also matches a suffix after any slash
+            if any(line.endswith(b'\t' + ref.encode()) for line in _git(top, 'ls-remote', 'origin', ref).splitlines()):
+                raise
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f'cannot read {branch} from origin: {exc}') from exc
 
 def _tree(top, commit):
     for entry in _git(top, 'ls-tree', '-rz', commit).decode(errors='surrogateescape').split('\0')[:-1]:
@@ -121,7 +125,7 @@ def push(root):
     note = f'; held {_names(held)} ({reason})' if held else ''
     if prior == (want := {**{name: prior[name] for name in held if name in prior}, **_digests(here)}):  # a held file stays as the branch has it
         return 'state already pushed' + note
-    ident = {} if not subprocess.run(['git', 'config', 'user.email'], cwd=top, capture_output=True).returncode else {
+    ident = {} if not subprocess.run(['git', 'config', 'user.email'], cwd=top, capture_output=True, timeout=60).returncode else {
         f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER') for what, value in (('NAME', 'wuwei'), ('EMAIL', 'wuwei@localhost'))}
     for attempt in (1, 2):
         parent, skipped = _fetch(top, state), set()
