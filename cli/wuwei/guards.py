@@ -284,16 +284,17 @@ def git_push(root, args, cwd, seat=False, remote=''):  # git 2.43 (refspec.c): t
     deleting = any('delete'.startswith(n) for n in named)  # -d, -vd, --del
     tags = [n for n in named if n[1:] and ('tags'.startswith(n) or 'no-tags'.startswith(n))]  # the last wins; -n is --dry-run
     refspecs = operands[1:] or ([] if tags and tags[-1][0] == 't' else ['HEAD'])  # --tags alone sends tags alone
+    name = (operands or [v for n, v in flags if n in ('rep', 'repo')][-1:] or [''])[0] or ''
+    name = name if re.fullmatch(r'[\w][\w.-]*', name) else 'origin'
+    deletes_only = deleting or refspecs and all(re.fullmatch(':[^:]+', r) for r in refspecs)
+    if cwd and not deletes_only and (found := push_credit(cwd, name)):
+        return found
     # rev-parse reads no word after one it cannot resolve, where git push fails too; tag, ^x and globs are not sources. A ref named --
     words = [r for r in refspecs if not re.search('^\\^|[:*]', r) and r != 'tag']  # is read per worktree and only plumbing writes one: refused
     if (read := _sources(cwd, words)) is None:
         return deny('push refused: git could not read the refs in 5 s, so the door cannot tell whether it reaches the default branch. Push fewer refspecs.')
     (refs, targets), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
     targets += ['refs/heads/*'] if '--' in refspecs or any('all'.startswith(n) or 'branches'.startswith(n) for n in named) else []  # --all, --branches, --
-    name = operands[0] if operands and re.fullmatch(r'[\w][\w.-]*', operands[0]) else 'origin'
-    deletes_only = deleting or refspecs and all(re.fullmatch(':[^:]+', r) for r in refspecs)
-    if cwd and not deletes_only and (found := push_credit(cwd, name)):
-        return found
     for ref in refspecs:
         source, colon, destination = ref.rpartition(':')
         deleting = deleting or bool(colon and not source and destination)

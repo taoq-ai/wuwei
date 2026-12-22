@@ -3389,7 +3389,7 @@ def test_credit_push_decodes_invalid_bytes_and_skips_deletions(root, ahead):
     assert 'Generated with' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
-def test_credit_fetch_before_rewriting_published_history(root, tmp_path):
+def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=tmp_path, text=True).strip()
 
@@ -3408,5 +3408,10 @@ def test_credit_fetch_before_rewriting_published_history(root, tmp_path):
     assert sha in reason and 'Generated with' in reason
     fetch = "git fetch upstream '+refs/heads/*:refs/remotes/upstream/*'"
     assert reason.index(fetch) < reason.index('push again') < reason.index('amend') < reason.index('reword')
+    for spelled in ('git push --repo=upstream', 'git push --rep upstream'):
+        assert fetch in guards.bash(root, spelled, str(tmp_path), 's')['reason']
+    with monkeypatch.context() as patched:  # credit is read first: a failed ref read on a scratch remote cannot hide it
+        patched.setattr(guards, '_sources', lambda *args: None)
+        assert sha in guards.bash(root, command, str(tmp_path), 's')['reason']
     git(*shlex.split(fetch)[1:])
     assert guards.bash(root, command, str(tmp_path), 's') is None
