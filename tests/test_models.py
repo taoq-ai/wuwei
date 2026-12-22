@@ -267,6 +267,8 @@ def test_the_attest_copies_the_launch_with_its_own_agent_id(root, fake):
     for agent, model, effort in (('rev1', 'claude-sonnet-5-5', 'high'), ('rev2', 'claude-opus-5-5', 'xhigh')):
         started(root, {'subagent_type': 'wuwei:sentinel-quality', 'effort': effort, 'prompt': 'Item: I-1'},
                 {'agentId': agent, 'resolvedModel': model})
+    with ws.calling(('codex', 's1')):
+        ws.record(root, 'seat.started', {'agent': 'rev1', 'session': 's1', 'model': 'other', 'effort': 'low'})
     path = root / ws.DIR / 'verdicts' / 'I-1' / 'quality.md'
     path.parent.mkdir(parents=True)
     path.write_text(verdict_text(verdict='PASS') + '\n## Probes\n> returns 2')

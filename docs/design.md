@@ -423,9 +423,11 @@ error in that step records `hook.error` and the doors still judge the call. A St
 entry waits for the next call, so it never blocks the Stop (#1231). `answer.unconfirmed` records what is not recorded, with the check that failed: a
 transcript path outside the projects folder, no AskUserQuestion tool_use with the id, no
 `toolUseResult` answers in the row, a question whose answer differs (both values
-named, cut to 60 characters), or no tool_result row after 10 minutes. An `answer.pending` row that no
-`prompt` or `answer.unconfirmed` row with its id follows (a session that ended before another hook
-call) reads as unconfirmed. Each answer id is recorded once: a replay records nothing more. A seat stop counts when the meta file beside the seat's transcript names its
+named, cut to 60 characters), or no tool_result row after 10 minutes. An `answer.pending` row (a session
+that ended before another hook call) reads as unconfirmed until a `prompt` row settles its answers or a later
+`answer.unconfirmed` row names them. A `prompt` row settles every answer with its id from its own host and
+session, and from anyone the same answer to the same question: a session records each answer id once, and a
+replay from any host or session records nothing more. A seat stop counts when the meta file beside the seat's transcript names its
 type and Agent tool_use and the session transcript holds that tool_use, and a gate's report, at its
 hand-back and its stop, counts only as that seat transcript holds it: the payload's text when it is the
 transcript's last report (an earlier one is a replay), else the transcript's last report (a PreToolUse payload names no seat transcript,
@@ -496,7 +498,8 @@ local calendar day; DORA windows, an item's `added` date and goal dates use the 
 ## 11. Configuration and budgets
 
 Seven keys: `repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`. Runtime at
-most 4,400 lines of stdlib Python (a test holds it). A change that breaks a budget deletes something
+most 5,200 lines combined across stdlib Python and exactly one JavaScript forwarder
+under `hooks/` once added. A test enforces the cap. A change that breaks a budget deletes something
 first.
 
 Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
