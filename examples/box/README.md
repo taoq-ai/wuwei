@@ -51,13 +51,17 @@ OpenRouter routing records) and, for a builder, `out/work.bundle`. Collect them 
 there is nothing to collect: the box, the relay and the job folder are gone.
 
 Code in the box wrote everything in `out/`. Check that `work.bundle` is the only entry and a regular file, not a link,
-before you open it. Remove the folder with `chmod -R u+rwX` and `rm -rf`, because it can hold closed folders and very deep paths.
+before you open it. The folder can hold closed folders and very deep paths. Leave its removal to `box sweep`, or run
+`find <folder> -type d ! -perm -u=rwx -execdir chmod u+rwx {} \;` and then `rm -rf`. `chmod -R` is not enough: the one
+of uutils coreutils 0.10.0, which Ubuntu 26.04 installs, fails on paths over 4,096 characters.
 
-A guardian process does that removal, so it also works when the launcher is killed with SIGKILL or its
-client disappears. The [lifecycle rule](../../specs/harness-adapters/podman.md#one-rule-for-the-life-of-a-job) says who may remove what.
+The launcher runs each job in a worker process and waits for it. Whichever of the two is left removes the box and the
+job folder, so that also works when the launcher is killed with SIGKILL or its client disappears. The
+[lifecycle rule](../../specs/harness-adapters/podman.md#one-rule-for-the-life-of-a-job) says who may remove what. The
+jobs folder also holds one file, `.lock`, which carries the claims. Leave it there.
 
 Three things stay until `box sweep` runs: a job that was prepared and never run, a finished job whose launcher was
-killed right after its final step, and a job whose launcher and guardian were lost together, for example when the host
+killed right after its commit, and a job whose launcher and worker were lost together, for example when the host
 stopped. In the last case the box can run on until its 1,800 second limit. `box sweep` removes job folders, and their
 boxes, that nobody holds and nothing has touched for an hour. Run it from an hourly timer and at boot, and such leftovers last
 at most about two hours. `box sweep 0` takes every job that nobody holds, prepared and uncollected ones too.
@@ -118,6 +122,8 @@ installation folder and the image (`podman rmi localhost/wuwei-box`).
 ## Limits
 
 - Code in the box can spend the key's allowance and send whatever it was given to the model.
+- Removal takes longer than making for a very deep tree: a chain of 40,000 nested folders took eight minutes on the test
+  host. The job stays claimed meanwhile. A quota on the files of the jobs folder bounds it.
 - `read`, `glob` and `grep` refuse `/input/data`, because the config allows only the clone. Review data is readable
   with `shell`.
 - The box can read, and so can send to the model: the host user's group name in `/etc/group`, the paths of its job folder and

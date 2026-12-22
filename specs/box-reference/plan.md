@@ -22,13 +22,17 @@ any Linux with openssl. macOS and Windows skip all three files.
 
 ## Design
 
-- **Lifecycle.** One rule for launcher, guardian and sweep, in the
-  [reference page](../harness-adapters/podman.md#one-rule-for-the-life-of-a-job). The claim is `flock` on the job folder. The guardian takes
-  it and sends the descriptor to the launcher over a socket pair. Child processes that can still add something inherit both, so
-  the end of file on the socket means they are gone. Git runs in the guardian's process group, which gets a SIGTERM
-  before the wait. One byte on the socket is the final step.
-- **Client loss.** While git or the box runs, and once more before the final step, the launcher polls its own stdout
-  for a gone reader and compares its parent.
+- **Lifecycle.** One rule for launcher, worker and sweep, in the
+  [reference page](../harness-adapters/podman.md#one-rule-for-the-life-of-a-job). The claim is a lock on one byte of
+  `<jobs>/.lock`, chosen by the job's name and owned by the open file. The launcher takes it before the folder exists
+  and then forks the worker, so both hold it and nothing is handed over. The worker does the work and is the parent
+  of every child. Its last look at one `poll` set is the commit.
+- **Signals and client loss.** A signal writes one byte to a pipe and nothing else. The same `poll` call sees that
+  pipe, the reader of stdout, the client and the launcher, between any two steps and as the commit. No handler raises.
+  The relay's thread starts with the signals blocked, so each one goes to the thread that looks.
+- **Children.** Git and `podman create` run under a five-line wrapper that leads a process group, passes SIGTERM on,
+  and kills the group five seconds later or at the deadline. The folder is removed by a walk through directory
+  descriptors. Neither depends on the host's coreutils.
 - **Socket path.** The relay binds through a directory descriptor, so the jobs folder can have any length.
 - **Relay.** One request at a time. A request passes `refusal`, then the policy is added. Text-only messages keep the
   box from naming a URL for the provider to fetch. A known set of message keys keeps out OpenRouter's

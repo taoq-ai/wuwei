@@ -93,29 +93,39 @@ ends the box in any case. WUWEI only signals the command. It never calls a conta
 ### One rule for the life of a job
 
 `prepare`, a run and `box sweep` follow the same rule. A process removes only a job that it has claimed, and a
-claimed job is removed unless one final step keeps it.
+claimed job is removed unless it reaches its commit.
 
-1. The claim is an exclusive lock on the job folder. `prepare` first creates the folder, and a run creates
-   the `relay` folder in it, so each happens once. `box sweep` needs only the lock. Whoever does not get the claim
-   touches nothing.
-2. The launcher forks a guardian in its own process group. The guardian claims the job and passes the
-   lock back, so there is no moment in which a claimed job has no guardian.
-3. The final step comes when the work is done and the box is gone. The launcher blocks its signals, checks once more for a
-   signal or a lost client, and tells the guardian to keep the folder. Then it exits 0. Until that step SIGTERM, SIGHUP,
-   client loss and a hard kill all lead to removal, and the launcher never exits 0.
-4. Before a removal the guardian waits until every process that could still add something has ended. It stops git. A
-   `podman create` whose launcher was killed runs to its end, however long that takes. Then the guardian removes the box, and
-   the folder last.
-5. If the guardian is lost, the launcher removes the job itself. If both are lost, or the box
-   cannot be removed, the folder stays and `box sweep` finds it. A `podman create` that is still running holds the lock, so
-   sweep waits for a later turn. A folder whose launcher was killed right after the final step is a kept job that
-   nobody collects, and sweep takes it too. Sweep goes on after a job that it cannot remove, and exits 1.
+1. The claim is a lock on the job's name: one byte of the file `.lock` in the jobs folder, taken before the job folder
+   exists and held until it is gone. It belongs to the open file, so every process that inherits the descriptor holds
+   it, and it ends with the last of them. Whoever does not get the claim touches nothing. Under the claim `prepare`
+   refuses a name whose folder exists, and a run refuses a job that has a `relay` folder, so each happens once.
+2. The launcher claims the job and only then forks a worker in its own process group. Both hold the claim from that
+   moment, and nothing has been made before it. The worker does the work. The launcher waits and passes the worker's
+   exit code on.
+3. A signal only leaves a note. Nothing acts on it but the look that the worker takes between its steps: one `poll`
+   call that sees a signal to either process, a closed reader of stdout, a lost client and a lost launcher. The
+   worker's last look, when the work is done and the box is gone, is the commit. Until then every end removes the box
+   and the folder, and the launcher does not exit 0. After it nothing removes the job, and the launcher exits 0
+   whatever arrives.
+4. The worker is the parent of every child and ends them itself. Git and `podman create` each lead a process group
+   that gets SIGTERM, and SIGKILL five seconds later. Each also carries its own deadline, 1,900 seconds for git and 120
+   for the engine call, which kills the group when nobody is left to do it. Then the worker removes the box, and the
+   folder last.
+5. If the worker is lost, the launcher waits for what the worker started and removes the job itself. If the launcher is
+   lost, the worker does. If both are lost, the folder stays and `box sweep` finds it. Sweep claims a job only when
+   nothing has touched its folder for an hour, looks at the age again under the claim and removes the box first. A child
+   that still runs holds the claim until its deadline, so sweep waits for a later turn. A job whose launcher was killed
+   right after the commit is a kept job that nobody collects, and sweep takes it too. Sweep goes on after a job that it
+   cannot remove, and exits 1.
 
-A box or a reviewed commit decides what is in the folder, so removal uses `chmod -R` and `rm -rf`. Both handle paths over
-4,096 characters, deep nesting and closed folders, and follow no link.
+A box or a reviewed commit decides what is in the folder, so the launcher removes it with a walk of its own, one level
+at a time through a directory descriptor. That handles paths over 4,096 characters, any depth and closed folders,
+follows no link and needs no tool of the host. `chmod -R` is not such a tool everywhere: the one of uutils coreutils
+0.10.0, which Ubuntu 26.04 installs, fails on those paths.
 
 After exit 0 the planner collects `final` and, for a builder, the
-single `out/work.bundle`, then the host removes the job folder. After any other exit nothing is left to collect. A builder
+single `out/work.bundle`, then the host removes the job folder or leaves it to `box sweep`. After any other exit
+nothing is left to collect. A builder
 commits locally and runs `git bundle create /out/work.bundle refs/heads/work ^<base>`
 with the bound full base substituted. A gate uses archive copies in scratch and
 returns text only. Keep the [import and receiving checks](contracts/harness-adapter.md#publication)

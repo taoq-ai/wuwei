@@ -167,7 +167,8 @@ def choices(*pairs):
     return b'data: ' + json.dumps({'choices': [{'index': at, 'delta': {'content': text}, 'finish_reason': 'stop'} for at, text in pairs]}).encode() + b'\n\n'
 
 
-@pytest.mark.parametrize('raw', [choices((0, 'A'), (1, 'B')), choices((0, 'A')) + choices((1, 'B')), choices((1, 'B')), choices((0, 'A'), (0, 'B'))])
+@pytest.mark.parametrize('raw', [choices((0, 'A'), (1, 'B')), choices((0, 'A')) + choices((1, 'B')), choices((1, 'B')), choices((0, 'A'), (0, 'B')),
+                                 choices((0, 'A')) + choices((0, 'B'))])
 def test_an_answer_with_more_than_one_choice_has_no_digest(relay, raw, capfd):
     relay.model.raw = raw
     relay(RECORDED)

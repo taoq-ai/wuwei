@@ -208,6 +208,11 @@ class Rig:
         return (job, *self.call(*self.run_words(job, role, kw.get('head')), stdin=brief))
 
 
+def left(rig):
+    """What the jobs folder holds beside the file that carries the claims."""
+    return [path for path in rig.jobs.iterdir() if path.name != '.lock']
+
+
 def tools(out):
     """(tool, status, output) of every tool call in the launcher's stdout."""
     parts = [json.loads(line)['part'] for line in out.decode().splitlines()[1:] if '"tool_use"' in line]
