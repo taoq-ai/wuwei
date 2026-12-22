@@ -636,9 +636,9 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
         except OSError:
             continue
         notes += [_unconfirmed(root, kept, why, same)] if why else []
-        if same and not any(r['data'].get('id') == kept['id'] and (ws.owns(root, r) or r['data'].get('answers') == same)
-                            for r in ws.rows(root, 'prompt')):  # a replayed answer records nothing more
-            notes += _answers(root, {**kept, 'answers': same, 'questions': [q for q in kept.get('questions') or () if q in same]})
+        prompts, who = ws.rows(root, 'prompt'), ws.masked(root)
+        if new := {q: a for q, a in same.items() if not ws.settled(prompts, who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
+            notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
     return notes
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}

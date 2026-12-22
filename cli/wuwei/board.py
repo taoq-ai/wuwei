@@ -159,7 +159,7 @@ def compute(root, everything=False, refs_only=False):
     pending.update(p.name.removeprefix('answer-').split('--', 1)[0] for p in (base / 'cache').glob('answer-*--*.json'))
     for session in sorted(pending):
         if re.fullmatch(r'[\w-]+', session) and len(ws.native_hosts(root, session)) > 1:
-            duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}', actionable=False))
+            duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}: check transcripts, prefix the session in the filename with claude. or codex.', actionable=False))
     return [{'item': 'team', 'title': 'seats', 'pr': None, 'gaps': duties}] * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
         evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
 

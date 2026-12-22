@@ -333,24 +333,31 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
+def settled(prompts, who, tid, question, answer):
+    """The one replay rule, for the recorder and the reader: a prompt row with this tool ID settles every answer from its
+    own host and session, and from anyone the same answer to the same question."""
+    return any((d := r.get('data') or {}).get('id') == tid and (identity(r) == who or isinstance(a := d.get('answers'), dict) and question in a and a[question] == answer)
+               for r in prompts)
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
-    found, left, done = {}, [], set()
+    found, left, done, refused, book = {}, [], set(), [], ledger(root)
+    prompts = [r for r in book if r.get('kind') == 'prompt']  # of every age, as the recorder reads them
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
-    for row in reversed(ledger(root)):
+    for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
         if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
             continue
-        key = (*identity(row), d.get('id'))
-        if 'host' not in row and d.get('path'):
-            session = Path(str(d['path'])).stem
-            if kind == 'answer.pending' and any((host, session, key[-1]) in done for host in NATIVE):
-                continue
-        given = d['answers'] if kind == 'prompt' and isinstance(d.get('answers'), dict) else {}  # a ruling repeats its prompt row
-        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a} | found
-        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and key not in done:
+        who, tid, given = identity(row), d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
+        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
+        questions = d.get('questions') if isinstance(d.get('questions'), list) else []
+        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and (*who, tid) not in done and not (
+                given and all((tid, q, a) in refused or settled(prompts, who, tid, q, a) for q, a in given.items())
+                or not given and questions and all(any(t == tid and name == q for t, name, _ in refused) for q in questions)):
             left.append(f'{ts[:10]} unrecorded, ask again: {d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
-        done.add(key)
+        if kind == 'answer.unconfirmed':  # this row lists them, whoever kept them pending
+            refused += [(tid, q, given.get(q)) for q in questions]
+        else:  # a refusal closes only what it names
+            done.add((*who, tid))
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

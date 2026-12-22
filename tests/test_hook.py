@@ -3828,11 +3828,33 @@ def test_upgrade_prefix(root, upgraded):
     assert len(ws.rows(root, 'ruling')) == 1
 
 
+def test_only_native_evidence_for_this_session_counts(root, upgraded, fake):
+    for who in [('opencode', upgraded), ('codex', 'other'), ('claude', upgraded)]:
+        with ws.calling(who):
+            ws.record(root, 'plan.session', {'session': who[1]})
+    with ws.calling(('codex', 'other')):
+        assert ws.native_hosts(root, upgraded) == {'claude'}
+        assert 'ambiguous pending' not in str(board.compute(root))
+
+
+def test_a_session_with_glob_characters_cannot_collect_an_old_answer(root, upgraded):
+    with ws.calling(('claude', '*')):
+        assert not list(hook._files(root, root / ws.DIR / 'cache', 'answer-{}--*.json'))
+
+
+def test_an_old_answer_alone_can_be_ambiguous(root, upgraded, fake):
+    next((root / ws.DIR / 'reports/pending').glob('*.md')).unlink()
+    installed(ASK, ASK_FLOW)
+    with ws.calling(('codex', upgraded)):
+        assert f'ambiguous pending report or answer for session {upgraded}' in str(board.compute(root))
+
+
 @pytest.mark.parametrize('evidence', ['row', 'rollout', 'caller'])
 def test_upgrade_transcript(root, upgraded, fake, monkeypatch, evidence):
     installed(ASK, ASK_FLOW)
     monkeypatch.setattr(ws, 'SESSIONS', root / 'sessions')
     if evidence == 'row':
+        next((root / ws.DIR / 'cache').glob('answer-*')).unlink()  # report alone
         with ws.calling(('codex', upgraded)):
             ws.record(root, 'plan.session', {'session': upgraded})
     if evidence == 'rollout':
@@ -3855,20 +3877,22 @@ def test_upgrade_native_only(root, upgraded):
     assert len(ws.rows(root, 'ruling')) == 1
 
 
-@pytest.mark.parametrize('host', ['codex', 'opencode'])
-def test_upgrade_ceiling(root, upgraded, fake, host):
-    with ws.calling((host, upgraded)):
+@pytest.mark.parametrize('host, other', [('codex', False), ('opencode', False), ('codex', True)])
+def test_upgrade_ceiling(root, upgraded, fake, host, other):
+    session = 'other' if other else upgraded
+    with ws.calling((host, session)):
         for n in range(8):
-            ws.record(root, 'seat.started', {'session': upgraded, 'agent': str(n)})
+            ws.record(root, 'seat.started', {'session': session, 'agent': str(n)})
     for who in [('cli', None), ('claude', upgraded), ('codex', upgraded)]:
         with ws.calling(who):
             assert len(board.running(root)) == 9
-            assert ('9 seats running, over the ceiling' in str(board.compute(root))) == (host == 'codex')
+            assert ('9 seats running, over the ceiling' in str(board.compute(root))) == (host == 'codex' and not other)
 
 
-def old_row(root, kind, data):
+def old_row(root, kind, data, days=0):
     path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
-    row = {'v': 1, 'ts': ws.now().isoformat(), 'kind': kind, 'data': data, 'prev': json.loads(path.read_text().splitlines()[-1])['hash']}
+    row = {'v': 1, 'ts': (ws.now() - datetime.timedelta(days=days)).isoformat(), 'kind': kind, 'data': data,
+           'prev': json.loads(path.read_text().splitlines()[-1])['hash']}
     with path.open('a') as out:
         out.write(json.dumps(dict(row, hash=ws._digest(row))) + '\n')
 
@@ -3881,21 +3905,76 @@ def test_upgrade_old_stop(root, upgraded):
     assert [s['host'] for s in board.running(root) if s['agent'] == 'a'] == ['opencode']
 
 
-def old_prompt(root, question):
-    old_row(root, 'prompt', {'id': REAL_ID, 'questions': [question], 'answers': {question: 'Yes'}})
+def old_prompt(root, question, days=0):
+    old_row(root, 'prompt', {'id': REAL_ID, 'questions': [question], 'answers': {question: 'Yes'}}, days)
+
+
+def pending(root):
+    return [line for line in ws.answers(root)[1] if '(pending)' in line]
+
+
+def shows(answers):
+    """The session transcript with these answers in the tool_result row."""
+    row = json.loads(ASK_FLOW[1])
+    row['toolUseResult']['answers'] = answers
+    return installed(ASK, [ASK_FLOW[0], json.dumps(row)])
 
 
 @pytest.mark.parametrize('old', [False, True])
-@pytest.mark.parametrize('change', [{'turn_id': 't'}, {'session_id': 'other'}])
+@pytest.mark.parametrize('change', [{}, {'turn_id': 't'}, {'session_id': 'other'}])
 def test_answer_replay(root, upgraded, old, change):
     payload = installed(ASK, ASK_FLOW)
     if old:
-        old_prompt(root, REAL_Q)
+        old_prompt(root, REAL_Q, days=8)
     planner_read(root)
     assert len(ws.rows(root, 'prompt')) == 1
     hook.handle(root, 'PostToolUse', dict(payload, **change))
     assert len(ws.rows(root, 'prompt')) == 1
     assert len(ws.rows(root, 'ruling')) == int(not old)
+    assert 'unrecorded, ask again' not in opened(root, upgraded)
+
+
+@pytest.mark.parametrize('old', [False, True])
+@pytest.mark.parametrize('said', [{REAL_Q: 'Yes'}, {REAL_Q: 'Yes', 'Next?': 'Altered'}, {REAL_Q: 'Yes', 'Next?': 'No', 'New?': 'Go'}])
+@pytest.mark.parametrize('change', [{}, {'turn_id': 't'}])
+def test_answer_replay_batch(root, upgraded, old, said, change):
+    """A recorded answer of a batch records nothing again, alone or beside an altered one. An answer no row holds is
+    recorded alone, and not at all for the host and session that recorded the batch."""
+    next((root / ws.DIR / 'cache').glob('answer-*')).unlink()
+    both = {REAL_Q: 'Yes', 'Next?': 'No'}
+    with ws.calling(('claude', upgraded)):
+        (old_row if old else ws.record)(root, 'prompt', {'id': REAL_ID, 'questions': list(both), 'answers': both})
+    hook.handle(root, 'PostToolUse', dict(shows({**both, 'New?': 'Go'}), **change, tool_response={'answers': said}))
+    new = [{'New?': 'Go'}] * ('New?' in said and bool(old or change))
+    assert sorted((r['data']['answers'] for r in ws.rows(root, 'prompt')), key=len) == [*new, both] and not ws.rows(root, 'ruling')
+
+
+def test_another_question_closes_no_pending_answer(root, upgraded):
+    """Not another host's prompt with the same session and tool ID, a row with no answer, or one answer of two."""
+    with ws.calling(('codex', upgraded)):
+        ws.record(root, 'prompt', {'id': REAL_ID, 'questions': ['Different'], 'answers': {'Different': 'No'}})
+    assert len(pending(root)) == 1 and '#42' in pending(root)[0]
+    with ws.calling(('opencode', upgraded)):
+        for answers in ({}, {'Different': 'No', 'b?': 'x'}):
+            ws.record(root, 'answer.pending', {'id': REAL_ID, 'questions': ['b?'], 'answers': answers})
+            assert len(pending(root)) == 2  # the latest row of a host and session stands for its tool ID
+
+
+def test_a_refusal_closes_only_the_answer_it_names(root):
+    with ws.calling(('codex', 's')):
+        ws.record(root, 'answer.pending', {'id': 't1', 'questions': ['a?'], 'answers': {'a?': 'y'}})
+    for tid, named, answers in (('t9', ['a?'], {'a?': 'y'}), ('t1', ['b?'], {'b?': 'y'}), ('t1', ['a?'], {'a?': 'x'}), ('t1', ['c?'], {'a?': 'y', 'c?': 'z'}),
+                                ('t1', 5, {}), ('t1', ['a?'], {'a?': 'y'})):
+        assert len(pending(root)) == 1
+        ws.record(root, 'answer.unconfirmed', {'id': tid, 'questions': named, 'answers': answers, 'reason': 'r'})
+    assert not pending(root)
+
+
+def test_old_pending_refused_once(root, upgraded):
+    """An answer kept before the change and refused after it is listed once, with its reason."""
+    shows({REAL_Q: 'No'})
+    planner_read(root)
+    assert ['the transcript answers' in line for line in ws.answers(root)[1]] == [True]
 
 
 def test_upgrade_other_question(root, upgraded):
@@ -3904,3 +3983,20 @@ def test_upgrade_other_question(root, upgraded):
     hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
     assert len(ws.rows(root, 'prompt')) == 2
     assert len(ws.rows(root, 'ruling')) == 1
+
+
+def test_a_refusal_of_another_question_keeps_the_pending_one(root):
+    p = installed(ASK, ASK_FLOW[:1])
+    hook.handle(root, 'PostToolUse', p)
+    assert len(pending(root)) == 1
+    hook.handle(root, 'PostToolUse', dict(p, transcript_path=None,
+        tool_input={'questions': [{'question': 'Different?'}]}, tool_response={'answers': {'Different?': 'No'}}))
+    assert len(pending(root)) == 1
+
+
+def test_a_refusal_of_a_question_without_answers_is_listed_once(root):
+    p = dict(installed(ASK, ASK_FLOW[:1]), tool_response={})
+    hook.handle(root, 'PostToolUse', p)
+    assert len(pending(root)) == 1
+    hook.handle(root, 'PostToolUse', dict(p, transcript_path=None))
+    assert len(ws.answers(root)[1]) == 1 and not pending(root)
