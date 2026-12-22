@@ -621,7 +621,12 @@ def _unconfirmed(root, kept, why, same=()):
     return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
 def _confirm(root, final):  # Claim each pending answer once. Only Stop waits for the transcript.
     notes, end, folder = [], time.monotonic() + WAIT * final, Path(root) / ws.DIR / 'cache'
-    for path in sorted(_files(root, folder, 'answer-{}--*.json')):
+    def arrival(path):
+        try:
+            return path.stat(follow_symlinks=False).st_mtime_ns, path.name
+        except OSError:  # another hook may have claimed it
+            return 0, path.name
+    for path in sorted(_files(root, folder, 'answer-{}--*.json'), key=arrival):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
             continue
         kept = entry if isinstance(entry := ws.cache_get(root, path.stem, 7 * 86400), dict) else {}  # a planted [1] reads as nothing
@@ -638,7 +643,7 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             try:
                 stack.enter_context(ws._locked(handle, wait=False))
             except OSError:
-                continue
+                break  # leave later corrections pending too
             try:
                 ws.take(root, path)  # of two racing hooks, one records the answer
             except OSError:

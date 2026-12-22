@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import datetime
 import io
 import json
@@ -5,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 
 import pytest
 
@@ -4072,12 +4074,11 @@ def test_concurrent_answer_replay(root, monkeypatch):
     assert [r['data']['answer'] for r in ws.rows(root, 'ruling')] == ['Yes', 'No']
 
 
-def test_stop_returns_while_another_answer_waits_for_the_plan(root, monkeypatch):
+@contextmanager
+def waiting_writer(root, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW[:1]))
-    installed(ASK, ASK_FLOW)
     waiting, approve = Event(), plan.approve
 
     def approving(*args, **kwargs):
@@ -4089,9 +4090,16 @@ def test_stop_returns_while_another_answer_waits_for_the_plan(root, monkeypatch)
         with plan.lock(root):
             writer = pool.submit(answer, root, 'plan: approve digest 000000000000', 'Yes')
             assert waiting.wait(10)
-            pool.submit(stop_at, root, ASK['session_id']).result(timeout=4)
+            yield pool
             assert not writer.done()
         writer.result()
+
+
+def test_stop_returns_while_another_answer_waits_for_the_plan(root, monkeypatch):
+    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW[:1]))
+    installed(ASK, ASK_FLOW)
+    with waiting_writer(root, monkeypatch) as pool:
+        pool.submit(stop_at, root, ASK['session_id']).result(timeout=4)
     planner_read(root)
     assert [r['data']['answer'] for r in ws.rows(root, 'ruling')] == ['Yes']
     assert not ws.rows(root, 'hook.error')
@@ -4120,3 +4128,52 @@ def test_busy_answer_lock_leaves_pending_for_retry(root, monkeypatch):
         assert not ws.rows(root, 'prompt')
     planner_read(root)
     assert len(ws.rows(root, 'ruling')) == 1
+
+
+def defer_correction(root, ids):
+    start = time.time_ns() - 2_000_000
+    question = 'breaking: acme/app#42 at aaaaaaa: remove flag. Treat as breaking?'
+    rows = []
+    for i, (tid, reply) in enumerate(zip(ids, ('No', 'Yes'))):
+        payload = answered(root, [question], {question: reply}, session='sessionB')
+        path = Path(payload['transcript_path'])
+        use, result = path.read_text().replace(payload['tool_use_id'], tid).splitlines()
+        rows.append(use)
+        path.write_text('\n'.join(rows) + '\n')
+        hook.handle(root, 'PostToolUse', dict(payload, tool_use_id=tid))
+        rows.append(result)
+        path.write_text('\n'.join(rows) + '\n')
+        planner_read(root, 'sessionB')
+        pending_file, = (root / ws.DIR / 'cache').glob(f'answer-*--{tid}.json')
+        stamp = start + i * 1_000_000
+        os.utime(pending_file, ns=(stamp, stamp))
+    assert not ws.rows(root, 'ruling')
+
+
+@pytest.mark.parametrize('ids', [('toolu_Z', 'toolu_A'), ('toolu_A', 'toolu_Z')])
+def test_deferred_correction_keeps_receipt_order(root, monkeypatch, ids):
+    with waiting_writer(root, monkeypatch):
+        defer_correction(root, ids)
+    planner_read(root, 'sessionB')
+    planner_read(root, 'sessionB')
+    assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
+    gap, = evidence.breaking_gaps(root, 'acme/app#42', {'headRefOid': 'a' * 40}, 'I-1')
+    assert 'without an announcement' in str(gap)
+
+
+def test_busy_first_answer_defers_the_correction(root, monkeypatch):
+    with waiting_writer(root, monkeypatch):
+        defer_correction(root, ('toolu_A', 'toolu_Z'))
+    lock = ws._locked
+    busy = iter([True])
+
+    def busy_once(handle, wait=True):
+        if Path(handle.name).name == 'answers.lock' and next(busy, False):
+            raise OSError('busy')
+        return lock(handle, wait=wait)
+
+    monkeypatch.setattr(ws, '_locked', busy_once)
+    planner_read(root, 'sessionB')
+    assert not ws.rows(root, 'ruling')
+    planner_read(root, 'sessionB')
+    assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
