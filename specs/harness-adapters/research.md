@@ -265,6 +265,31 @@ A same-user stamp could be forged and throwing after execution made a success lo
 D5 saw one duplicate skill, with the agents directory winning. Host work is independent
 of the headless seat.
 
+### E. Long shell calls and final text
+
+On v2.6.6 the `shell` schema gives a 120 s foreground default and a 600 s
+maximum. In a scripted 135 s run the tool completed at 120 s with running
+metadata and no exit code. The eventual result arrived as a user message.
+The standalone stream included a stop, `background_wait`, another turn and
+another stop. A completed probe could report exit 1 or 3. An unknown tool
+reported an error. Preserve those distinctions in [S5](tasks.md#build-order).
+
+In E1 both standalone and interactive runs got a single
+`execute.after` at the move with outer status completed, metadata running and
+null exit code. Later `shell.exited` and the user message supplied no second
+after. Alongside running jobs a short foreground call still gave completed
+metadata, explicit exit and output. Require both `result.metadata.exit` and
+`result.output.exitCode` zero on join, completed status at both levels and
+`truncated:false`. A synthetic wake-up cannot prove completion.
+
+In a separate rootless fixture with a scripted TLS endpoint the client sent
+`max_completion_tokens`. Once accepted, two roles showed `glob`, `grep`,
+`read` and `shell` on the wire. The reviewed grant name Bash did not enable
+the tool verbatim. Ordinary tool output remained tool data, but replacing the
+in-box model endpoint could produce an apparent final answer with a clean exit.
+Require the host's independent upstream digest. The earlier launcher also left
+a box running on SIGTERM. Repeat the controls against the revised implementation.
+
 [first-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868
 [acp-run]: https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7920048342
 

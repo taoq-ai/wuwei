@@ -3,7 +3,7 @@
 Claude Code and Codex retain [native hooks](../../../cli/wuwei/hook.py) and
 [doors](../../../docs/design.md#7-the-doors). The OpenCode planner uses
 [#1396](https://github.com/taoq-ai/wuwei/pull/1396). The only new seat surface
-is a boxed primary. There is no separate reader stage. References A1-D5 are
+is a boxed primary. There is no separate reader stage. References A1-E are
 [dated observations](../research.md#measurements-2026-12-22). H below means the
 [required host boundary](#host-command), P the [planner checks](../plan.md#attestation).
 These requirements go beyond the measured C4 transport.
@@ -14,9 +14,9 @@ These requirements go beyond the measured C4 transport.
 |---|---|---|---|
 | Session start | SessionStart including compact | Same hook, compact parity unmeasured | Fresh box, pinned agent, stdin brief, C1, H |
 | Pre-tool door | PreToolUse on Bash, edits, MCP | Translate apply_patch including moved paths | Admission before launch, local auto mode without veto, C4, H |
-| Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, parent after required on OpenCode, C1, D4, P |
+| Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, foreground join after required, C1, D4, E, P |
 | Seat launch | Agent or Task, companion via Bash | Native spawn or external Claude print | Bound primary, target, job and box, H, P |
-| Seat stop | SubagentStop checks launch, metadata and report | Rollout, fork, spawn pair and final answer | Live final message and host exit, C1, P |
+| Seat stop | SubagentStop checks launch, metadata and report | Rollout, fork, spawn pair and final answer | Live final message, upstream digest and host exit, C1, E, P |
 | Session stop | Stop reminder for new work | Same Stop response | Box destroyed, planner alone handles idle, B3, H |
 | Owner question | AskUserQuestion plus transcript | request_user_input unconfirmed | No questions, B4, H |
 | Seat report | Hand-back or last assistant report | Last own final answer or verified external text | Gate text to planner or builder bundle, C1, C4, P |
@@ -41,7 +41,7 @@ effect. Both columns cover the entire first release. No per-call ACP decision.
 |---|---|---|---|
 | Read, glob or grep real home or planner state | refused | refused | C2, C4, H |
 | Disclosure through permitted reads or model traffic | detected only | detected only | C2, C4, H |
-| Local shell with unsafe arguments, edits or writes through shell | detected only | detected only | A1, C4, H |
+| Local `shell` with unsafe arguments, edits or writes through shell | detected only | detected only | A1, C4, E, H |
 | Native edit, write, patch or notebook tool | not offered | not offered | A1, H |
 | Local Git force, default push, delete, unsafe options or unreadable command | detected only | detected only | C4, H |
 | Actual remote push, force, deletion or default update from box | refused | refused | C4, H, [publication](#publication) |
@@ -62,31 +62,74 @@ effect. Both columns cover the entire first release. No per-call ACP decision.
 | Wider profile, unproved confinement or unsupported launch | refused | refused | C1-C4, H |
 | External network beyond model relay | refused | refused | C4, H |
 | Invalid, missing or rewritten gate report | not offered | detected only | C1, A2, P |
-| Credit without matching launch, post-tool proof on OpenCode or exact file | refused | refused | D4, P |
+| Credit without matching admission, foreground join proof or exact file | refused | refused | D4, E, P |
 | Seat ceiling, model drift, post-tool gaps or activity beyond mapped calls | detected only | detected only | C1, D3-D4, P |
+
+## Start and join
+
+Use two direct root calls in the same workspace and OpenCode session.
+
+```text
+wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model M --effort E --brief ID
+wuwei seat join JOB
+```
+
+The first call records admission, starts one bounded worker and prints the fresh
+job ID. It may move to the background. Neither its exit nor a later message earns
+credit. Each join has a fresh call ID and stamp. It never waits for the worker.
+
+| State at join | Output and exit | Effect |
+|---|---|---|
+| Worker still running within deadline | Running, nonzero | Try another short join later |
+| Successful completion | Bounded job and candidate digest receipt, zero | Eligible only after H7c persists and verifies this join's successful after record |
+| Unknown, dead without completion, failed, expired or consumed | Masked reason, nonzero | No credit or release |
+
+The receipt is one line containing JOB, one space and the lowercase SHA256 of
+the exact staged bytes (masked verdict or sealed bundle). A completed review
+can say FIX. Exit zero reports a valid receipt, never PASS.
+See [job lifetime](../plan.md#job-lifetime) and [attestation](../plan.md#attestation).
 
 ## Host command
 
-The administrator installs one trusted executable at the absolute path configured
-by host setup in `WUWEI_BOX`. Require the installed, qualified command digest and
-profile from the release table. An override can select no other bytes. Use direct
-argv, clean environment, trusted cwd and closed extra descriptors. No shell command
-string, project setting, eighth key or model-supplied flags. WUWEI trusts the host
-installation to enforce isolation. A string printed by an arbitrary command proves
-nothing. Disable on missing pin, stale qualification, unsupported host or mismatch.
+Host setup sets `WUWEI_BOX` to an absolute, host-owned installation directory.
+B1 alone writes `qualified.json` there after the suite passes. WUWEI compares
+its command and profile SHA256 values with the installed `box` and
+`profile.json` and requires the supported protocol and role. The profile pins
+the image, helpers, models, endpoint and policy. Missing, unsafe, unreadable,
+stale or changed inputs disable the route. Recheck at use. No project override,
+eighth key or qualification by CLI. Invoke the fixed executable by direct argv
+in a clean environment and trusted cwd with extra descriptors closed.
 
-1. Invoke `<command> <job> <profile> <role> <head> <model>` with fresh hex job,
-   profile digest, enumerated primary, full OID and allowlisted model including
-   variant. Stage only a provider-cleared, remote-free independent clone at that
-   commit with needed base history, pinned config and selected review data under
-   the job. No linked Git directory, alternates, hooks, live checkout, parent
-   config, unrelated refs, credentials, planner state or private session files.
-   Host setup maps jobs to private directories. No user-chosen mount paths.
-2. Host preflights the qualified runtime, image, limits, relay and exact mounts.
-   Return one line `READY <job> <profile> <box-id>` on a private pipe before
-   accepting stdin. Verify the tuple and record the launch before sending the
-   bounded brief. Never run the harness outside the box. Missing isolation or
-   launch proof aborts before delivery.
+Use these two argv forms in the host's private jobs root.
+
+```text
+box prepare <job> <role> <repository> <base> <head> <brief-sha256> <config> [<data>]
+box <job> <profile> <role> <head> <model>
+```
+
+1. S3 resolves the admitted O/N to its trusted repository source and checks
+   the ref there. S4 passes that source, fresh 32-hex job, primary, full OIDs,
+   brief digest and private input directories by argument. S2 renders config
+   from installed charters. The planner selects the [review material](../plan.md#gate-work)
+   for the assignment, including any separate summary. Bind these trees by
+   relative names and content digests. Never send the brief itself at preparation.
+   Compare the exact argv, including the resolved source, with the frozen
+   admission before dispatch. Refuse missing or changed inputs.
+   B1 creates the job exclusively, fetches the specified source and checks base
+   history and head. Stage an independent remote-free clone on `work`, verified
+   config and data, private relay and empty builder-only output. Omit links in
+   mount paths, Git alternates, hooks, live checkouts, unrelated refs, parent
+   config, credentials and planner state. No seat-selected paths.
+2. Require prepare exit zero for that exact argv. S4 compares the private job
+   metadata (role, base, head, brief digest) and staged config and data with
+   admission. Bind the source by the checked prepare invocation, never by SHA
+   alone. Launch only that fresh job once with the matching profile digest and
+   model setting for the requested model and effort. B1 preflights
+   the runtime, image, limits, relay and effective mounts. Require one trusted
+   `READY <job> <profile> <box-id>` before accepting stdin. S4 checks the tuple,
+   records the launch and only then sends the bounded, digest-checked brief.
+   Any missing or mismatched preparation, confinement or launch proof aborts
+   before delivery. No raw harness invocation.
 3. Run a fresh unprivileged box with read-only root, private processes, temp,
    home, XDG storage and work copy. No privileges, device grants, host sockets
    except the dedicated model relay, agent forwarding, shared cache, host network,
@@ -99,6 +142,13 @@ nothing. Disable on missing pin, stale qualification, unsupported host or mismat
    diagnostics, never log raw prompts, frames or secrets. Exit zero only on
    successful run and verified teardown of the whole box. Bound both streams,
    resources, output files and lifetime externally, including on client loss.
+   On SIGTERM or SIGHUP the host command stops the container and relay,
+   verifies removal and exits unsuccessfully. B1 enforces a hard lifetime
+   even on abrupt process loss. S4 only signals and reaps the command.
+   The host records the SHA256 of the last complete upstream stop answer in
+   the fresh host-only job file `final` for [S5](../plan.md#attestation).
+   Hash the exact UTF-8 content in order without trimming or normalization. Reject
+   missing, incomplete or ambiguous answers. Keep it outside every mount.
    No in-band success marker. Gate output is final text alone. Only builders get
    a separate empty output area for one bundle. No box has access to a receipt,
    attestation, publication command or planner verdict path.
@@ -108,10 +158,10 @@ A host runtime can supply the same command. No WUWEI container dependency.
 
 ## Boxed builder
 
-Bind assignment and expected destination before launch. After shutdown and parent
-confirmation take one bounded regular `work.bundle` without following links from
-the isolated output. Reject extra files, links and special files. Copy to private
-immutable storage. Treat every byte as untrusted. Never accept checkout files,
+Bind assignment and expected destination before launch. After verified shutdown
+seal one bounded regular `work.bundle` in private immutable storage for the
+receipt. Reject extra files, links and special files. Only H7c confirmation
+can release those same bytes for import. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
 configuration, hooks, verdicts or publication instructions.
 
 The host importer uses a disposable bare repository seeded with the assigned base,

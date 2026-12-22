@@ -18,29 +18,24 @@ states exactly what a maintainer must be willing to trust.
 
 ## Seat harness selection
 
-The owner starts a supported planner. Installation and login determine availability.
-The sibling supplies OpenCode host identity, decisions, hooks and the launch record.
-
-1. In `.wuwei/config.toml` under `[models]`, pair an optional `"harness <role>[ <tier>]"`
-   with exactly `"use claude"`, `"use codex"` or `"use opencode"`. For example,
-   `"harness sentinel-arch full" = "use opencode"` leaves `"sentinel-arch full"` model
-   advice independent. Check the effective model tier first, then the role alone. Stop on
-   a malformed match. Two words survive a WUWEI 5.12.0 config rewrite.
-2. With neither row present, the planner reads the owner's role default in
-   `.wuwei/standards.md`, then defaults to its own host. Stop if that host is unknown.
-   Runtime code never interprets prose or guesses from installed binaries.
-3. Only an explicit standards rule naming role, source, missing capability and configured
-   alternate permits a switch before work starts. Record the reason with the item's brief
-   and repeat admission. A denied action or failed isolation check ends the attempt.
-   Never fall through to a raw command, auto-approval or another harness.
+For this release each seat uses its planner's harness. An OpenCode planner
+starts only boxed OpenCode primaries. Keep existing native routes unchanged.
+[Host identity and call checks](https://github.com/taoq-ai/wuwei/pull/1396)
+come from the planner. Unknown host, missing capability, failed admission or
+unqualified box leaves the work waiting. Never switch on failure. Defer harness
+lookup and switching to a later item. Model and effort advice still apply.
 
 ## User Scenarios & Testing
 
-### US1. Select and admit a seat
+### US1. Start a seat on the planner's harness
 
-Given an approved item and a configured route, when the planner requests a primary,
+Given an approved item and a known planner, when the planner requests a primary,
 then the runtime checks the brief and the qualified box before sending work. Given
 a missing box, a wider tool list or a raw launch request, then refuse it.
+Given a long job, when start returns or moves to the background, then retain
+its admission and report its ID. Only a separate, witnessed foreground join
+can release a result. A running job returns nonzero and can be joined later.
+A dead job without completion fails and needs a fresh start.
 
 ### US2. Return a build
 
@@ -74,23 +69,24 @@ it can ready and merge that head without another harness or a gate waiver.
 
 ## Requirements
 
-- FR-001 Preserve selection, reviewed grants, charter duties and typed Bash dispatch.
+- FR-001 Require same-harness seats, reviewed grants, charter duties and typed Bash dispatch.
 - FR-002 Require the [box contract](contracts/harness-adapter.md#host-command)
   for every OpenCode seat, with fixed tool inventories and no raw fallback.
-- FR-003 Bind gate credit to the planner launch, live final text, successful parent
+- FR-003 Bind gate credit to the recorded start, live final text, successful foreground
   join on OpenCode and exact planner-published bytes.
 - FR-004 Preserve questions, answer proof and reminders. Map eight event shapes and
   [rate the doors](contracts/harness-adapter.md#door-coverage).
 - FR-005 Check untrusted builds and enforce both fast-forward and expected old
   destination or absence in the receiving update.
 - FR-006 Deliver the full OpenCode path within one shared runtime budget.
+  The [estimate](plan.md#constitution-and-runtime-budget) needs owner approval before the full build.
 
 ## Success Criteria
 
-- SC-001 Tier, role, standards and known host win in order. Invalid Bash types never dispatch.
+- SC-001 No harness switch or dispatch of invalid Bash input.
 - SC-002 Every model request matches the qualified role inventory. Failed isolation
   before launch means no brief delivered. Later failure voids credit.
-- SC-003 One valid launch per gate earns one matching attestation. Negative controls earn zero.
+- SC-003 One proved join per gate earns one matching attestation. Negative controls earn zero.
 - SC-004 Replays give no approval, duplicate delivery or repeated idle reminder.
 - SC-005 Only the checked descendant reaches the assigned branch. Both race windows close.
 - SC-006 One full item merges on OpenCode with four current passes, normal CI and
