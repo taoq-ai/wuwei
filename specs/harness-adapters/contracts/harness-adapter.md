@@ -18,7 +18,13 @@ proposed. The references identify the observed inputs and effects available to i
 | Seat stop | `SubagentStop` checks parent tool use, child metadata and last report. | `SubagentStop` checks rollout, fork, spawn pair, role and final answer. | Verify root prompt response, clean server shutdown and planner capture. Child completion unmeasured. [A4-A6][acp] |
 | Session stop | `Stop(stop_hook_active)` returns block and reason for new work. | Same Stop response. | Use root `stopReason` and usage for turn end. Keep answering late requests. Only the existing planner runs Stop reminders. [A4, A6][acp] |
 | Owner question | `AskUserQuestion.questions[]`. Match tool_use_id and transcript toolUseResult.answers before recording. | `request_user_input` maps question IDs and answers to question text. Unconfirmed. | Disable seat questions. ACP owner identity unmeasured. The earlier form lacked identity and headless rejected questions. [Q5][spike], [B][acp] |
-| Seat report | SubagentHandback.message or last assistant text at stop. Mask and keep for delivery. | Child's last own final_answer or verified external final text. Match native notification before suppressing delivery. | Collect root `agent_message_chunk` text on the planner pipe. Child final text unmeasured and mutable history insufficient. [A4, A6][acp], [Q4][spike] |
+| Seat report | SubagentHandback.message or last assistant text at stop. Mask and keep for delivery. | Child's last own final_answer or verified external final text. Match native notification before suppressing delivery. | Collect root `agent_message_chunk` text on the planner pipe. For gates require the [rendered relative verdict line](../plan.md#gate-output). Child final text unmeasured and mutable history insufficient. [A4, A6][acp], [Q4][spike] |
+
+For a confined primary, `Verdict file: .wuwei/verdicts/<item>/<gate>-<sha7>.md` names a file
+relative to the seat checkout. The planner binds the exact name at launch, including any retry
+suffix. Only the planner copies the masked bytes to that relative path under its own root and
+records the checked path and hash in `attest`. The [handoff under Landlock](../tasks.md#gate-hand-off-release-test-d1-d4-a1-a3)
+is unmeasured. Require it to pass before counting ACP gates.
 
 ### Input and decision rules
 

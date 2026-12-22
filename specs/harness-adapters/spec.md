@@ -82,7 +82,7 @@ sessions, repeated call IDs, a missing final part and a later store rewrite must
 
 | Decision | Why | Revisit when |
 |---|---|---|
-| One fresh server per seat on Linux. | [C][acp] demonstrated unprivileged Landlock on this host. | Another platform proves equivalent isolation. |
+| One fresh server per seat on Linux. | [C][acp] demonstrated unprivileged Landlock separately. ACP under Landlock remains unmeasured until [release testing](tasks.md#gate-hand-off-release-test-d1-d4-a1-a3). | Another platform proves equivalent isolation. |
 | Trust a pinned server with immutable effective ask rules. | A native allow can skip ACP. | A version passes the full release controls. |
 | Only primary runs can earn credit. | [A4, A6][acp] did not capture child final text. | Child identity and final completion are independently bound. |
 | Keep owner decisions on verified channels. | [Q5][spike] supplied no form answerer identity. | Authenticated replies become available. |

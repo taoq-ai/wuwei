@@ -27,6 +27,26 @@ config before launch. Apply existing model settings or explicit selections. Narr
 to reviewed grants. If grants cannot be represented separately, withhold the broader capability.
 Record requested and confirmed settings separately. Provider resolution remains unmeasured.
 
+### Gate output
+
+Give the path paragraph under “The verdict” in `charters/_gate.md` a native and a confined
+variant. D1 selects exactly one during charter assembly. Keep the verdict format and review
+rules shared. Claude Code and Codex retain the absolute workspace instructions byte for byte.
+For an OpenCode primary, replace the entire paragraph, including the native retry instructions.
+Render the following with the launch values filled in before sending the brief.
+
+> Use `write` once to create `.wuwei/verdicts/<item>/<gate>-<sha7>.md` relative to the seat
+> checkout. Leave existing files untouched. End your report with this exact line:
+>
+> `Verdict file: .wuwei/verdicts/<item>/<gate>-<sha7>.md`
+
+Before D1 renders the role, A1 derives the path from the bound item, gate and first seven
+characters of the head SHA. Require a single safe item component without whitespace. If the
+planner already holds that name, use the next free suffix (`-2.md` through `-998.md`) in both
+places. Abort if no name is available. Bind the path to the job and pin the empty item directory
+under the fresh seat checkout. Use that checkout as the ACP session's working directory.
+Only a fresh launch can retry a failed hand-off. A brief cannot override the path.
+
 ## Admission
 
 1. Check the planner's proposed Agent launch through `hook.handle` (item, lane, holder, promise,
@@ -97,13 +117,14 @@ Any setup failure exits before exec. No root, user namespace or PID namespace is
   access to outside writers and never import seat-controlled state or sync history as proof.
 - OpenCode needs a writable database. [Q4][first] rewrote a completed report and the API served
   the change. SQLite, API and export are cross-checks only. Today's Claude Code and Codex routes
-  correlate same-user transcripts or rollouts with launches and reports. The OpenCode bar is
-  **stricter** for local write isolation. Existing routes keep their current guarantees.
+  correlate same-user transcripts or rollouts with launches and reports. OpenCode requires stricter
+  local write isolation. Existing routes keep their current guarantees.
 
 Trust the pinned server for framing and attribution. Landlock does not authenticate stdout.
 Require that tools cannot inherit or reopen the ACP pipes or inject protocol frames. Test this
 before enabling credit. [C][acp] ran headless OpenCode under Landlock and A tested ACP separately.
-Their combination and descriptor isolation remain release tests.
+ACP under Landlock and descriptor isolation are unmeasured. Withhold credit until D4 and the
+[live gate hand-off](tasks.md#gate-hand-off-release-test-d1-d4-a1-a3) pass for the pinned release.
 
 ### Record and verification
 
@@ -115,12 +136,16 @@ Their combination and descriptor isolation remain release tests.
    verdict line, matching `end_turn`, no pending calls, then close stdin and require EOF and clean
    exit. Reject truncation, foreign roots, child activity on a gate or conflicting evidence.
    A database disagreement holds credit if checked. A database match cannot repair missing proof.
-3. Require `Verdict file: .wuwei/verdicts/<name>.md` as the last line. Read one fresh regular file
-   relative to the pinned output directory without following links. Reject traversal, multiple
-   links, changes during read or name collisions. Mask and atomically import the snapshot into
-   planner state. Validate and hash only those bytes. Never reopen the seat path as evidence.
+3. Match the last line exactly to the [rendered line](#gate-output). A2 opens the bound filename
+   under the pinned seat directory, never a path chosen by the report. Require one fresh regular
+   file. Reject traversal, symlinks, multiple hard links or changes during read. The planner masks
+   the snapshot and atomically creates the same relative path under its own workspace root.
+   Reject any collision or symlink without overwriting. Never reopen the seat path as evidence.
 4. Share the verified finish of `_external_gate`, `_verdict_problem`, `_keep_report` and `ws.record`.
-   Match gate, item, repo/PR, head and verbatim probes. Preserve ancestry and rewrite checks.
+   A3 passes the planner root and matched line to the shared check. Validate and hash the masked
+   planner copy. Match gate, item, repo/PR, head and verbatim probes. Preserve ancestry and rewrite
+   checks. Store the planner-relative path as `attest.path` so `evidence.verdicts` reads and
+   checks the same bytes under the planner root.
    Record `source=acp`, harness, job as agent, both sessions, role, launch and masked report digests,
    gate, item, head, PR, verdict path, sha256, decision and confidence. Serialize completion per
    job, deduplicate retries, record `verdict.rewritten` for changed content and deliver the masked
@@ -145,8 +170,10 @@ Estimates include replacement code. Removals refer to 632f6056.
 | A3 Verified finish | 45 | 12 | 33 | Extract hook.py:490-501 brief and verdict checks |
 | Total | 431 | 17 | 414 | Python only |
 
-4,348 + 414 = 4,762. The 4,400 cap leaves 52 lines and the projection exceeds it by 362.
-Recommend 4,800, leaving 38 lines for estimate error. Keep 4,400 until owner approval.
+4,348 + 414 = 4,762. The owner approved raising the cap from 4,400 to 4,800 on 2026-12-21,
+leaving 38 lines. D1 selects the charter paragraph within role rendering. A1 binds the filename
+using the existing next-free rule in `hook.py`. A2 already budgets for a checked snapshot and
+A3 reuses planner-relative lookup. The hand-off needs no additional runtime task.
 Count each task again before merge. Cut in order if needed, first optional database comparison,
 then extra doctor detail beyond supported/unsupported and the failure reason, then optional
 usage summaries. These cuts carry no advance savings. If still over, defer shipment. Preserve
