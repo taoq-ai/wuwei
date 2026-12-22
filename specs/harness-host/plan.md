@@ -20,9 +20,9 @@ Test with pytest, a stub plugin context, fake GitHub and a real terminal per pin
 
 [Principle I](../../.specify/memory/constitution.md) governs `cli/`, which stays
 stdlib Python. The dependency-free harness file lives outside it. No language
-exception or process amendment is needed there. The approved 4,800 cap covers both designs.
-Resolve the single `scope:` question in [#1395](https://github.com/taoq-ai/wuwei/pull/1395)
-before shipping runtime. Reflect the agreed cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
+exception or process amendment is needed there. The approved 5,200 cap (2026-12-22) covers this
+design and [#1395](https://github.com/taoq-ai/wuwei/pull/1395).
+Before shipping runtime, reflect the agreed cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
 and the physical-line test in `tests/test_setup.py`. Update the Python-only wording
 in AGENTS.md and §11 to include exactly one JS forwarder in the budget. Document the additional refusals in §§7-8 under III.
 Keep II, IV, V and VII intact through evidence reuse, existing decision classes,
@@ -169,9 +169,8 @@ After #1394 the base is 4,378 lines. With this host alone the estimate is
 | Seats (#1395) | 440 | 44 | 484 |
 | Total | 5,038 | 66 | 5,104 |
 
-The combined estimate exceeds the approved 4,800 by 238 lines before margin.
-[#1395](https://github.com/taoq-ai/wuwei/pull/1395) carries the single `scope:`
-question for both designs. The full release waits for that decision.
+The estimate with its margin fits the approved combined cap of 5,200 lines
+(2026-12-22, replacing 4,800), leaving 96.
 The checkout still tests 4,400. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,

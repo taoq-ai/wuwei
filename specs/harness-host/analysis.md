@@ -26,7 +26,7 @@
   admission, verified child result and both records of a successful foreground join.
 - [The estimate](plan.md#complexity-tracking) adds 220 lines and 22 for margin
   to the 4,378 base. Including 440 seat lines and 44 for their margin brings
-  the total to 5,104. [#1395](https://github.com/taoq-ai/wuwei/pull/1395)
-  carries the shared cap question. This design adds zero runtime lines.
+  the total to 5,104. The approved
+  combined cap is 5,200. This design adds zero runtime lines.
 
 No unresolved design findings. The live checks qualify future implementations.
