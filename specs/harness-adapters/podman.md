@@ -92,20 +92,21 @@ ends the box in any case. WUWEI only signals the command. It never calls a conta
 
 ### One rule for the life of a job
 
-`prepare`, a run and `box sweep` follow the same rule. **A process removes only a job that it has claimed, and a
-claimed job is removed unless one final step keeps it.**
+`prepare`, a run and `box sweep` follow the same rule. A process removes only a job that it has claimed, and a
+claimed job is removed unless one final step keeps it.
 
-1. **Claim.** The claim is an exclusive lock on the job folder. `prepare` first creates the folder, and a run creates
+1. The claim is an exclusive lock on the job folder. `prepare` first creates the folder, and a run creates
    the `relay` folder in it, so each happens once. `box sweep` needs only the lock. Whoever does not get the claim
    touches nothing.
-2. **Guardian.** The launcher forks a guardian in its own process group. The guardian claims the job and passes the
+2. The launcher forks a guardian in its own process group. The guardian claims the job and passes the
    lock back, so there is no moment in which a claimed job has no guardian.
-3. **Final step.** When the work is done and the box is gone, the launcher blocks its signals, checks once more for a
+3. The final step comes when the work is done and the box is gone. The launcher blocks its signals, checks once more for a
    signal or a lost client, and tells the guardian to keep the folder. Then it exits 0. Until that step SIGTERM, SIGHUP,
    client loss and a hard kill all lead to removal, and the launcher never exits 0.
-4. **Removal.** The guardian first waits until every process that could still add something has ended. It stops git, and it
-   lets a `podman create` run to its end, however long that takes. Then it removes the box, and the folder last.
-5. **Leftovers.** If the guardian is lost, the launcher removes the job itself. If both are lost, or the box
+4. Before a removal the guardian waits until every process that could still add something has ended. It stops git. A
+   `podman create` whose launcher was killed runs to its end, however long that takes. Then the guardian removes the box, and
+   the folder last.
+5. If the guardian is lost, the launcher removes the job itself. If both are lost, or the box
    cannot be removed, the folder stays and `box sweep` finds it. A `podman create` that is still running holds the lock, so
    sweep waits for a later turn. A folder whose launcher was killed right after the final step is a kept job that
    nobody collects, and sweep takes it too. Sweep goes on after a job that it cannot remove, and exits 1.
