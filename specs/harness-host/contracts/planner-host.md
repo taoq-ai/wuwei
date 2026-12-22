@@ -211,7 +211,12 @@ and null. Preserve `data.session` and item host fields for their existing meanin
 Use the pair for session-local lookups, reminder state and report delivery.
 Keep the validated identity for the whole CLI invocation, including watch writes.
 Keep shared plan locks, lane ownership and cross-session duplicate checks global.
-During upgrades, untagged rows count as held or active by session ID for Claude Code and Codex so ongoing work stays protected. They never establish OpenCode activity.
+New report versions and pending answers use a host and a dot before the session ID, so their names cannot match older files.
+For an older delivery, count each native host with a tagged row, its own transcript on disk or the current call for that ID.
+Only a sole host can claim it. If both qualify, neither gets it and the board names the session.
+An untagged seat stays held and active once, counting toward both native ceilings and never OpenCode's.
+A recorded tool ID with the same question and answer is a replay across all hosts and sessions, including older prompts.
+Otherwise match the host, session and tool ID.
 Leave those rows unchanged. `wuwei verify`
 still checks previous hashes and row digests per clone, including new tags.
 It cannot prove identity, missing events, uninterrupted enforcement or verdict

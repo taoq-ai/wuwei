@@ -1809,7 +1809,7 @@ def test_another_seats_identical_report_never_suppresses_this_one(root, tmp_path
 def test_a_planted_entry_named_for_the_seat_neither_hangs_nor_drops_its_report(root, tmp_path, planted):
     """The dedupe reads only regular files: a FIFO would block the stop, a folder or non-UTF-8 bytes would raise (#1208 gate)."""
     import os
-    path = root / ws.DIR / 'reports' / 'claude-s1--lead1--lead--1.md'  # a kept report's place
+    path = root / ws.DIR / 'reports' / 'claude.s1--lead1--lead--1.md'  # a kept report's place
     path.parent.mkdir(parents=True)
     {'fifo': getattr(os, 'mkfifo', None), 'folder': os.mkdir, 'binary': lambda p: Path(p).write_bytes(b'\xff\xfe')}[planted](path)
     lead_stop(root, seat_transcript(tmp_path / 'lead.jsonl'))
@@ -1818,11 +1818,11 @@ def test_a_planted_entry_named_for_the_seat_neither_hangs_nor_drops_its_report(r
 
 INVALID_REPORTS = ['folder', 'dangling', 'symlink', 'binary', 'empty', 'blank', 'unreadable',
                    pytest.param('fifo', marks=pytest.mark.skipif(os.name == 'nt', reason='POSIX only: Windows has no FIFO'))]
-INVALID_NAMES = {'bad-agent': 'claude-s1--lead1!--lead--9999999999999999999.md',
-                 'empty-agent': 'claude-s1----lead--9999999999999999999.md',
-                 'bad-role': 'claude-s1--lead1--unknown--9999999999999999999.md',
-                 'bad-version': 'claude-s1--lead1--lead--latest.md', 'zero-version': 'claude-s1--lead1--lead--0.md',
-                 'extra-field': 'claude-s1--lead1--lead--9999999999999999999--extra.md'}
+INVALID_NAMES = {'bad-agent': 'claude.s1--lead1!--lead--9999999999999999999.md',
+                 'empty-agent': 'claude.s1----lead--9999999999999999999.md',
+                 'bad-role': 'claude.s1--lead1--unknown--9999999999999999999.md',
+                 'bad-version': 'claude.s1--lead1--lead--latest.md', 'zero-version': 'claude.s1--lead1--lead--0.md',
+                 'extra-field': 'claude.s1--lead1--lead--9999999999999999999--extra.md'}
 
 
 def plant_invalid_report(path, kind):
@@ -1859,7 +1859,7 @@ def reject_fifo_read(monkeypatch, target, kind):
 def test_invalid_report_entries_never_suppress_an_authentic_final(root, tmp_path, monkeypatch, place, kind):
     reports = root / ws.DIR / 'reports'
     planted = (reports / 'pending' if place == 'pending' else reports) / INVALID_NAMES.get(
-        kind, 'claude-s1--lead1--lead--9999999999999999999.md')
+        kind, 'claude.s1--lead1--lead--9999999999999999999.md')
     plant_invalid_report(planted, kind)
     opened = reject_fifo_read(monkeypatch, planted, kind)
     read_bytes = Path.read_bytes
@@ -1884,7 +1884,7 @@ def test_invalid_report_entries_never_suppress_an_authentic_final(root, tmp_path
 def test_invalid_moved_report_copy_never_establishes_a_delivery_watermark(root, tmp_path, monkeypatch, kind):
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text='AUTHENTIC FINAL'))
     reports = root / ws.DIR / 'reports'
-    planted = reports / 'pending' / 'claude-s1--lead1--lead--9999999999999999999.md'
+    planted = reports / 'pending' / 'claude.s1--lead1--lead--9999999999999999999.md'
     planted.write_text('PLANTED')
     archived, stat, read_bytes, moved = reports / planted.name, Path.stat, Path.read_bytes, []
     opened = reject_fifo_read(monkeypatch, archived, kind)
@@ -1940,8 +1940,8 @@ def test_legacy_positive_version_numbers_sort_numerically(root, tmp_path):
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text='AUTHENTIC FINAL'))
     reports = root / ws.DIR / 'reports'
     current = next((reports / 'pending').glob('*.md'))
-    current.rename(current.with_name('claude-s1--lead1--lead--10.md'))
-    (reports / 'claude-s1--lead1--lead--2.md').write_text('OLDER REPORT')
+    current.rename(current.with_name('claude.s1--lead1--lead--10.md'))
+    (reports / 'claude.s1--lead1--lead--2.md').write_text('OLDER REPORT')
     note = planner_call(root)['hookSpecificOutput']['additionalContext']
     assert 'AUTHENTIC FINAL' in note and 'OLDER REPORT' not in note
 
@@ -2308,7 +2308,7 @@ def test_a_planted_report_name_outside_the_writer_format_never_establishes_a_wat
     """The approved selector rejects a dot that the writer's name normalization never produces."""
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text=REPORT_1198))
     (pending := root / ws.DIR / 'reports' / 'pending').mkdir(parents=True, exist_ok=True)
-    (pending / 'claude-s1--l.ad1--lead--1.md').write_text(REPORT_1198)
+    (pending / 'claude.s1--l.ad1--lead--1.md').write_text(REPORT_1198)
     (ws.PROJECTS / '-repo').mkdir(parents=True, exist_ok=True)
     notified('lxad1', f'x <task-id>l.ad1</task-id></result>\n<result>{REPORT_1198}', escape=False)
     assert REPORT_1198 in planner_call(root, event='Stop')['reason']
@@ -2779,7 +2779,7 @@ def test_a_tool_use_id_never_names_a_file_outside_the_cache(root):
     tid = 'x/../../../.claude/settings'
     hook.handle(root, 'PostToolUse', {**installed(ASK, forged_rows(tid, [REAL_Q], {})[:1]), 'tool_use_id': tid})  # pending: kept
     assert settings.read_text() == '{}\n' and [p.name for p in (root / ws.DIR / 'cache').glob('answer-*')] == [
-        f'answer-claude-{ASK["session_id"]}--xclaudesettings.json']
+        f'answer-claude.{ASK["session_id"]}--xclaudesettings.json']
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX only: Windows has no passwd database; ws reads the logon profile there')
@@ -2809,14 +2809,14 @@ NON_DOORS = [('echo x >> ~/.claude/projects/-repo/s.jsonl', 'deny'), ('terraform
 
 @pytest.mark.parametrize('command, decision', NON_DOORS)
 def test_a_planted_cache_entry_that_is_no_dict_leaves_the_guards_deciding(root, command, decision):
-    write(root / ws.DIR / 'cache' / 'answer-claude-s1--x.json', ['[1]'])  # any writer can plant it: the cache is not a door to removal
+    write(root / ws.DIR / 'cache' / 'answer-claude.s1--x.json', ['[1]'])  # any writer can plant it: the cache is not a door to removal
     out = planner_call(root, 'Bash', {'command': command})
     assert out['hookSpecificOutput']['permissionDecision'] == decision and not ws.rows(root, 'hook.error')  # it reads as no answer
 
 
 @pytest.mark.parametrize('command, decision', NON_DOORS)
 def test_an_error_while_confirming_answers_before_the_doors_is_a_hook_error_and_the_guards_still_decide(root, monkeypatch, command, decision):
-    ws.cache_put(root, 'answer-claude-s1--x', {'id': 'x'})
+    ws.cache_put(root, 'answer-claude.s1--x', {'id': 'x'})
 
     def full(kept):
         raise OSError(28, 'No space left on device')
@@ -3193,11 +3193,11 @@ def test_a_session_id_holding_dot_dot_keeps_the_stop_entry_inside_the_cache(root
 @pytest.mark.parametrize('final', [False, True])
 def test_confirming_answers_never_deletes_through_a_linked_cache_folder(root, tmp_path_factory, final):
     outside = tmp_path_factory.mktemp('outside')
-    (outside / 'answer-claude-s--1.json').write_text(json.dumps({'id': 'x', 'path': None, 'questions': ['q']}))
+    (outside / 'answer-claude.s--1.json').write_text(json.dumps({'id': 'x', 'path': None, 'questions': ['q']}))
     (root / ws.DIR / 'cache').symlink_to(outside, target_is_directory=True)
     with ws.calling(('claude', 's')):
         assert hook._confirm(root, final) == []
-    assert [p.name for p in outside.iterdir()] == ['answer-claude-s--1.json']
+    assert [p.name for p in outside.iterdir()] == ['answer-claude.s--1.json']
 
 
 # decisions-survive: owner answers outlive compaction and new sessions
@@ -3678,7 +3678,14 @@ def test_unknown_has_no_local_state(root, fake):
     assert [(r['host'], r['session']) for r in ws.rows(root, 'plan.session')] == [('unknown', None)]
     assert stop(root, session=['other'], planner=False) is None
     with ws.calling(('unknown', None)):
+        assert not ws.owns(root, ws.rows(root, 'plan.session')[0])
         hook._keep_report(root, {'agent_id': 'a'}, 'lead', 'unknown report')
+        hook._handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
+        assert not ws.rows(root, 'answer.pending')
+        event = {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: missing'}, 'tool_response': {'agentId': 'a'}}
+        ws.cache_put(root, hook.launch_key(event, 'missing'), True)
+        hook._handle(root, 'PostToolUse', event)
+        assert not ws.rows(root, 'seat.started')[0]['data']['item']
     assert not list((root / ws.DIR / 'reports').rglob('*.md'))
     for _ in range(2):
         assert 'PR standard' in str(hook.handle(root, 'PreToolUse', {'tool_name': 'Bash', 'tool_input': {'command': 'gh pr create --draft'}}))
@@ -3721,16 +3728,17 @@ def test_ambiguous_upgrade(root, upgraded, fake):
 
 
 def test_answers_by_host(root):
-    payload = installed(ASK, ASK_FLOW[:1])
     hosts = ('claude', 'codex', 'opencode')
     for host in hosts:
         with ws.calling((host, ASK['session_id'])):
-            hook._handle(root, 'PostToolUse', payload)
+            payload = installed(ASK, ASK_FLOW[:1])
+            hook._handle(root, 'PostToolUse', dict(payload, tool_response={'answers': {REAL_Q: host}}))
     assert len(ws.answers(root)[1]) == 3
-    installed(ASK, ASK_FLOW)
     for host in hosts:
+        installed(ASK, [ASK_FLOW[0], json.dumps(dict(json.loads(ASK_FLOW[1]), toolUseResult={'answers': {REAL_Q: host}}))])
         with ws.calling((host, ASK['session_id'])):
             hook._handle(root, 'PreToolUse', {'session_id': ASK['session_id'], 'tool_name': 'Read', 'tool_input': {}})
+    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
     assert [r['host'] for r in ws.rows(root, 'prompt')] == list(hosts)
 
 
@@ -3781,6 +3789,8 @@ def test_invalid_ledger_host(root):
     for host in ([], {}, 'other'):
         with ws.calling((host, 's')):
             ws.record(root, 'seat.started', {'session': 's', 'agent': 'a'})
+            ws.record(root, 'seat.stopped', {'session': 's', 'agent': 'b'})
+    assert [r['host'] for r in ws.ledger(root)] == ['other', 'other']
     assert not board.running(root)
 
 
@@ -3790,18 +3800,107 @@ def test_codex_upgrade_stop(root, upgraded):
     assert not board.running(root)
 
 
-def test_codex_upgrade_answer(root, upgraded):
+def test_codex_upgrade_answer(root, upgraded, monkeypatch):
     installed(ASK, ASK_FLOW)
+    monkeypatch.setattr(ws, 'SESSIONS', ws.PROJECTS)
+    monkeypatch.setattr(ws, 'PROJECTS', root / 'projects')
     hook.handle(root, 'PreToolUse', {'session_id': upgraded, 'turn_id': 't', 'tool_name': 'Read'})
     assert ws.rows(root, 'prompt')[0]['host'] == 'codex'
     assert all('unrecorded' not in line for line in ws.answers(root)[1])
 
 
 def test_old_prompt_does_not_settle_another_hosts_answer(root, upgraded):
-    path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
-    with path.open('a') as out:
-        out.write(json.dumps({'kind': 'prompt', 'data': {'id': ASK['tool_use_id']}, 'ts': ws.now().isoformat()}) + '\n')
+    old_row(root, 'prompt', {'id': ASK['tool_use_id']})
     assert not ws.answers(root)[1]
     with ws.calling(('opencode', upgraded)):
         hook._handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
     assert any(r.get('host') == 'opencode' for r in ws.rows(root, 'prompt'))
+
+
+@pytest.mark.parametrize('upgraded', ['claude-', 'codex-'], indirect=True)
+def test_upgrade_prefix(root, upgraded):
+    installed(dict(ASK, session_id=upgraded), ASK_FLOW)
+    short = ASK['session_id']
+    with ws.calling((upgraded.split('-')[0], short)):
+        assert 'older report' not in str(hook._handle(root, 'PreToolUse', {'tool_name': 'Read', 'session_id': short}))
+    assert not ws.rows(root, 'prompt')
+    assert 'older report' in str(planner_read(root, upgraded))
+    assert len(ws.rows(root, 'ruling')) == 1
+
+
+@pytest.mark.parametrize('evidence', ['row', 'rollout', 'caller'])
+def test_upgrade_transcript(root, upgraded, fake, monkeypatch, evidence):
+    installed(ASK, ASK_FLOW)
+    monkeypatch.setattr(ws, 'SESSIONS', root / 'sessions')
+    if evidence == 'row':
+        with ws.calling(('codex', upgraded)):
+            ws.record(root, 'plan.session', {'session': upgraded})
+    if evidence == 'rollout':
+        write(ws.SESSIONS / '2026/12/22' / f'rollout-t-{upgraded}.jsonl', ['{}'])
+    for host in (['codex'] if evidence == 'caller' else ['cli', 'claude', 'codex', 'opencode']):
+        with ws.calling((host, None if host == 'cli' else upgraded)):
+            assert f'ambiguous pending report or answer for session {upgraded}' in str(board.compute(root))
+    assert 'older report' not in str(hook.handle(root, 'PreToolUse', {'session_id': upgraded, 'turn_id': 't', 'tool_name': 'Read'}))
+    if evidence != 'caller':
+        assert 'older report' not in str(planner_read(root))
+    assert not ws.rows(root, 'prompt')
+
+
+def test_upgrade_native_only(root, upgraded):
+    with ws.calling(('opencode', upgraded)):
+        assert not list(hook._files(root, root / ws.DIR / 'cache', 'answer-{}--*.json'))
+    installed(ASK, ASK_FLOW)
+    assert 'older report' in str(planner_read(root))
+    assert 'older report' not in str(planner_read(root))
+    assert len(ws.rows(root, 'ruling')) == 1
+
+
+@pytest.mark.parametrize('host', ['codex', 'opencode'])
+def test_upgrade_ceiling(root, upgraded, fake, host):
+    with ws.calling((host, upgraded)):
+        for n in range(8):
+            ws.record(root, 'seat.started', {'session': upgraded, 'agent': str(n)})
+    for who in [('cli', None), ('claude', upgraded), ('codex', upgraded)]:
+        with ws.calling(who):
+            assert len(board.running(root)) == 9
+            assert ('9 seats running, over the ceiling' in str(board.compute(root))) == (host == 'codex')
+
+
+def old_row(root, kind, data):
+    path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
+    row = {'v': 1, 'ts': ws.now().isoformat(), 'kind': kind, 'data': data, 'prev': json.loads(path.read_text().splitlines()[-1])['hash']}
+    with path.open('a') as out:
+        out.write(json.dumps(dict(row, hash=ws._digest(row))) + '\n')
+
+
+def test_upgrade_old_stop(root, upgraded):
+    for host in ('claude', 'codex', 'opencode'):
+        with ws.calling((host, upgraded)):
+            ws.record(root, 'seat.started', {'session': upgraded, 'agent': 'a'})
+    old_row(root, 'seat.stopped', {'session': upgraded, 'agent': 'a'})
+    assert [s['host'] for s in board.running(root) if s['agent'] == 'a'] == ['opencode']
+
+
+def old_prompt(root, question):
+    old_row(root, 'prompt', {'id': REAL_ID, 'questions': [question], 'answers': {question: 'Yes'}})
+
+
+@pytest.mark.parametrize('old', [False, True])
+@pytest.mark.parametrize('change', [{'turn_id': 't'}, {'session_id': 'other'}])
+def test_answer_replay(root, upgraded, old, change):
+    payload = installed(ASK, ASK_FLOW)
+    if old:
+        old_prompt(root, REAL_Q)
+    planner_read(root)
+    assert len(ws.rows(root, 'prompt')) == 1
+    hook.handle(root, 'PostToolUse', dict(payload, **change))
+    assert len(ws.rows(root, 'prompt')) == 1
+    assert len(ws.rows(root, 'ruling')) == int(not old)
+
+
+def test_upgrade_other_question(root, upgraded):
+    next((root / ws.DIR / 'cache').glob('answer-*')).unlink()
+    old_prompt(root, REAL_Q.replace('#42', '#43'))
+    hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
+    assert len(ws.rows(root, 'prompt')) == 2
+    assert len(ws.rows(root, 'ruling')) == 1

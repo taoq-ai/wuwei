@@ -273,21 +273,31 @@ def session_key(payload=None):
     return f'{host}-{session}' if session else None
 def identity(row):
     host, session = row.get('host'), row.get('session')
-    if host is None:  # Older rows have only data.session. Keep their work held across native upgrades.
-        host = 'codex' if caller()[0] == 'codex' else 'claude'
     if 'host' not in row or host == 'cli':
         session = row.get('data', {}).get('session')
     return host, session if isinstance(session, str) else None
 def masked(root):
     host, session = caller()
     return host, session.replace(c, '***') if session and (c := canary(root)) else session
+def compatible(host):
+    return NATIVE if host is None else (host,)
 def owns(root, row):
-    return bool(caller()[1]) and identity(row) == masked(root)
-def native_hosts(root):
-    hosts = {}
-    for r in ledger(root):
-        if r.get('host') in NATIVE and isinstance(s := r.get('session'), str):
-            hosts.setdefault(s, set()).add(r['host'])
+    host, session = identity(row)
+    current, key = masked(root)
+    return bool(key) and session == key and current in compatible(host)
+def delivery_key():
+    host, session = caller()
+    return host + '.' + re.sub(r'[^\w-]', '', session)
+def native_hosts(root, session):
+    """Only a sole native claimant can take an untagged delivery."""
+    hosts = {r['host'] for r in ledger(root) if r.get('host') in NATIVE and r.get('session') == session}
+    host, current = caller()
+    if current == session and host in NATIVE:
+        hosts.add(host)
+    if any(p.is_file() for p in PROJECTS.glob(f'*/{session}.jsonl')):
+        hosts.add('claude')
+    if any(p.is_file() for p in SESSIONS.glob(f'*/*/*/rollout-*-{session}.jsonl')):
+        hosts.add('codex')
     return hosts
 
 def record(root, kind, data):

@@ -75,7 +75,7 @@ def asked(data):
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
 def crowded(root, payload):  # advice on a launch past the seat ceiling, never a door
-    seats, ceiling = [(s['host'], s['session']) for s in board.running(root)].count(ws.masked(root)), board.limit(root, 'Seat ceiling', 8)
+    seats, ceiling = sum(ws.owns(root, s) for s in board.running(root)), board.limit(root, 'Seat ceiling', 8)
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
@@ -111,7 +111,7 @@ def planner(root):  # a session that ran a plan pass or launched a seat for an i
     return any(ws.owns(root, r) and (r.get('kind') == 'plan.session' or (r.get('data') or {}).get('item'))
                                  for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
 def stop(root, payload):
-    if payload.get('stop_hook_active') or not planner(root) or any((s['host'], s['session']) == ws.masked(root) for s in board.running(root)):
+    if payload.get('stop_hook_active') or not planner(root) or any(ws.owns(root, s) for s in board.running(root)):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
@@ -246,7 +246,7 @@ def _report(root, payload, text):  # read the launched seat's last report (#962)
 def _kept_report(path, folder):
     try:
         if path.name.count('--') != 3 or not re.fullmatch(
-                r'[\w-]+--[\w-]+--(?:' + '|'.join(agents.TABLE) + r')--[1-9][0-9]*\.md', path.name) or not S_ISREG(path.stat(follow_symlinks=False).st_mode):
+                r'(?:[\w-]+\.)?[\w-]+--[\w-]+--(?:' + '|'.join(agents.TABLE) + r')--[1-9][0-9]*\.md', path.name) or not S_ISREG(path.stat(follow_symlinks=False).st_mode):
             return None
         text = path.read_bytes().decode('utf-8')
         return (path, text) if text.strip() else None
@@ -268,10 +268,10 @@ def _files(root, folder, pattern):
     host, session = ws.caller()
     if not session:
         return
-    yield from folder.glob(pattern.format(re.sub(r'[^\w-]', '', ws.session_key())))
-    if host in ws.NATIVE and not session.startswith(('claude-', 'codex-', 'opencode-')) and re.fullmatch(r'[\w-]+', session):
+    yield from folder.glob(pattern.format(ws.delivery_key()))
+    if re.fullmatch(r'[\w-]+', session):
         old = list(folder.glob(pattern.format(session)))
-        if old and not ws.native_hosts(root).get(session, set()) - {host}:
+        if old and ws.native_hosts(root, session) == {host}:
             yield from old
 def _keep_report(root, payload, role, report):
     if not ws.session_key():
@@ -283,7 +283,7 @@ def _keep_report(root, payload, role, report):
     kept = max((r for d in (folder / 'pending', folder) for p in _files(root, d, '{}--' + suffix + '--*.md') if (r := _kept_report(p, folder))),
                key=lambda r: int(r[0].stem.rsplit('--', 1)[-1]), default=None)
     if kept is None or kept[1] != masked:  # only the latest valid version can repeat
-        name = re.sub(r'[^\w-]', '', ws.session_key()) + '--' + suffix
+        name = ws.delivery_key() + '--' + suffix
         ws.atomic_write(folder / 'pending' / f'{name}--{time.time_ns()}.md', masked, Path(root))
 def _seat_stop(root, payload, role, text, tokens, ended):
     canary = ws.canary(root)
@@ -385,7 +385,7 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and (seat['host'], seat['session']) != ws.masked(root):
+        if str(seat.get('item') or '').lower() == item.lower() and not ws.owns(root, seat):
             return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
@@ -569,7 +569,7 @@ def post_tool(root, payload):
         if transcript_rows(kept['path'], kept['id'] or '\0') is None:
             return context('PostToolUse', _unconfirmed(root, kept, _shown(kept)[1]))
         ws.record(root, 'answer.pending', kept)  # never a silent drop: with no later prompt or answer.unconfirmed it reads as unconfirmed
-        name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (ws.session_key(), kept['id']))  # no \ in an f-string on 3.11
+        name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'])
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
@@ -636,7 +636,7 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
         except OSError:
             continue
         notes += [_unconfirmed(root, kept, why, same)] if why else []
-        if same and not any(r['data'].get('id') == kept['id'] and (ws.owns(root, r) or 'host' not in r and ws.caller()[0] in ws.NATIVE)
+        if same and not any(r['data'].get('id') == kept['id'] and (ws.owns(root, r) or r['data'].get('answers') == same)
                             for r in ws.rows(root, 'prompt')):  # a replayed answer records nothing more
             notes += _answers(root, {**kept, 'answers': same, 'questions': [q for q in kept.get('questions') or () if q in same]})
     return notes

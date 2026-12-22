@@ -98,8 +98,7 @@ scripted model and the real interactive UI. Never change an owner's configuratio
    - Run `wuwei seat join JOB` in the foreground while the job runs. Expect
      running status and a prompt nonzero exit. Repeat after completion. Expect zero
      exit and the bounded receipt. Hold the join's after callback, then lose
-     it. Retry the same job after losing the first receipt. Require zero releases
-     across both attempts, no new `attest` and an open gate.
+     it. Require no new `attest`, an open gate and no builder bundle release.
    - On fresh jobs alter admission, child proof or receipt independently. Reject
      truncation, running metadata despite outer completion, missing, conflicting
      or nonzero exits and a mismatched or absent `execute.before`.

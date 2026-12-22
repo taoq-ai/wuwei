@@ -308,12 +308,15 @@ def write_plan(root, items):
 
 
 @pytest.fixture
-def upgraded(root):
+def upgraded(root, request):
     """Files from f932e70e, with a fresh clock and the local transcript path."""
     files = json.loads((Path(__file__).parent / 'fixtures/native-upgrade.json').read_text())
     (ledger,) = (name for name in files if name.startswith('ledger/'))
     rows = files[ledger]
     session = rows[0]['data']['session']
+    if prefix := getattr(request, 'param', ''):
+        files = json.loads(json.dumps(files).replace(session, prefix + session))
+        rows, session = files[ledger], prefix + session
     transcript = str(ws.PROJECTS / '-repo' / f'{session}.jsonl')
     prev = ws.GENESIS
     for row in rows:
