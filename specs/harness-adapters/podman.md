@@ -98,30 +98,41 @@ claimed job is removed unless it reaches its commit.
 1. The claim is a lock on the job's name: one byte of the file `.lock` in the jobs folder, taken before the job folder
    exists and held until it is gone. It belongs to the open file, so every process that inherits the descriptor holds
    it, and it ends with the last of them. Whoever does not get the claim touches nothing. Under the claim `prepare`
-   refuses a name whose folder exists, and a run refuses a job that has a `relay` folder, so each happens once.
-2. The launcher claims the job and only then forks a worker in its own process group. Both hold the claim from that
+   refuses a name whose folder exists, and a run refuses a job that is a link or has a `relay` folder, so each happens
+   once. A run reads `meta.json` under the claim as well, so the job that it checked is the job that runs.
+2. The launcher claims the job and only then forks a worker in a session of its own. Both hold the claim from that
    moment, and nothing has been made before it. The worker does the work. The launcher waits and passes the worker's
-   exit code on.
+   exit code on. In its own session the worker is out of reach of a kill of the launcher's process group, and a
+   terminal on stdin cannot stop it.
 3. A signal only leaves a note. Nothing acts on it but the look that the worker takes between its steps: one `poll`
    call that sees a signal to either process, a closed reader of stdout, a lost client and a lost launcher. The
    worker's last look, when the work is done and the box is gone, is the commit. Until then every end removes the box
    and the folder, and the launcher does not exit 0. After it nothing removes the job, and the launcher exits 0
-   whatever arrives.
-4. The worker is the parent of every child and ends them itself. Git and `podman create` each lead a process group
-   that gets SIGTERM, and SIGKILL five seconds later. Each also carries its own deadline, 1,900 seconds for git and 120
-   for the engine call, which kills the group when nobody is left to do it. Then the worker removes the box, and the
-   folder last.
-5. If the worker is lost, the launcher waits for what the worker started and removes the job itself. If the launcher is
-   lost, the worker does. If both are lost, the folder stays and `box sweep` finds it. Sweep claims a job only when
-   nothing has touched its folder for an hour, looks at the age again under the claim and removes the box first. A child
-   that still runs holds the claim until its deadline, so sweep waits for a later turn. A job whose launcher was killed
-   right after the commit is a kept job that nobody collects, and sweep takes it too. Sweep goes on after a job that it
-   cannot remove, and exits 1.
+   whatever arrives. Rule 5 has the one exception: a worker that is lost after the commit.
+4. The worker is the parent of every child, and every child runs the same way: git, each engine call (`create`, the
+   attached `start`, `rm`, `container exists`) and the two tools that remove the folder. A wrapper leads the child's
+   process group and holds the claim, and shares it with its command. The attached start alone gets none of it: the
+   engine's monitor would inherit it and keep it while the box lives. The wrapper passes SIGTERM on to the group and
+   kills the group five seconds later, or at its deadline if that comes first: 1,900 seconds for git, the attached
+   start and the removal of the folder, 120 for the other engine calls. It never ends by itself. It reports the exit
+   code of its command and waits, and its parent then kills the whole group, so no helper outlives its command. The
+   kernel sends the wrapper a SIGTERM when its parent is lost, and then it kills the group itself. On a signal or a
+   lost client the worker ends a fetch or a create by SIGTERM and the attached start by SIGKILL. Then it removes the
+   box, and the folder last.
+5. If the worker is lost, the launcher waits until every child of the worker is gone, removes the job itself and
+   exits 1, also after the commit. If the launcher is lost, the worker does. If both are lost, the children end the
+   same way, the folder stays and `box sweep` finds it. Sweep claims a job only when nothing has touched its folder for
+   an hour, looks at the age again under the claim and removes the box first. With an hourly timer that is the first
+   turn after that hour, so up to about two hours after the loss. A job whose launcher was killed right after the
+   commit is a kept job that nobody collects, and sweep takes it too. Only a claim that someone holds makes sweep skip
+   a job. After any other failure, an engine that cannot be started included, sweep goes on to the next job and exits 1.
 
-A box or a reviewed commit decides what is in the folder, so the launcher removes it with a walk of its own, one level
-at a time through a directory descriptor. That handles paths over 4,096 characters, any depth and closed folders,
-follows no link and needs no tool of the host. `chmod -R` is not such a tool everywhere: the one of uutils coreutils
-0.10.0, which Ubuntu 26.04 installs, fails on those paths.
+A box or a reviewed commit decides what is in the folder: closed folders, paths over 4,096 characters, any depth and
+any number of folders side by side. The launcher opens each closed folder with
+`find <folder> -type d ! -perm -u=rwx -execdir chmod u+rwx {} \;` and then removes the tree with `rm -rf`. Neither
+follows a link. Both run with the claim and a deadline like every other child. `chmod -R` is not used: the one of
+uutils coreutils 0.10.0, which Ubuntu 26.04 installs, fails on such paths. This pair is tested with GNU findutils and
+GNU `rm`, which Ubuntu 24.04 and 26.04 install.
 
 After exit 0 the planner collects `final` and, for a builder, the
 single `out/work.bundle`, then the host removes the job folder or leaves it to `box sweep`. After any other exit

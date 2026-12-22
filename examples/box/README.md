@@ -122,8 +122,9 @@ installation folder and the image (`podman rmi localhost/wuwei-box`).
 ## Limits
 
 - Code in the box can spend the key's allowance and send whatever it was given to the model.
-- Removal takes longer than making for a very deep tree: a chain of 40,000 nested folders took eight minutes on the test
-  host. The job stays claimed meanwhile. A quota on the files of the jobs folder bounds it.
+- Removal takes long for a very deep tree and for many closed folders: a chain of 40,000 nested folders took seven to
+  eight minutes on the test hosts, and each closed folder costs one `chmod` process: 20,000 of them took 21 seconds. The
+  job stays claimed meanwhile, for 1,900 seconds at most in one turn. A quota on the files of the jobs folder bounds it.
 - `read`, `glob` and `grep` refuse `/input/data`, because the config allows only the clone. Review data is readable
   with `shell`.
 - The box can read, and so can send to the model: the host user's group name in `/etc/group`, the paths of its job folder and

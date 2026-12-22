@@ -4,6 +4,8 @@ import contextlib
 import json
 import os
 import re
+import secrets
+import select
 import shutil
 import signal
 import socket
@@ -173,15 +175,21 @@ def test_usage(rig):
 FAKE = r'''#!/bin/sh
 # A container engine that only keeps names, as files in $FAKE. A box lives until its file goes.
 for name; do :; done
+box="${FAKE:?}/${name:?}"
 case $1 in
 create) while [ "$1" != --name ]; do shift; done
-  test -z "$TOUGH" || trap '' TERM; : > "$FAKE/creating"; test -z "$STALL" || read -r _ < "$STALL"
-  sleep "${SLOW:-0}"; : > "$FAKE/$2"; : > "$FAKE/made" ;;
-start) read -r brief; echo '{"type":"step_start"}'
-  case $brief in end*) rm -f "$FAKE/$name"; exit "${brief#end}" ;; esac
-  while [ -e "$FAKE/$name" ]; do sleep 0.05; done; exit 137 ;;
-rm) test "$name" != "$STUCK" || exit 1; : > "$FAKE/removing"; sleep "${SLOW_RM:-0}"; rm -f "$FAKE/$name" ;;
-container) test -e "$FAKE/$name" ;;
+  test -z "$TOUGH" || trap '' TERM; test -z "$HELPER" || { (trap '' TERM; : > "$FAKE/helper"; exec sleep "$HELPER") & }
+  : > "$FAKE/creating"; test -z "$STALL" || read -r _ < "$STALL"
+  sleep "${SLOW:-0}"; : > "$FAKE/$2"; : > "$FAKE/made"; exit "${CREATED:-0}" ;;
+start) read -r brief
+  test -z "$MONITOR" || { setsid sleep "$MONITOR" </dev/null >/dev/null 2>&1 & }  # as the engine's monitor: a session of its own
+  echo '{"type":"step_start"}'; test -z "$LATE" || exec sleep "$LATE"
+  case $brief in end*) unlink "$box"; exit "${brief#end}" ;; esac
+  while [ -e "$box" ]; do sleep 0.05; done; exit 137 ;;
+rm) test "$name" != "$STUCK" || exit 1; test -z "$ONCE" || trap '' TERM; : > "$FAKE/removing"
+  if [ -n "$ONCE" ] && mkdir "$FAKE/once" 2>/dev/null; then sleep "$ONCE"; fi  # the first one of all takes its time
+  sleep "${SLOW_RM:-0}"; test ! -e "$box" || unlink "$box" ;;
+container) test -e "$box" ;;
 *) exit 125 ;;
 esac
 '''
@@ -256,14 +264,15 @@ def worker(launcher):
     return int(open(f'/proc/{pid}/task/{pid}/children').read().split()[0])
 
 
-def pause(rig, line, before=True):
+def pause(rig, line, before=True, stop=True):
     """Make the installed launcher stop itself at the one line of its source that starts like this. Returns a call that
-    waits for the stop and gives the process that stopped: the test acts and then lets it go on with SIGCONT."""
+    waits for the stop and gives the process that stopped: the test acts and then lets it go on with SIGCONT. Without
+    stop the launcher only leaves its mark there."""
     path, mark = rig.install / 'box', rig.base / 'paused'
     text = path.read_text()
     found = [row for row in text.splitlines(True) if row.strip().startswith(line)]
     assert len(found) == 1, (line, found)
-    hook = found[0][:-len(found[0].lstrip())] + f'Path({str(mark)!r}).write_text(str(os.getpid())); os.kill(os.getpid(), signal.SIGSTOP)\n'
+    hook = found[0][:-len(found[0].lstrip())] + f'Path({str(mark)!r}).write_text(str(os.getpid())); os.kill(os.getpid(), signal.{"SIGSTOP" if stop else "SIGCONT"})\n'
     path.write_text(text.replace(found[0], hook + found[0] if before else found[0] + hook))
     rig.qualify()
     MARKS.append(mark)
@@ -389,7 +398,7 @@ def test_a_create_that_will_not_end_is_killed_with_its_group(standin):
 
 def test_sweep_finds_what_a_create_adds_after_launcher_and_worker_are_lost(standin):
     job = standin.prepare(brief=b'end0\n')
-    standin.env['SLOW'] = '3'
+    standin.env.update(SLOW='3', TOUGH='1')  # an engine call that does not hear the SIGTERM and adds its box
     launcher = standin.start(*standin.run_words(job))
     until((standin.base / 'fake/creating').exists)
     os.kill(worker(launcher), signal.SIGKILL)
@@ -410,35 +419,184 @@ def change(rig, old, new):
     rig.qualify()
 
 
-def stalled(rig, phase):
-    """Words of a launcher whose fetch or engine call never ends, with three seconds as its deadline. Returns the job, the
-    words and a call that says whether the stalled child is there."""
+def stalled(rig, phase, limit=None):
+    """Words of a launcher whose fetch or engine call never ends, with limit seconds as its deadline if one is given.
+    Returns the job, the words and a call that says whether the stalled child itself is there."""
     job, *words = rig.words('builder', b'RUN:slow')
     if phase == 'prepare':
         stall(rig)
-        change(rig, 'LIMIT = 1900', 'LIMIT = 3')
-        return job, words, lambda: any(b' fetch ' in line for line in processes(job))
+        if limit:
+            change(rig, 'LIMIT = 1900', f'LIMIT = {limit}')
+        return job, words, lambda: any(line.startswith(b'git ') and b' fetch ' in line for line in processes(job))
     assert rig.call(*words)[0] == 0
     os.mkfifo(rig.base / 'never')
     rig.env['STALL'] = str(rig.base / 'never')
-    change(rig, 'held, 120,', 'held, 3,')
+    if limit:
+        change(rig, 'limit=120', f'limit={limit}')
     return job, rig.run_words(job), (rig.base / 'fake/creating').exists
 
 
 @pytest.mark.parametrize('phase', ['prepare', 'create'])
-def test_a_stalled_child_ends_at_its_deadline_when_both_processes_are_lost(standin, phase):
-    """Nobody is left to end the fetch or the engine call, and it holds the job. Its own deadline ends it, and sweep takes the rest."""
+def test_a_stalled_child_ends_at_once_when_both_processes_are_lost(standin, phase):
+    """Nobody is left to end the fetch or the engine call, and its deadline is far. The kernel tells its wrapper that the
+    worker is gone, the wrapper ends its group, and sweep takes the rest."""
     job, words, there = stalled(standin, phase)
     launcher = standin.start(*words)
     until(there)
-    start = time.time()
     os.kill(worker(launcher), signal.SIGKILL)
     launcher.kill()
     launcher.wait()
-    assert standin.call('sweep', '0')[0] == 0 and (standin.jobs / job).exists()  # still held
-    until(lambda: not processes(job) and not processes(str(standin.source)), 15)
-    assert time.time() - start < 8 and standin.call('sweep', '0')[0] == 0
+    until(lambda: not processes(job) and not processes(str(standin.source)), 4)
+    assert (standin.jobs / job).exists() and standin.call('sweep', '0')[0] == 0
     assert_gone(standin, job, 0)
+
+
+def test_a_stalled_child_ends_at_its_deadline_though_nobody_ends_it(standin):
+    """The worker is there but does nothing, as if it hung. The engine call ends at its own deadline all the same."""
+    job, words, there = stalled(standin, 'create', 3)
+    launcher = standin.start(*words)
+    until(there)
+    start, hung = time.time(), worker(launcher)
+    (standin.base / 'hung').write_text(str(hung))
+    MARKS.append(standin.base / 'hung')  # it goes on after the test, whatever the test finds
+    os.kill(hung, signal.SIGSTOP)
+    until(lambda: len(processes(job)) == 2, 15)  # launcher and worker are left
+    assert 2 < time.time() - start < 8
+    os.kill(hung, signal.SIGCONT)
+    _, err = launcher.communicate(timeout=30)
+    assert launcher.returncode == 1 and err == b'box: podman refused the box\n'
+    assert_gone(standin, job, 0)
+
+
+@pytest.mark.parametrize('how', ['its command fails at once', 'its command ends on SIGTERM'])
+def test_a_helper_does_not_outlive_its_command(standin, how):
+    """The engine call starts a helper in its group that does not hear SIGTERM. When the call is gone, by its own failure or
+    by the launcher's SIGTERM, the helper is killed with it. Nothing waits for it, and nothing is left."""
+    job = standin.prepare(brief=b'end0\n')
+    standin.env.update(HELPER='40', **({'CREATED': '1'} if 'fails' in how else {'SLOW': '40'}))
+    launcher = standin.start(*standin.run_words(job))
+    until(lambda: (standin.base / 'fake/creating').exists() and (standin.base / 'fake/helper').exists())  # deaf by now
+    start = time.time()
+    if 'SIGTERM' in how:
+        launcher.terminate()
+    launcher.communicate(timeout=60)
+    assert launcher.returncode == 1 and time.time() - start < 4
+    assert_gone(standin, job, 0)
+    assert not processes(str(standin.jobs))  # the helper worked there
+
+
+def test_a_removal_that_outlives_its_worker_cannot_reach_the_next_job(standin):
+    """The worker is killed while its engine call removes the box. That call has the claim, so the launcher frees the name
+    only when the call is gone, and the box of a later job under that name is safe from it."""
+    job = standin.prepare(brief=b'end0\n')
+    standin.env['ONCE'] = '4'  # no removal hears SIGTERM, and the first one of all takes four seconds
+    launcher = standin.start(*standin.run_words(job))
+    launcher.stdin.write(b'end0\n')
+    launcher.stdin.close()
+    launcher.stdin = None
+    until((standin.base / 'fake/removing').exists)
+    start = time.time()
+    os.kill(worker(launcher), signal.SIGKILL)
+    assert launcher.wait(30) == 1 and not left(standin)  # its exit, not the end of its output: the name is free from here
+    assert time.time() - start > 3  # so the launcher has waited for that removal
+    _, *words = standin.words(job=job, brief=b'end0\n')
+    assert standin.call(*words)[0] == 0
+    second = standin.start(*standin.run_words(job))
+    assert second.stdout.readline().startswith(b'READY')
+    time.sleep(5)
+    assert standin.boxes() == ['seat-' + job] and second.poll() is None
+    second.communicate(b'end0\n', timeout=60)
+    assert second.returncode == 0
+
+
+@pytest.mark.parametrize('monitor', ['', '8'])
+def test_an_attached_client_does_not_outlive_a_lost_worker(standin, monitor):
+    """The engine's attached client has the launcher's stdout. When the worker is lost, the launcher ends only after it,
+    and at once: a monitor that the client leaves in another session has nothing of the job that the launcher waits for."""
+    job = standin.prepare(brief=b'RUN:slow')
+    standin.env.update(LATE='8', MONITOR=monitor)  # the client stays for eight seconds, whatever becomes of the box
+    launcher = running(standin, 'running', standin.run_words(job))
+    start = time.time()
+    os.kill(worker(launcher), signal.SIGKILL)
+    _, err = launcher.communicate(timeout=30)  # the end of stdout: nobody has it any more
+    assert launcher.returncode == 1 and err.endswith(b'box: worker was lost\n') and time.time() - start < 4
+    assert_gone(standin, job, 0)
+
+
+def test_a_run_reads_the_job_under_its_claim(standin):
+    """A run is started for one job. Before it has the name, that job is swept and another one is prepared under the name.
+    The run takes what is there now, so the brief of the first job is refused: it never runs one job as another."""
+    original = (standin.install / 'box').read_text()
+    job = standin.prepare(brief=b'end0\n')
+    stopped = pause(standin, UNCLAIMED)
+    first = standin.start(*standin.run_words(job))
+    pid = stopped()
+    assert standin.call('sweep', '0')[0] == 0 and not left(standin)
+    (standin.install / 'box').write_text(original)
+    standin.qualify()
+    _, *words = standin.words(job=job, brief=b'end7\n')
+    assert standin.call(*words)[0] == 0
+    os.kill(pid, signal.SIGCONT)
+    out, err = first.communicate(b'end0\n', timeout=60)
+    assert first.returncode == 1 and b'brief is not the prepared one' in err and b'step_start' not in out
+    assert_gone(standin, job, 0)
+
+
+def test_a_job_folder_that_is_a_link_is_refused(standin):
+    job = standin.prepare(brief=b'end0\n')
+    real = standin.base / 'elsewhere'
+    (standin.jobs / job).rename(real)
+    (standin.jobs / job).symlink_to(real)
+    code, out, err = standin.call(*standin.run_words(job), stdin=b'end0\n')
+    assert code == 1 and not out and err.startswith('box: ') and not (real / 'relay').exists()
+    assert standin.call('sweep', '0')[0] == 0 and (real / 'meta.json').exists() and (standin.jobs / job).is_symlink()
+
+
+def test_a_terminal_as_stdin_does_not_stop_the_worker(standin):
+    """The client's terminal is the launcher's stdin, and the brief is typed there. The worker reads it from a session of its
+    own: as a background group of that terminal it would be stopped at its first read."""
+    import fcntl
+    import pty
+    import termios
+    job = standin.prepare(brief=b'end0\n')
+    keys, terminal = pty.openpty()
+    launcher = standin.start(*standin.run_words(job), stdin=terminal, start_new_session=True,
+                             preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(terminal)
+    try:
+        assert launcher.stdout.readline().startswith(b'READY')
+        os.write(keys, b'end0\n\x04')
+        launcher.communicate(timeout=20)
+    finally:
+        if launcher.poll() is None:  # stopped at the read: end the worker, and the launcher removes the job
+            os.kill(worker(launcher), signal.SIGKILL)
+            launcher.wait(30)
+        os.close(keys)
+    assert launcher.returncode == 0 and (standin.jobs / job / 'relay').is_dir() and not standin.boxes()
+
+
+WIDE = """import os, sys
+os.chdir(sys.argv[1])
+for at in range(int(sys.argv[2])):
+    os.mkdir('%0200d' % at)"""
+
+
+def test_a_wide_folder_goes_in_time(standin):
+    """Folders side by side, as a box makes them in seconds. Their removal must not take the square of their number."""
+    job = standin.prepare()
+    subprocess.run([sys.executable, '-c', WIDE, standin.jobs / job / 'out', '30000'], check=True)
+    start = time.time()
+    assert standin.call('sweep', '0')[0] == 0 and not left(standin) and time.time() - start < 15
+
+
+def test_sweep_fails_when_the_engine_cannot_be_started(standin):
+    """The host is at its limit of processes, so starting anything fails the way a busy claim does. It is no busy claim."""
+    standin.prepare()
+    text = (standin.install / 'box').read_text()
+    busy = "def busy(*_, **__):\n    raise BlockingIOError(11, os.strerror(11))\n\n\nsubprocess.Popen = subprocess.run = busy\nif __name__ == '__main__':"
+    (standin.install / 'box').write_text(text.replace("if __name__ == '__main__':", busy))
+    code, _, err = standin.call('sweep', '0')
+    assert code == 1 and err == 'box: box or job folder survived teardown\n' and len(left(standin)) == 1
 
 
 @pytest.mark.parametrize('phase', ['prepare', 'create'])
@@ -455,7 +613,6 @@ def test_a_stalled_child_is_ended_by_the_worker_when_the_launcher_is_killed(stan
 def test_a_stalled_child_goes_with_its_killed_wrapper(standin):
     """A hard kill of the process that carries the deadline: the worker ends the rest of that group and fails the job."""
     job, words, there = stalled(standin, 'prepare')
-    change(standin, 'LIMIT = 3', 'LIMIT = 1900')  # the deadline shall not be what ends it
     launcher = standin.start(*words)
     until(there)
     os.kill(worker(worker(launcher)), signal.SIGKILL)
@@ -465,23 +622,77 @@ def test_a_stalled_child_goes_with_its_killed_wrapper(standin):
     assert not processes(str(standin.source))
 
 
-def test_a_bound_child_ends_with_its_group_whatever_it_ignores():
-    """BOUND alone: the deadline, and a SIGTERM that it passes on and follows with SIGKILL."""
+DEAF = 'trap "" TERM; sleep 30 & '  # a shell and a helper that do not hear SIGTERM
+BOUND = [  # the deadline, the script, when SIGTERM comes, the least and the most seconds until the report or the end, the report
+    (1, DEAF + 'wait', None, 0.9, 4, b''),  # the deadline kills the whole group
+    (30, 'sleep 30 & wait', 0.5, 0, 4, b'-15'),  # SIGTERM is passed on
+    (30, DEAF + 'wait', 0.5, 5.4, 9, b''),  # and followed by SIGKILL five seconds later
+    (2, DEAF + 'wait', 1, 1.9, 3.5, b''),  # but never later than the deadline
+    (30, 'sleep 30 & exit 3', None, 0, 4, b'3'), (30, DEAF + 'exit 0', None, 0, 4, b'0'), (30, 'exit 7', None, 0, 4, b'7')]
+
+
+def bound(script, held, limit=30, parent=None):
+    """BOUND as the launcher starts it: the wrapper, and the pipe on which it reports the exit code of its command."""
+    said, say = os.pipe()
+    wrapped = [sys.executable, '-I', '-c', box_rig.load('box').BOUND, str(parent or os.getpid()), str(limit), 'shared', str(say), 'sh', '-c', script]
+    process = subprocess.Popen(wrapped, pass_fds=[held, say], process_group=0, stderr=subprocess.DEVNULL)
+    os.close(say)
+    return process, said
+
+
+@pytest.mark.parametrize('limit, script, term, least, most, report', BOUND, ids=[row[1] + ' ' + str(row[0]) for row in BOUND])
+def test_a_bound_child_reports_and_goes_with_its_group(limit, script, term, least, most, report):
+    """BOUND alone. It reports the exit code of its command and waits for its parent to kill the group, helpers and all.
+    Without a report it has killed the group itself: the pipe that every member holds has ended."""
+    holders, held = os.pipe()
+    start = time.time()
+    process, said = bound(script, held, limit)
+    os.close(held)
+    if term:
+        time.sleep(term)
+        process.terminate()
+    ready = select.select([said, holders], [], [], 20)[0]
+    assert least < time.time() - start < most and (os.read(said, 20) if said in ready else b'') == report
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)  # as its parent does
+    assert select.select([holders], [], [], 3)[0] and os.read(holders, 1) == b'' and process.wait() == -9
+    os.close(holders)
+    os.close(said)
+
+
+def test_a_child_of_the_launcher_has_the_exit_code_of_its_command_or_126():
+    """The engine says 1 for a box that is gone. A wrapper that could not run the engine, or was killed, must not say so."""
     box = box_rig.load('box')
-    for limit, script, act, least, most, code in ((1, 'trap "" TERM; sleep 30 & wait', None, 0.9, 4, -9),
-                                                  (30, 'sleep 30 & wait', signal.SIGTERM, 0, 4, 1),
-                                                  (30, 'trap "" TERM; sleep 30 & wait', signal.SIGTERM, 4.9, 9, -9),
-                                                  (30, 'exit 7', None, 0, 4, 1), (30, 'exit 0', None, 0, 4, 0)):
-        holders, held = os.pipe()
-        start = time.time()
-        process = subprocess.Popen([sys.executable, '-I', '-c', box.BOUND, str(limit), 'sh', '-c', script], pass_fds=[held], process_group=0)
-        os.close(held)
-        if act:
-            time.sleep(0.5)
-            process.send_signal(act)
-        assert os.read(holders, 1) == b'' and least < time.time() - start < most, script  # the group is gone, sleep too
-        assert process.wait() == code, script
-        os.close(holders)
+    quiet = {'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    assert [box.child(words, [], **quiet).returncode for words in (('sh', '-c', 'exit 1'), ('true',), ('/no/such/command',), ('sh', '-c', 'kill -9 $PPID'))] == [1, 0, 126, 126]
+    held = os.open(os.devnull, os.O_RDONLY)
+    for share, sees in (('shared', 0), ('apart', 1)):  # the command looks for the descriptor of the claim
+        assert box.child(('sh', '-c', f'test -e /proc/self/fd/{held}'), [held], share=share).returncode == sees
+    os.close(held)
+
+
+MIDDLE = """import os, subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+import test_box
+test_box.bound(sys.argv[3], int(sys.argv[2]))
+print(flush=True)
+time.sleep(60)"""
+
+
+@pytest.mark.parametrize('script, least, most', [('sleep 30 & wait', 0, 3), ('sleep 30 & exit 0', 0, 3), (DEAF + 'wait', 4.9, 9)])
+def test_a_bound_child_ends_when_its_parent_is_lost(script, least, most):
+    """The kernel sends the wrapper a SIGTERM when its parent is gone, however that came. A command that has ended by
+    then, or ends on that signal, leaves nothing to wait for: its helpers go at once."""
+    holders, held = os.pipe()
+    parent = subprocess.Popen([sys.executable, '-c', MIDDLE, os.path.dirname(__file__), str(held), script], pass_fds=[held], stdout=subprocess.PIPE)
+    os.close(held)
+    parent.stdout.readline()
+    time.sleep(0.5)  # the wrapper has set itself up, and a command that ends at once has ended
+    start = time.time()
+    parent.kill()
+    assert select.select([holders], [], [], 20)[0] and os.read(holders, 1) == b'' and least < time.time() - start < most
+    os.close(holders)
+    parent.wait()
 
 
 def running(rig, phase, words, there=None):
@@ -500,9 +711,10 @@ def running(rig, phase, words, there=None):
     return launcher
 
 
-@pytest.mark.parametrize('phase', ['born', 'prepare', 'create', 'ready', 'running', 'kept'])
+@pytest.mark.parametrize('phase', ['born', 'prepare', 'create', 'deaf create', 'ready', 'running', 'kept'])
 def test_the_launcher_removes_the_job_of_a_lost_worker(standin, phase):
-    """The launcher holds the claim too. It waits for what the worker started, removes the box and the folder and fails."""
+    """The launcher holds the claim too. It waits until what the worker started is gone, removes the box and the folder and
+    fails. An engine call that does not hear the SIGTERM can still add its box in its last five seconds: that box goes too."""
     if phase in ('born', 'kept'):
         job, *words = standin.words()
         stopped = pause(standin, BORN if phase == 'born' else KEPT, phase == 'born')
@@ -513,15 +725,16 @@ def test_the_launcher_removes_the_job_of_a_lost_worker(standin, phase):
         else:
             job, *words = standin.words('builder', b'RUN:slow')
             assert standin.call(*words)[0] == 0
-            words, there = standin.run_words(job), (standin.base / 'fake/creating').exists if phase == 'create' else None
-        launcher = running(standin, phase, words, there)
+            words, there = standin.run_words(job), (standin.base / 'fake/creating').exists if 'create' in phase else None
+            standin.env.update(TOUGH='1' if phase == 'deaf create' else '')
+        launcher = running(standin, phase.split()[-1], words, there)
         victim = worker(launcher)
     os.kill(victim, signal.SIGKILL)
     _, err = launcher.communicate(timeout=30)
     assert launcher.returncode == 1 and err.decode().endswith('box: worker was lost\n'), err
     assert_gone(standin, job, 5)
     assert not processes(str(standin.source))  # the other end of a fetch
-    assert (standin.base / 'fake/made').exists() == (phase in ('create', 'ready', 'running'))  # it waited for the engine call
+    assert (standin.base / 'fake/made').exists() == (phase in ('deaf create', 'ready', 'running'))
 
 
 def strike(how, pid, client):
@@ -592,7 +805,7 @@ def test_a_working_job_is_left_alone_by_a_second_prepare_and_by_sweep(standin):
     assert launcher.wait(60) == 0 and (standin.jobs / job / 'meta.json').exists()
 
 
-COMMIT_HOW = ['SIGTERM', 'SIGHUP', 'SIGTERM to the worker', 'client loss', 'hard kill', 'worker kill', 'both kill']
+COMMIT_HOW = ['SIGTERM', 'SIGHUP', 'SIGTERM to the worker', 'reader closed', 'client killed', 'hard kill', 'worker kill', 'both kill']
 
 
 @pytest.mark.parametrize('verb', ['prepare', 'run'])
@@ -621,22 +834,42 @@ def test_the_commit_is_one_look(standin, verb, how, side):
         assert masks and all(mask >> signal.SIGTERM - 1 & mask >> signal.SIGHUP - 1 & 1 for mask in masks)
     if side == 'after':  # between the commit and the exit the name is still held
         assert standin.call('sweep', '0')[0] == 0 and standin.call(*again)[0] == 1 and (standin.jobs / job / 'meta.json').exists()
-    if how == 'client loss':
-        lose(client)
+    if how == 'reader closed':  # the two ways to lose a client, one at a time
+        client.stdout.close()
+    elif how == 'client killed':
+        client.kill()
     else:
-        for victim in [pid] * ('worker' in how or 'both' in how) + [launcher] * ('worker' not in how):
+        for victim in [launcher] * ('worker' not in how) + [pid] * ('worker' in how or 'both' in how):
             os.kill(victim, signal.SIGKILL if 'kill' in how else getattr(signal, how.split()[0]))
     time.sleep(0.3)  # the launcher has noted its signal by then
-    with contextlib.suppress(ProcessLookupError):  # the kernel itself continues a stopped worker whose launcher is killed
+    with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGCONT)
     code = client.wait(60)
     kept = side == 'after' and how != 'worker kill'
-    if how != 'client loss':  # the client's own exit code is the launcher's
+    if how != 'client killed':  # the client's own exit code is the launcher's
         assert code == (247 if how in ('hard kill', 'both kill') else 0 if kept else 1)
     until(lambda: not processes(job))
     assert not standin.boxes() and [p.name for p in left(standin)] == [job] * (kept or how == 'both kill')
     assert not kept or ((standin.jobs / job / 'meta.json').exists() and (standin.jobs / job / 'relay').is_dir() == (verb == 'run'))
     assert standin.call('sweep', '0')[0] == 0 and not left(standin)  # a kept job that nobody collects goes to the sweep
+
+
+@pytest.mark.parametrize('verb', ['prepare', 'run'])
+def test_a_lost_launcher_is_seen_while_its_client_lives(standin, verb):
+    """Nothing but the launcher goes: its client stays, and so does the reader of its stdout."""
+    job, *words = standin.words('builder', b'end0\n')
+    if verb == 'run':
+        assert standin.call(*words)[0] == 0
+        words = standin.run_words(job)
+    stopped = pause(standin, COMMIT)
+    launcher = standin.start(*words)
+    launcher.stdin.write(b'end0\n')
+    launcher.stdin.close()
+    pid = stopped()
+    launcher.kill()
+    launcher.wait()
+    os.kill(pid, signal.SIGCONT)
+    assert_gone(standin, job, 10)
 
 
 @pytest.mark.parametrize('verb', ['prepare', 'run'])
@@ -667,7 +900,7 @@ def test_the_exit_status_and_the_disk_agree_whenever_a_signal_comes(standin, ver
     assert 0 in seen and len(seen) > 1, seen  # both sides of the commit were met
 
 
-SWEEP_CHOSEN, SWEEP_HOLDS = 'with open(claim(root.name)):', 'left |= old(root)'
+SWEEP_CHOSEN, SWEEP_HOLDS = 'claimed = claim(root.name)', 'left |= old(root)'
 
 
 @pytest.mark.parametrize('then', ['idle', 'running'])
@@ -869,7 +1102,7 @@ def test_sweep_leaves_a_running_job_however_old_it_looks(engine):
 def test_sweep_does_not_even_claim_a_young_job(standin):
     """So an hourly sweep never stands in the way of a run that comes while it looks."""
     job = standin.prepare()
-    pause(standin, SWEEP_HOLDS)
+    pause(standin, SWEEP_HOLDS, stop=False)  # only a mark: a stop would hang a sweep that got there
     assert standin.call('sweep')[0] == 0 and not (standin.base / 'paused').exists() and (standin.jobs / job / 'meta.json').exists()
 
 
@@ -883,7 +1116,7 @@ def test_sweep_goes_on_when_the_engine_cannot_be_called(standin):
 
 def test_a_job_that_will_not_go_does_not_stop_the_sweep(standin):
     """Sweep takes the jobs in the order of their names. The box of the second one will not go: the rest goes all the same."""
-    closed, stuck, *others = (standin.prepare(job=digit * 32) for digit in '1234')
+    closed, stuck, *others = (standin.prepare(job=digit + secrets.token_hex(16)[1:]) for digit in '1234')  # in this order
     (standin.jobs / closed).chmod(0)
     standin.env['STUCK'] = 'seat-' + stuck
     (standin.base / 'fake' / ('seat-' + stuck)).touch()

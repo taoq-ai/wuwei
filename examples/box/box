@@ -13,17 +13,32 @@ SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGALRM)
 LIMIT = 1900  # seconds any launcher lives; the box itself stops at 1,800
 install = Path(__file__).resolve().parent
 CLIENT = os.getppid()
-FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 EVENTS = select.poll()  # what ends a job early: a signal, a gone reader of stdout, a gone client, and for the worker a gone launcher
 ENGINE = {'CONTAINERS_CONF': '/dev/null', 'CONTAINERS_CONF_OVERRIDE': '/dev/null'}  # no implicit mounts or settings
 
-# The leader of a process group runs one command. SIGTERM is passed on to the group, and SIGKILL follows five seconds later.
-# At the deadline SIGKILL comes at once. Nobody else has to be alive for that, and no tool of the host is involved.
-BOUND = """import os, signal, subprocess, sys
-signal.signal(signal.SIGALRM, lambda *_: os.killpg(0, signal.SIGKILL))
-signal.signal(signal.SIGTERM, lambda *_: (signal.signal(signal.SIGTERM, signal.SIG_IGN), os.killpg(0, signal.SIGTERM), signal.alarm(5)))
-signal.alarm(int(sys.argv[1]))
-sys.exit(bool(subprocess.call(sys.argv[2:], close_fds=False)))"""
+# The leader of a process group runs one command and answers for the whole group. SIGTERM goes on to the group, and the
+# kernel sends it too when the parent is lost. SIGKILL follows five seconds later or at the deadline, whichever is first.
+# The wrapper never ends by itself: it reports the exit code of its command and waits, and its parent kills the whole
+# group. A lost parent, a SIGTERM or the deadline make the wrapper do that. No tool of the host is involved.
+BOUND = """import ctypes, os, signal, subprocess, sys
+kill = lambda *_: os.killpg(0, signal.SIGKILL)
+def end(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.killpg(0, signal.SIGTERM)
+    signal.setitimer(signal.ITIMER_REAL, min(5, signal.getitimer(signal.ITIMER_REAL)[0] or 5))
+sys.excepthook = kill
+signal.signal(signal.SIGALRM, kill)
+signal.signal(signal.SIGTERM, end)
+signal.setitimer(signal.ITIMER_REAL, int(sys.argv[2]))
+ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+if os.getppid() != int(sys.argv[1]):
+    kill()
+code = subprocess.call(sys.argv[5:], close_fds=sys.argv[3] == 'apart')
+signal.signal(signal.SIGTERM, kill)
+os.write(int(sys.argv[4]), b'%d' % code)
+while os.getppid() == int(sys.argv[1]):
+    signal.pause()
+kill()"""
 
 ENTRY = """
 set -eu
@@ -52,55 +67,60 @@ def stop(reason):
     sys.exit('box: ' + reason)
 
 
-def podman(*words):
-    return subprocess.run(('podman',) + words, env={**os.environ, **ENGINE}, stdout=subprocess.DEVNULL, timeout=120)
+def watch():
+    """The one look at everything that ends a job early. The last look of a job is its commit."""
+    if EVENTS.poll(0):
+        stop('ended by a signal or a lost client')
 
 
-def unbox(name):
-    """Remove the box. True when the engine says that it is gone."""
-    podman('rm', '--ignore', '--force', '--time=0', name)
-    return podman('container', 'exists', name).returncode == 1
-
-
-def clear(top):
-    """Remove a folder that a box or a reviewed commit filled: any depth, any length of path, closed folders. One level at
-    a time through a descriptor, so it follows no link, never recurses and needs no tool of the host."""
-    here, names, name = os.open(top.parent, FOLDER), [], top.name
+def child(words, held, limit=120, end=None, share='shared', **options):
+    """Run a command the only way this launcher runs one: under BOUND, which has the claim in its hands and shares it with
+    the command unless that is to stay apart. With end, a signal or a lost client stops the wait and sends end to the
+    group. When the wrapper has reported or is gone, its whole group is killed. Returns the process with the exit code of
+    the command, or 126 when there is none."""
+    said, say = os.pipe()
+    wrapped = (sys.executable, '-I', '-c', BOUND, str(os.getpid()), str(limit), share, str(say)) + words
+    process = subprocess.Popen(wrapped, pass_fds=[*held, say], process_group=0, **options)
+    os.close(say)
+    over = [said, os.pidfd_open(process.pid)]  # the report of the wrapper, and its end without one
     try:
-        while True:
-            if name == '..':  # up: the folder below is empty
-                there = os.open(name, FOLDER, dir_fd=here)
-            else:  # down, whatever its mode is: a link gets no new mode and is not opened
-                names.append(name)
-                path = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=here)
-                try:
-                    os.chmod('/proc/self/fd/%d' % path, 0o700)
-                    there = os.open('.', FOLDER, dir_fd=path)
-                finally:
-                    os.close(path)
-            os.close(here)
-            here = there
-            if name == '..':
-                os.rmdir(names.pop(), dir_fd=here)
-                if not names:
-                    return
-            name = '..'
-            with os.scandir(here) as entries:
-                for entry in entries:
-                    if entry.is_dir(follow_symlinks=False):
-                        name = entry.name
-                        break
-                    os.unlink(entry.name, dir_fd=here)
+        while not select.select(over, [], [], 0.2)[0]:
+            if end:
+                watch()
     finally:
-        os.close(here)
+        with contextlib.suppress(ProcessLookupError):
+            if end and not select.select(over, [], [], 0)[0]:
+                os.killpg(process.pid, end)
+            select.select(over, [], [])
+            os.killpg(process.pid, signal.SIGKILL)  # the wrapper is there or not yet reaped, so this is its group
+        code = os.read(said, 20) if select.select([said], [], [], 0)[0] else b''
+        for item in over:
+            os.close(item)
+        process.wait()
+    process.returncode = int(code or 126)
+    return process
 
 
-def remove(root, boxed):
+def podman(held, *words, **options):
+    return child(('podman',) + words, held, **{'env': {**os.environ, **ENGINE}, 'stdout': subprocess.DEVNULL, **options})
+
+
+def unbox(name, held):
+    """Remove the box. True when the engine says that it is gone."""
+    podman(held, 'rm', '--ignore', '--force', '--time=0', name)
+    return podman(held, 'container', 'exists', name).returncode == 1
+
+
+def remove(root, held, boxed=True):
     """The box first and the folder last, so that a sweep still finds what is left. True when both are gone."""
-    if boxed and not unbox('seat-' + root.name):
+    if boxed and not unbox('seat-' + root.name, held):
         return False
-    with contextlib.suppress(FileNotFoundError):
-        clear(root)
+    # a box may have left closed folders and any depth, width or length of path. find opens each closed folder before it
+    # goes in, and neither tool follows a link. rm comes once more for a file that the relay's thread wrote meanwhile
+    opened = ('find', root, '-type', 'd', '!', '-perm', '-u=rwx', '-execdir', 'chmod', 'u+rwx', '{}', ';')
+    for words in (opened, ('rm', '-rf', root), ('rm', '-rf', root)):
+        if os.path.lexists(root):
+            child(words, held, LIMIT, env={'PATH': '/usr/bin:/bin'}, stderr=subprocess.DEVNULL)
     return not os.path.lexists(root)
 
 
@@ -117,35 +137,6 @@ def arm():
         EVENTS.register(item, mask)
 
 
-def watch():
-    """The one look at everything that ends a job early. The last look of a job is its commit."""
-    if EVENTS.poll(0):
-        stop('ended by a signal or a lost client')
-
-
-def attend(process, bound=False):
-    """The exit code of a child. A signal or a lost client ends the child first, and a bound one with its whole group."""
-    try:
-        while True:
-            watch()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                return process.wait(0.2)
-    finally:
-        if bound:
-            process.terminate()
-            if process.wait() < 0:  # killed, perhaps alone: end what is left of its group
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-        process.kill()
-
-
-def slow(words, held, limit=LIMIT, **options):
-    """Run a child that can add to the job. It holds the claim, and BOUND ends it and its helpers when nobody else is left to."""
-    process = subprocess.Popen((sys.executable, '-I', '-c', BOUND, str(limit)) + words, pass_fds=held, process_group=0, **options)
-    attend(process, True)
-    return process
-
-
 def claim(job):
     """Take a job by its name, so before its folder exists and until it is gone: a lock on one byte of the file .lock in the
     jobs folder. It belongs to the open file, so the worker and every child that inherits the descriptor hold it too, and
@@ -159,30 +150,35 @@ def claim(job):
     return lock
 
 
-@contextlib.contextmanager
-def guarded(root, fresh):
-    """One job from its claim to its commit. The launcher claims the name and sees that fresh is not there yet, so what
-    appears there is this job's. Then it forks. The body runs in a worker in its own process group, and the launcher only
-    waits and passes the worker's exit code on. The commit is the worker's last look at EVENTS: until then every end
-    removes the box and the job folder and is no success, and after it nothing removes them. Either process removes the
-    job when the other is lost. Yields the descriptors that a child must inherit while it can add something to the job."""
+def take(root, fresh):
+    """Claim a job by its name and see that fresh is not there yet, so what appears there is this job's. Whatever the
+    caller reads of the job from here on cannot change hands. A refusal changes nothing."""
     arm()
     try:
         lock = claim(root.name)
-        if os.path.lexists(fresh) or not fresh.parent.is_dir():
+        if os.path.lexists(fresh) or root.is_symlink() or not fresh.parent.is_dir():
             raise FileExistsError
     except (BlockingIOError, FileExistsError):
         stop('job folder is missing, in use or was used before')
+    return lock
+
+
+@contextlib.contextmanager
+def guarded(root, fresh, lock):
+    """One job from its fork to its commit. The body runs in a worker in a session of its own, and the launcher only waits
+    and passes the worker's exit code on. The commit is the worker's last look at EVENTS: until then every end removes the
+    box and the job folder and is no success, and after it nothing removes them. Either process removes the job when the
+    other is lost. Yields the descriptors that every child inherits: the claim, and the pipe the launcher waits on."""
     gone, hold = os.pipe()  # gone ends when hold is closed in the worker and in every child that got it
     launcher = os.pidfd_open(os.getpid())
     if worker := os.fork():
         os.close(hold)
         code = os.waitstatus_to_exitcode(os.waitpid(worker, 0)[1])
-        if code < 0:  # the worker was lost. What it started ends by itself, at its deadline at the latest
+        if code < 0:  # the worker was lost. The kernel tells its children, and each ends with its group
             os.read(gone, 1)
-            stop('worker was lost' if remove(root, fresh != root) else 'box or job folder survived teardown')
+            stop('worker was lost' if remove(root, [lock], fresh != root) else 'box or job folder survived teardown')
         os._exit(code)
-    os.setpgid(0, 0)  # a kill of the launcher's group must miss the worker
+    os.setsid()  # a kill of the launcher's group must miss the worker, and a terminal on stdin must not stop it
     EVENTS.register(launcher, select.POLLIN)
     kept = False
     try:
@@ -195,11 +191,8 @@ def guarded(root, fresh):
         watch()  # the commit
         kept = True
     finally:
-        if not kept:
-            os.close(hold)
-            os.read(gone, 1)  # every child that could still add a file or the box is gone
-            if not remove(root, fresh != root):
-                stop('box or job folder survived teardown')
+        if not kept and not remove(root, [lock, hold], fresh != root):
+            stop('box or job folder survived teardown')
 
 
 def rules(role):  # the only tool list a config may carry
@@ -224,7 +217,7 @@ def prepare(job, role, repository, base, head, brief, config, data=None):
         fits = False
     if not fits:
         stop('config is not the profile for ' + role)
-    with guarded(root, root) as held:
+    with guarded(root, root, take(root, root)) as held:
         for name in ['input'] + ['out'] * (role == 'builder'):
             (root / name).mkdir()
         for source, name in ((config, 'config'), (data, 'input/data')):
@@ -237,7 +230,7 @@ def prepare(job, role, repository, base, head, brief, config, data=None):
 
         def git(*words):
             out = subprocess.PIPE if words[0] in ('rev-parse', 'remote') else subprocess.DEVNULL
-            process = slow(('git', '-C', clone) + words, held, env=env, stdout=out, text=True)
+            process = child(('git', '-C', clone) + words, held, LIMIT, signal.SIGTERM, env=env, stdout=out, text=True)
             if process.returncode:  # the arguments may name a private source
                 stop('git ' + words[0] + ' failed')
             return process.stdout.read().strip() if process.stdout else ''
@@ -331,8 +324,9 @@ def relay(root, cfg, model, key):
                 for line in response:
                     event = json.loads(line[5:]) if line.startswith(b'data:') and line[5:].lstrip()[:1] == b'{' else {}
                     choices = event.get('choices') or []
-                    if len(choices) > 1 or any(choice.get('index') for choice in choices) or ended and choices:
-                        raise ValueError('more than one answer')
+                    more = [delta for delta in (choice.get('delta') or {} for choice in choices) if delta.get('content') or delta.get('tool_calls')]
+                    if len(choices) > 1 or any(choice.get('index') for choice in choices) or ended and more:
+                        raise ValueError('more than one answer')  # OpenRouter's last chunk repeats the end with an empty delta
                     for choice in choices:
                         text += (choice.get('delta') or {}).get('content') or ''
                         ended |= choice.get('finish_reason') == 'stop'
@@ -367,8 +361,11 @@ def pinned(cfg):
 def run(job, profile, role, head, model):
     raw, root = (install / 'profile.json').read_bytes(), Path.cwd() / job
     cfg = json.loads(raw)
+    if not hexa(32, job):
+        stop('not the qualified profile or not the prepared job')
+    lock = take(root, root / 'relay')  # a job runs once, and what is read of it now is what runs
     try:
-        meta = json.loads((root / 'meta.json').read_bytes()) if hexa(32, job) else {}
+        meta = json.loads((root / 'meta.json').read_bytes())
         qualified = json.loads((install / 'qualified.json').read_bytes())
         key = (install / 'key').read_text().strip()
     except (OSError, ValueError) as error:
@@ -391,7 +388,7 @@ def run(job, profile, role, head, model):
                     'OPENCODE_DISABLE_FILEWATCHER=1', 'OPENCODE_DISABLE_MODELS_FETCH=1',
                     'OPENCODE_RIPGREP_PATH=/usr/bin/rg'):
         args += ['-e', setting]
-    with guarded(root, root / 'relay') as held:  # a job runs once
+    with guarded(root, root / 'relay', lock) as held:
         for folder in ['input', 'config', 'relay'] + ['out'] * (role == 'builder'):
             path = root / folder
             if not path.is_dir() or path.is_symlink() or path.parent.resolve() != root:
@@ -401,8 +398,7 @@ def run(job, profile, role, head, model):
             signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)  # the relay's thread inherits this: each signal goes to the thread that looks
             threading.Thread(target=server.serve_forever, daemon=True).start()
             signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
-            if slow(('podman', *args, '--entrypoint=/bin/sh', cfg['image'], '-c', ENTRY, 'seat', role, model), held, 120,
-                    env={**os.environ, **ENGINE}, stdout=subprocess.DEVNULL).returncode:
+            if podman(held, *args, '--entrypoint=/bin/sh', cfg['image'], '-c', ENTRY, 'seat', role, model, end=signal.SIGTERM).returncode:
                 stop('podman refused the box')
             print('READY', job, profile, name, flush=True)
             brief, more = b'', True
@@ -415,11 +411,12 @@ def run(job, profile, role, head, model):
             with tempfile.TemporaryFile(dir=root) as given:
                 given.write(brief)
                 given.seek(0)
-                code = attend(subprocess.Popen(('podman', 'start', '-a', '-i', name), stdin=given, env={**os.environ, **ENGINE}))
+                # apart: the engine's monitor would inherit the claim from its client and keep it while the box lives
+                code = podman(held, 'start', '-a', '-i', name, limit=LIMIT, end=signal.SIGKILL, share='apart', stdin=given, stdout=None).returncode
         (root / 'relay/model').unlink(missing_ok=True)
         if code:
             sys.exit(code)
-        if not unbox(name):
+        if not unbox(name, held):
             stop('box survived teardown')
 
 
@@ -435,12 +432,15 @@ def sweep(age='3600'):
         return stat.S_ISDIR(found.st_mode) and time.time() - found.st_mtime > limit
     for root in sorted(p for p in Path.cwd().iterdir() if hexa(32, p.name)):
         try:
-            if old(root):  # a young job is not even claimed, so a sweep never stands in the way of its run
-                with open(claim(root.name)):
-                    left |= old(root) and not remove(root, True)  # looked at again: it may have run in between
-        except BlockingIOError:  # in use
-            pass
-        except (OSError, subprocess.SubprocessError):
+            if not old(root):  # a young job is not even claimed, so a sweep never stands in the way of its run
+                continue
+            try:
+                claimed = claim(root.name)
+            except BlockingIOError:  # in use, and only the claim can say so
+                continue
+            with open(claimed):
+                left |= old(root) and not remove(root, [claimed])  # looked at again: it may have run in between
+        except OSError:
             left = True
     if left:
         stop('box or job folder survived teardown')

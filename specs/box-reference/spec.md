@@ -20,14 +20,15 @@ The acceptance scenarios, restated:
    pinned one are out of reach. For each there is a control that shows the same probe works where it should.
 3. The launcher gets SIGTERM, SIGHUP or SIGKILL, or its client disappears, while it prepares, creates, waits, runs or
    finishes. No box, relay process, socket or job folder is left. When the launcher and its worker are lost together,
-   `box sweep` removes the rest on its next hourly turn.
+   `box sweep` removes the rest on the first hourly turn that finds the folder untouched for an hour, so after up to
+   about two hours.
 4. With a spend-capped OpenRouter key the qualification command completes one builder and one gate, finds the key in
    no output and no file of the box, and writes the file. This one waits for the owner's key.
 
 ## How this fails
 
 1. The launcher is killed while Podman still creates the container, so the container appears after the cleanup. The
-   worker ends the engine call, waits until its whole process group is gone and removes the folder last.
+   worker ends the engine call and kills its whole process group, and the folder goes last.
 2. The model provider changes its request or answer format, and every call gets 403 or the final digest is missing.
    Both end the run without a verdict. The recorded client request in `tests/fixtures/box/` shows which side moved.
 3. The account's own settings weaken the policy: Safety Retention, default plugins, logging. The relay cannot see
@@ -40,7 +41,8 @@ The acceptance scenarios, restated:
 - Q: What stays after a clean end? A: the job folder, because the planner collects `final` and the bundle from it.
   After any other end nothing stays.
 - Q: Which provider? A: OpenRouter only. The policy check and the qualification use its fields and routes.
-- Q: What if the launcher and its worker die together? A: `box sweep` removes what is left, from a timer and at boot.
+- Q: What if the launcher and its worker die together? A: `box sweep` removes what is left once nothing has touched the
+  folder for an hour. It runs from an hourly timer and at boot.
 - Q: May a scripted run qualify a host? A: never. The endpoint must be openrouter.ai, with the system certificates.
 
 ## Requirements

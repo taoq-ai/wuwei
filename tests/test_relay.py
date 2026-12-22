@@ -155,7 +155,7 @@ def test_the_digest_is_of_the_exact_text_of_the_last_stop(relay):
 
 @pytest.mark.parametrize('raw', [
     events({'content': 'x'}, reason='length'), events({'content': 'x'}, reason='tool_calls'), events({'content': 'x'}, reason='error'),
-    events({'content': 'x'}).split(b'data: {"id": "gen-1", "object": "chat.completion.chunk", "created": 1, "model": "lab/scripted", "choices": [{"index": 0, "delta": {}')[0],
+    events({'content': 'x'}).split(b'data: {"id": "gen-1", "object": "chat.completion.chunk", "created": 1, "model": "lab/scripted", "choices": [{"index": 0, "delta": {"content": ""')[0],
     b'', b'data: [DONE]\n\n', b'data: {"error": {"code": 502, "message": "x"}, "choices": []}\n\n', b'data: {broken\n\n' + events({'content': 'x'})])
 def test_no_digest_without_a_complete_stop(relay, raw):
     relay.model.raw = raw
@@ -163,12 +163,26 @@ def test_no_digest_without_a_complete_stop(relay, raw):
     assert final(relay) is None
 
 
+CALL = b'data: ' + json.dumps({'choices': [{'index': 0, 'delta': {'tool_calls': [{'index': 0, 'id': 'c', 'type': 'function', 'function': {
+    'name': 'shell', 'arguments': '{}'}}]}, 'finish_reason': 'tool_calls'}]}).encode() + b'\n\n'
+
+
+def test_the_last_chunk_of_a_stream_is_no_second_answer(relay):
+    """OpenRouter repeats the finish in its usage chunk, with an empty delta. That chunk, the route and [DONE] pass."""
+    relay.model.raw = events({'content': 'whole'})
+    last = json.loads(relay.model.raw.split(b'data: ')[-2])
+    assert last['choices'][0]['finish_reason'] == 'stop' and last['choices'][0]['delta']['content'] == '' and 'usage' in last
+    status, answer = relay(RECORDED)
+    assert status == 200 and answer.endswith(b'data: [DONE]\n\n') and b'"usage"' in answer and final(relay) == sha(b'whole')
+    assert len(json.loads((relay.root / 'route').read_text())) == 1
+
+
 def choices(*pairs):
     return b'data: ' + json.dumps({'choices': [{'index': at, 'delta': {'content': text}, 'finish_reason': 'stop'} for at, text in pairs]}).encode() + b'\n\n'
 
 
 @pytest.mark.parametrize('raw', [choices((0, 'A'), (1, 'B')), choices((0, 'A')) + choices((1, 'B')), choices((1, 'B')), choices((0, 'A'), (0, 'B')),
-                                 choices((0, 'A')) + choices((0, 'B'))])
+                                 choices((0, 'A')) + choices((0, 'B')), choices((0, 'A')) + CALL])
 def test_an_answer_with_more_than_one_choice_has_no_digest(relay, raw, capfd):
     relay.model.raw = raw
     relay(RECORDED)

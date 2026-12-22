@@ -15,6 +15,7 @@
 - [x] T013 [B1b] No digest for an answer with several choices, one route line per answer
 - [x] T014 [B1d] Qualification: a suite that nothing inherited can narrow, complete scans, a route per answer
 - [x] T015 [B1c] One process shape for that rule, in place of the guardian: a claim by name, a worker that does the work, one look as the commit, deadlines on children, removal by a walk of its own
+- [x] T016 [B1c] One bounded path for every child, the prepared job read under the claim, the folder removed by find and rm, the documented last chunk of a stream
 
 The live qualification run is not a task of this change: it needs the owner's key. It stays open in the
 [release checks](../harness-adapters/tasks.md#live-provider-and-full-item).

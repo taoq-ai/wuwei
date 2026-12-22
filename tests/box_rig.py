@@ -119,12 +119,14 @@ class Model:
 
 
 def events(*deltas, reason='stop'):
-    """An OpenRouter stream: a keep-alive comment, the deltas, the finish and the routing record."""
+    """An OpenRouter stream: a keep-alive comment, the deltas, the finish, and the last chunk as its documentation gives
+    it (streaming, "The final usage chunk"): one choice with an empty delta that repeats the finish, the usage and the route."""
     route = {'requested': 'lab/scripted', 'attempt': 1,
              'endpoints': {'total': 1, 'available': [{'provider': 'Lab', 'model': 'lab/scripted', 'selected': True}]}}
+    last = {'index': 0, 'delta': {'content': '', 'role': 'assistant'}, 'finish_reason': reason, 'native_finish_reason': reason}
     rows = [{'choices': [{'index': 0, 'delta': {'role': 'assistant', **delta}, 'finish_reason': None}]} for delta in deltas]
-    rows += [{'choices': [{'index': 0, 'delta': {}, 'finish_reason': reason}]},
-             {'choices': [], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}, 'openrouter_metadata': route}]
+    rows += [{'choices': [last]},
+             {'choices': [last], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}, 'openrouter_metadata': route}]
     base = {'id': 'gen-1', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'lab/scripted'}
     return b': OPENROUTER PROCESSING\n\n' + b''.join(
         b'data: ' + json.dumps({**base, **row}).encode() + b'\n\n' for row in rows) + b'data: [DONE]\n\n'
