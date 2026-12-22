@@ -211,7 +211,8 @@ and null. Preserve `data.session` and item host fields for their existing meanin
 Use the pair for session-local lookups, reminder state and report delivery.
 Keep the validated identity for the whole CLI invocation, including watch writes.
 Keep shared plan locks, lane ownership and cross-session duplicate checks global.
-Leave legacy rows unchanged and ineligible as liveness proof. `wuwei verify`
+During upgrades, untagged rows count as held or active by session ID for Claude Code and Codex so ongoing work stays protected. They never establish OpenCode activity.
+Leave those rows unchanged. `wuwei verify`
 still checks previous hashes and row digests per clone, including new tags.
 It cannot prove identity, missing events, uninterrupted enforcement or verdict
 validity. Evidence still rechecks the head and file.

@@ -343,7 +343,7 @@ def test_a_dead_stopped_or_unconfirmed_seat_never_counts_as_running(root, fake, 
     seat(root, 'shepherd', session='s2', agent='a4')  # this session's seat from yesterday
     monkeypatch.setattr(ws, 'now', lambda: now)
     assert team(root) == [SHEPHERD, GATES]
-    ws.record(root, 'seat.started', {'role': 'shepherd', 'agent': 'a5'})  # a launch whose payload named no session
+    hook.handle(root, 'PostToolUse', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'shepherd'}, 'tool_response': {'agentId': 'a5'}})
     monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
     assert team(root) == [SHEPHERD, GATES]  # a seat with no session counts in no session
 
@@ -709,3 +709,11 @@ def test_the_team_row_names_work_over_the_wip_limit_and_seats_over_the_ceiling(r
     assert [g['actionable'] for r in board.compute(root) if r['item'] == 'team' for g in r['gaps']] == [True, False]  # another session cannot stop these seats
     (root / ws.DIR / 'standards.md').write_text('Seat ceiling: 9\nWIP limit: 5\n')
     assert team(root) == []
+
+
+def test_hosted_builder_ceiling(root, fake):
+    open_prs(root, fake)
+    plan.mark(root, 'I-2', 'open', '', host='session', session='s')
+    for n in range(8):
+        conftest.claude_record(root, 'seat.started', {'session': 's', 'agent': str(n)})
+    assert 'over the ceiling' in str(team(root))

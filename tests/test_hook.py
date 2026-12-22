@@ -3195,7 +3195,8 @@ def test_confirming_answers_never_deletes_through_a_linked_cache_folder(root, tm
     outside = tmp_path_factory.mktemp('outside')
     (outside / 'answer-claude-s--1.json').write_text(json.dumps({'id': 'x', 'path': None, 'questions': ['q']}))
     (root / ws.DIR / 'cache').symlink_to(outside, target_is_directory=True)
-    assert hook._confirm(root, {'session_id': 's'}, final) == []
+    with ws.calling(('claude', 's')):
+        assert hook._confirm(root, final) == []
     assert [p.name for p in outside.iterdir()] == ['answer-claude-s--1.json']
 
 
@@ -3626,31 +3627,181 @@ def test_seat_scratch_preserves_prior_note(root):
 
 def test_planner_reminders_are_local_to_the_event_host(root, fake):
     plan_one(root)
-    for host in ('claude', 'codex', 'opencode'):
-        event = dict(host=host, session_id='same', cwd=str(root))
+    for fields in ({}, {'turn_id': 't'}):
+        event = dict(fields, host='opencode', session_id='same', cwd=str(root))
         assert hook.handle(root, 'Stop', event) is None
         hook.handle(root, 'PostToolUse', dict(event, tool_name='Bash', tool_input={'command': 'wuwei plan pass'}))
         assert hook.handle(root, 'Stop', event)['decision'] == 'block'
-    assert [r['host'] for r in ws.rows(root, 'stop.reminded')] == ['claude', 'codex', 'opencode']
+    assert [r['host'] for r in ws.rows(root, 'stop.reminded')] == ['claude', 'codex']
 
 
 def test_only_the_originating_host_receives_a_report(root):
     event = dict(session_id='same', tool_name='Read', tool_input={})
-    hook._keep_report(root, dict(event, agent_id='a'), 'lead', 'kept text')
-    assert hook.handle(root, 'PreToolUse', dict(event, host='codex')) is None
-    assert 'kept text' in str(hook.handle(root, 'PreToolUse', dict(event, host='claude')))
+    with ws.calling(('claude', 'same')):
+        hook._keep_report(root, dict(event, agent_id='a'), 'lead', 'kept text')
+    assert hook.handle(root, 'PreToolUse', dict(event, turn_id='t')) is None
+    assert 'kept text' in str(hook.handle(root, 'PreToolUse', dict(event, host='codex')))
 
 
 def test_seat_stop_matches_the_host(root):
-    for host in ('claude', 'codex'):
-        hook.handle(root, 'PostToolUse', dict(host=host, session_id='same', tool_name='Agent',
+    for fields in ({}, {'turn_id': 't'}):
+        hook.handle(root, 'PostToolUse', dict(fields, host='ignored', session_id='same', tool_name='Agent',
                     tool_input={'subagent_type': 'wuwei:builder'}, tool_response={'agentId': 'a'}))
-    hook.handle(root, 'SubagentStop', dict(host='codex', session_id='same', agent_id='a', agent_type='wuwei:builder'))
+    hook.handle(root, 'SubagentStop', dict(turn_id='t', session_id='same', agent_id='a', agent_type='wuwei:builder'))
     assert [s['host'] for s in board.running(root)] == ['claude']
 
 
 def test_native_hook_identity_uses_event_session(root, monkeypatch):
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'outer')
-    for fields in ({'turn_id': 'turn'}, {}):
+    for fields in ({'turn_id': 'turn'}, {}, {'transcript_path': str(ws.SESSIONS / 'x')}):
         hook.handle(root, 'PreToolUse', dict(fields, session_id='inner', tool_name='Bash', tool_input={}))
-    assert [(r['host'], r['session']) for r in ws.rows(root, 'refused')] == [('codex', 'inner'), ('claude', 'inner')]
+    monkeypatch.setenv('CODEX_THREAD_ID', 'inner')
+    for fields in ({}, {'transcript_path': str(ws.PROJECTS / 'x')}):
+        hook.handle(root, 'PreToolUse', dict(fields, session_id='inner', tool_name='Bash', tool_input={}))
+    assert [r['host'] for r in ws.rows(root, 'refused')] == ['codex', 'claude', 'codex', 'codex', 'claude']
+    assert ws.caller() == ('opencode', 'outer')
+    assert ws.rows(root, 'refused')[0]['session'] == 'inner'
+
+
+def test_codex_resume_without_turn(root, fake, monkeypatch):
+    plan_one(root)
+    with ws.calling(('codex', 's1')):
+        ws.record(root, 'plan.session', {'session': 's1'})
+    monkeypatch.setenv('CODEX_HOME', str(root))
+    for path in (None, str(root / 'sessions/x')):
+        assert 'I-1' in session(root, source='resume', transcript_path=path, model='gpt-6')
+
+
+def test_unknown_has_no_local_state(root, fake):
+    plan_one(root)
+    plan_pass(root, ['bad'])
+    assert [(r['host'], r['session']) for r in ws.rows(root, 'plan.session')] == [('unknown', None)]
+    assert stop(root, session=['other'], planner=False) is None
+    with ws.calling(('unknown', None)):
+        hook._keep_report(root, {'agent_id': 'a'}, 'lead', 'unknown report')
+    assert not list((root / ws.DIR / 'reports').rglob('*.md'))
+    for _ in range(2):
+        assert 'PR standard' in str(hook.handle(root, 'PreToolUse', {'tool_name': 'Bash', 'tool_input': {'command': 'gh pr create --draft'}}))
+
+
+def test_upgrade_delivery(root, upgraded, fake):
+    installed(ASK, ASK_FLOW)
+    assert 'older report' in str(planner_read(root))
+    assert len(ws.rows(root, 'ruling')) == 1
+    assert all('unrecorded' not in line for line in ws.answers(root)[1])
+    assert not ws.verify(root)
+
+
+def test_upgrade_seat(root, upgraded, fake):
+    plan_one(root)
+    assert board.running(root)[0]['session'] == upgraded
+    event = {'session_id': 'other', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
+    assert 'held by session' in str(hook.handle(root, 'PreToolUse', event))
+    for host in ('claude', 'codex', 'opencode'):
+        with ws.calling((host, upgraded)):
+            assert hook.planner(root) == (host != 'opencode')
+    path = root / ws.DIR / 'verdicts/I-1/quality.md'
+    path.parent.mkdir(parents=True)
+    path.write_text(verdict_text())
+    hook.handle(root, 'SubagentStop', launched({'session_id': upgraded, 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
+                                               'last_assistant_message': f'Verdict file: {path}'}))
+    assert not board.running(root)
+    seat = ws.rows(root, 'attest')[0]['data']
+    assert (seat['model'], seat['effort']) == ('m', 'high')
+
+
+def test_ambiguous_upgrade(root, upgraded, fake):
+    installed(ASK, ASK_FLOW)
+    for host in ('claude', 'codex'):
+        with ws.calling((host, upgraded)):
+            ws.record(root, 'plan.session', {'session': upgraded})
+    assert 'older report' not in str(planner_read(root))
+    assert not ws.rows(root, 'prompt')
+    assert 'ambiguous' in str(board.compute(root))
+
+
+def test_answers_by_host(root):
+    payload = installed(ASK, ASK_FLOW[:1])
+    hosts = ('claude', 'codex', 'opencode')
+    for host in hosts:
+        with ws.calling((host, ASK['session_id'])):
+            hook._handle(root, 'PostToolUse', payload)
+    assert len(ws.answers(root)[1]) == 3
+    installed(ASK, ASK_FLOW)
+    for host in hosts:
+        with ws.calling((host, ASK['session_id'])):
+            hook._handle(root, 'PreToolUse', {'session_id': ASK['session_id'], 'tool_name': 'Read', 'tool_input': {}})
+    assert [r['host'] for r in ws.rows(root, 'prompt')] == list(hosts)
+
+
+def test_equal_ids_held_stop_and_ceiling(root, fake):
+    plan_one(root)
+    plan_pass(root)
+    with ws.calling(('codex', 's1')):
+        for n in range(8):
+            ws.record(root, 'seat.started', {'session': 's1', 'agent': str(n), 'item': 'I-1', 'role': 'builder'})
+    event = {'session_id': 's1', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
+    assert 'held by session' in str(hook.handle(root, 'PreToolUse', event))
+    assert 'held by session' in str(hook.handle(root, 'PreToolUse', dict(event, session_id=None)))
+    assert stop(root)['decision'] == 'block'
+    assert hook.handle(root, 'PreToolUse', dict(event, tool_input={'subagent_type': 'shepherd'})) is None
+    claude_record(root, 'seat.started', {'session': 's1', 'agent': 'b'})
+    assert 'over the ceiling' not in str(board.compute(root))
+    with ws.calling(('codex', 's1')):
+        ws.record(root, 'seat.started', {'session': 'other', 'agent': 'c'})
+    assert 'over the ceiling' in str(board.compute(root))
+
+
+def test_launch_and_notes_keys(root, fake):
+    write_plan(root, [{'id': 'I-1', 'title': 'change', 'tier': 'light', 'promise': 'Count', 'acceptance': ['returns 2']}])
+    p = json.loads((PAYLOADS / 'codex/native-spawn-agent-post.json').read_text())
+    hook.handle(root, 'PreToolUse', p)
+    write_plan(root, [])
+    hook.handle(root, 'PostToolUse', hook.codex(p))
+    assert ws.rows(root, 'seat.started')[0]['data']['item'] is None
+    for fields in ({}, {'turn_id': 't'}):
+        event = dict(fields, session_id='same', tool_name='Bash', tool_input={'command': 'gh pr create --draft'})
+        assert 'PR standard' in str(hook.handle(root, 'PreToolUse', event))
+        assert hook.handle(root, 'PreToolUse', event) is None
+
+
+def test_masked_session_sync(root, monkeypatch):
+    from wuwei import sync
+    secret = 'canary-session'
+    (root / ws.DIR / 'canary').write_text(secret)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', secret)
+    ws.record(root, 'test', {})
+    plan_pass(root, secret)
+    assert all(r['session'] == '***' for r in ws.ledger(root))
+    assert not sync._sendable(root)[1]
+    assert hook.planner(root)
+
+
+def test_invalid_ledger_host(root):
+    for host in ([], {}, 'other'):
+        with ws.calling((host, 's')):
+            ws.record(root, 'seat.started', {'session': 's', 'agent': 'a'})
+    assert not board.running(root)
+
+
+def test_codex_upgrade_stop(root, upgraded):
+    with ws.calling(('codex', upgraded)):
+        ws.record(root, 'seat.stopped', {'session': upgraded, 'agent': 'rev1'})
+    assert not board.running(root)
+
+
+def test_codex_upgrade_answer(root, upgraded):
+    installed(ASK, ASK_FLOW)
+    hook.handle(root, 'PreToolUse', {'session_id': upgraded, 'turn_id': 't', 'tool_name': 'Read'})
+    assert ws.rows(root, 'prompt')[0]['host'] == 'codex'
+    assert all('unrecorded' not in line for line in ws.answers(root)[1])
+
+
+def test_old_prompt_does_not_settle_another_hosts_answer(root, upgraded):
+    path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
+    with path.open('a') as out:
+        out.write(json.dumps({'kind': 'prompt', 'data': {'id': ASK['tool_use_id']}, 'ts': ws.now().isoformat()}) + '\n')
+    assert not ws.answers(root)[1]
+    with ws.calling(('opencode', upgraded)):
+        hook._handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
+    assert any(r.get('host') == 'opencode' for r in ws.rows(root, 'prompt'))

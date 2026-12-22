@@ -320,3 +320,10 @@ def test_feedback_is_deduplicated_within_each_host(root, fake, monkeypatch):
             env.setenv(marker, 'same')
             ws.record(root, 'seat.stopped', {'role': 'lead', 'agent': 'a', 'session': 'same', 'feedback': ['builder -: missing test']})
     assert 'Feedback: builder - 3.' in report.day(root)
+
+
+def test_feedback_uses_planner_session(root, fake):
+    for session in ('one', 'two'):
+        with ws.calling(('claude', session)):
+            ws.record(root, 'seat.stopped', {'role': 'lead', 'agent': 'a', 'session': 'other', 'feedback': ['builder -: missing test']})
+    assert 'Feedback: builder - 2.' in report.day(root)

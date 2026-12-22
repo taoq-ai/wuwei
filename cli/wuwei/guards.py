@@ -445,8 +445,9 @@ def gh_command(root, args, cwd, session, command=''):
         if found:
             return found
         key = f'notes-{session}'
-        if 'pr-standard' not in (ws.cache_get(root, key, 7 * 86400) or []):
-            ws.cache_put(root, key, ['pr-standard'])
+        if not session or 'pr-standard' not in (ws.cache_get(root, key, 7 * 86400) or []):
+            if session:
+                ws.cache_put(root, key, ['pr-standard'])
             return {'decision': 'note', 'reason': PR_STANDARD.read_text(encoding='utf-8').strip().replace('<version>', ws.version())}
 
 def create_door(root, repo, branch, base, text, act=OPEN, ref=''):

@@ -205,7 +205,7 @@ def _parse(text):
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict))):
+        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict), ('host', str))):
             rows.append(row)
     return rows
 def ledger(root):
@@ -255,15 +255,40 @@ def calling(identity):
         yield
     finally:
         CALLER.reset(token)
-def event_caller(payload):
+NATIVE = ('claude', 'codex')
+def event_caller(payload, event=None):
     session = payload.get('session_id')
-    native = 'turn_id' in payload or payload.get('tool_name') in ('apply_patch', 'spawn_agent', 'collaborationspawn_agent', 'request_user_input') or (
-        Path(str(payload.get('transcript_path'))).is_relative_to(SESSIONS) or str(payload.get('agent_id')).startswith('/root/') or session and session == os.getenv('CODEX_THREAD_ID'))
-    host = payload.get('host', 'codex' if native else 'claude')
-    return (host, session) if host in ('claude', 'codex', 'opencode') and isinstance(session, str) and session else ('unknown', None)
-def session_key(payload):
-    host, session = event_caller(payload)
-    return f'{host}-{session or ""}'
+    if not isinstance(session, str) or not session.strip():
+        return 'unknown', None
+    path = Path(str(payload.get('transcript_path')))
+    turn, agent = payload.get('turn_id'), payload.get('agent_id')
+    codex = isinstance(turn, str) and turn.strip() or isinstance(agent, str) and agent.startswith('/root/') or path.is_relative_to(SESSIONS)
+    if not path.is_relative_to(PROJECTS):
+        codex = codex or session == os.getenv('CODEX_THREAD_ID') or event == 'SessionStart' and (
+            payload.get('transcript_path', '') is None or os.getenv('CODEX_HOME') and path.is_relative_to(Path(os.environ['CODEX_HOME']) / 'sessions'))
+    codex = codex or payload.get('tool_name') in ('apply_patch', 'spawn_agent', 'collaborationspawn_agent', 'request_user_input')
+    return ('codex' if codex else 'claude'), session
+def session_key(payload=None):
+    host, session = CALLER.get() or (event_caller(payload) if payload else caller())
+    return f'{host}-{session}' if session else None
+def identity(row):
+    host, session = row.get('host'), row.get('session')
+    if host is None:  # Older rows have only data.session. Keep their work held across native upgrades.
+        host = 'codex' if caller()[0] == 'codex' else 'claude'
+    if 'host' not in row or host == 'cli':
+        session = row.get('data', {}).get('session')
+    return host, session if isinstance(session, str) else None
+def masked(root):
+    host, session = caller()
+    return host, session.replace(c, '***') if session and (c := canary(root)) else session
+def owns(root, row):
+    return bool(caller()[1]) and identity(row) == masked(root)
+def native_hosts(root):
+    hosts = {}
+    for r in ledger(root):
+        if r.get('host') in NATIVE and isinstance(s := r.get('session'), str):
+            hosts.setdefault(s, set()).add(r['host'])
+    return hosts
 
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
@@ -274,7 +299,9 @@ def record(root, kind, data):
         mine = _parse(handle.read())
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
                'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
-        row['host'], row['session'] = caller()
+        row['host'], row['session'] = masked(root)
+        if isinstance(data, dict) and isinstance(data.get('session'), str) and (secret := canary(root)):
+            row['data'] = dict(data, session=data['session'].replace(secret, '***'))
         row['hash'] = _digest(row)
         handle.write(json.dumps(row, sort_keys=True) + '\n')
     return row
@@ -300,13 +327,20 @@ def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done = {}, [], set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
-    recent = [(r.get('kind'), r.get('data') or {}, r.get('ts', '')) for r in ledger(root) if r.get('ts', '') >= since]
-    for kind, d, ts in reversed(recent):  # newest first: a later row with its id settles a pending answer
+    for row in reversed(ledger(root)):
+        kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
+        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
+            continue
+        key = (*identity(row), d.get('id'))
+        if 'host' not in row and d.get('path'):
+            session = Path(str(d['path'])).stem
+            if kind == 'answer.pending' and any((host, session, key[-1]) in done for host in NATIVE):
+                continue
         given = d['answers'] if kind == 'prompt' and isinstance(d.get('answers'), dict) else {}  # a ruling repeats its prompt row
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a} | found
-        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and d.get('id') not in done:
+        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and key not in done:
             left.append(f'{ts[:10]} unrecorded, ask again: {d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
-        done.add(d.get('id'))
+        done.add(key)
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

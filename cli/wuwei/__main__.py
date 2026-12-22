@@ -234,14 +234,14 @@ def cmd_idle(args):
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
-    sessions = {r['session'] for r in ws.ledger(root) if r.get('host') == 'claude' and isinstance(r.get('session'), str)
-                and (r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and (r.get('data') or {}).get('item')) and re.fullmatch(r'[\w-]+', r['session'], re.A)}  # hook.planner's sessions
+    sessions = {s for r in ws.ledger(root) for host, s in [ws.identity(r)] if ('host' not in r or host == 'claude') and s and re.fullmatch(r'[\w-]+', s, re.A)
+                and (r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and (r.get('data') or {}).get('item'))}
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
     said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
             and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
     if said and now - max(said) < IDLE:
         why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
-    unmeasured = [] if found else ['no planner session transcript readable: owner activity unmeasured']
+    unmeasured = [] if found and ws.caller()[0] in ('cli', 'claude') else ['no planner session transcript readable: owner activity unmeasured']
     if why:
         print('not idle:\n' + '\n'.join('- ' + w for w in why + unmeasured))
         return 1

@@ -56,8 +56,21 @@ def notice(row):  # the unknown-login row: no item and no PR, so no hook counts 
 def running(root, hours=6, hosted=False):
     """Live seats started within hours, unmatched by a stop for that session and identity. Sessionless stops close only non-path legacy ids; stale seats hold nothing (1180-probe).
     hosted adds the builder of each open --host session item with a recorded session: its record is the seat (builder-host). The hook's held check leaves it out, so gates launch here."""
-    gone, since = {(r.get('host'), str(r['data'].get('session') or ''), a) for k in ('seat.stopped', 'seat.unconfirmed') for r in ws.rows(root, k) if isinstance(a := r['data'].get('agent'), str)}, (ws.now() - datetime.timedelta(hours=hours)).isoformat(timespec='seconds')
-    return [dict(d, host=r['host']) for r in ws.rows(root, 'seat.started') if 'host' in r and r.get('ts', '') >= since and isinstance((d := r['data']).get('session'), str) and d['session'] and isinstance(a := d.get('agent'), str) and (r['host'], d['session'], a) not in gone and (a.startswith('/') or (r['host'], '', a) not in gone)] + [
+    gone = set()
+    for kind in ('seat.stopped', 'seat.unconfirmed'):
+        for r in ws.rows(root, kind):
+            host, session = ws.identity(r)
+            if isinstance(a := r['data'].get('agent'), str):
+                gone.update((h, session, a) for h in ([host] if 'host' in r else ws.NATIVE))
+    since = (ws.now() - datetime.timedelta(hours=hours)).isoformat(timespec='seconds')
+    live = []
+    for r in ws.rows(root, 'seat.started'):
+        host, session = ws.identity(r)
+        if host not in (*ws.NATIVE, 'opencode', 'cli') or not session or r.get('ts', '') < since or not isinstance(a := r['data'].get('agent'), str):
+            continue
+        if not any((h, session, a) in gone or not a.startswith('/') and (h, None, a) in gone for h in ([host] if 'host' in r else ws.NATIVE)):
+            live.append(dict(r['data'], host=host, session=session))
+    return live + [
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 def names(root, pr, repo):
@@ -133,12 +146,18 @@ def compute(root, everything=False, refs_only=False):
     out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
     out = answers + flow(root, out)  # owed replies stay first
     (busy, cap), live, prs = queue(root, out, open_items), running(root, hosted=True), [r for r in out if r['pr']]  # a duty's text moves only with its count, so a Stop reminds again only then
-    crowd, ceiling = max([[(t.get('host'), t['session']) for t in live].count((s.get('host'), s['session'])) for s in live], default=0), limit(root, 'Seat ceiling', 8)
+    crowd = max((sum(t['session'] == s['session'] and t.get('host', host) == host for t in live)
+                 for s in live for host in [s.get('host', 'claude')]), default=0)
+    ceiling = limit(root, 'Seat ceiling', 8)
     owed = any(any(evidence.GATES.search(g['text']) for g in r['gaps']) and not any(g['text'].startswith('CI failing') for g in r['gaps']) for r in prs)  # gates start at push (#1221)
     duties = [evidence.gap('orchestration: open PRs with no shepherd seat running')] * (len({r['pr'] for r in prs}) > 2 and 'shepherd' not in [s.get('role') for s in live]) + [
         evidence.gap('orchestration: gates owed with no gate seat running')] * (owed and not any(str(s.get('role')).startswith('sentinel-') for s in live)) + [
         evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap) + [
         evidence.gap(f'orchestration: {crowd} seats running, over the ceiling of {ceiling}', actionable=False)] * (crowd > ceiling)  # one session's seats; another cannot stop them
+    for session, hosts in ws.native_hosts(root).items():
+        if len(hosts) > 1 and re.fullmatch(r'[\w-]+', session) and (any((Path(root) / ws.DIR / 'reports/pending').glob(f'{session}--*.md')) or
+                any((Path(root) / ws.DIR / 'cache').glob(f'answer-{session}--*.json'))):
+            duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}', actionable=False))
     return [{'item': 'team', 'title': 'seats', 'pr': None, 'gaps': duties}] * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
         evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
 

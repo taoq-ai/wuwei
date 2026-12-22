@@ -369,3 +369,20 @@ def test_other_hosts_do_not_claim_a_claude_transcript(day, capsys):
     with ws.calling(('codex', 'p1')):
         ws.record(day, 'plan.session', {'session': 'p1'})
     assert idle(capsys)[0] == 2
+
+
+def test_upgrade_idle(day, upgraded, capsys):
+    turns(day, [(40, 'old', HUMAN)])
+    assert idle(capsys)[0] == 1
+    claude_record(day, 'seat.stopped', {'session': upgraded, 'agent': 'rev1'})
+    turns(day, [(1, 'recent', HUMAN)], upgraded)
+    path = day / ws.DIR / 'ledger' / f'{ws.clone(day)}.jsonl'
+    path.write_text('\n'.join(path.read_text().splitlines()[:-1]) + '\n')
+    assert idle(capsys)[0] == 1
+
+
+def test_idle_quiet_is_local(day, capsys, monkeypatch):
+    turns(day, [(40, 'old', HUMAN)])
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'p1')
+    ws.record(day, 'plan.session', {'session': 'p1'})
+    assert idle(capsys)[0] == 2

@@ -1,0 +1,61 @@
+{
+  "cache/answer-a5b186cc-8b7e-5e87-a6c5-2dbe8d72968d--toolu_014L8q1vMwPqZbJ5LPCy6ucB.json": {
+    "id": "toolu_014L8q1vMwPqZbJ5LPCy6ucB",
+    "path": "TRANSCRIPT",
+    "answers": {
+      "owner review: acme/app#42 at aaaaaaa. Merge it?": "Yes"
+    },
+    "questions": [
+      "owner review: acme/app#42 at aaaaaaa. Merge it?"
+    ]
+  },
+  "reports/pending/a5b186cc-8b7e-5e87-a6c5-2dbe8d72968d--a--lead--1797945266259648792.md": "older report",
+  "ledger/06080baa.jsonl": [
+    {
+      "data": {
+        "session": "a5b186cc-8b7e-5e87-a6c5-2dbe8d72968d"
+      },
+      "hash": "c43ad273a4ea1eeac34eaf36361b829f50fdcc3ceffd8102240709995c98bfe6",
+      "kind": "plan.session",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "ts": "2026-12-22T13:14:26+00:00",
+      "v": 1
+    },
+    {
+      "data": {
+        "agent": "rev1",
+        "asked": "unrecorded",
+        "departed": "no",
+        "description": "",
+        "effort": "high",
+        "item": "I-1",
+        "model": "m",
+        "reason": null,
+        "role": "sentinel-quality",
+        "session": "a5b186cc-8b7e-5e87-a6c5-2dbe8d72968d"
+      },
+      "hash": "28ac7eca70ccbc828a846bb25ba1f946928d96990b2cba7a87f1bbaae3abf7af",
+      "kind": "seat.started",
+      "prev": "c43ad273a4ea1eeac34eaf36361b829f50fdcc3ceffd8102240709995c98bfe6",
+      "ts": "2026-12-22T13:14:26+00:00",
+      "v": 1
+    },
+    {
+      "data": {
+        "answers": {
+          "owner review: acme/app#42 at aaaaaaa. Merge it?": "Yes"
+        },
+        "id": "toolu_014L8q1vMwPqZbJ5LPCy6ucB",
+        "path": "TRANSCRIPT",
+        "questions": [
+          "owner review: acme/app#42 at aaaaaaa. Merge it?"
+        ]
+      },
+      "hash": "0e3821188a44728a47e73852b54ee87dff535f8efa7dfa344f8595788924142d",
+      "kind": "answer.pending",
+      "prev": "28ac7eca70ccbc828a846bb25ba1f946928d96990b2cba7a87f1bbaae3abf7af",
+      "ts": "2026-12-22T13:14:26+00:00",
+      "v": 1
+    }
+  ]
+}

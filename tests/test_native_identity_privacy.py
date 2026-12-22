@@ -86,8 +86,8 @@ def test_native_identity_is_stable_distinct_and_matches_start_stop_consumers(roo
             'type':'agent_message','author':'/root/'+name,'recipient':'/root','content':[{'type':'input_text',
             'text':'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/'+name+'\nPayload:\nREPORT '+str(i)}]}})
     save()
-    assert hook.deliver(root,'Stop',{'session_id':'id-1','transcript_path':payload['transcript_path']},None,[]) is None
-    out=hook.deliver(root,'PreToolUse',{'session_id':'id-1','transcript_path':payload['transcript_path']},None,[])
+    assert hook.handle(root,'Stop',{'session_id':'id-1','transcript_path':payload['transcript_path']}) is None
+    out=hook.handle(root,'PreToolUse',{'session_id':'id-1','transcript_path':payload['transcript_path']})
     note=out['hookSpecificOutput']['additionalContext']
     assert note.count('report already notified')==2 and '\nREPORT ' not in note
 

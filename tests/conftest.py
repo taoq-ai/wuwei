@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import shutil
@@ -304,3 +305,26 @@ def verdict_text(gate='quality', verdict='PASS', head=HEAD, item='I-1', pr='acme
 
 def write_plan(root, items):
     ws.atomic_write(Path(root) / ws.DIR / 'plan.json', json.dumps({'items': items}))
+
+
+@pytest.fixture
+def upgraded(root):
+    """Files from f932e70e, with a fresh clock and the local transcript path."""
+    files = json.loads((Path(__file__).parent / 'fixtures/native-upgrade.json').read_text())
+    (ledger,) = (name for name in files if name.startswith('ledger/'))
+    rows = files[ledger]
+    session = rows[0]['data']['session']
+    transcript = str(ws.PROJECTS / '-repo' / f'{session}.jsonl')
+    prev = ws.GENESIS
+    for row in rows:
+        row.update(ts=(ws.now() - datetime.timedelta(minutes=1)).isoformat(timespec='seconds'), prev=prev)
+        if 'path' in row['data']:
+            row['data']['path'] = transcript
+        prev = row['hash'] = ws._digest(row)
+    files[ledger] = ''.join(json.dumps(r) + '\n' for r in rows)
+    for name, value in files.items():
+        path = root / ws.DIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(value, path=transcript)) if name.startswith('cache') else value)
+    assert not ws.verify(root)
+    return session

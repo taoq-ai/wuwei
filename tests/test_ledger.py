@@ -525,3 +525,17 @@ def test_host_tags_are_hashed_after_legacy_rows(root, monkeypatch):
         (host, 'same', 'other') for host in ('claude', 'codex', 'opencode')]
     path.write_text(path.read_text().replace('"claude"', '"codex"'))
     assert ws.verify(root) == [f'ledger/{ws.clone(root)}.jsonl:2']
+
+
+def test_cli_call_keeps_initial_identity(root, monkeypatch):
+    from wuwei import __main__ as cli
+
+    def status(args):
+        monkeypatch.setenv('CODEX_THREAD_ID', 'later')
+        ws.record(root, 'test', {})
+
+    monkeypatch.setattr(cli, 'cmd_status', status)
+    monkeypatch.setenv('CODEX_THREAD_ID', 'first')
+    cli.main(['status'])
+    assert ws.rows(root, 'test')[0]['session'] == 'first'
+    assert ws.caller() == ('codex', 'later')
