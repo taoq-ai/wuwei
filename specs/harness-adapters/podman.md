@@ -18,8 +18,7 @@ socat, a shell and the project's offline build and test dependencies. Include no
 secrets, volumes, startup hooks, project code or service integrations.
 
 Put four files in one host-owned folder outside every job folder and every
-repository. `WUWEI_BOX` names the executable in it. Nothing in this folder is
-ever mounted.
+repository. `WUWEI_BOX` names this folder. Nothing in it is ever mounted.
 
 | File | Content |
 |---|---|
@@ -53,8 +52,9 @@ role, makes that agent the default, points every provider at
 `http://127.0.0.1:8123/v1` and declares no MCP server. For a gate the list also
 allows the clone at `/tmp/work` as an external folder. The config should also
 turn off plugins including local provider discovery, snapshots, sharing, LSP,
-formatting and updates. The command does not check those. The qualification
-suite does, with the exact wire inventory under auto mode.
+formatting and updates. The command does not check those, and qualification checks
+only the outcome of one builder and one gate. The exact wire inventory of all roles is a later
+[release check](tasks.md#release-checks), `test_boxed_tool_surface`.
 
 `box <job> <profile> <role> <head> <model>` runs the prepared job once. It
 checks the qualification and the prepared job, creates the container and then
@@ -67,10 +67,11 @@ READY comes from the launcher, never from inside the box. It means: the
 installed bytes are the qualified ones, the job is the prepared one and Podman
 accepted the pinned image with the requested arguments. It does not mean that
 the mounts were inspected. Two things cover that. Podman runs with
-`CONTAINERS_CONF=/dev/null`, so volumes and settings from host or user
+`CONTAINERS_CONF` and `CONTAINERS_CONF_OVERRIDE` set to `/dev/null`, so volumes and settings from host or user
 configuration do not apply. And the first thing the box does, before the
 harness reads the brief, is to compare its own mount table with the expected
-one. Any other mount point ends the run with status 97. `podman inspect` is
+one. Any other mount point ends the run with status 97, except below `/dev`, `/proc` and `/sys`, where the engine's own
+mounts differ between hosts. `podman inspect` is
 not used for this: on Podman 4.9.3 it did not list a volume that
 `containers.conf` had added.
 
@@ -79,19 +80,38 @@ A gate starts in an empty folder beside the clone. In that layout the harness
 treats `AGENTS.md` files in the pull request as file content.
 
 While the box runs, the relay records the SHA256 of the text of the last answer
-the upstream ended with `stop` in `<jobs>/<job>/final`. The box cannot reach
+the upstream ended with `stop` in `<jobs>/<job>/final`. It cuts an answer with more than one choice and records
+no digest for it. The box cannot reach
 that file. The planner compares it with the hash of the final text it captured
 and counts nothing on a mismatch or a missing file.
 
 ## What the host still owns
 
-The unique container name is the box ID. Before the launcher creates anything it
-starts a guardian in its own process group. The guardian removes the box and the job folder unless
-the run ended with exit 0 and the launcher is still there. That covers SIGTERM,
-SIGHUP, a killed launcher and a client that is gone, in `prepare` too. If the guardian
-is lost the launcher removes them itself. If both are lost at once, for example when
-the host stops, `box sweep` removes the folders left after an hour. Podman's own 1,800 second limit
+The unique container name is the box ID. Podman's own 1,800 second limit
 ends the box in any case. WUWEI only signals the command. It never calls a container engine.
+
+### One rule for the life of a job
+
+`prepare`, a run and `box sweep` follow the same rule. **A process removes only a job that it has claimed, and a
+claimed job is removed unless one final step keeps it.**
+
+1. **Claim.** The claim is an exclusive lock on the job folder. `prepare` first creates the folder, and a run creates
+   the `relay` folder in it, so each happens once. `box sweep` needs only the lock. Whoever does not get the claim
+   touches nothing.
+2. **Guardian.** The launcher forks a guardian in its own process group. The guardian claims the job and passes the
+   lock back, so there is no moment in which a claimed job has no guardian.
+3. **Final step.** When the work is done and the box is gone, the launcher blocks its signals, checks once more for a
+   signal or a lost client, and tells the guardian to keep the folder. Then it exits 0. Until that step SIGTERM, SIGHUP,
+   client loss and a hard kill all lead to removal, and the launcher never exits 0.
+4. **Removal.** The guardian first waits until every process that could still add something has ended. It stops git, and it
+   lets a `podman create` run to its end, however long that takes. Then it removes the box, and the folder last.
+5. **Leftovers.** If the guardian is lost, the launcher removes the job itself. If both are lost, or the box
+   cannot be removed, the folder stays and `box sweep` finds it. A `podman create` that is still running holds the lock, so
+   sweep waits for a later turn. A folder whose launcher was killed right after the final step is a kept job that
+   nobody collects, and sweep takes it too. Sweep goes on after a job that it cannot remove, and exits 1.
+
+A box or a reviewed commit decides what is in the folder, so removal uses `chmod -R` and `rm -rf`. Both handle paths over
+4,096 characters, deep nesting and closed folders, and follow no link.
 
 After exit 0 the planner collects `final` and, for a builder, the
 single `out/work.bundle`, then the host removes the job folder. After any other exit nothing is left to collect. A builder

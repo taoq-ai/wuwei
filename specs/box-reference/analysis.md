@@ -6,10 +6,12 @@ Artifacts read: spec.md, plan.md, tasks.md, checklists/requirements.md, against 
 
 | ID | Category | Severity | Location(s) | Summary | Recommendation |
 |----|----------|----------|-------------|---------|----------------|
-| A1 | Coverage | HIGH (closed) | spec.md How this fails 1 | A container created after the cleanup stays | Resolved: the guardian repeats until the children are gone; test `test_nothing_stays_behind[create]` with a slow engine |
+| A1 | Coverage | HIGH (closed) | spec.md How this fails 1 | A container created after the cleanup stays | Resolved: the guardian waits for the engine call to end; tests `test_nothing_stays_behind[create]` and `test_the_folder_outlives_a_create_that_outlives_its_launcher` |
 | A2 | Coverage | HIGH (closed) | FR-003 | An image part lets the box name a URL that the provider fetches, a way out of the network limit | Resolved: text parts only; test in tests/test_relay.py and in a real box |
 | A3 | Coverage | MEDIUM | spec.md scenario 3 | Guardian and launcher lost together, or a kill in the launcher's last instant, leaves a folder | `box sweep`; stated in the README |
 | A4 | Coverage | MEDIUM | spec.md scenario 4 | The live run needs the owner's key | Open by design; `qualified.json` cannot be written before it |
+| A6 | Consistency | HIGH (closed) | FR-004 | Launcher, guardian and sweep each decided on their own who owns a job and when it is over | Resolved: one lifecycle rule in the reference page; tests `test_nothing_stays_behind_at_either_end`, `test_a_launcher_removes_only_the_job_it_claimed`, `test_sweep_leaves_a_running_job_however_old_it_looks` |
+| A7 | Coverage | HIGH (closed) | FR-006 | Inherited pytest options could narrow the suite | Resolved: test `test_the_suite_passes_only_when_every_case_ran_and_passed` |
 | A5 | Inconsistency | LOW | harness-adapters/podman.md | The config lets no native tool read `/input/data` | Recorded in the README for the item that renders configs |
 
 No open finding above MEDIUM.

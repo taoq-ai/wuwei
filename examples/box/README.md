@@ -46,15 +46,21 @@ box <job> <profile> <role> <head> <model>
 box sweep [<seconds>]
 ```
 
-The first two are the contract's. After exit 0 the job folder holds `final`, `route` (one OpenRouter routing
-record per answer) and, for a builder, `out/work.bundle`. Collect them and remove the folder. After any other exit
+The first two are the contract's. After exit 0 the job folder holds `final`, `route` (one line per answer with its
+OpenRouter routing records) and, for a builder, `out/work.bundle`. Collect them and remove the folder. After any other exit
 there is nothing to collect: the box, the relay and the job folder are gone.
 
-A second process in its own process group does that removal, so it also works when the launcher is killed with SIGKILL or its
-client disappears. It cannot help when everything of the user is killed at once or the host stops. A job that was
-prepared and never run also stays, and so does a finished one whose launcher was killed in the instant before it
-exited. `box sweep` removes job folders, and their boxes, that nothing has touched for an hour. Run it from a
-timer and at boot. `box sweep 0` takes every job, so use it only when no seat is running.
+Code in the box wrote everything in `out/`. Check that `work.bundle` is the only entry and a regular file, not a link,
+before you open it. Remove the folder with `chmod -R u+rwX` and `rm -rf`, because it can hold closed folders and very deep paths.
+
+A guardian process does that removal, so it also works when the launcher is killed with SIGKILL or its
+client disappears. The [lifecycle rule](../../specs/harness-adapters/podman.md#one-rule-for-the-life-of-a-job) says who may remove what.
+
+Three things stay until `box sweep` runs: a job that was prepared and never run, a finished job whose launcher was
+killed right after its final step, and a job whose launcher and guardian were lost together, for example when the host
+stopped. In the last case the box can run on until its 1,800 second limit. `box sweep` removes job folders, and their
+boxes, that nobody holds and nothing has touched for an hour. Run it from an hourly timer and at boot, and such leftovers last
+at most about two hours. `box sweep 0` takes every job that nobody holds, prepared and uncollected ones too.
 
 ## The provider policy
 
@@ -92,14 +98,15 @@ boxes are skipped until `BOX_IMAGE` holds the digest reference of your image:
 BOX_IMAGE=localhost/wuwei-box@sha256:<digest> python3 -m pytest tests/test_box.py tests/test_relay.py tests/test_provider.py
 ```
 
-They use a scripted provider and a synthetic key. `qualify.py` runs the same tests, counts a skip as a failure, and
-then does the live part:
+They use a scripted provider and a synthetic key. `qualify.py` runs the same tests without any inherited pytest or Python
+setting, fails unless every case ran and passed, and then does the live part:
 
 1. The key has a spend cap, the provider serves each model without retention, and a request for another provider
    gets 404.
 2. A builder commits and returns one bundle. A gate runs a probe and reports its output.
-3. Each final text matches the relay's digest, and each answer came from the pinned provider.
-4. The key is in no output, no job file, and no file, environment or command line of the running box.
+3. Each final text matches the relay's digest, and each answer carries its own record of the pinned provider.
+4. The key is in no output, no job file, and no file, environment or command line of the running box. A look into the
+   box counts only if everything could be read. The looks repeat until the box ends, and nothing is seen between two of them.
 
 It writes `qualified.json` only for `openrouter.ai` with the system's certificates, and deletes the old file first.
 
@@ -113,4 +120,6 @@ installation folder and the image (`podman rmi localhost/wuwei-box`).
 - Code in the box can spend the key's allowance and send whatever it was given to the model.
 - `read`, `glob` and `grep` refuse `/input/data`, because the config allows only the clone. Review data is readable
   with `shell`.
-- The box can read the host user's group name in `/etc/group` and the path of its job folder in its mount table.
+- The box can read, and so can send to the model: the host user's group name in `/etc/group`, the paths of its job folder and
+  of the image store in its mount table, the kernel command line, and the machine's DMI fields in `/sys`, which hold the
+  instance ID on a cloud host.

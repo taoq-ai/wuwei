@@ -11,6 +11,9 @@
 - [x] T009 [B1d] Qualification command and its tests against the scripted provider (tests/test_provider.py)
 - [x] T010 [B1d] Provider policy checked against the OpenRouter documentation, pages linked in the README
 - [x] T011 The reference page links the files and drops its copy of the code
+- [x] T012 [B1c] One lifecycle rule: claim by lock, one final step, removal of any tree, sweep through the same claim
+- [x] T013 [B1b] No digest for an answer with several choices, one route line per answer
+- [x] T014 [B1d] Qualification: a suite that nothing inherited can narrow, complete scans, a route per answer
 
 The live qualification run is not a task of this change: it needs the owner's key. It stays open in the
 [release checks](../harness-adapters/tasks.md#live-provider-and-full-item).

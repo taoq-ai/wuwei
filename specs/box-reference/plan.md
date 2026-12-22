@@ -22,10 +22,13 @@ any Linux with openssl. macOS and Windows skip all three files.
 
 ## Design
 
-- **Teardown.** The launcher forks a guardian before it creates anything. The guardian holds a pipe to it, in its own
-  process group. A `k` on the pipe keeps the folder. Anything else, a closed pipe or a new parent included, removes the
-  box and the folder. Child processes that can still add something inherit the pipe, so its end of file means they are gone.
-- **Client loss.** While the box runs the launcher polls its own stdout for a gone reader and compares its parent.
+- **Lifecycle.** One rule for launcher, guardian and sweep, in the
+  [reference page](../harness-adapters/podman.md#one-rule-for-the-life-of-a-job). The claim is `flock` on the job folder. The guardian takes
+  it and sends the descriptor to the launcher over a socket pair. Child processes that can still add something inherit both, so
+  the end of file on the socket means they are gone. Git runs in the guardian's process group, which gets a SIGTERM
+  before the wait. One byte on the socket is the final step.
+- **Client loss.** While git or the box runs, and once more before the final step, the launcher polls its own stdout
+  for a gone reader and compares its parent.
 - **Socket path.** The relay binds through a directory descriptor, so the jobs folder can have any length.
 - **Relay.** One request at a time. A request passes `refusal`, then the policy is added. Text-only messages keep the
   box from naming a URL for the provider to fetch. A known set of message keys keeps out OpenRouter's

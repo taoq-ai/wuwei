@@ -358,6 +358,15 @@ def test_a_launcher_removes_only_the_job_it_claimed(standin):
     assert standin.call(*words, preexec_fn=early_signal)[0] == 1 and not (standin.jobs / fresh).exists()
 
 
+def test_a_signal_in_the_instant_before_the_final_step_still_removes(standin):
+    text, last = (standin.install / 'box').read_text(), "        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)\n        watch()\n"
+    assert text.count(last) == 1
+    (standin.install / 'box').write_text(text.replace(last, last + '        os.kill(os.getpid(), signal.SIGHUP)\n'))
+    job, *words = standin.words()
+    assert standin.call(*words)[0] == 1
+    assert_gone(standin, job, 0)
+
+
 def test_a_full_disk_is_named(standin):
     text = (standin.install / 'box').read_text()
     full = "def full(*_, **__):\n    raise OSError(28, os.strerror(28))\n\n\nPath.mkdir = full\nif __name__ == '__main__':"
@@ -475,13 +484,15 @@ def test_sweep_leaves_a_running_job_however_old_it_looks(engine):
     assert_gone(engine, job, 0)
 
 
-def test_one_box_that_will_not_go_does_not_stop_the_sweep(standin):
-    jobs = sorted(standin.prepare() for _ in range(3))
+def test_a_job_that_will_not_go_does_not_stop_the_sweep(standin):
+    closed, *jobs = (standin.prepare() for _ in range(4))
+    (standin.jobs / closed).chmod(0)  # cannot even be claimed
     standin.env['STUCK'] = 'seat-' + jobs[1]
     (standin.base / 'fake' / ('seat-' + jobs[1])).touch()
     code, _, err = standin.call('sweep', '0')
     assert code == 1 and err == 'box: box or job folder survived teardown\n'
-    assert [p.name for p in standin.jobs.iterdir()] == [jobs[1]]  # still there, so the next sweep finds the box
+    assert {p.name for p in standin.jobs.iterdir()} == {closed, jobs[1]}  # still there, so the next sweep finds the box
+    (standin.jobs / closed).chmod(0o700)
     del standin.env['STUCK']
     assert standin.call('sweep', '0')[0] == 0
     assert_gone(standin, jobs[1], 0)
