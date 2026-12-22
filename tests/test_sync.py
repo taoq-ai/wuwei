@@ -100,7 +100,7 @@ def test_a_file_changed_here_and_there_keeps_the_local_copy(remote, tmp_path):
     (a / ws.DIR / 'notes.txt').write_text('v3')
     sync.push(a)
     (b / ws.DIR / 'notes.txt').write_text('mine')
-    assert 'kept local notes.txt' in sync.pull(b)
+    assert "kept local 'notes.txt'" in sync.pull(b)
     assert (b / ws.DIR / 'notes.txt').read_text() == 'mine'
 
 
@@ -127,7 +127,7 @@ def test_a_state_branch_with_no_config_restores_no_workspace(remote, tmp_path):
     with (a / ws.DIR / 'config.toml').open('a') as f:
         f.write('# ghp_' + 'A1b2' * 9 + '\n')  # a token keeps config.toml off the branch
     ws.record(a, 'plan.approved', {})
-    assert 'held config.toml' in sync.push(a)
+    assert "held 'config.toml'" in sync.push(a)
     assert sync.restore(b) is None is ws.find(b) and not (b / ws.DIR).exists()  # restore and find agree
 
 
@@ -154,7 +154,7 @@ def test_a_verdict_no_stop_masked_is_pushed_masked_and_pulls_back_clean(remote, 
     (a / ws.DIR / 'verdicts' / 'x').mkdir(parents=True)
     (a / ws.DIR / 'verdicts' / 'x' / 'quality-abc1234.md').write_bytes(f'read {token} beside {canary}\n'.encode() + b'\xff')
     (a / ws.DIR / 'goals.md').write_text(f'not a verdict: {token}\n')
-    assert 'held goals.md' in sync.push(a)  # any other file holding a token stays here (#1305)
+    assert "held 'goals.md'" in sync.push(a)  # any other file holding a token stays here (#1305)
     shown = subprocess.run(['git', 'show', 'origin/wuwei/state:verdicts/x/quality-abc1234.md'], cwd=a, capture_output=True, check=True).stdout
     assert shown == b'read *** beside ***\n\xff'
     assert 'goals.md' not in git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state')
@@ -170,7 +170,7 @@ def test_a_kept_local_copy_is_pushed(remote, tmp_path):
     (a / ws.DIR / 'notes.txt').write_text('theirs')
     sync.push(a)
     (b / ws.DIR / 'notes.txt').write_text('mine')
-    assert 'kept local notes.txt' in sync.pull(b)
+    assert "kept local 'notes.txt'" in sync.pull(b)
     assert sync.push(b).startswith('pushed')
     assert git(b, 'show', 'origin/wuwei/state:notes.txt') == 'mine'
 
@@ -384,7 +384,7 @@ def test_an_owner_file_edited_on_both_sides_before_a_push_is_named_at_the_next_p
     (b / ws.DIR / name).write_text('a host edit\n')
     assert sync.push(b).startswith('pushed')
     assert git(b, 'show', f'origin/wuwei/state:{name}') == 'edited on GitHub'
-    assert f'took the branch copy of {name}' in sync.pull(b)
+    assert f"took the branch copy of {name!r}" in sync.pull(b)
     assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n'
 
 
@@ -401,9 +401,9 @@ def test_a_host_session_names_what_its_sync_held_or_took(remote, tmp_path, monke
     monkeypatch.delenv('CLAUDE_CODE_REMOTE', raising=False)
     monkeypatch.setenv('WUWEI_SYNC', '1')
     hook_run(monkeypatch, 'SessionStart', b)
-    assert 'took the branch copy of goals.md' in capsys.readouterr().err
+    assert "took the branch copy of 'goals.md'" in capsys.readouterr().err
     hook_run(monkeypatch, 'Stop', b)
-    assert 'held notes.md' in capsys.readouterr().err
+    assert "held 'notes.md'" in capsys.readouterr().err
 
 
 def test_a_config_changed_on_the_branch_is_never_taken(remote, tmp_path):
@@ -418,10 +418,10 @@ def test_a_config_changed_on_the_branch_is_never_taken(remote, tmp_path):
     ws.record(b, 'before-pull', {})
     assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # a Stop before the pull
     note = sync.pull(b)
-    assert (b / ws.DIR / 'config.toml').read_text() == mine and 'kept local config.toml' in note
+    assert (b / ws.DIR / 'config.toml').read_text() == mine and "kept local 'config.toml'" in note
     ws.record(b, 'after-pull', {})
     assert sync.push(b).startswith('pushed') and git(b, 'show', 'origin/wuwei/state:config.toml') == theirs  # neither side clobbers the other
-    assert 'kept local config.toml' in sync.pull(b) and (b / ws.DIR / 'config.toml').read_text() == mine
+    assert "kept local 'config.toml'" in sync.pull(b) and (b / ws.DIR / 'config.toml').read_text() == mine
 
 
 def test_a_push_never_follows_a_link_under_the_workspace(remote, tmp_path):
@@ -447,8 +447,8 @@ def test_an_owner_file_changed_on_the_branch_takes_the_branch_copy(remote, tmp_p
     (b / ws.DIR / name).write_text('a host edit\n')
     (b / ws.DIR / 'retro.md').write_text('mine\n')
     note = sync.pull(b)
-    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n' and f'took the branch copy of {name}' in note
-    assert (b / ws.DIR / 'retro.md').read_text() == 'mine\n' and 'kept local retro.md' in note  # any other file as today
+    assert (b / ws.DIR / name).read_text() == 'edited on GitHub\n' and f"took the branch copy of {name!r}" in note
+    assert (b / ws.DIR / 'retro.md').read_text() == 'mine\n' and "kept local 'retro.md'" in note  # any other file as today
 
 
 def test_a_push_never_sends_a_file_holding_a_token_or_the_canary(remote, tmp_path):
@@ -460,12 +460,12 @@ def test_a_push_never_sends_a_file_holding_a_token_or_the_canary(remote, tmp_pat
     (a / ws.DIR / 'env').write_text(f'X={canary}\n')
     (a / ws.DIR / 'goals.md').write_text('ship it\n')
     note = sync.push(a)
-    assert note.startswith('pushed') and 'held credentials/gh, env' in note
+    assert note.startswith('pushed') and "held 'credentials/gh', 'env'" in note
     pushed = git(a, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
     assert 'goals.md' in pushed and 'config.toml' in pushed and not {'credentials/gh', 'env'} & set(pushed)
     assert (a / ws.DIR / 'env').read_text() == f'X={canary}\n'  # never deleted here
     (a / ws.DIR / 'goals.md').write_text(f'ship {canary}\n')
-    assert 'held credentials/gh, env, goals.md' in sync.push(a)
+    assert "held 'credentials/gh', 'env', 'goals.md'" in sync.push(a)
     assert 'branch copy' not in sync.pull(a) and (a / ws.DIR / 'goals.md').read_text() == f'ship {canary}\n'  # a held owner file is not taken back
     assert git(a, 'show', 'origin/wuwei/state:goals.md') == 'ship it'
     ws.record(a, 'beside-a-held-file', {})  # a push that sends something keeps the held file's synced digest
@@ -483,7 +483,7 @@ def test_a_push_after_a_plan_merge_still_holds_a_file_with_a_token(remote, tmp_p
     sync.push(a)
     (b / ws.DIR / 'env').write_text('TOKEN=ghp_' + 'A1b2' * 9 + '\n')
     ws.record(b, 'from-b', {})
-    assert 'held env' in sync.push(b)  # the branch plan changed since b's pull: the push merges it first
+    assert "held 'env'" in sync.push(b)  # the branch plan changed since b's pull: the push merges it first
     assert 'env' not in git(b, 'ls-tree', '-r', '--name-only', 'origin/wuwei/state').splitlines()
     assert [i['id'] for i in plan.items(b)] == ['I-1', 'I-2']
 
@@ -566,27 +566,36 @@ def test_push_refuses_numeric_id(remote, tmp_path):
     assert not git(a, 'ls-remote', '--heads', 'origin', ws.state_branch())
 
 
-def test_pull_takes_only_plain_synced_names(remote, tmp_path):
-    root = workspace(clone(remote, tmp_path / 'a'))
+def state_tree(remote, names, folders=(), links=()):
     blob = bytes.fromhex(sync._text(remote, 'hash-object', '-w', '--stdin', data=b'state'))
 
     def tree(entries):
-        raw = b''.join(mode + b' ' + name.encode() + b'\0' + oid for name, mode, oid in sorted(entries, key=lambda e: e[0] + ('/' if e[1] == b'40000' else '')))
+        raw = b''.join(mode + b' ' + name.encode(errors='surrogateescape') + b'\0' + oid for name, mode, oid in sorted(entries, key=lambda e: e[0] + ('/' if e[1] == b'40000' else '')))
         return sync._text(remote, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally', data=raw)
 
     child = bytes.fromhex(tree([('escaped', b'100644', blob)]))
-    folders = ['..', '.', '.git', '.GiT', 'C:']
-    other = ['a\\b', 'D:relative', 'a//b', '/absolute']
     top = tree([(name, b'40000', child) for name in folders] +
-               [(name, b'100644', blob) for name in [*other, 'notes.md', 'café.md']])
+               [(name, b'100644', blob) for name in names] +
+               [(name, b'160000', bytes.fromhex(git(remote, 'rev-parse', 'main'))) for name in links])
     commit = git(remote, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', top, '-m', 'state')
     git(remote, 'update-ref', 'refs/heads/wuwei/state', commit)
+
+
+@pytest.mark.parametrize('folders, other', [
+    (['..', '.', '.git', '.GiT', 'C:'], []),
+    ([], ['a\\b', 'D:relative', 'a//b', '/absolute']),
+    ([], ['x/../../escaped', 'verdicts/.git/config']),
+    ([], ['bad\udcff', 'line\n\x1b']),
+])
+def test_pull_takes_only_plain_synced_names(remote, tmp_path, folders, other):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, [*other, 'notes.md', 'café.md'], folders)
     note = sync.pull(root)
     assert not (root / 'escaped').exists()
     assert set(sync.files(root)) == {'config.toml', 'notes.md', 'café.md'}
     assert (root / ws.DIR / 'café.md').read_bytes() == b'state'
     assert set(ws.cache_get(root, 'sync', float('inf'))) == {'notes.md', 'café.md'}
-    assert note.split('; skipped ')[1].split(', ') == sorted(other + [f'{name}/escaped' for name in folders])
+    assert note.split('; skipped ')[1].split(', ') == list(map(ascii, sorted(other + [f'{name}/escaped' for name in folders])))
 
 
 def test_pull_and_push_leave_local_names_alone(remote, tmp_path):
@@ -612,3 +621,57 @@ def test_pull_and_push_leave_local_names_alone(remote, tmp_path):
     assert sync.push(b).startswith('pushed')
     for name in names:
         assert git(remote, 'show', f'wuwei/state:{name}') == 'branch'
+
+
+def test_sync_compares_names_without_case():
+    for name in ['Executable', 'Canary', 'Cache/x', 'PLAN.HTML', 'Traces.jsonl', 'cache./x']:
+        assert not sync._plain(name)
+    assert sync._fold('Config.toml') == sync._fold('config.toml')
+
+
+def test_pull_keeps_local_spellings_and_takes_one_branch_spelling(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    for name in ['canary', 'executable', 'goals.md', 'plan.json', 'notes.md']:
+        (base / name).write_bytes(b'local')
+    (base / 'draft.tmp').write_bytes(b'local')
+    before = sync.files(root)
+    names = ['Config.toml', 'Goals.md', 'Plan.json', 'Notes.md', 'Cache/x', 'Canary', 'Executable', 'Draft.TMP']
+    state_tree(remote, [*names, '0A.md', '0a.md'])
+    note = sync.pull(root)
+    assert sync.files(root) == {**before, '0A.md': b'state'}
+    assert (base / 'canary').read_bytes() == (base / 'executable').read_bytes() == b'local'
+    assert (base / 'draft.tmp').read_bytes() == b'local'
+    assert not (base / 'cache/x').exists()
+    assert note.endswith(", ".join(map(ascii, sorted([*names, '0a.md'])[:5])) + ' and 4 more')
+    assert set(ws.cache_get(root, 'sync', float('inf'))) == {'0A.md'}
+
+
+def test_sync_bounds_each_name_and_counts_the_rest():
+    names = ['a\n\x1b', 'b' * 100, 'c', 'd', 'e', 'f', 'g']
+    assert sync._names(names) == ", ".join(ascii(n)[:80] for n in names[:5]) + ' and 2 more'
+
+
+@pytest.mark.parametrize('upgraded', [False, True])
+def test_push_leaves_a_skipped_branch_copy_alone(remote, tmp_path, upgraded):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    name = 'Plan.html' if root.drive else 'C:note'
+    path = root / ws.DIR / name
+    if upgraded:
+        path.write_bytes(b'old')
+        ws.cache_put(root, 'sync', sync._digests({name: b'old'}))
+    state_tree(remote, [name])
+    assert name in sync.pull(root)
+    assert path.exists() == upgraded
+    (root / ws.DIR / 'ordinary').write_text('new')
+    assert sync.push(root).startswith('pushed')
+    assert git(remote, 'show', f'wuwei/state:{name}') == 'state'
+    assert git(remote, 'show', 'wuwei/state:ordinary') == 'new'
+
+
+def test_pull_skips_gitlinks_and_long_components(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    state_tree(remote, ['a' * 300, 'notes.md'], links=['module'])
+    note = sync.pull(root)
+    assert "'module'" in note and 'a' * 79 in note
+    assert (root / ws.DIR / 'notes.md').read_bytes() == b'state'

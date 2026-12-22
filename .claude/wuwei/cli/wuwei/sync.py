@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import hashlib, ntpath, os, shutil, subprocess, sys, tempfile
+import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -36,6 +36,14 @@ def _fetch(top, branch):
         if subprocess.run(['git', 'ls-remote', '--exit-code', 'origin', f'refs/heads/{branch}'], cwd=top, capture_output=True, timeout=60).returncode != 2:
             raise RuntimeError(f'cannot read {branch} from origin: {exc}') from exc
 
+def _fold(name):
+    return guards.windows(name).casefold()
+def _plain(name):
+    return (name.isprintable() and '\\' not in name and _fold(name).split('/')[0] not in LOCAL
+            and all(_fold(p) not in ('', '.', '..', '.git') and not ntpath.splitdrive(p)[0] for p in name.split('/')))
+def _names(names):
+    return ', '.join(ascii(n)[:80] for n in names[:5]) + (f' and {len(names) - 5} more' if len(names) > 5 else '')
+
 def files(root):
     """The durable files under .wuwei/, by their path inside it; a verdict masked for secrets and the canary (wuwei/state may be public)."""
     base, canary = Path(root) / ws.DIR, ws.canary(root)
@@ -45,6 +53,8 @@ def files(root):
 def _sendable(root):
     """files(), less each file holding a guards.SECRETS match or the canary: it stays here and the push names it."""
     found, canary = files(root), ws.canary(root).encode()
+    for name in ws.cache_get(root, 'sync-skipped', float('inf')) or ():
+        found.pop(name, None)
     if 'plan.json' in found:
         plan.parse(found['plan.json'])
     held = [name for name, data in found.items() if guards.SECRETS.search(data.decode('utf-8', 'replace')) or canary and canary in data]
@@ -63,12 +73,14 @@ def pull(root):
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch = files(root), [], [], {}
     skipped = set()
-    for name in _git(top, 'ls-tree', '-rz', '--name-only', commit).decode().split('\0')[:-1]:
-        parts = name.split('/')
-        if parts[0] in LOCAL or '\\' in name or any(p.lower() in ('', '.', '..', '.git') or ntpath.splitdrive(p)[0] for p in parts):
+    base = Path(root) / ws.DIR
+    spellings = {_fold(name): name for name in sorted(p.relative_to(base).as_posix() for p in base.rglob('*'))}
+    for entry in _git(top, 'ls-tree', '-rz', commit).decode(errors='surrogateescape').split('\0')[:-1]:
+        info, name = entry.split('\t', 1)
+        if info.startswith('160000 ') or not _plain(name) or spellings.setdefault(_fold(name), name) != name:
             skipped.add(name)
             continue
-        data = _git(top, 'cat-file', 'blob', f'{commit}:{name}')
+        data = _git(top, 'cat-file', 'blob', info.split()[-1])
         branch[name] = hashlib.sha256(data).hexdigest()
         local = here.get(name)
         if local == data or name == f'ledger/{ws.clone(root)}.jsonl' or name == 'plan.json' and local is not None and plan.merge(root, data):
@@ -80,15 +92,21 @@ def pull(root):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
         try:  # no link a seat planted is followed: the pull stops there and names the file
-            ws.atomic_write(Path(root) / ws.DIR / name, data, Path(root) / ws.DIR)  # bytes: a binary artifact pulls as it is
+            ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
+            if exc.errno == errno.ENAMETOOLONG or getattr(exc, 'winerror', None) == 206:
+                del branch[name]
+                skipped.add(name)
+                continue
             raise OSError(exc.errno, f'{exc.strerror} at {exc.filename!r} on the way to {ws.DIR}/{name}; a link there is never followed') from exc
         took += [name] * mine
+    skipped = sorted(skipped)
+    ws.cache_put(root, 'sync-skipped', skipped)
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
-    note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
-    note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
+    note = f'; kept local {_names(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
+    note += f'; took the branch copy of {_names(took)} (an owner file changed on the branch wins)' if took else ''
     if skipped:
-        note += f'; skipped {", ".join(sorted(skipped))}'
+        note += f'; skipped {_names(skipped)}'
     return f'pulled {state} at {commit[:7]}{note}'
 
 def push(root):
@@ -97,7 +115,7 @@ def push(root):
     if not (top := _top(root)):
         return 'not a git repository: the state stays local'
     (here, held), prior, skipped = _sendable(root), ws.cache_get(root, 'sync', float('inf')) or {}, set()
-    note = f'; held {", ".join(held)} (a token or the canary in it)' if held else ''
+    note = f'; held {_names(held)} (a token or the canary in it)' if held else ''
     if prior == (want := {**{name: prior[name] for name in held if name in prior}, **_digests(here)}):  # a held file stays as the branch has it
         return 'state already pushed' + note
     ident = {} if not subprocess.run(['git', 'config', 'user.email'], cwd=top, capture_output=True).returncode else {
