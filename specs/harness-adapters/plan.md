@@ -6,10 +6,15 @@ Branch `spec/harness-adapters` | 2026-12-21 | [Spec](spec.md) | [Research](resea
 
 ## One process per seat
 
-Either existing planner runs `wuwei seat <harness>` with a brief on stdin. The planner-side
-Python 3.11+ stdlib ACP client in `cli/wuwei/seat.py` starts a fresh server over private stdio,
-checks each request through [the existing hook](../../cli/wuwei/hook.py) and retains the stream in
-memory until completion. No daemon, TypeScript plugin, new configuration key or second policy engine.
+Either existing planner runs `wuwei seat <harness>` with the [resolved seat harness](spec.md)
+and a brief on stdin. If the harness refuses the work at launch, only a stated capability rule
+can redirect the seat to another configured harness. Record the switch on the item and repeat
+admission for the new launch.
+
+The planner-side Python 3.11+ stdlib ACP client in `cli/wuwei/seat.py` starts a fresh server
+over private stdio, checks each request through [the existing hook](../../cli/wuwei/hook.py)
+and retains the stream in memory until completion.
+No daemon, TypeScript plugin, new configuration key or second policy engine.
 
 Use one dictionary in `seat.py`. Qwen Code, Goose and Gemini can add entries after the same
 [contract](contracts/harness-adapter.md) tests. Ship only this entry. Bind role at launch even

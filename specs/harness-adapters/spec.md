@@ -2,8 +2,17 @@
 
 Branch `spec/harness-adapters` | 2026-12-21 | Proposed | G-22 | HARNESS-DESIGN-WUWEI | Full tier
 
-A planner should be able to choose a harness for each seat without changing how WUWEI judges a
-door or counts a verdict. This change specifies the first open-source mapping. It ships no runtime,
+The owner chooses the host harness by starting the planner session there. When the owner runs
+`/wuwei-run`, WUWEI detects the host harness from hook payloads and the environment and adapts to it.
+A runtime may decide which harnesses are installed and signed in on the host. WUWEI only reads
+what is available.
+
+WUWEI resolves each seat's harness in the same order as models. It checks the owner's rows in
+`.wuwei/config.toml`, then `.wuwei/standards.md`, and defaults to the host harness. No seat,
+including the planner or lead, chooses a harness per item. Only a stated capability rule can
+switch a seat to another configured harness at launch. WUWEI records the switch on the item.
+
+Door and verdict rules stay the same. This first open-source mapping ships no runtime,
 tests, second target or changes to the [research](research.md) from [#1391](https://github.com/taoq-ai/wuwei/pull/1391).
 
 ## User Scenarios & Testing
