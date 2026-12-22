@@ -11,13 +11,13 @@ export default { id: "wuwei", async setup(ctx) {
       result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
-        {timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
+        {cwd: s.location.directory, timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
         (err, stdout) => err ? reject(err) : resolve(stdout))
       child.stdin.on("error", reject).end(body)
     })
     const r = JSON.parse(out)
-    if (r?.kind !== kind || r.ok !== true || typeof r.text !== "string") throw Error()
-    if ("token" in r) throw Error()
+    if (r?.kind !== kind || typeof r.text !== "string" || "token" in r) throw Error()
+    if (r.ok !== true && !(kind === "before" && r.ok === false && r.text)) throw Error()
     return r.text
   }
   await ctx.tool.hook("execute.before", async e => {

@@ -849,14 +849,7 @@ def opencode(root, e):
         tool = 'Bash' if tool == 'shell' else tool.title()
     else:
         server, _, name = tool.partition('_')
-        if not re.fullmatch(r'[\w.-]+', server, re.ASCII) or not any(name in names for family, names in guards.DOORS.items() if family != 'edit'):
-            return refused
-        if not all(isinstance(data.get(k), str) and data[k].strip() for k in ('owner', 'repo', *(
-                ['branch'] if name in guards.DOORS['push'] else ['head', 'base'] if name in guards.DOORS['create'] else []))):
-            return refused
-        if type(data.get('draft', False)) is not bool or not isinstance(data.get('reviewers', []), list):
-            return refused
-        if name in guards.DOORS['ready'] + guards.DOORS['merge'] and not re.fullmatch('[1-9][0-9]*', str(data.get('pullNumber', data.get('pull_number')))):
+        if not re.fullmatch(r'[\w.-]+', server, re.ASCII) or not guards.opencode_mcp(name, data):
             return refused
         tool = f'mcp__{server}__{name}'
     payload = {'tool_name': tool, 'tool_input': data, 'session_id': e['sessionID'], 'tool_use_id': e['id'], 'cwd': e['directory']}

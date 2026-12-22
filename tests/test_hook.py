@@ -4185,7 +4185,7 @@ def oc(root, tool='shell', data=None, **changes):
 
 
 @pytest.mark.parametrize('bad', [
-    {'parentID': 'child'}, {'directory': '.'}, {'directory': '/'}, {'sessionID': []}, {'id': ''}, {'agent': None},
+    {'id': 'two words'}, {'result': {}}, {'parentID': 'child'}, {'directory': '.'}, {'directory': '/'}, {'sessionID': []}, {'id': ''}, {'agent': None},
     {'codemode': 0}, {'codemode': True}, {'tool': 'execute'}, {'tool': 'question'}, {'tool': 'subagent'},
     {'tool': 'x_y_push_files'}, {'tool': 'x_unknown'}, {'tool': 'x_push_files'}, {'input': {'command': 1}},
     {'input': {'command': '  '}}, {'tool': 'write', 'input': {'path': '', 'content': 'private'}},
@@ -4193,7 +4193,8 @@ def oc(root, tool='shell', data=None, **changes):
     {'tool': 'write', 'input': {'path': 'private', 'content': False}}, {'tool': 'read', 'input': {'path': []}},
     {'kind': 'invalid'}, {'kind': 'before', 'status': 'completed'},
 ])
-def test_opencode_bad_call(root, bad):
+def test_opencode_bad_call(root, bad, monkeypatch):
+    monkeypatch.chdir(root)
     reply = hook.handle(root, 'OpenCode', oc(root, **bad))
     assert reply['text'] and 'private' not in reply['text']
 
@@ -4213,11 +4214,11 @@ def test_opencode_reads(root, monkeypatch, tool, data):
 
 
 def test_opencode_after_only_records_a_successful_pass(root):
-    for code in (None, 1, False, 0):
-        result = {'output': {'exitCode': code, 'output': 'plan pass recorded'}, 'metadata': {'exit': code}}
-        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status='completed', result=result)
+    for status, code, meta in [('failed', 0, 0), ('completed', 1, 0), ('completed', 0, 1), ('completed', False, 0), ('completed', 0, 0)]:
+        result = {'output': {'exitCode': code, 'output': 'plan pass recorded'}, 'metadata': {'exit': meta}}
+        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status=status, result=result)
         hook.handle(root, 'OpenCode', event)
-        assert len(list(ws.rows(root, 'plan.session'))) == int(type(code) is int and code == 0)
+        assert len(list(ws.rows(root, 'plan.session'))) == int(status == 'completed' and type(code) is int and code == meta == 0)
     assert ws.identity(next(iter(ws.rows(root, 'plan.session')))) == ('opencode', 'root')
 
 
@@ -4234,12 +4235,35 @@ def test_unavailable_opencode_admission(root, command):
     assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
 
 
-@pytest.mark.parametrize('data', [
-    {'owner': 'o', 'repo': 'r', 'pullNumber': True}, {'owner': 'o', 'repo': 'r', 'pullNumber': '1', 'draft': 'false'},
-    {'owner': 'o', 'repo': 'r', 'pullNumber': 1, 'reviewers': False},
+@pytest.mark.parametrize('tool,fields', [
+    ('push_files', {'branch': 'feature', 'message': 'm', 'files': [{'path': 'p', 'content': ''}]}),
+    ('create_or_update_file', {'branch': 'feature', 'message': 'm', 'path': 'p', 'content': ''}),
+    ('delete_file', {'branch': 'feature', 'message': 'm', 'path': 'p'}),
+    ('create_pull_request', {'head': 'feature', 'base': 'main', 'title': 't'}),
+    ('update_pull_request', {'pullNumber': 1}),
 ])
-def test_bad_opencode_mcp_types(root, data):
-    assert hook.handle(root, 'OpenCode', oc(root, 'github_update_pull_request', data))['text']
+def test_opencode_required_arguments(root, tool, fields):
+    data = dict(owner='o', repo='r', **fields)
+    def call(args):
+        return hook.handle(root, 'OpenCode', oc(root, 'github_' + tool, dict(draft=True, **args)))
+    assert call(data) == {'kind': 'before', 'ok': True, 'text': ''}
+    for key in data:
+        assert call({k: v for k, v in data.items() if k != key})['ok'] is False, key
+        assert call({**data, key: False})['ok'] is False, key
+
+
+@pytest.mark.parametrize('bad', [
+    {'pullNumber': '1'}, {'draft': 'false'}, {'reviewers': False}, {'reviewers': [1]}, {'body': []},
+])
+def test_bad_opencode_mcp_types(root, bad):
+    data = {'owner': 'o', 'repo': 'r', 'pullNumber': 1, **bad}
+    assert hook.handle(root, 'OpenCode', oc(root, 'github_update_pull_request', data))['ok'] is False
+
+
+@pytest.mark.parametrize('files', [[], ['x'], [{}], [{'path': 'p', 'content': False}], [{'content': 'x'}]])
+def test_opencode_files_shape(root, files):
+    data = {'owner': 'o', 'repo': 'r', 'branch': 'feature', 'message': 'm', 'files': files}
+    assert hook.handle(root, 'OpenCode', oc(root, 'github_push_files', data))['ok'] is False
 
 
 def test_opencode_mask_and_caller(root, monkeypatch):
@@ -4259,9 +4283,12 @@ def test_opencode_after_masks_canary(root):
     assert list(ws.traces(root))[-1]['target'] == 'echo ***'
 
 
-def test_opencode_rejects_ambiguous_mcp_even_with_valid_arguments(root):
-    event = oc(root, 'a_b_push_files', {'owner': 'o', 'repo': 'r', 'branch': 'feature'})
-    assert hook.handle(root, 'OpenCode', event)['text']
+@pytest.mark.parametrize('tool', ['a_b_create_pull_request', 'a!_create_pull_request', 'a_Write', 'a_unknown', 'a_create_pull_request'])
+def test_opencode_rejects_ambiguous_or_mistyped_call(root, tool):
+    data = {'owner': 'o', 'repo': 'r', 'head': 'feature', 'base': 'main', 'draft': True, 'title': 'title'}
+    if tool == 'a_create_pull_request':
+        data['body'] = True
+    assert hook.handle(root, 'OpenCode', oc(root, tool, data))['ok'] is False
 
 
 def test_opencode_ordinary_plan_pass_and_reads(root):

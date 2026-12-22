@@ -503,6 +503,8 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 (`apply_patch`, `spawn_agent`, `request_user_input`) onto the ones the guards read; `wuwei init
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
+OpenCode loads the project plugin from the working tree, so switching to a branch without a committed plugin removes it on reload and leaves subsequent calls unguarded.
+
 ## 12. Deferred
 
 - Walls: an agent identity on the code host, rulesets, CODEOWNERS, a required `wuwei/evidence`

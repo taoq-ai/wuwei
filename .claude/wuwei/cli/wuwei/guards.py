@@ -3,6 +3,7 @@ who may call which tool. A door that cannot read its evidence stays shut; a guar
 read a command lets it through unless it names a door program (the audit still sees it)."""
 
 from fnmatch import fnmatchcase
+from itertools import pairwise
 import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -24,9 +25,24 @@ WRITERS, FIND = {'tee', 'truncate', 'rm', 'mv', 'cp', 'dd', 'chmod', 'ln', 'shre
 READERS = {'cat', 'head', 'tail', 'grep', 'rg', 'find', 'du', 'jq', 'wc', 'diff', 'cmp', 'ls', 'stat', 'test', '[', 'shasum', 'sha256sum', 'cd', 'pushd'}  # a seat's only programs on records
 READ = {'git', 'gh', 'wuwei', 'sed', 'find', 'eval', 'trap', 'alias'} | SHELLS | set(INFRA) | NETWORK | WRITERS  # the programs a door reads
 UNREAD = ([], ['<an unreadable sh -c body>'])  # the segment an unreadable body leaves for the raw-text rule
-DOORS = {'edit': ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 'merge': ('merge_pull_request', 'enable_pr_auto_merge'),
-         'create': ('create_pull_request',), 'push': ('push_files', 'create_or_update_file', 'delete_file'),
-         'ready': ('update_pull_request', 'request_copilot_review')}  # hook.door() reads it
+def nonblank(value):
+    return isinstance(value, str) and value.strip()
+def files(value):
+    return isinstance(value, list) and value and all(isinstance(f, dict) and nonblank(f.get('path')) and isinstance(f.get('content'), str) for f in value)
+PR_NUMBER = {'pullNumber': lambda n: type(n) is int and n > 0}
+PUSH = {'branch': nonblank, 'message': nonblank}
+MCP = {'merge': {'merge_pull_request': PR_NUMBER, 'enable_pr_auto_merge': PR_NUMBER},
+       'create': {'create_pull_request': {'head': nonblank, 'base': nonblank, 'title': nonblank}},
+       'push': {'push_files': dict(PUSH, files=files), 'create_or_update_file': dict(PUSH, path=nonblank, content=lambda v: isinstance(v, str)),
+                'delete_file': dict(PUSH, path=nonblank)},
+       'ready': {'update_pull_request': PR_NUMBER, 'request_copilot_review': PR_NUMBER}}
+DOORS = {'edit': ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'), **{family: tuple(ops) for family, ops in MCP.items()}}
+REQUIRED = {name: {'owner': nonblank, 'repo': nonblank, **fields} for ops in MCP.values() for name, fields in ops.items()}
+OPTIONAL = {'draft': lambda v: isinstance(v, bool), 'reviewers': lambda v: isinstance(v, list) and all(map(nonblank, v)),
+            'body': lambda v: isinstance(v, str), 'title': nonblank, 'base': nonblank}
+def opencode_mcp(name, data):
+    return name in REQUIRED and all(check(data.get(k)) for k, check in REQUIRED[name].items()) and all(
+        check(data[k]) for k, check in OPTIONAL.items() if k in data)
 DOOR_WORDS = ((r'\bgit\b', r'\bpush\b'), (r'\bgh\b', r'\b(pr|api|repo)\b'), (r'\bwuwei(\.__main__)?[\'"]?(\s|\\\n)+[\'"]?hook\b',), (r'\.wuwei[/.]*(/ledger|/canary|(?![\w./-]))',))
 SECRETS = re.compile(r'gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{22,}|sk-ant-[\w-]{20,}|sk-[A-Za-z0-9]{32,}'
                      r'|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{35}')
@@ -98,7 +114,8 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
         return len(alts) > cap or any(records(path[:m.start()] + a + path[m.end():], below, cap // max(len(alts), 2), name, bare) for a in alts)
     path = re.sub(r'(?<![^/])([^/[]*)\[(?=[^/]*?\[[:=.])[^/]*\]', r'\1*', path.replace('[^', '[!'))  # [^x] is [!x]; [[:a:]x] [[=a=]] [[.a.]]: *
     parts = [p for p in re.split(r'[/=]', normpath(path)) if p not in ('', '.')]  # //, /./, .. and of= too
-    if name == '.opencode' and parts and any(named(n, parts[-1]) for n in ('opencode.json', 'opencode.jsonc')):
+    if name == '.opencode' and parts and (any(named(n, parts[-1]) for n in ('opencode.json', 'opencode.jsonc')) or any(
+            named('opencode', a) and (named('plugin', b) or named('plugins', b)) for a, b in pairwise(parts))):
         return True
     return any((p[:1] == '.' or '~' in p) and named(name, p) and (below is None or (bare or bool(re.search(r'[^.*?]', p))) if i + 1 == len(parts) else below is None or any(  # * ? [..] skip a leading dot
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
@@ -106,6 +123,8 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
 OPENCODE = 'OpenCode configuration and plugins are protected.'
 def opencode_path(path):
     return records(path, None, name='.opencode')
+def opencode_write(lands, paths):
+    return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
@@ -554,7 +573,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     opencode = ws.caller()[0] == 'opencode'
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
     if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
-            w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat + ((r'\.opencode|opencode\.jsonc?',),) * opencode if all(re.search(w, text, re.I) for w in d)]):
+            w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat + ((r'\.opencode|opencode[/.]',),) * opencode if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
@@ -578,8 +597,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
         lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
-        if opencode and (any(map(opencode_path, targets)) or writer and any(map(opencode_path, words)) or
-                         (writer or targets) and any(map(opencode_path, lands))):
+        if opencode and (writer or targets) and opencode_write(lands, (*targets, *(words if writer else ()))):
             return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
@@ -604,6 +622,17 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return deny(f'git {odd}: ' + ('an alias or include can run a command the guard cannot read: set it with git config first.' if run else
                             'an unknown option, or -c remote, branch, url or push.default, hides a push: run git push without it, or use git config.'))
             flags, dirs, top = _flags(rest[i + 1:], ex := {'exclude'[:j] for j in range(1, 8)}), rest[1:i:2], normpath(join('.', *rest[1:i:2]))
+            if opencode and i < len(rest) and rest[i] in ('clean', 'stash', 'rm', 'mv', 'restore', 'checkout', 'switch', 'reset'):
+                verb, args = rest[i], rest[i + 1:]
+                opts, paths = {n for n, _ in flags}, [v for n, v in flags if not n]
+                reaches = opencode_write(lands, paths) or any(normpath(p) in ('.', '..', str(root)) or p.startswith(':') or '*' in p for p in paths)
+                if (verb == 'clean' and opts & {'f', 'force'} and not opts & {'n', 'dry-run'} and (not paths or reaches) or
+                        verb == 'stash' and opts & {'u', 'a', 'include-untracked', 'all'} or
+                        verb in ('rm', 'mv', 'restore', 'checkout', 'switch', 'reset') and (reaches or 'pathspec-from-file' in opts) or
+                        verb == 'reset' and opts & {'hard', 'merge', 'keep'} or
+                        verb in ('switch', 'checkout') and not (len(args) == 2 and args[0] in ('-b', '-c', '--create') or
+                            verb == 'checkout' and '--' in args[:-1])):
+                    return deny(OPENCODE)
             if 'clean' in str(rest) and ((other := {*rest[:i:2]} - {'-C'}) or rest[i:i + 1] == ['clean']) and ('GIT_' in command or other or any(  # only -C
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(
                     not plain(w) for w in dirs + paths) or any(re.match(r'\.{0,2}(/|$)', normpath(p := join(top, w))) or records(p, None) for w in paths))):

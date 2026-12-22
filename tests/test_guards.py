@@ -3207,19 +3207,21 @@ def test_opencode_mcp(root, fake, tool):
     from test_evidence import attest
     write_plan(root, [{'id': 'I-1', 'title': 'c', 'goal': 'G-1', 'repo': 'o/r', 'tier': 'light'}])
     branch(fake, ('src/app.py',))
+    fields = {'path': 'p', 'content': '', 'files': [{'path': 'p', 'content': 'x'}], 'title': 'change'}
     for blocked in (True, False):
         fake.prs['5'] = {**make_pr(number=5, files=('src/app.py',) if blocked else ('src/app.py', 'tests/test_app.py')),
                           'isDraft': blocked and tool in guards.DOORS['ready']}
         if not blocked:
             attest(root, 'quality', pr='o/r#5')
-        native = mcp(tool, branch='main' if blocked else 'feature', pullNumber=5, draft=not blocked, head='i-1-change', base='main')
+        native = mcp(tool, **fields, branch='main' if blocked else 'feature', pullNumber=5, draft=not blocked, head='i-1-change', base='main')
         assert compare_opencode(root, 'github_' + tool, native['tool_input'], native) == blocked
-    native = mcp(tool, branch='feature', head='feature', base='main', draft=True, pullNumber=5, message='ghp_' + 'a' * 36)
+    native = mcp(tool, **fields, branch='feature', head='feature', base='main', draft=True, pullNumber=5, message='ghp_' + 'a' * 36)
     assert compare_opencode(root, 'github_' + tool, native['tool_input'], native)
 
 
 @pytest.mark.parametrize('tool', ['edit', 'write', 'shell'])
 @pytest.mark.parametrize('path', ['src/app.py', '.wuwei/cache/x', '.wuwei/ledger.jsonl', '.codex/sessions/x',
+                                  '~/.config/opencode/plugins/x.js', 'custom/opencode/plugin/x.js', '~/.config/opencode/opencode.json',
                                   '.opencode/plugins/wuwei.js', 'opencode.json', 'sub/../opencode.jsonc'])
 def test_opencode_files(root, tool, path):
     from test_hook import oc
@@ -3232,7 +3234,7 @@ def test_opencode_files(root, tool, path):
             'tool_name': tool.title(), 'tool_input': {'file_path': path}})
 
 
-@pytest.mark.parametrize('command', ['cd .opencode && touch plugin', 'env -C .opencode rm plugin', 'sudo -D .opencode tee plugin',
+@pytest.mark.parametrize('command', ['cd ~/.config/opencode && tee plugins/x.js', 'rm ~/opencode/plugin/x', 'cd .opencode && touch plugin', 'env -C .opencode rm plugin', 'sudo -D .opencode tee plugin',
                                      'rm .opencode//plugins/x', 'tee .opencode/./x', 'rm x/../opencode.jsonc',
                                      'tee opencode.json', 'echo x > opencode.json "'])
 def test_opencode_shell_config(root, command):
@@ -3275,11 +3277,34 @@ def test_opencode_config_bash_matrix(root, monkeypatch):
     stub.chmod(0o755)
     monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
     (root / '.opencode').mkdir()
-    for path in ('.opencode/plugin', 'opencode.json', 'opencode.jsonc', 'normal', 'opencode%2ejson'):
+    shutil.copy(stub, root / 'git')
+    for path in ('opencode/plugins/x', '.opencode/plugin', 'opencode.json', 'opencode.jsonc', 'normal', 'opencode%2ejson'):
         for prefix in ('', 'true && ', 'true | ', 'false || ', 'true; '):
-            for form in ('tee {}', 'env tee "./{}"', "tee '{}'", "bash -c 'tee {}'"):
+            for form in ('git clean -fd {}', 'git rm -rf {}', 'git restore -- {}', 'tee {}', 'env tee "./{}"', "tee '{}'", "bash -c 'tee {}'"):
                 command = prefix + form.format(path)
                 subprocess.run(['bash', '-c', command], cwd=root, check=True, timeout=5)
                 (root / 'marker').unlink()
                 reply = hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
                 assert bool(reply['text']) == (path not in ('normal', 'opencode%2ejson')), command
+
+
+@pytest.mark.parametrize('args', [
+    '-C .opencode clean -f plugins', '-C .opencode/plugins rm wuwei.js', '-C opencode restore plugin/x.js',
+    'clean -f', 'clean -fd .', 'clean -f .?pencode', 'switch -- main', 'checkout main --', 'reset --hard HEAD', 'clean --force .opencode', 'clean -df -- .opencode/plugins/wuwei.js',
+    'stash -u', 'stash push --all', 'stash -qa', 'stash --include-untracked', 'rm -rf .opencode',
+    'mv .opencode old', 'checkout HEAD -- .', 'restore .opencode/plugins/wuwei.js', 'reset --hard',
+    'reset HEAD .opencode', 'switch --discard-changes main', 'checkout -f main', 'switch main',
+    'checkout main',
+])
+def test_opencode_git_protection(root, args):
+    from test_hook import oc
+    assert 'OpenCode' in hook.handle(root, 'OpenCode', oc(root, data={'command': 'git ' + args}))['text']
+
+
+@pytest.mark.parametrize('args', [
+    'clean -fd some/dir', 'checkout -- src/app.py', 'stash', 'checkout -b x', 'restore src/app.py', 'clean -nd', 'clean -nfd',
+])
+def test_opencode_git(root, args):
+    from test_hook import oc
+    reply = hook.handle(root, 'OpenCode', oc(root, data={'command': 'git ' + args}))
+    assert reply['text'] == ''
