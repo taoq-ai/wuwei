@@ -15,6 +15,10 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         require(len(obj) == len(pairs))
         return obj
 
+    def name(value):
+        require(str.strip(value) and value.encode())
+        return value
+
     session = message = None
     messages, parts, calls = set(), set(), set()
     stopped = False
@@ -24,20 +28,22 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
             require(len(line) <= 1024 * 1024 and line.endswith(b'\n'))
             event = json.loads(line.decode(), object_pairs_hook=unique, parse_constant=lambda _: require(False))
             kind, sid = event['type'], event['sessionID']
-            require(str.strip(sid) and session in (None, sid) and 'error' not in event)
+            require(name(sid) and session in (None, sid) and 'error' not in event)
             session = sid
             if kind == 'background_wait':
-                require(stopped and 'part' not in event)
+                jobs = event['jobs']
+                require('part' not in event and all(job['kind'] == 'shell' for job in jobs))
+                require(len({name(job['id']) for job in jobs}) == len(jobs) > 0)
                 stopped = False
                 continue
             part = event['part']
             mid, pid = part['messageID'], part['partID' if kind == 'tool_use' else 'id']
             require(part['sessionID'] == sid and 'error' not in part)
-            require(str.strip(pid) and pid not in parts)
+            require(name(pid) and pid not in parts)
             parts.add(pid)
             require(part['type'] == ('tool' if kind == 'tool_use' else kind.replace('_', '-')))
             if kind == 'step_start':
-                require(message is None and str.strip(mid) and mid not in messages)
+                require(message is None and name(mid) and mid not in messages)
                 messages.add(mid)
                 message, text, tools, stopped = mid, [], False, False
                 continue
@@ -50,15 +56,15 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
                 tool, state = part['tool'], part['state']
                 require(tool in ('shell', 'read', 'glob', 'grep') and state['status'] == 'completed' and 'error' not in state)
                 call = part['id']
-                require(str.strip(call) and call not in calls)
-                calls.add(call)
+                require(name(call) and (mid, call) not in calls)
+                calls.add((mid, call))
                 state['output'].encode()
                 meta = state.get('metadata', {}).get('metadata', {})
                 require(type(meta.get('truncated', False)) is bool)
                 tools = True
                 if tool == 'shell':
                     if meta['status'] == 'running':
-                        require(meta.get('exit') is None)
+                        require(name(meta['shellID']) and meta.get('exit') is None)
                     else:
                         require(meta['status'] == 'completed' and type(meta['exit']) is int and 0 <= meta['exit'] <= 255)
             else:
@@ -67,7 +73,8 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         require(stopped)
         content = b''.join(text)
         answer = content.decode()
-        # Waits only report changes in pending jobs. The host digest rules out an earlier stop.
+        # Waits only report changes in pending jobs, and can print inside the turn they follow.
+        # The host digest rules out an earlier stop.
         require(answer.strip() and hashlib.sha256(content).hexdigest() == digest)
         return answer
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):

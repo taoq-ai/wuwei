@@ -117,7 +117,7 @@ def test_invalid_frame(index, path, value):
 
 
 @pytest.mark.parametrize('key', ['sessionID', 'messageID', 'id'])
-@pytest.mark.parametrize('value', [None, 42, ' '])
+@pytest.mark.parametrize('value', [None, 42, ' ', chr(0xd800)])
 def test_identifiers_must_be_strings(key, value):
     frames = probe()[-3:]
     for frame in frames:
@@ -165,10 +165,43 @@ def test_reasoning_is_never_an_answer():
     refused(replay(start, thought, text, stop))
 
 
-def test_wait_only_after_a_stop():
+@pytest.mark.parametrize('at', [3, 4, 5])
+def test_wait_can_print_inside_the_turn_it_follows(at):
     frames = probe('single')
-    refused(replay(*frames[:3], *frames[6:]), SINGLE)
+    frames.insert(at, frames.pop(6))
+    assert result(replay(*frames), SINGLE, 0) == 'Verdict: PASS single'
+
+
+def test_wait_carries_no_part():
+    frames = probe('single')
     frames[6]['part'] = {}
+    refused(replay(*frames), SINGLE)
+
+
+JOB = {'id': 'j5', 'kind': 'shell'}
+
+
+@pytest.mark.parametrize('jobs', [
+    None, {}, [], 'j5', JOB, [None], ['j5'], [{'kind': 'shell'}], [{'id': 'j5'}], [JOB, JOB],
+    *([dict(JOB, id=value)] for value in (None, ' ', {}, 1, chr(0xd800))),
+    *([JOB, dict(JOB, id='j6', kind=value)] for value in (None, [], 'edit')),
+])
+def test_wait_names_its_pending_jobs(jobs):
+    frames = probe('single')
+    frames[6]['jobs'] = jobs
+    refused(replay(*frames), SINGLE)
+
+
+def test_wait_without_jobs():
+    frames = probe('single')
+    del frames[6]['jobs']
+    refused(replay(*frames), SINGLE)
+
+
+@pytest.mark.parametrize('value', [None, ' ', {}, 1, chr(0xd800)])
+def test_running_shell_names_its_job(value):
+    frames = probe('single')
+    frames[1]['part']['state']['metadata']['metadata']['shellID'] = value
     refused(replay(*frames), SINGLE)
 
 
@@ -178,7 +211,7 @@ def test_running_shell_cannot_also_have_an_exit():
     refused(replay(*frames), SINGLE)
 
 
-@pytest.mark.parametrize('value', [None, ' ', [], {}, 1])
+@pytest.mark.parametrize('value', [None, ' ', [], {}, 1, chr(0xd800)])
 def test_invalid_call_id(value):
     frames = probe()
     frames[1]['part']['id'] = value
@@ -189,6 +222,15 @@ def test_missing_call_id():
     frames = probe()
     del frames[1]['part']['id']
     refused(replay(*frames))
+
+
+def test_provider_can_reuse_a_call_id_in_a_later_message():
+    again = probe()[:3]
+    for frame in again:
+        part = frame['part']
+        part['messageID'] = 'later'
+        part['partID' if 'partID' in part else 'id'] += '-later'
+    assert result(replay(*probe()[:3], *again, *probe()[3:]), DONE, 0) == 'Done'
 
 
 def test_two_calls_need_distinct_call_ids():

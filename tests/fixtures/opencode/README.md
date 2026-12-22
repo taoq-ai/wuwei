@@ -4,7 +4,9 @@ IDs and tool output are placeholders. Timings, inputs, usage, job titles,
 process IDs and unrelated metadata are omitted.
 
 - plain finishes a shell probe with exit 3.
-- single waits once and resumes.
+- single waits once and resumes. In 14 more recordings of the same script, five
+  printed the wait before the start, text or finish of the turn it follows. Tests
+  move the frame to those places.
 - two reports two pending jobs, then one.
 - chain starts another job after waking. The next step follows a stop directly.
 - early finishes the background job during a foreground call, with no wait.
