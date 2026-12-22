@@ -743,8 +743,8 @@ def test_dotted_standard_does_not_change_exact_sync(remote, tmp_path):
     state_tree(remote, ['standards.md.'])
     sync.pull(root)
     path = base / 'standards.md'
-    if path.exists():
-        pytest.skip('volume ignores trailing dots')
+    if path.exists() or sys.platform == 'win32':
+        pytest.skip('the volume ignores trailing dots, or Git refuses them (Windows)')
     path.write_text('local')
     sync.push(root)
     assert git(remote, 'show', 'wuwei/state:standards.md') == 'local'
