@@ -143,6 +143,16 @@ def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish
     except (OSError, subprocess.SubprocessError):
         return failed
 
+def _plugin_repo(root, cwd, command, parts, options):
+    if 'GIT_' in command or any(o != '-C' for o in options[::2]):
+        return True
+    if any(a and a[0] in ('cd', 'pushd', 'popd') for a, _ in parts):
+        if len(parts) != 2 or not re.match(r'\s*cd\s+.+?\s*&&\s*git\b', command) or len(parts[0][0]) != 2:
+            return True
+        cwd = join(cwd, parts[0][0][1])
+    top = _git(cwd, *options, 'rev-parse', '--show-toplevel')
+    return not top or root.resolve().is_relative_to(Path(top).resolve())
+
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
     match = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$', _git(cwd, 'remote', 'get-url', 'origin'))
     return match[1] if match else ''
@@ -625,14 +635,14 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             if opencode and i < len(rest) and rest[i] in ('clean', 'stash', 'rm', 'mv', 'restore', 'checkout', 'switch', 'reset'):
                 verb, args = rest[i], rest[i + 1:]
                 opts, paths = {n for n, _ in flags}, [v for n, v in flags if not n]
-                reaches = opencode_write(lands, paths) or any(normpath(p) in ('.', '..', str(root)) or p.startswith(':') or '*' in p for p in paths)
-                if (verb == 'clean' and opts & {'f', 'force'} and not opts & {'n', 'dry-run'} and (not paths or reaches) or
+                reaches = any(normpath(p) in ('.', '..', str(root)) or p.startswith(':') or '*' in p for p in paths)
+                if opencode_write(lands, args) or (verb == 'clean' and opts & {'f', 'force'} and not opts & {'n', 'dry-run'} and (not paths or reaches) or
                         verb == 'stash' and opts & {'u', 'a', 'include-untracked', 'all'} or
                         verb in ('rm', 'mv', 'restore', 'checkout', 'switch', 'reset') and (reaches or 'pathspec-from-file' in opts) or
                         verb == 'reset' and opts & {'hard', 'merge', 'keep'} or
                         verb in ('switch', 'checkout') and not (len(args) == 2 and args[0] in ('-b', '-c', '--create') or
-                            verb == 'checkout' and '--' in args[:-1])):
-                    return deny(OPENCODE)
+                            verb == 'checkout' and '--' in args[:-1])) and _plugin_repo(root, cwd, command, parts, rest[:i]):
+                    return deny("This command could remove WUWEI's OpenCode plugin. Name the paths to change or use git switch -c <name>.")
             if 'clean' in str(rest) and ((other := {*rest[:i:2]} - {'-C'}) or rest[i:i + 1] == ['clean']) and ('GIT_' in command or other or any(  # only -C
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(
                     not plain(w) for w in dirs + paths) or any(re.match(r'\.{0,2}(/|$)', normpath(p := join(top, w))) or records(p, None) for w in paths))):

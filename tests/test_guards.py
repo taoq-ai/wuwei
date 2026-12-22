@@ -3308,3 +3308,35 @@ def test_opencode_git(root, args):
     from test_hook import oc
     reply = hook.handle(root, 'OpenCode', oc(root, data={'command': 'git ' + args}))
     assert reply['text'] == ''
+
+
+def test_opencode_git_worktrees(root, tmp_path_factory):
+    from test_hook import oc
+
+    def reply(command):
+        return hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+
+    nested = root / 'other'
+    linked = tmp_path_factory.mktemp('linked')
+    subprocess.run(['git', 'init', '-q', root], check=True)
+    subprocess.run(['git', 'init', '-q', nested], check=True)
+    subprocess.run(['git', '-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.org',
+                    'commit', '-qm', 'base', '--allow-empty'], check=True)
+    subprocess.run(['git', '-C', root, 'worktree', 'add', '-q', '--detach', linked], check=True)
+    for prefix in ('git -C ./other', 'cd other && git', f'git -C {linked}'):
+        for args in ('checkout main', 'switch main', 'reset --hard origin/main', 'stash -u', 'clean -fd .'):
+            assert not reply(f'{prefix} {args}'), (prefix, args)
+        assert reply(f'{prefix} checkout -- .opencode/plugins/wuwei.js')
+        assert reply(f'{prefix} --work-tree={root} reset --hard')
+        assert reply(f'{prefix} --git-dir={root}/.git checkout main')
+        assert reply(f'GIT_WORK_TREE={root} {prefix} switch main')
+    with ws.calling(('opencode', 'root')):
+        assert not guards.bash(root, 'git switch main', str(nested), 'root')
+        assert guards.bash(root / 'workspace', 'git switch main', str(root), 'root')['decision'] == 'deny'
+    assert reply(f'GIT_WORK_TREE={root} git -C other switch main')
+    assert not reply('git switch -c x')
+    assert not reply('git checkout -- src/app.py')
+    for command in ('git switch main', 'git switch -c x origin/main', 'git checkout -b x origin/main',
+                    'git -C other -C .. reset --hard', 'cd other && git -C .. checkout main', 'git -C missing clean -fd'):
+        reason = reply(command)
+        assert "WUWEI's OpenCode plugin" in reason and 'git switch -c <name>' in reason

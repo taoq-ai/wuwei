@@ -504,6 +504,8 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
 OpenCode loads the project plugin from the working tree, so switching to a branch without a committed plugin removes it on reload and leaves subsequent calls unguarded.
+WUWEI checks destructive Git commands when the worktree contains the workspace or Git cannot identify it. Explicit plugin paths stay protected everywhere.
+Name the paths to change or use `git switch -c <name>` from HEAD. In the protected worktree, `switch -c` and `checkout -b` with an explicit start point stay blocked because the guard cannot verify that the target keeps the plugin.
 
 ## 12. Deferred
 
