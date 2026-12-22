@@ -305,11 +305,69 @@ the hook after advertisement. Both pushes failed at the receiver's ref lock.
 This exercises [the transaction](contracts/harness-adapter.md#publication) on
 local Git only. The import checks and production transport still need B2.
 
+## Reference command run 2026-12-22
+
+A cross-check extracted the Python block from [podman.md](podman.md) and ran it
+unchanged on Linux arm64 with rootless Podman 4.9.3, OpenCode v2.6.6, a scripted
+TLS model and a synthetic key. The image was a local import of the harness, Git,
+a shell and a Python stand-in for socat, without rg. Every job started from an
+empty jobs folder through `prepare`.
+
+First, the command as proposed at 5cfc13d:
+
+- Every model request got 403 from the relay, because the client sends
+  `max_completion_tokens`. With that field allowed the run completed.
+- The shell tool is named `shell`. A config allowing `bash` gave the wire list
+  `glob`, `grep`, `read`.
+- Started inside the clone, a read next to a nested `AGENTS.md` put that file
+  into the next request as instructions.
+- Frames printed on tool stdout and stderr stayed tool output. The tool process
+  had its own pipe and no protocol descriptor. A non-zero exit was a completed
+  tool event with its exit status, never a failed one.
+- A tool process could write lines into the harness's output through the
+  process table, and could read the local server's credential there.
+- A tool process could replace the in-box forwarder and answer as the model.
+  The harness emitted a well-formed final message, clean stop and exit 0, with
+  one upstream request seen by the host.
+- A shell call over its foreground wait (120 seconds by default, capped at 600)
+  returned as completed without an exit status. Its result arrived later as a
+  user message, followed by a `background_wait` event and a second final answer.
+- SIGTERM to the launcher left the box running. `/etc/hosts` in the box named a
+  host address. `/dev/shm` was read-only. `podman inspect` did not list a volume
+  added by `containers.conf`.
+
+Then the revised command, 34 checks, all passing:
+
+- One builder and one gate end to end. The builder committed and returned one
+  bundle that verified on the host. Both final texts hashed to the relay's digest.
+- Gate: four tools on every request, effort and policy on every upstream request,
+  start in the empty folder, read, glob and shell reaching the clone, no
+  instruction text from the pull request, no hosts file, writable `/dev/shm`,
+  6 GiB memory limit, read-only root and inputs, no `/out`, no egress.
+- Relay refusals: unlisted field, non-function tool, other or missing effort,
+  other model, non-streaming request.
+- `prepare` refusals: `bash` as tool name, a wider tool list, a gate config
+  without the clone rule, a link in the config, a head that does not descend
+  from the base, a reused job folder, a jobs path too long for the socket.
+- Run refusals before READY: wrong role, head, model setting or profile digest,
+  changed `profile.json` or launcher without new qualification. After READY: a
+  brief with another digest, with no model request.
+- A volume from user `containers.conf` was not applied. A mount added to the
+  launcher on purpose ended the box with status 97 before any model request.
+- SIGTERM to the launcher removed the box.
+- With the in-box fake model the stream was clean and carried the forged text.
+  No digest matched it.
+
+Not run: OpenRouter or any live provider, a production image, real socat, rg,
+SELinux, a quota, a supervisor for a killed launcher, a real charter, and a
+forged write to the output handle placed after the real final answer.
+
 ## Scope of the evidence
 
-C1 measured three readers. C4 measured an auto-approved builder. Neither measured
-the combined four-tool profile, a gate's output channel under execution, the
-[reference command](podman.md) or live OpenRouter behavior. The [credit standard](plan.md#credit-standard)
+C1 measured three readers. C4 measured an auto-approved builder. The
+[run above](#reference-command-run-2026-12-22) measured the four-tool profile,
+a gate's output channel and the [reference command](podman.md) against a
+scripted model. Nothing has measured live OpenRouter behavior. The [credit standard](plan.md#credit-standard)
 is a comparison with existing gate guarantees. A2 remains a warning against
 claiming hostile-code attribution. Run [both live suites](tasks.md#release-checks)
 before enabling any pin.

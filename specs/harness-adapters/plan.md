@@ -21,13 +21,15 @@ for every seat. Only join must finish in the foreground.
 ## Credit standard
 
 Count a gate if the trusted planner can show which primary it launched, for which
-item and head, what final text that run returned and exactly which masked bytes it
-published. Require ordinary test output, tool events, files and replays to be unable
-to supply a verdict. As on Claude Code and Codex, accept that a determined process
-sharing the harness account can falsify the review inside that run. Require a hard
-boundary around host state, credentials and other sessions. This meets WUWEI's
-cooperative mistake-prevention standard. Anyone requiring proof against hostile
-code impersonating its own reviewer should reject this design for that workload.
+item and head, what final text that run returned, that the pinned upstream model
+ended its last answer with that same text, and exactly which masked bytes the
+planner published. Require ordinary test output, tool events, files and replays
+to be unable to supply a verdict. As on Claude Code and Codex, accept that a
+determined process sharing the harness account can falsify the review inside that
+run. Require a hard boundary around host state, credentials and other sessions.
+This meets WUWEI's cooperative mistake-prevention standard. Anyone requiring proof
+against hostile code impersonating its own reviewer should reject this design for
+that workload.
 
 [SECURITY.md](../../SECURITY.md#what-does-not-count) and [design §8](../../docs/design.md#8-hooks)
 leave deliberate same-user record replacement open. Native hooks correlate the
@@ -37,19 +39,43 @@ vetoes. It removes the affected host objects from reach instead.
 
 | Code under test | Claude Code or Codex today | Boxed primary and required control |
 |---|---|---|
-| Print apparent assistant JSON | Ordinary tool output is distinct from a transcript turn. A same-user writer can replace the record. | A flat merged pipe would be weaker. Require captured tool stdout and stderr as tool data, no inherited protocol descriptor, no terminal and independent live framing tests. Deliberately reopening a process handle or using an internal server may still forge a turn (A2). |
+| Print apparent assistant JSON | Ordinary tool output is distinct from a transcript turn. Replacing the transcript alone fails on Claude Code, because the report in the stop payload must equal the transcript's last report ([hook.py](../../cli/wuwei/hook.py#L237)). | Measured on v2.6.6 in the box: frames printed on tool stdout and stderr stayed tool output and the tool process inherited no protocol descriptor. Keep that as a live test per pin. |
+| Change the record that is counted | The gate writes its own verdict file. A same-user process can change it before the hook hashes and attests it ([hook.py](../../cli/wuwei/hook.py#L318-L347)), or append a ledger row. | No verdict file, ledger or hook record is in reach. The planner writes the file from the captured text. |
+| Answer in place of the model | No comparable path. The harness talks to its provider directly. | New and the cheapest forgery: the model endpoint inside the box is a local forwarder owned by the same user. Code can replace it and answer as the model. The harness then emits a genuine, well-formed final message with a clean stop. Measured. Stream checks cannot see it. Control: the [host relay digest](podman.md#the-two-verbs). |
+| Write into the harness's output or drive its local server | Not needed today, the files above are easier. | Possible for a same-user process that opens the harness's output handle or reads the local server's credential from the process table. Same control: the digest. |
 | Change session data | Same account can rewrite a transcript or rollout despite path guards. | Local store is disposable and unguarded. Changes may steer or corrupt the live run. Never import it, resume it or read it as proof. |
-| Kill the harness | A lost stop or incomplete rollout fails proof. | Require clean exit, complete final stop and host teardown. Abort on signal, timeout, lost output or ambiguity. A deliberate forgery followed by a clean stop remains possible. |
-| Fake test results or instructions | Both can mislead the model even with real launch proof. | Independent fresh clones and probes limit carryover. A lying test can still induce PASS. No claim that a reported command ran honestly. |
+| Kill the harness | A lost stop or incomplete rollout fails proof. | Require clean exit, complete final stop and host teardown. Abort on signal, timeout, lost output or ambiguity. |
+| Fake test results or instructions | Both can mislead the model even with real launch proof. | Independent fresh clones and probes limit carryover. A gate starts beside the clone, so instruction files in the pull request are data. A lying test can still induce PASS. No claim that a reported command ran honestly. |
 
-The box also keeps the host ledger, real verdicts, other sessions, home, agent
+The digest check: the host relay, outside the box, records the SHA256 of the text
+of the last answer the upstream ended with `stop`. The planner counts a verdict
+only if the hash of the captured final text equals it. A final text the pinned
+model never produced through the relay therefore earns nothing, whichever way it
+entered the stream. The fake model was run against it and earned nothing. A
+write to the output handle fails the same comparison and was only run mid-stream.
+
+What remains open, deliberately. Code under test can still talk to the model
+through the relay itself and try to make the real model emit the text it wants
+as the last answer, and then also place that text in the stream. That takes two
+cooperating steps aimed at this design, and its content is still bound to the
+launched role, item and head. Code can also mislead an honest reviewer, exhaust
+the allowance or make the run fail. None of that is prevented. The claim is only
+that an accident, a stray print or a single local trick cannot produce a
+counted verdict.
+
+The box keeps the host ledger, real verdicts, other sessions, home, agent
 sockets and publication keys away from code that currently shares a host account.
 It cannot keep supplied material from the model relay. Treat everything inside as
-disclosable. If ordinary output can become a frame, disable credit until the harness
-isolates its output descriptor from tools. For stronger attribution isolate **all**
-repository execution and helpers under a separate account with no access to the
-harness store, process handles, control sockets or output channel, and repeat the
-controls. Splitting just Bash missed a helper in A2. ACP alone adds no such proof.
+disclosable. If ordinary output can become a frame on some pin, disable credit
+there until the harness isolates its output descriptor from tools.
+
+Named later upgrade, not in the first release: run **all** repository execution
+and helpers under a second user inside the box, with no access to the harness's
+store, process handles, local server credential, forwarder or output channel,
+and repeat these controls. That closes the remaining paths instead of detecting
+them. It needs a privileged broker inside a box that today drops every
+capability, and splitting just the shell missed a helper in A2, so it is a
+design of its own. ACP alone adds no such proof.
 
 ## Selection and admission
 
