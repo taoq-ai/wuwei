@@ -1,14 +1,17 @@
-OpenCode v2.6.6. probe.jsonl retains the first shell step and last answer of
-the standalone oc-ll5 recording. IDs and content are placeholders. Timings,
-snapshots, usage, inputs and unrelated metadata are omitted. running.json
-retains the shell status and truncation fields from the r1run after event.
+OpenCode v2.6.6 live recordings with a scripted model. Each .final holds the
+host's SHA256 of the last answer. The streams keep every frame and answer.
+IDs and tool output are placeholders. Timings, inputs, usage, job titles,
+process IDs and unrelated metadata are omitted.
 
-The plain case takes the last step. The wait case inserts a background
-turn following the sequence in research section E, using the running metadata.
-The wait envelope is reconstructed because the hook log omits stdout.
-Repeated waits repeat that turn with fresh IDs. Other tests name the change
-to the replay in the test or parameter.
+- plain finishes a shell probe with exit 3.
+- single waits once and resumes.
+- two reports two pending jobs, then one.
+- chain starts another job after waking. The next step follows a stop directly.
+- early finishes the background job during a foreground call, with no wait.
 
-inventory.json lists the four names observed on the wire in section E.
-The recordings do not include the model request schemas. The list alone
-cannot qualify a live profile.
+probe.jsonl keeps the first shell step and last answer of the standalone
+oc-ll5 recording with placeholder IDs and content. Tests name each change
+to the recorded frames.
+
+inventory.json lists the four names observed on the wire in research
+section E. Live profile qualification still needs the model request schemas.

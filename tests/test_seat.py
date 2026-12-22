@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from wuwei.seat import result
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'opencode'
@@ -17,30 +16,31 @@ def replay(*frames):
     return b''.join(json.dumps(frame).encode() + b'\n' for frame in frames)
 
 
-def probe():
-    return list(map(json.loads, (FIXTURES / 'probe.jsonl').read_text().splitlines()))
+def probe(name='probe'):
+    return list(map(json.loads, (FIXTURES / f'{name}.jsonl').read_text().splitlines()))
 
 
-def turn(number):
-    frames = probe()
-    frames[1]['part']['state']['metadata']['metadata'] = json.loads((FIXTURES / 'running.json').read_text())
-    frames[-2]['part']['text'] = 'Waiting'
-    for frame in frames:
-        part = frame['part']
-        for key in ('id', 'messageID', 'partID'):
-            if key in part:
-                part[key] += str(number)
-    return frames + [{'type': 'background_wait', 'sessionID': 's'}]
+DONE = digest('Done')
+SINGLE = (FIXTURES / 'single.final').read_text()
 
 
-def refused(data, host=digest('Done'), code=0):
-    with pytest.raises(ValueError, match='^invalid seat result$'):
+def refused(data, host=DONE, code=0):
+    with pytest.raises(ValueError, match='^invalid seat result$') as error:
         result(data, host, code)
+    assert error.value.__suppress_context__
 
 
-@pytest.mark.parametrize('frames', [probe()[-3:], probe(), turn(1) + probe(), turn(1) + turn(2) + probe()])
-def test_only_the_last_finished_answer_counts(frames):
-    assert result(replay(*frames), digest('Done'), 0) == 'Done'
+@pytest.mark.parametrize('name', ['plain', 'single', 'two', 'chain', 'early'])
+def test_only_the_last_finished_answer_counts(name):
+    data = (FIXTURES / f'{name}.jsonl').read_bytes()
+    host = (FIXTURES / f'{name}.final').read_text()
+    assert result(data, host, 0) == f'Verdict: PASS {name}'
+
+
+def test_cut_at_earlier_stop_fails_the_host_digest():
+    data = replay(*probe('chain')[:-3])
+    assert result(data, digest('waiting again'), 0) == 'waiting again'
+    refused(data, (FIXTURES / 'chain.final').read_text())
 
 
 def test_exact_ordered_utf8_before_masking():
@@ -57,9 +57,9 @@ def test_host_must_exit_cleanly(code):
     refused(replay(*probe()), code=code)
 
 
-@pytest.mark.parametrize('host', [None, '', digest('Done') + '\n', digest('Waiting'), digest('Done').upper()])
+@pytest.mark.parametrize('host', [None, '', digest('Done') + '\n', digest('waiting'), digest('Done').upper()])
 def test_require_exact_host_digest(host):
-    refused(replay(*turn(1), *probe()), host)
+    refused(replay(*probe()), host)
 
 
 def test_printed_frames_are_only_tool_output():
@@ -86,16 +86,16 @@ def test_bad_stream(data):
 @pytest.mark.parametrize('frames', [
     probe()[1:], probe()[:-1], probe() + probe()[:1], probe() + probe(), probe()[::2],
     probe()[:2] + probe()[3:], probe()[:1] + probe()[2:], probe()[3:5] + probe()[4:],
-    turn(1), turn(1) + turn(2), turn(1)[:-1], turn(1) + probe()[:-1],
-    [turn(1)[-1]] + probe(), probe()[:3] + [{'type': 'error', 'sessionID': 's'}] + probe()[3:],
+    probe()[:3] + [{'type': 'error', 'sessionID': 's'}] + probe()[3:],
 ])
 def test_incomplete_or_out_of_order(frames):
-    refused(replay(*frames), digest('Waiting' if frames and frames[-1]['type'] == 'background_wait' else 'Done'))
+    refused(replay(*frames))
 
 
 @pytest.mark.parametrize('index,path,value', [
     (0, 'error', 'provider'), (4, 'part.error', 'provider'), (4, 'part.id', ' '),
-    (4, 'part.id', 1), (1, 'part.state.output', {}), (1, 'part.state.metadata.metadata.exit', -9),
+    (4, 'part.id', 1), (1, 'part.state.output', {}), (1, 'part.state.output', chr(0xd800)),
+    (1, 'part.state.metadata.metadata.exit', -9),
     (1, 'part.state.metadata.metadata.exit', 256),
     (1, 'sessionID', 'other'), (4, 'part.sessionID', 'other'), (3, 'part.messageID', 'probe'),
     (4, 'part.messageID', 'other'), (5, 'part.messageID', ''), (4, 'part.id', '3'),
@@ -128,18 +128,20 @@ def test_identifiers_must_be_strings(key, value):
 
 
 def test_wait_requires_same_session_and_new_stop():
-    frames = turn(1)
-    frames[-1]['sessionID'] = 'other'
-    refused(replay(*frames, *probe()))
-    refused(replay(*turn(1), *turn(2)[:-1]), digest('Waiting'))
+    frames = probe('single')
+    refused(replay(*frames), digest('waiting'))
+    refused(replay(*frames[:7]), digest('waiting'))
+    refused(replay(*frames[:-1]), SINGLE)
+    frames[6]['sessionID'] = 'other'
+    refused(replay(*frames), SINGLE)
 
 
 def test_only_bytes_from_host():
     refused(bytearray(replay(*probe())))
 
 
-def test_no_work_after_stop_without_wait():
-    refused(replay(*probe()[-3:], *turn(1), *turn(2)[:-1][-3:]), digest('Waiting'))
+def test_new_step_after_stop_needs_its_own_finish():
+    refused(replay(*probe('chain')[:-1]), (FIXTURES / 'chain.final').read_text())
 
 
 def test_reused_message_across_steps():
@@ -163,18 +165,49 @@ def test_reasoning_is_never_an_answer():
     refused(replay(start, thought, text, stop))
 
 
-def test_wait_only_after_a_stop_with_a_background_shell():
-    frames = turn(1)
-    refused(replay(*frames[:3], frames[-1], *probe()))
-    refused(replay(*frames[3:], *probe()))
-    frames[-1]['part'] = {}
-    refused(replay(*frames, *probe()))
+def test_wait_only_after_a_stop():
+    frames = probe('single')
+    refused(replay(*frames[:3], *frames[6:]), SINGLE)
+    frames[6]['part'] = {}
+    refused(replay(*frames), SINGLE)
 
 
 def test_running_shell_cannot_also_have_an_exit():
-    frames = turn(1)
+    frames = probe('single')
     frames[1]['part']['state']['metadata']['metadata']['exit'] = 0
-    refused(replay(*frames, *probe()))
+    refused(replay(*frames), SINGLE)
+
+
+@pytest.mark.parametrize('value', [None, ' ', [], {}, 1])
+def test_invalid_call_id(value):
+    frames = probe()
+    frames[1]['part']['id'] = value
+    refused(replay(*frames))
+
+
+def test_missing_call_id():
+    frames = probe()
+    del frames[1]['part']['id']
+    refused(replay(*frames))
+
+
+def test_two_calls_need_distinct_call_ids():
+    frames = probe()
+    call = frames[1]
+    frames.insert(2, dict(call, part=dict(call['part'], tool='read', partID='other', id='second')))
+    assert result(replay(*frames), DONE, 0) == 'Done'
+    frames[2]['part']['id'] = call['part']['id']
+    refused(replay(*frames))
+
+
+@pytest.mark.parametrize('name,host', [('probe', DONE), ('single', SINGLE)])
+def test_truncated_output_requires_a_boolean(name, host):
+    frames = probe(name)
+    meta = frames[1]['part']['state']['metadata']['metadata']
+    meta['truncated'] = True
+    assert result(replay(*frames), host, 0) == frames[-2]['part']['text']
+    meta['truncated'] = 1
+    refused(replay(*frames), host)
 
 
 def test_tool_part_cannot_reuse_an_answer_id():
@@ -184,9 +217,9 @@ def test_tool_part_cannot_reuse_an_answer_id():
 
 
 def test_unpaired_surrogate_in_discarded_text():
-    frames = turn(1)
+    frames = probe('single')
     frames[4]['part']['text'] = chr(0xd800)
-    refused(replay(*frames, *probe()))
+    refused(replay(*frames), SINGLE)
 
 
 def test_text_between_steps_without_message():
@@ -203,6 +236,8 @@ def test_recorded_tool_inventory(tool):
     if tool != 'shell':
         frames[1]['part']['state']['metadata']['metadata'] = {'truncated': False}
     assert result(replay(*frames), digest('Done'), 0) == 'Done'
+    frames[1]['part']['state']['metadata']['metadata']['truncated'] = {}
+    refused(replay(*frames))
 
 
 @pytest.mark.parametrize('tool', ['bash', 'edit', 'mcp', 'skill', 'web', 'question', 'session', 'worktree', 'subagent'])

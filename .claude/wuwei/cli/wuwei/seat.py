@@ -16,8 +16,8 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         return obj
 
     session = message = None
-    messages, parts = set(), set()
-    stopped = running = False
+    messages, parts, calls = set(), set(), set()
+    stopped = False
     try:
         require(type(exit_code) is int and exit_code == 0 and isinstance(stdout, bytes))
         for line in io.BytesIO(stdout):
@@ -27,19 +27,19 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
             require(str.strip(sid) and session in (None, sid) and 'error' not in event)
             session = sid
             if kind == 'background_wait':
-                require(stopped and running and 'part' not in event)
-                stopped = running = False
+                require(stopped and 'part' not in event)
+                stopped = False
                 continue
             part = event['part']
             mid, pid = part['messageID'], part['partID' if kind == 'tool_use' else 'id']
-            require(part['sessionID'] == sid and not stopped and 'error' not in part)
+            require(part['sessionID'] == sid and 'error' not in part)
             require(str.strip(pid) and pid not in parts)
             parts.add(pid)
             require(part['type'] == ('tool' if kind == 'tool_use' else kind.replace('_', '-')))
             if kind == 'step_start':
                 require(message is None and str.strip(mid) and mid not in messages)
                 messages.add(mid)
-                message, text, tools = mid, [], False
+                message, text, tools, stopped = mid, [], False, False
                 continue
             require(message is not None and mid == message)
             if kind in ('text', 'reasoning'):
@@ -49,21 +49,25 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
             elif kind == 'tool_use':
                 tool, state = part['tool'], part['state']
                 require(tool in ('shell', 'read', 'glob', 'grep') and state['status'] == 'completed' and 'error' not in state)
-                require(isinstance(state['output'], str))
+                call = part['id']
+                require(str.strip(call) and call not in calls)
+                calls.add(call)
+                state['output'].encode()
+                meta = state.get('metadata', {}).get('metadata', {})
+                require(type(meta.get('truncated', False)) is bool)
                 tools = True
                 if tool == 'shell':
-                    meta = state['metadata']['metadata']
                     if meta['status'] == 'running':
                         require(meta.get('exit') is None)
-                        running = True
                     else:
                         require(meta['status'] == 'completed' and type(meta['exit']) is int and 0 <= meta['exit'] <= 255)
             else:
                 require(kind == 'step_finish' and part['reason'] == ('tool-calls' if tools else 'stop'))
                 stopped, message = not tools, None
-        require(stopped and not running)
+        require(stopped)
         content = b''.join(text)
         answer = content.decode()
+        # Waits only report changes in pending jobs. The host digest rules out an earlier stop.
         require(answer.strip() and hashlib.sha256(content).hexdigest() == digest)
         return answer
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
