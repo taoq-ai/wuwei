@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import hashlib, os, shutil, subprocess, sys, tempfile
+import hashlib, ntpath, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -62,7 +62,12 @@ def pull(root):
         return f'no {state} branch yet'
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch = files(root), [], [], {}
-    for name in _text(top, 'ls-tree', '-r', '--name-only', commit).splitlines():
+    skipped = set()
+    for name in _git(top, 'ls-tree', '-rz', '--name-only', commit).decode().split('\0')[:-1]:
+        parts = name.split('/')
+        if parts[0] in LOCAL or '\\' in name or any(p.lower() in ('', '.', '..', '.git') or ntpath.splitdrive(p)[0] for p in parts):
+            skipped.add(name)
+            continue
         data = _git(top, 'cat-file', 'blob', f'{commit}:{name}')
         branch[name] = hashlib.sha256(data).hexdigest()
         local = here.get(name)
@@ -82,6 +87,8 @@ def pull(root):
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
     note = f'; kept local {", ".join(kept)} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {", ".join(took)} (an owner file changed on the branch wins)' if took else ''
+    if skipped:
+        note += f'; skipped {", ".join(sorted(skipped))}'
     return f'pulled {state} at {commit[:7]}{note}'
 
 def push(root):

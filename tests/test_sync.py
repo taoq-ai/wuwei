@@ -564,3 +564,51 @@ def test_push_refuses_numeric_id(remote, tmp_path):
     with pytest.raises(ValueError, match='item ID'):
         sync.push(a)
     assert not git(a, 'ls-remote', '--heads', 'origin', ws.state_branch())
+
+
+def test_pull_takes_only_plain_synced_names(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    blob = bytes.fromhex(sync._text(remote, 'hash-object', '-w', '--stdin', data=b'state'))
+
+    def tree(entries):
+        raw = b''.join(mode + b' ' + name.encode() + b'\0' + oid for name, mode, oid in sorted(entries, key=lambda e: e[0] + ('/' if e[1] == b'40000' else '')))
+        return sync._text(remote, 'hash-object', '-t', 'tree', '-w', '--stdin', '--literally', data=raw)
+
+    child = bytes.fromhex(tree([('escaped', b'100644', blob)]))
+    folders = ['..', '.', '.git', '.GiT', 'C:']
+    other = ['a\\b', 'D:relative', 'a//b', '/absolute']
+    top = tree([(name, b'40000', child) for name in folders] +
+               [(name, b'100644', blob) for name in [*other, 'notes.md', 'café.md']])
+    commit = git(remote, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', top, '-m', 'state')
+    git(remote, 'update-ref', 'refs/heads/wuwei/state', commit)
+    note = sync.pull(root)
+    assert not (root / 'escaped').exists()
+    assert set(sync.files(root)) == {'config.toml', 'notes.md', 'café.md'}
+    assert (root / ws.DIR / 'café.md').read_bytes() == b'state'
+    assert set(ws.cache_get(root, 'sync', float('inf'))) == {'notes.md', 'café.md'}
+    assert note.split('; skipped ')[1].split(', ') == sorted(other + [f'{name}/escaped' for name in folders])
+
+
+def test_pull_and_push_leave_local_names_alone(remote, tmp_path):
+    a = clone(remote, tmp_path / 'a')
+    git(a, 'switch', '-qc', 'wuwei/state')
+    names = ['cache/x', 'canary', 'plan.html', 'executable', 'traces.jsonl']
+    (a / 'cache').mkdir()
+    for name in names:
+        (a / name).write_text('branch')
+    git(a, 'add', '-f', *names)
+    git(a, 'commit', '-qm', 'state')
+    git(a, 'push', '-q', 'origin', 'wuwei/state')
+    b = workspace(clone(remote, tmp_path / 'b'))
+    base = b / ws.DIR
+    (base / 'canary').write_text('local')
+    note = sync.pull(b)
+    assert (base / 'canary').read_text() == 'local'
+    for name in names:
+        assert note.count(name) == 1
+        if name != 'canary':
+            assert not (base / name).exists()
+    assert set(ws.cache_get(b, 'sync', float('inf'))) == {'README.md'}
+    assert sync.push(b).startswith('pushed')
+    for name in names:
+        assert git(remote, 'show', f'wuwei/state:{name}') == 'branch'

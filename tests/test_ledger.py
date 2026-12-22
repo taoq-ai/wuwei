@@ -473,3 +473,9 @@ def test_a_fifo_git_file_or_commondir_never_blocks_find(root, where):
     read.start()
     read.join(2)
     assert getattr(read, 'found', None) == root
+
+
+def test_atomic_write_refuses_a_parent_step_before_making_folders(tmp_path, writes):
+    with pytest.raises(ValueError):
+        ws.atomic_write(tmp_path / 'new' / '..' / 'file', 'data', tmp_path)
+    assert not list(tmp_path.iterdir())
