@@ -311,7 +311,7 @@ def test_genuine_native_notification_gives_only_a_pointer_and_never_blocks_stop(
     row = copy.deepcopy(FIXTURE['parent_delivery'])
     row['payload']['content'][0]['text'] = 'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/codex_transcript_probe\nPayload:\nNATIVE FINAL'
     parent.append(row); save()
-    out = hook.deliver(root, event, {'session_id':'id-1','transcript_path':payload['transcript_path']}, None, [])
+    out = hook.handle(root, event, {'session_id':'id-1','transcript_path':payload['transcript_path']})
     if event == 'Stop': assert out is None
     else:
         note = out['hookSpecificOutput']['additionalContext']
@@ -324,7 +324,7 @@ def test_native_report_concurrent_delivery_has_one_claim(root, native):
     hook.handle(root, 'SubagentStop', payload)
     planner = {'session_id':'id-1', 'transcript_path':payload['transcript_path']}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        found = list(pool.map(lambda _:hook.deliver(root, 'PreToolUse', planner, None, []),range(4)))
+        found = list(pool.map(lambda _:hook.handle(root, 'PreToolUse', planner), range(4)))
     assert sum(bool(o and 'ONE CLAIM' in str(o)) for o in found) == 1
 
 

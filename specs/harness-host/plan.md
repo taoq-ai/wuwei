@@ -171,7 +171,7 @@ After #1394 the base is 4,378 lines. With this host alone the estimate is
 
 The estimate with its margin fits the approved combined cap of 5,200 lines
 (2026-12-22, replacing 4,800), leaving 96.
-The checkout still tests 4,400. Recount at each step. If estimates slip, trim routes
+The checkout tests 5,200. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,
 existing jobs and local edits.

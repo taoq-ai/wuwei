@@ -261,3 +261,8 @@ def test_gate_cannot_supply_a_missing_brief_quote_in_the_verdict(root, monkeypat
     hook.handle(root, 'PostToolUse', payload)
     assert not ws.rows(root, 'attest')
     assert 'returns 2' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+
+
+def test_codex_gets_claude_report_on_launch(root, monkeypatch):
+    payload, _ = claude_gate(root, monkeypatch, direct=True)
+    assert 'Verdict file:' in str(hook.handle(root, 'PostToolUse', payload))

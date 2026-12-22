@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import shutil
@@ -26,6 +27,7 @@ def projects(monkeypatch, tmp_path_factory):
     """The harness's projects folder for every test, never the real ~/.claude/projects."""
     path = tmp_path_factory.mktemp('claude') / 'projects'
     monkeypatch.setattr(ws, 'PROJECTS', path)
+    monkeypatch.setattr(ws, 'SESSIONS', tmp_path_factory.mktemp('sessions'))
     return path
 
 
@@ -47,6 +49,8 @@ def offline(monkeypatch, stub):
     rest = [p for p in os.environ.get('PATH', '').split(os.pathsep) if os.name != 'nt' or not os.path.isfile(os.path.join(p, 'gh.exe'))]
     monkeypatch.setenv('PATH', os.pathsep.join([str(stub), *rest]))  # Windows runs gh.exe, never the stub: no gh.exe stays on PATH
     monkeypatch.delenv('WUWEI_LANE', raising=False)
+    for marker in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID', 'OPENCODE'):
+        monkeypatch.delenv(marker, raising=False)
     monkeypatch.delenv('GH_TOKEN', raising=False)
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setenv('GH_CONFIG_DIR', str(stub / 'config'))
@@ -99,6 +103,11 @@ def root(tmp_path):
     (tmp_path / ws.DIR).mkdir()
     ws.write_config(tmp_path, {**ws.DEFAULTS, 'repos': ['acme/app'], 'owner_paths': ['infra/**']})
     return tmp_path
+
+
+def claude_record(root, kind, data):
+    with ws.calling(('claude', data['session'])):
+        return ws.record(root, kind, data)
 
 
 class FakeGh:
@@ -297,3 +306,29 @@ def verdict_text(gate='quality', verdict='PASS', head=HEAD, item='I-1', pr='acme
 
 def write_plan(root, items):
     ws.atomic_write(Path(root) / ws.DIR / 'plan.json', json.dumps({'items': items}))
+
+
+@pytest.fixture
+def upgraded(root, request):
+    """Files from f932e70e, with a fresh clock and the local transcript path."""
+    files = json.loads((Path(__file__).parent / 'fixtures/native-upgrade.json').read_text())
+    (ledger,) = (name for name in files if name.startswith('ledger/'))
+    rows = files[ledger]
+    session = rows[0]['data']['session']
+    if prefix := getattr(request, 'param', ''):
+        files = json.loads(json.dumps(files).replace(session, prefix + session))
+        rows, session = files[ledger], prefix + session
+    transcript = str(ws.PROJECTS / '-repo' / f'{session}.jsonl')
+    prev = ws.GENESIS
+    for row in rows:
+        row.update(ts=(ws.now() - datetime.timedelta(minutes=1)).isoformat(timespec='seconds'), prev=prev)
+        if 'path' in row['data']:
+            row['data']['path'] = transcript
+        prev = row['hash'] = ws._digest(row)
+    files[ledger] = ''.join(json.dumps(r) + '\n' for r in rows)
+    for name, value in files.items():
+        path = root / ws.DIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(value, path=transcript)) if name.startswith('cache') else value)
+    assert not ws.verify(root)
+    return session

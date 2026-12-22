@@ -18,7 +18,8 @@ socat, a shell and the project's offline build and test dependencies. Include no
 secrets, volumes, startup hooks, project code or service integrations.
 
 Put four files in one host-owned folder outside every job folder and every
-repository. `WUWEI_BOX` names this folder. Nothing in it is ever mounted.
+repository. `WUWEI_BOX` names this absolute installation folder. Run `"$WUWEI_BOX/box"`
+with the trusted interpreter. Nothing in this folder is ever mounted.
 
 | File | Content |
 |---|---|
