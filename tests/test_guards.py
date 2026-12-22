@@ -2212,7 +2212,7 @@ def test_a_push_from_outside_its_work_tree_meets_the_push_door(root, scratch, co
     if worktree:
         git('config', 'core.worktree', worktree.format(s=scratch))
     cwd = {'root': root, 'root/sub': root / 'sub', 's': scratch}[at]
-    assert door_reached(guards.bash(root, command.format(s=scratch, root=root), str(cwd), 's1')) == 'push', command
+    assert door_reached(guards.bash(root, command.format(s=scratch, root=root.as_posix()), str(cwd), 's1')) == 'push', command
 
 
 @pytest.mark.skipif(not shutil.which('git'), reason='needs git')
