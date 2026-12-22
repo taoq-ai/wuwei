@@ -34,7 +34,7 @@ LEDGER, CACHE, OWNED = ('ledger', 'ledger.jsonl', 'canary'), ('ledger', 'ledger.
 CLI = r'(wuwei(\.__main__)?|executable[)`]?)[\'"]?(\s|\\\n)+(--\s+)?[$\'"]*'  # a wuwei call up to its first word, in an unreadable command's text
 SEAT_WORDS = ((r'\.wuwei[/.]*/(config|plan|goals)\b',), (CLI + r'(config|plan|sync|ask|watch)\b',), (CLI + r'init\b', r'--r\w*'))  # door words for a seat only
 SEAT_CLI = r'(^|(^wuwei|executable[)`]?|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0)(--\0)?(config\0|ask\0|init\0([^\0]*\0)*--r(u(l(e(s(e(t(s)?)?)?)?)?)?)?(\0|$)|sync(\0|$)|watch(\0|$)|plan\0([\s\S]*\0)?(add|park|drop|done|restore|run|session|tier|approve)(\0|$))'  # a seat's wuwei calls that set a key, the plan or the day
-SETTINGS = 'Only the owner can enable repo-settings in allow outside the session.'
+SETTINGS = 'Only the owner can enable this. Add repo-settings to allow in .wuwei/config.toml by hand.'
 WRITE, REPO = ('POST', 'PUT', 'PATCH', 'DELETE'), r'repos/([^/]+/[^/]+)'
 API = ((r'(.*/)?\.\.(/.*)?', WRITE, 'dots'), (REPO + '/pulls', ('POST',), 'create'), (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(merge|ccr/auto_merge)', ('PUT',), 'merge'),
        (REPO + r'/pulls/[^/0-9]*([0-9]+)[^/]*/(ccr/ready_for_review|requested_reviewers)', ('POST',), 'ready'),  # 7abc, %207: PR 7
@@ -357,24 +357,15 @@ def _draft(args):
                    for n, v in flags) and ([v in (None, *TRUE) for n, v in flags if n in ('d', 'draft')] or [False])[-1]
 
 def _read(cwd, path, limit=None):
-    if path != '-' and (file := Path(cwd, path)).is_file():  # gh reads - as stdin
-        with file.open(encoding='utf-8', newline='' if limit else None) as stream:
-            return stream.read(limit)
-    return ''
+    if path == '-' or not (file := Path(cwd, path)).is_file():  # gh reads - as stdin
+        return ''
+    with file.open(encoding='utf-8', newline='' if limit else None) as stream:
+        return stream.read(limit)
 
-def _body(cwd, endpoint, opts, pairs, files, alone):
-    fields = {k: _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v for f, k, v in pairs}
-    data = ''.join(_read(cwd, v) for v in files)
-    fields |= dict(re.findall(r'"(head|base|body)"\s*:\s*"((?:\\.|[^"\\])*)"', data))  # the --input file's JSON
-    fields |= {'query': fields.get('query', '') + data.encode().decode('unicode_escape', 'replace')} if alone and data else {}  # all of it, \u read
-    unread = any(not (alone and _read(cwd, p)) for f, v in opts if (p := v if f == '--input' else v[7:] if f in ('-F', '--field')
-                                                                     and v[:7] == 'query=@' else None) is not None)  # stdin, missing, cd
-    body = json.loads(data) if files and alone and data.lstrip().startswith('{') else None
-    draft = (bool(body and body.get('draft') is True) if files  # gh reads
-             else ([f in ('-F', '--field') and v == 'true' for f, k, v in pairs if k == 'draft'] or [False])[-1])  # the file in its own cwd
-    owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
-    write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
-    return endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write
+def _unique(pairs):
+    if len(result := dict(pairs)) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return result
 
 def gh_command(root, args, cwd, session, command='', interactive=False):
     plain, i, path = command == shlex.join(['gh', *args]), 0, []
@@ -413,18 +404,31 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
                 return deny(SETTINGS)
             if not interactive or GITHUB(root):
                 return deny('repo-settings needs an interactive owner prompt without owner-on-github. Park this as an owner-run step.')
-            retry = deny('Use one plain gh api call with a literal endpoint. Replace -f/-F with --input file.json (a readable JSON object up to 4096 bytes, never stdin).')
-            if not (plain and alone) or rest not in ([endpoint], ['/' + endpoint]) or len(files) > 1 or set(dict(opts)) - {'-X', '--method', '--input'}:
+            retry = deny(('Replace -f/-F with' if pairs else 'Use one plain gh api call with a literal endpoint and at most one') +
+                         ' --input file.json (a readable UTF-8 JSON object up to 4096 bytes, never stdin).')
+            if not (plain and alone) or ':' in endpoint or rest not in ([endpoint], ['/' + endpoint]) or len(files) > 1 or set(dict(opts)) - {'-X', '--method', '--input'}:
                 return retry
             try:
-                body = _read(cwd, files[0], 4097) if files else '(none)'
-                if files and (len(body.encode()) > 4096 or not isinstance(json.loads(body), dict)):
+                raw = _read(cwd, files[0], 4097) if files else ''
+                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique), dict)):
                     return retry
+                body = json.dumps(obj, allow_nan=False) if files else '(none)'
             except (OSError, ValueError, RecursionError):
                 return retry
             action = {'DELETE': 'deletes the existing setting or rule', 'PUT': 'creates or replaces the setting or rule', 'PATCH': 'changes an existing rule'}.get(method, 'creates a rule')
-            return {'decision': 'ask', 'reason': mask(f'gh api {method} {endpoint} {action}. Body: {body}', ws.canary(root))}
-        endpoint, fields, draft, unread, write = _body(cwd, endpoint, opts, pairs, files, alone)  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
+            return leak(root, body) or {'decision': 'ask', 'reason': mask(f'gh api {method} {endpoint} {action}. Body: {body}', ws.canary(root))}
+        fields = {k: _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v for f, k, v in pairs}
+        data = ''.join(_read(cwd, v) for v in files)
+        fields |= dict(re.findall(r'"(head|base|body)"\s*:\s*"((?:\\.|[^"\\])*)"', data))  # the --input file's JSON
+        fields |= {'query': fields.get('query', '') + data.encode().decode('unicode_escape', 'replace')} if alone and data else {}  # all of it, \u read
+        unread = any(not (alone and _read(cwd, p)) for f, v in opts if (p := v if f == '--input' else v[7:] if f in ('-F', '--field')
+                                                                         and v[:7] == 'query=@' else None) is not None)  # stdin, missing, cd
+        body = json.loads(data) if files and alone and data.lstrip().startswith('{') else None
+        draft = (bool(body and body.get('draft') is True) if files  # gh reads
+                 else ([f in ('-F', '--field') and v == 'true' for f, k, v in pairs if k == 'draft'] or [False])[-1])  # the file in its own cwd
+        owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
+        write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
+        endpoint = endpoint.replace('{owner}', owner).replace('{repo}', name)
         if endpoint.lower() == 'graphql' and unread:
             return deny('a gh api graphql query WUWEI cannot read (stdin, a missing file, a file outside one plain gh call): pass -f query=...')
         if method in WRITE and re.match('(?i)repositories/', endpoint):
@@ -565,18 +569,14 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    visible = unquoted(command)
-    own, text = OWNED * seat, command + ' ' + visible * seat  # a seat's text unquoted and decoded too
-    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in visible) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
+    own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
+    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
                     'and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
                         all(re.search(w, text, re.I) for w in d) for d in SEAT_WORDS * seat))  # #1117
-    if not seat and re.search(r'config(?:\.toml|\s+(?:--\s+)?allow\b)', visible, re.I) and (
-            'repo-settings' in visible or re.search(r'[$`*?{]', visible) and 'allow' in visible):
-        return deny(SETTINGS)
     wd = {*re.findall(r'''(?:-C|--chdir|-D)[=\s]*['"]?([^\s'"]+)''', command)}  # env -C, sudo -D
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
@@ -590,9 +590,6 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
                 inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
                     re.search(r'\.\.|[$`]', w) for w in [*targets, *(words if writer else ())]))):  # a word with no .., $ or ` stays below it (#1257)
             return deny(LEDGER_DENIED + OWNER_ONLY * seat)
-        if not seat and (program in ('cp', 'mv', 'install', 'ln', 'tee', 'dd') and any(records(a, OWNED[:1], bare=False) for a in argv[1:])
-                         or any(records(t, OWNED[:1], bare=False) for t in targets) and (program != 'echo' or re.search(r'[$`]', ' '.join(argv)))):
-            return deny(SETTINGS)
         deep = deep and program not in ('cd', 'pushd', 'popd')
         if seat and program not in READERS and (len(lands) > 64 or any(records(d, LEDGER + own) or any(records(join(d, b), LEDGER + own, bare=False) for a in words for b in (
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
@@ -603,10 +600,14 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
             return deny(HARNESS)
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
-        if re.search(r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?hook(\0|$)', '\0'.join([program, *argv[1:]])):  # literal spellings
+        call = '\0'.join([program, *argv[1:]])
+        cli = r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?'
+        if re.search(cli + r'hook(\0|$)', call):
             return deny('wuwei hook is called by the harness, never by a session: a hand-made call would forge the record.')
-        if seat and re.search(SEAT_CLI, '\0'.join([program, *argv[1:]])):
+        if seat and re.search(SEAT_CLI, call):
             return deny(OWNER_ONLY.strip())
+        if re.search(cli + r'config\0(--\0)?allow\0', call) and 'repo-settings' in re.split(r'[,\s]+', ' '.join(argv[1:])):
+            return deny(SETTINGS)
         if program in NETWORK and (found := leak(root, ' '.join(argv))):
             return found
         if program in ('git', 'git-clean'):
@@ -649,10 +650,11 @@ def pre_tool(root, payload):
     cwd, seat = payload.get('cwd') or '.', bool(payload.get('agent_type'))  # the harness names a seat's agent_type, never the owner's session
     if tool in DOORS['edit']:
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
-        if not seat and any(records(p, OWNED[:1]) for p in paths):
-            new = data.get('new_string', '')
-            content = _read(cwd, paths[0]).replace(old, new) if (old := data.get('old_string')) else data.get('content') or new
-            if 'edits' in data or 'repo-settings' in unquoted(content):
+        if not seat and any(records(p, OWNED[:1]) for p in paths) and 'repo-settings' not in ws.config(root)['allow']:
+            content = data['content'] if 'content' in data else _read(cwd, paths[0])
+            for edit in data.get('edits', [data]):
+                content = content.replace(old, edit['new_string']) if (old := edit.get('old_string')) else content + edit.get('new_string', '')
+            if 'repo-settings' in unquoted(content):
                 return deny(SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':

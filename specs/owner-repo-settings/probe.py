@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1]) as folder:
     sudo = root / 'sudo'
     sudo.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
     sudo.chmod(0o700)
-    spellings = ('repos/o/r/', 'repos//o/r/', 'repos/o/%72/', 'repos/o/./r/', 'repos/o/x/../r/')
+    spellings = ('repos/o/r/', 'repos//o/r/', 'repos/o/%72/', 'repos/o/./r/', 'repos/o/x/../r/', 'repos/:owner/r/')
     total = ran = 0
     holes = []
     for target, shape, prefix, before in itertools.product(targets, shapes, spellings, (True, False)):

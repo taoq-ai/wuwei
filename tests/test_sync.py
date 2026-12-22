@@ -960,18 +960,11 @@ def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
     assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
 
 
-def test_repo_settings_is_local(remote, tmp_path):
+def test_settings_sync_preserves_config(remote, tmp_path):
     a = workspace(clone(remote, tmp_path / 'a'))
-    ws.set_config(a, 'allow', 'auto-approve, repo-settings')
+    config = 'allow = ["repo-settings"]\n[merge]\nowner_paths = ["docs/𐐀/*"]\nnever_auto_paths = ["ops/*"]\n'
+    (a / ws.DIR / 'config.toml').write_text(config)
     assert sync.push(a).startswith('pushed')
-    assert 'repo-settings' not in git(a, 'show', 'origin/wuwei/state:config.toml')
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b
-    assert ws.config(b)['allow'] == ['auto-approve']
-
-
-def test_settings_filtered_from_existing_state(remote, tmp_path):
-    state_tree(remote, ['config.toml'], data=b'allow=["repo-settings", "auto-approve"]')
-    b = clone(remote, tmp_path / 'b')
-    assert sync.restore(b) == b
-    assert ws.config(b)['allow'] == ['auto-approve']
+    assert (b / ws.DIR / 'config.toml').read_text() == config

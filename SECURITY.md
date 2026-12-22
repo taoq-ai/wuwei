@@ -262,19 +262,18 @@ in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command na
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 
-Only the owner can opt into `repo-settings` outside the session. The hook refuses visible
-attempts to add it through the CLI and config edits, including opaque copies to the config.
-An arbitrary program running as you can still construct a write. Init sets no such default.
-State sync strips it from outgoing config and from config restored into a fresh clone.
+The hook refuses `wuwei config allow` with `repo-settings` and edits that add the name.
+A program running as the owner can set the key. Each settings write still stops at the
+owner's prompt or is refused. The key records a preference to be asked.
 
-[Claude Code](https://code.claude.com/docs/en/hooks#pretooluse-decision-control) asks for one
-REST settings write in `default`, `acceptEdits` or `auto` and denies an unanswered prompt in print mode.
-In `auto`, the classifier can deny a call that Claude Code also flags. If it approves,
-the hook's request normally still goes to the owner.
+WUWEI sends [Claude Code](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+an `ask` for one REST settings write in `default`, `acceptEdits` or `auto`. The host must
+require an explicit yes and deny unanswered prompts. In `auto`, it can also deny a flagged call.
 WUWEI refuses in `plan`, `dontAsk`, `bypassPermissions`, absent or unknown modes,
 seats, and with `owner-on-github`. [Codex](https://developers.openai.com/codex/hooks/) can
 continue after an unsupported `ask`, so WUWEI refuses in every Codex mode.
-The prompt shows the full masked body from one `--input` file or indicates an empty request.
+Before asking, the hook refuses duplicate JSON keys, detected secrets and the workspace canary.
+The prompt shows the whole parsed object in file order with ASCII escapes, or indicates an empty request.
 Because `gh` reopens the file after approval, a writer can change the body between preview and transmission.
 
 The Bash guards read a `gh api` call the way gh's flag parser does: the method in every spelling

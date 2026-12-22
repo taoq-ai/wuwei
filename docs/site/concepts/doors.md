@@ -29,16 +29,20 @@ seat stops are recorded as unconfirmed.
 ## Repository settings
 
 To review changes in your own Claude Code session, add `repo-settings` to `allow` in
-`.wuwei/config.toml` yourself outside the session. It starts off and stays local to this clone.
+`.wuwei/config.toml` by hand. It starts off. Sync carries it with the rest of the config.
 In `default`, `acceptEdits` or `auto`, one plain command such as
 `gh api -X PUT repos/o/r/branches/main/protection --input rule.json` asks once. Check the
-repository, method, endpoint and masked body before saying yes. A PUT can replace a rule.
+repository, method, endpoint and full JSON body before saying yes. A PUT can replace a rule.
+Check the existing settings separately to see what would change.
 In `auto`, Claude Code can still deny a call it independently flags.
 Only approve a file you control and leave it unchanged until the command finishes.
 
-Use a literal repository and a ruleset, branch protection or environment endpoint.
+Use an unquoted path starting with `repos/owner/repo/` and ending in a ruleset, branch
+protection or environment endpoint. Omit placeholders, hosts, percent escapes and headers.
 Omit the body or use `--input file.json` with one UTF-8 JSON object up to 4096 bytes
-in a regular file. Field flags (`-f`, `-F` and their long forms), stdin,
+in a regular file. The prompt shows the parsed object on one line with ASCII escapes.
+Duplicate keys, detected secrets and the workspace canary stop the request before the prompt.
+Field flags (`-f`, `-F` and their long forms), stdin,
 compound commands, environment secrets and variables, and GraphQL mutations that change
 rules stay refused. Seats, Codex, other modes and `owner-on-github` leave the change to you.
 

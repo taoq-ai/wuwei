@@ -2728,10 +2728,7 @@ def test_a_seat_write_to_the_config_or_the_plan_is_refused_naming_the_owner(root
 
 
 @pytest.mark.parametrize('command', OWNED_WRITES + ["wuwei config models 'builder light=opus medium'"])
-def test_owner_session_config_and_plan_writes(root, repo, command):
-    if command in ('cp x .wuwei/config.toml', 'tee .wuwei/{config.toml,x}'):
-        assert guards.pre_tool(root, bash(command))['decision'] == 'deny'
-        return
+def test_the_owner_session_keeps_every_config_and_plan_write(root, repo, command):
     assert guards.pre_tool(root, bash(command)) is None, command
 
 
@@ -2771,10 +2768,8 @@ OTHER_WRITERS = ['install x {}', 'rsync x {}', 'perl -pi -e s/a/b/ {}', 'ruby -i
 def test_a_seat_command_naming_the_records_passes_only_for_a_reader(root, repo, shape, path):
     """records-writers: the rule listed writers, so 96 of 104 seat writer x target shapes passed at 8fc0d49b."""
     assert OWNER_ONLY in guards.pre_tool(root, {**bash(shape.format(path)), 'agent_type': 'wuwei:builder'})['reason'], shape
-    if path == '.wuwei/config.toml' and shape == 'install x {}':
-        assert guards.pre_tool(root, bash(shape.format(path)))['decision'] == 'deny'
-    elif 'ledger' not in path and 'canary' not in path:
-        assert guards.pre_tool(root, bash(shape.format(path))) is None, shape
+    if 'ledger' not in path and 'canary' not in path:
+        assert guards.pre_tool(root, bash(shape.format(path))) is None, shape  # the owner keeps every config and plan write
 
 
 @pytest.mark.parametrize('path', RECORDS)
@@ -3200,7 +3195,9 @@ def settings(root, command, **extra):
 ])
 def test_repo_settings(root, command, shown):
     command = 'gh api ' + command
-    assert 'repo-settings' in settings(root, command)['permissionDecisionReason']
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'deny'
+    assert all(word in out['permissionDecisionReason'] for word in ('repo-settings', 'allow', '.wuwei/config.toml', 'by hand'))
     ws.set_config(root, 'allow', 'repo-settings')
     (root / 'body.json').write_text('{"required_status_checks": null}')
     out = settings(root, command)
@@ -3212,28 +3209,70 @@ def test_repo_settings(root, command, shown):
     for extra in [{'agent_type': 'builder'}, {'turn_id': 't'}]:
         assert settings(root, command, **extra)['permissionDecision'] == 'deny'
     ws.set_config(root, 'allow', 'repo-settings, owner-on-github')
-    assert 'owner-run' in settings(root, command)['permissionDecisionReason']
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'deny' and 'owner-run' in out['permissionDecisionReason']
 
 
 def test_repo_settings_limits(root):
     ws.set_config(root, 'allow', 'repo-settings')
     command = 'gh api -XPUT repos/o/r/'
-    (root / 'big').write_text(json.dumps({'name': 'x' * 5000}))
-    (root / 'body').write_text('{"name":"wuwei-canary-0123456789abcdef"}')
-    (root / ws.DIR / 'canary').write_text('wuwei-canary-0123456789abcdef')
-    out = settings(root, command + 'rulesets/1 --input body')
-    assert out['permissionDecision'] == 'ask' and '0123456789' not in out['permissionDecisionReason']
+    (root / 'body').write_text('{}')
+    (root / 'other').write_text('{"name":"other"}')
     for path in ('environments/prod/secrets/x', 'environments/prod/variables/x', 'statuses/x', 'hooks', 'keys',
                  'actions/secrets/x', 'collaborators/x', 'rulesets; true', 'rulesets -f a=$(id)', 'rulesets --input -',
-                 'rulesets --input missing', 'rulesets --input big', 'rulesets --input body -f name=x'):
+                 'rulesets --input missing', 'rulesets --input body --input other', 'environments/..', 'rulesets --input body -f name=x'):
         assert settings(root, command + path)['permissionDecision'] == 'deny', path
 
 
-@pytest.mark.parametrize('call', [bash('wuwei config allow repo-settings'), bash("echo 'allow=[\"repo-settings\"]' > .wuwei/config.toml"),
-                                  {'tool_name': 'Edit', 'tool_input': {'file_path': '.wuwei/config.toml', 'new_string': '"repo-settings"'}},
+@pytest.mark.parametrize('endpoint', ['repos/:owner/r/rulesets', 'repos/o/:repo/rulesets', 'repos/o/r/branches/:branch/protection',
+                                      'repos/{owner}/r/rulesets', 'https://other.example/repos/o/r/rulesets',
+                                      '"repos/o/r/rulesets"', 'repos/o/r/environments/QA%20West', 'repos/o/r/environments/a+b'])
+def test_settings_literal(root, endpoint):
+    ws.set_config(root, 'allow', 'repo-settings')
+    out = settings(root, 'gh api -XPUT ' + endpoint)
+    assert out['permissionDecision'] == 'deny' and '-f/-F' not in out['permissionDecisionReason']
+
+
+def test_settings_preview(root):
+    ws.set_config(root, 'allow', 'repo-settings')
+    body = {'z': '\u202e\u009b\u007f' + 'é' * 2000, 'a': 'disabled'}
+    raw = json.dumps(body, ensure_ascii=False).encode()
+    file = root / 'body'
+    command = 'gh api repos/o/r/rulesets --input body'
+    file.write_bytes(b'\r\n' + raw.rjust(4094))
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'ask'
+    assert out['permissionDecisionReason'].split('Body: ')[1] == json.dumps(body)
+    file.write_bytes(b'\r\n' + raw.rjust(4095))
+    assert settings(root, command)['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('raw', [b'[]', b'{"a":"\xff"}', b'{"a":{"b":1,"b":2}}', b'{"a":NaN}'])
+def test_settings_invalid_body(root, raw):
+    ws.set_config(root, 'allow', 'repo-settings')
+    (root / 'body').write_bytes(raw)
+    out = settings(root, 'gh api repos/o/r/rulesets --input body')
+    assert out['permissionDecision'] == 'deny' and '--input' in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('value,reason', [(TOKEN, 'secret'), ('wuwei-canary-0123456789abcdef', 'canary')])
+def test_settings_leak(root, value, reason):
+    ws.set_config(root, 'allow', 'repo-settings')
+    (root / ws.DIR / 'canary').write_text('wuwei-canary-0123456789abcdef')
+    (root / 'body').write_text(json.dumps({'name': value}))
+    out = settings(root, 'gh api repos/o/r/rulesets --input body')
+    assert out['permissionDecision'] == 'deny' and reason in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('call', [bash('wuwei config allow repo-settings --'), bash('wuwei config allow repo-settings'),
+                                  bash('wuwei config -- allow auto-approve,repo-settings'),
+                                  {'tool_name': 'Write', 'tool_input': {'file_path': '.wuwei/config.toml', 'content': r'allow=["repo\u002dsettings"]'}},
+                                  {'tool_name': 'MultiEdit', 'tool_input': {'file_path': '.wuwei/config.toml', 'edits': [
+                                      {'old_string': '[]', 'new_string': '["repo-setting"]'}, {'old_string': 'setting', 'new_string': 'settings'}]}},
                                   {'tool_name': 'apply_patch', 'tool_input': {'command': '*** Update File: .wuwei/config.toml\n+allow=["repo-settings"]'}}])
 def test_repo_settings_only_owner_enables(root, call):
-    assert hook.handle(root, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    (root / ws.DIR / 'config.toml').write_text('allow = []')
+    assert hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)})['hookSpecificOutput']['permissionDecision'] == 'deny'
 
 
 @pytest.mark.parametrize('mode,decision', [
@@ -3258,17 +3297,20 @@ def test_settings_use_input_for_fields(root, field):
     assert out['permissionDecision'] == 'deny' and '--input' in out['permissionDecisionReason']
 
 
-def test_settings_config_copy_and_escaped_edit(root):
-    (root / 'new').write_text('allow=["repo-settings"]')
-    for call in ({**bash('cp new .wuwei/config.toml'), 'cwd': str(root)},
-                 {'tool_name': 'Write', 'tool_input': {'file_path': '.wuwei/config.toml', 'content': r'allow=["repo\u002dsettings"]'}}):
-        assert guards.pre_tool(root, call)['decision'] == 'deny'
+@pytest.mark.parametrize('command', ['grep -F repo-settings .wuwei/config.toml', 'cp .wuwei/config.toml backup.toml',
+                                     'cp backup.toml .wuwei/config.toml', "git commit -m 'repo-settings in config.toml'"])
+def test_settings_config_commands(root, command):
+    assert guards.pre_tool(root, bash(command)) is None
 
 
-@pytest.mark.parametrize('command', ['wuwei config allow "$NAMES"', 'wuwei config -- allow repo-settings',
-                                     'echo "$CONFIG" > .wuwei/config.toml', 'cat new > .wuwei/config.toml', 'cat new | tee .wuwei/config.toml'])
-def test_settings_opaque_config(root, command):
-    assert guards.pre_tool(root, bash(command))['decision'] == 'deny'
+@pytest.mark.parametrize('tool', ['Edit', 'Write', 'MultiEdit'])
+def test_settings_unrelated_edit(root, tool):
+    path = root / ws.DIR / 'config.toml'
+    text = 'allow = ["repo-settings"]\ntelemetry = true'
+    path.write_text(text)
+    edit = {'old_string': 'true', 'new_string': 'false'}
+    data = {'Edit': edit, 'Write': {'content': text + ' # comment'}, 'MultiEdit': {'edits': [edit]}}[tool]
+    assert guards.pre_tool(root, {'tool_name': tool, 'tool_input': {'file_path': str(path), **data}}) is None
 
 
 def test_settings_partial_edit(root):
