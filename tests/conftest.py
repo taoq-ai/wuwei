@@ -47,6 +47,8 @@ def offline(monkeypatch, stub):
     rest = [p for p in os.environ.get('PATH', '').split(os.pathsep) if os.name != 'nt' or not os.path.isfile(os.path.join(p, 'gh.exe'))]
     monkeypatch.setenv('PATH', os.pathsep.join([str(stub), *rest]))  # Windows runs gh.exe, never the stub: no gh.exe stays on PATH
     monkeypatch.delenv('WUWEI_LANE', raising=False)
+    for marker in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID', 'OPENCODE'):
+        monkeypatch.delenv(marker, raising=False)
     monkeypatch.delenv('GH_TOKEN', raising=False)
     monkeypatch.delenv('GITHUB_TOKEN', raising=False)
     monkeypatch.setenv('GH_CONFIG_DIR', str(stub / 'config'))
@@ -99,6 +101,11 @@ def root(tmp_path):
     (tmp_path / ws.DIR).mkdir()
     ws.write_config(tmp_path, {**ws.DEFAULTS, 'repos': ['acme/app'], 'owner_paths': ['infra/**']})
     return tmp_path
+
+
+def claude_record(root, kind, data):
+    with ws.calling(('claude', data['session'])):
+        return ws.record(root, kind, data)
 
 
 class FakeGh:

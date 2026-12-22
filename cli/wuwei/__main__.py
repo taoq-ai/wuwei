@@ -234,8 +234,8 @@ def cmd_idle(args):
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
-    sessions = {d['session'] for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started') and isinstance((d := r.get('data') or {}).get('session'), str)
-                and (r['kind'] == 'plan.session' or d.get('item')) and re.fullmatch(r'[\w-]+', d['session'], re.A)}  # hook.planner's sessions
+    sessions = {r['session'] for r in ws.ledger(root) if r.get('host') == 'claude' and isinstance(r.get('session'), str)
+                and (r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and (r.get('data') or {}).get('item')) and re.fullmatch(r'[\w-]+', r['session'], re.A)}  # hook.planner's sessions
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
     said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
             and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
@@ -512,7 +512,8 @@ def main(argv=None):
     command('hook', lambda args: hook.main(args.event), 'event', help='called by the harness only')
     args = parser.parse_args(argv)
     try:
-        return args.func(args) or 0  # a command that returns nothing succeeded
+        with ws.calling(ws.caller()):
+            return args.func(args) or 0  # a command that returns nothing succeeded
     except ValueError as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2

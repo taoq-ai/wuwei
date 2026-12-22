@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_pr, footer, write_plan
+from conftest import claude_record, make_pr, footer, write_plan
 from test_ask import Posted, posted  # noqa: F401  (the fixture that answers issue and comment writes)
 from test_ask_in import comment
 from test_hook import stop
@@ -29,7 +29,7 @@ def turns(root, rows, session='p1'):
     path.write_text(''.join(json.dumps({'type': 'user', 'timestamp': (ws.now() - datetime.timedelta(minutes=ago)).isoformat().replace('+00:00', 'Z'),
                                         'message': {'role': 'user', 'content': text}, **extra}) + '\n'
                             for ago, text, extra in rows), encoding='utf-8')
-    ws.record(root, 'plan.session', {'session': session})
+    claude_record(root, 'plan.session', {'session': session})
 
 
 HUMAN, LOOP = {'origin': {'kind': 'human'}, 'turnOrigin': 'human'}, {'wakeupSource': 'schedule_wakeup', 'turnOrigin': 'scheduled'}
@@ -166,9 +166,9 @@ def test_past_the_end_the_planner_stop_says_close_once_after_its_seats(root, fak
     monkeypatch.setattr(ws, 'now', lambda: at(18, 59))
     assert 'day ended' not in str(stop(root))
     monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
-    ws.record(root, 'seat.started', {'session': 's1', 'agent': 'a1', 'role': 'builder', 'item': 'I-1'})
+    claude_record(root, 'seat.started', {'session': 's1', 'agent': 'a1', 'role': 'builder', 'item': 'I-1'})
     assert stop(root) is None  # running seats finish first
-    ws.record(root, 'seat.stopped', {'session': 's1', 'agent': 'a1'})
+    claude_record(root, 'seat.stopped', {'session': 's1', 'agent': 'a1'})
     said = stop(root)
     assert said['decision'] == 'block' and 'the day ended at 19:00' in said['reason'] and '/wuwei-close' in said['reason']
     assert 'no new seats' in said['reason'] and 'day ended' not in str(stop(root))  # once
@@ -206,7 +206,7 @@ def test_a_handback_or_notification_naming_human_is_no_owner_message(day, capsys
 def test_a_planted_session_id_never_globs_or_climbs_to_a_transcript(day, capsys, session):  # security: the session filter
     turns(day, [(1, 'go on', HUMAN)])  # p1 under ws.PROJECTS: the owner wrote a minute ago
     (day / ws.DIR / 'ledger').rename(day / ws.DIR / 'old')  # only the planted id names a session
-    ws.record(day, 'plan.session', {'session': session})
+    claude_record(day, 'plan.session', {'session': session})
     code, out = idle(capsys)
     assert code == 2 and 'unmeasured' in out and 'the owner wrote' not in out
 
@@ -361,3 +361,11 @@ def test_quiet_watch_wakes_for_extension_window(root, fake, posted, monkeypatch,
     assert cli.main(['watch', '--due']) == 0
     assert 'day end notice' in capsys.readouterr().out
     assert cli.main(['watch']) == 0 and len(notice(posted)) == 1
+
+
+def test_other_hosts_do_not_claim_a_claude_transcript(day, capsys):
+    turns(day, [(1, 'go on', HUMAN)])
+    (day / ws.DIR / 'ledger').rename(day / ws.DIR / 'old')
+    with ws.calling(('codex', 'p1')):
+        ws.record(day, 'plan.session', {'session': 'p1'})
+    assert idle(capsys)[0] == 2

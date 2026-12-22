@@ -2,6 +2,7 @@
 
 import contextlib, datetime, hashlib, json, os, re, threading, time, tomllib
 from pathlib import Path
+from contextvars import ContextVar
 
 if os.name == 'nt':
     import ctypes
@@ -238,6 +239,32 @@ def take(root, path, to=None):
     with open(ledger, 'a+', encoding='utf-8', newline='') as handle, _locked(handle):
         os.replace(path, to) if to is not None else Path(path).unlink()
 
+CALLER = ContextVar('caller', default=None)
+def caller():
+    if current := CALLER.get():
+        return current
+    if 'OPENCODE_SESSION_ID' in os.environ or os.getenv('OPENCODE') == '1':
+        session = os.getenv('OPENCODE_SESSION_ID', '')
+        return 'opencode', session if re.fullmatch(r'[\w-]+', session, re.A) else None
+    native = [(host, os.environ[key]) for host, key in (('claude', 'CLAUDE_CODE_SESSION_ID'), ('codex', 'CODEX_THREAD_ID')) if os.getenv(key)]
+    return ('unknown', None) if len(native) > 1 else native[0] if native else ('cli', None)
+@contextlib.contextmanager
+def calling(identity):
+    token = CALLER.set(identity)
+    try:
+        yield
+    finally:
+        CALLER.reset(token)
+def event_caller(payload):
+    session = payload.get('session_id')
+    native = 'turn_id' in payload or payload.get('tool_name') in ('apply_patch', 'spawn_agent', 'collaborationspawn_agent', 'request_user_input') or (
+        Path(str(payload.get('transcript_path'))).is_relative_to(SESSIONS) or str(payload.get('agent_id')).startswith('/root/') or session and session == os.getenv('CODEX_THREAD_ID'))
+    host = payload.get('host', 'codex' if native else 'claude')
+    return (host, session) if host in ('claude', 'codex', 'opencode') and isinstance(session, str) and session else ('unknown', None)
+def session_key(payload):
+    host, session = event_caller(payload)
+    return f'{host}-{session or ""}'
+
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
@@ -247,6 +274,7 @@ def record(root, kind, data):
         mine = _parse(handle.read())
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
                'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
+        row['host'], row['session'] = caller()
         row['hash'] = _digest(row)
         handle.write(json.dumps(row, sort_keys=True) + '\n')
     return row

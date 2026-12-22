@@ -37,7 +37,9 @@ Tests assert on decisions, records and files, never on model prose.
 ### VI. Simplicity, with budgets
 
 The laziest solution that works. Reuse before writing; stdlib before custom code; no interface
-with one implementation. Budgets: runtime at most 4,400 lines (a test holds it; raised from 4,000 by the owner's scope: ruling of 2026-12-01 for G-5), seven config keys
+with one implementation. The owner approved a combined cap of 5,200 runtime lines on 2026-12-22.
+The test counts stdlib Python and exactly one JavaScript forwarder under `hooks/` once added.
+The configuration has seven keys
 (`repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`). A change that breaks
 a budget deletes something first. An item that adds more than 10 runtime lines names the lines it
 removes where it can, and no item waits on a free-lines round. Never simplify away validation at
@@ -69,4 +71,4 @@ never a parallel allow list.
 Amendments are commits to this file with a dated line in the commit message. The design is
 amended by its owner.
 
-**Version**: 3.6.0 | **Ratified**: 2026-10-15 | **Last amended**: 2026-11-10 (owner-approved seventh config key, `allow`, #1290)
+**Version**: 3.7.0 | **Ratified**: 2026-10-15 | **Last amended**: 2026-12-22 (combined runtime cap)

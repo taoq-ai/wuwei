@@ -480,3 +480,48 @@ def test_atomic_write_refuses_a_parent_step_before_making_folders(tmp_path, writ
     with pytest.raises(ValueError):
         ws.atomic_write(tmp_path / 'new' / '..' / 'file', 'data', *([tmp_path] if explicit else []))
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('native,host', [('CLAUDE_CODE_SESSION_ID', 'claude'), ('CODEX_THREAD_ID', 'codex')])
+def test_nested_caller_identity(root, monkeypatch, native, host):
+    def caller():
+        row = ws.record(root, 'test', {})
+        return row['host'], row['session']
+
+    monkeypatch.setenv('AI_AGENT', 'opencode')
+    assert caller() == ('cli', None)
+    monkeypatch.setenv(native, 'inner')
+    assert caller() == (host, 'inner')
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'outer')
+    assert caller() == ('opencode', 'outer')
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'bad id')
+    assert caller() == ('opencode', None)
+    monkeypatch.setenv('OPENCODE_SESSION_ID', '')
+    assert caller() == ('opencode', None)
+    monkeypatch.delenv('OPENCODE_SESSION_ID')
+    monkeypatch.setenv('OPENCODE', '1')
+    assert caller() == ('opencode', None)
+    monkeypatch.delenv('OPENCODE')
+    assert caller() == (host, 'inner')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'two')
+    assert caller() == ('unknown', None)
+
+
+def test_host_tags_are_hashed_after_legacy_rows(root, monkeypatch):
+    old = ws.record(root, 'plan.session', {'session': 'same'})
+    path = root / ws.DIR / 'ledger' / f'{ws.clone(root)}.jsonl'
+    for field in ('host', 'session'):
+        old.pop(field, None)
+    old['hash'] = ws._digest(old)
+    path.write_text(json.dumps(old) + '\n')
+    for key in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID'):
+        with monkeypatch.context() as env:
+            env.setenv(key, 'same')
+            ws.record(root, 'test', {'session': 'other'})
+    legacy, *rows = ws.ledger(root)
+    assert legacy == old and not ws.verify(root)
+    assert [(r['host'], r['session'], r['data']['session']) for r in rows] == [
+        (host, 'same', 'other') for host in ('claude', 'codex', 'opencode')]
+    path.write_text(path.read_text().replace('"claude"', '"codex"'))
+    assert ws.verify(root) == [f'ledger/{ws.clone(root)}.jsonl:2']

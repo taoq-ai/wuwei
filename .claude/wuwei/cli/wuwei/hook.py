@@ -75,7 +75,7 @@ def asked(data):
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
 def crowded(root, payload):  # advice on a launch past the seat ceiling, never a door
-    seats, ceiling = [s['session'] for s in board.running(root)].count(payload.get('session_id')), board.limit(root, 'Seat ceiling', 8)
+    seats, ceiling = [(s['host'], s['session']) for s in board.running(root)].count(ws.caller()), board.limit(root, 'Seat ceiling', 8)
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
@@ -108,10 +108,10 @@ def closed(root):
              if row.get('kind') in ('day.closed', 'plan.pass') and ws.day_of(row.get('ts')) == ws.local_day()]
     return bool(marks) and marks[-1] == 'day.closed'
 def planner(root, session):  # a session that ran a plan pass or launched a seat for an item; open items reach only it (#1276)
-    return bool(session) and any((d := r.get('data') or {}).get('session') == session and (r.get('kind') == 'plan.session' or d.get('item'))
+    return bool(session) and any((r.get('host'), r.get('session')) == ws.caller() and (r.get('kind') == 'plan.session' or (r.get('data') or {}).get('item'))
                                  for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
 def stop(root, payload):
-    if payload.get('stop_hook_active') or not planner(root, payload.get('session_id')) or any(s['session'] == payload.get('session_id') for s in board.running(root)):
+    if payload.get('stop_hook_active') or not planner(root, payload.get('session_id')) or any((s['host'], s['session']) == ws.caller() for s in board.running(root)):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
@@ -133,7 +133,8 @@ def stop(root, payload):
         open_work = ['the queue is empty: run a plan pass from the goals (/wuwei-run)']
     if not open_work:
         return None
-    name, last = f'stop-{payload.get("session_id", "")}', ws.cache_get(root, f'stop-{payload.get("session_id", "")}', 7 * 86400)
+    name = 'stop-' + ws.session_key(payload)
+    last = ws.cache_get(root, name, 7 * 86400)
     seen, since = (last.get('lines', []), last.get('ts', '')) if isinstance(last, dict) else ([], '')
     new = [line for line in open_work if line not in seen]  # only what changed since the last reminder (#1099)
     ws.cache_put(root, name, {'lines': open_work, 'ts': ws.now().isoformat(timespec='minutes') if new else since})
@@ -265,7 +266,7 @@ def subagent_stop(root, payload):
     return out
 def _keep_report(root, payload, role, report):
     agent = hashlib.sha256(payload['agent_id'].encode()).hexdigest() if 'recorded_model' in payload else payload.get('agent_id')
-    name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), agent, role))
+    name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (ws.session_key(payload), agent, role))
     folder, canary = Path(root) / ws.DIR / 'reports', ws.canary(root)
     masked = guards.mask(report, canary)  # reports sync to wuwei/state
     kept = max((r for d in (folder / 'pending', folder) for p in d.glob(f'{name}--*.md') if (r := _kept_report(p, folder))),
@@ -342,8 +343,8 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
     gate = role.removeprefix('sentinel-')
     if parsed['gate'] != gate:
         return f'you are {role}; your verdict must say Gate: {gate}.'
-    seat = next((r['data'] for r in reversed(ws.rows(root, 'seat.started')) if r['data'].get('agent') == payload.get('agent_id') and (
-                 'recorded_model' not in payload or r['data'].get('session') == payload.get('session_id'))), {})
+    seat = next((r['data'] for r in reversed(ws.rows(root, 'seat.started')) if r['data'].get('agent') == payload.get('agent_id')
+                 and (r.get('host'), r.get('session')) == ws.caller()), {})
     ws.record(root, 'attest', {**({'source': source} if source else {}), 'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
                                'pr': f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo'], 'verdict': parsed['verdict'],
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
@@ -372,7 +373,7 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and seat['session'] != payload.get('session_id'):
+        if str(seat.get('item') or '').lower() == item.lower() and (seat['host'], seat['session']) != ws.caller():
             return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
@@ -381,7 +382,7 @@ def launch_problem(root, payload, data):
     if role.startswith('sentinel-') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
 def launch_key(payload, item):  # A partial plan at PostToolUse cannot invalidate an admitted builder.
-    return 'launch-' + hashlib.sha256(json.dumps([payload.get('session_id'), payload.get('tool_use_id'), item]).encode()).hexdigest()
+    return 'launch-' + hashlib.sha256(json.dumps([ws.event_caller(payload), payload.get('tool_use_id'), item]).encode()).hexdigest()
 
 def _launched(payload, job, brief):
     session, path = payload['session_id'], Path(payload['transcript_path'])
@@ -555,7 +556,7 @@ def post_tool(root, payload):
         if transcript_rows(kept['path'], kept['id'] or '\0') is None:
             return context('PostToolUse', _unconfirmed(root, kept, _shown(kept)[1]))
         ws.record(root, 'answer.pending', kept)  # never a silent drop: with no later prompt or answer.unconfirmed it reads as unconfirmed
-        name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (payload.get('session_id'), kept['id']))  # no \ in an f-string on 3.11
+        name = '--'.join(re.sub(r'[^\w-]', '', str(v or '')) for v in (ws.session_key(payload), kept['id']))  # no \ in an f-string on 3.11
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
@@ -606,7 +607,7 @@ def _unconfirmed(root, kept, why, same=()):
     ws.record(root, 'answer.unconfirmed', {**kept, 'questions': (left := [q for q in kept.get('questions') or () if q not in same]), 'reason': why[:600]})
     return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
 def _confirm(root, payload, final):  # Claim each pending answer once. Only Stop waits for the transcript.
-    notes, end, session = [], time.monotonic() + WAIT * final, re.sub(r'[^\w-]', '', str(payload.get('session_id') or ''))
+    notes, end, session = [], time.monotonic() + WAIT * final, re.sub(r'[^\w-]', '', ws.session_key(payload))
     for path in sorted((Path(root) / ws.DIR / 'cache').glob(f'answer-{session}--*.json')):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
             continue
@@ -763,7 +764,7 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
     if payload.get('agent_id') or event not in ('PreToolUse', 'PostToolUse', 'Stop') or 'permissionDecision' in spec or out and 'additionalContext' not in spec \
             and event != 'Stop':  # a decision stays as it is; the next call carries the reports
         return out
-    pending, found, session, latest = Path(root) / ws.DIR / 'reports' / 'pending', [], re.sub(r'[^\w-]', '', str(payload.get('session_id') or '')), {}
+    pending, found, session, latest = Path(root) / ws.DIR / 'reports' / 'pending', [], re.sub(r'[^\w-]', '', ws.session_key(payload)), {}
     paths = [*pending.glob(f'{session}--*.md'), *pending.parent.glob(f'{session}--*.md')]  # pending first: a claim cannot disappear
     for path, text in sorted((r for p in paths if (r := _kept_report(p, pending.parent))),
                              key=lambda r: int(r[0].stem.rsplit('--', 1)[-1]), reverse=True):
@@ -798,6 +799,9 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
 def handle(root, event, payload):
+    with ws.calling(ws.event_caller(payload)):
+        return _handle(root, event, payload)
+def _handle(root, event, payload):
     if (handler := HANDLERS.get(event)) is None:
         return None
     planner, said = not payload.get('agent_id') and event in ('PreToolUse', 'PostToolUse', 'Stop'), []

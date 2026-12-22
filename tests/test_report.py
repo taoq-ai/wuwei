@@ -312,3 +312,11 @@ def test_a_seat_that_stops_twice_with_the_same_feedback_counts_once(root, fake):
     text = report.day(root)
     assert 'Feedback: builder - 2.' in text and text.count('- sentinel-quality (q1) on builder -: no red run') == 1
     assert '- sentinel-arch (r1) on builder -: no red run' in text
+
+
+def test_feedback_is_deduplicated_within_each_host(root, fake, monkeypatch):
+    for marker in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'OPENCODE_SESSION_ID'):
+        with monkeypatch.context() as env:
+            env.setenv(marker, 'same')
+            ws.record(root, 'seat.stopped', {'role': 'lead', 'agent': 'a', 'session': 'same', 'feedback': ['builder -: missing test']})
+    assert 'Feedback: builder - 3.' in report.day(root)

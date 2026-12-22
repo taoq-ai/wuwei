@@ -492,7 +492,8 @@ local calendar day; DORA windows, an item's `added` date and goal dates use the 
 ## 11. Configuration and budgets
 
 Seven keys: `repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`. Runtime at
-most 4,400 lines of stdlib Python (a test holds it). A change that breaks a budget deletes something
+most 5,200 lines combined across stdlib Python and exactly one JavaScript forwarder
+under `hooks/` once added. A test enforces the cap. A change that breaks a budget deletes something
 first.
 
 Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and

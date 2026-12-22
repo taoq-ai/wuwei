@@ -672,4 +672,6 @@ def pre_tool(root, payload):
         if tool.endswith(DOORS['ready']) and (data.get('draft', True) is not True or data.get('reviewers') or 'copilot' in tool):
             return ready_door(root, repo, number)
     if tool == 'Bash':
-        return bash(root, str(data.get('command', '')), cwd, payload.get('session_id', ''), seat)
+        if not isinstance(data, dict) or not isinstance(data.get('command'), str):
+            return deny('Bash requires a string command.')
+        return bash(root, data['command'], cwd, ws.session_key(payload), seat)

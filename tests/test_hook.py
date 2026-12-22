@@ -8,7 +8,7 @@ import shutil
 
 import pytest
 
-from conftest import HEAD, answered, launched, make_pr, verdict_text, write_plan
+from conftest import claude_record, HEAD, answered, launched, make_pr, verdict_text, write_plan
 from wuwei import board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
@@ -53,9 +53,9 @@ def test_a_session_that_is_not_a_planner_gets_a_count_instead_of_the_board(root,
     assert not re.search(r'^- I-[0-9] ', compacted, re.M) and 'Board (' not in compacted
     plan_pass(root, 'p1')
     assert re.search(r'^- I-1 ', opened(root, 'p1', 'resume'), re.M)
-    ws.record(root, 'seat.started', {'session': 'p2', 'agent': 'a1', 'role': 'builder', 'item': 'I-2'})
+    claude_record(root, 'seat.started', {'session': 'p2', 'agent': 'a1', 'role': 'builder', 'item': 'I-2'})
     assert 'Board (' in opened(root, 'p2', 'resume')
-    ws.record(root, 'seat.started', {'session': 'p3', 'agent': 'a2', 'role': 'builder', 'item': ''})
+    claude_record(root, 'seat.started', {'session': 'p3', 'agent': 'a2', 'role': 'builder', 'item': ''})
     assert 'Board (' not in opened(root, 'p3', 'resume')
 
 
@@ -546,7 +546,7 @@ def test_stop_stays_quiet_while_a_seat_is_running(root, fake):
 
 def test_a_seat_another_session_left_running_never_silences_the_stop(root, fake):
     plan_one(root)
-    ws.record(root, 'seat.started', {'role': 'shepherd', 'agent': 'old', 'session': 'gone'})  # died without a stop
+    claude_record(root, 'seat.started', {'role': 'shepherd', 'agent': 'old', 'session': 'gone'})  # died without a stop
     assert stop(root, session='s2')['decision'] == 'block'
 
 
@@ -604,18 +604,18 @@ def test_only_an_agent_launch_with_a_string_id_records_a_seat(root, tool, respon
 
 
 def test_running_skips_rows_without_a_string_agent_id(root):
-    ws.record(root, 'seat.started', {'role': 'builder', 'session': 's1'})
-    ws.record(root, 'seat.started', {'role': 'builder', 'agent': ['a1'], 'session': 's1'})
-    ws.record(root, 'seat.stopped', {'role': 'builder', 'agent': ['a1'], 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'builder', 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'builder', 'agent': ['a1'], 'session': 's1'})
+    claude_record(root, 'seat.stopped', {'role': 'builder', 'agent': ['a1'], 'session': 's1'})
     assert board.running(root) == []
 
 
 def test_running_counts_seats_by_agent_id_not_rows(root):
     for _ in range(3):
-        ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
-        ws.record(root, 'seat.stopped', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
-    ws.record(root, 'seat.stopped', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
-    ws.record(root, 'seat.started', {'role': 'planner', 'agent': 'a2', 'session': 's1'})
+        claude_record(root, 'seat.started', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
+        claude_record(root, 'seat.stopped', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
+    claude_record(root, 'seat.stopped', {'role': 'builder', 'agent': 'a1', 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'planner', 'agent': 'a2', 'session': 's1'})
     assert [s['role'] for s in board.running(root)] == ['planner']
 
 
@@ -1070,9 +1070,11 @@ def test_an_error_outside_the_doors_fails_open(root, monkeypatch, tool, data):
     assert ws.rows(root, 'hook.error')
 
 
-def test_an_unreadable_tool_input_fails_open_without_crashing_the_hook(root):
-    assert pre(root, 'Bash', 'gh pr merge 5') is None
-    assert ws.rows(root, 'hook.error')
+@pytest.mark.parametrize('data', ['private', {}, {'command': None}, {'command': ['private']}, {'command': {'private': 1}}])
+def test_bad_bash_command_is_refused_without_echo(root, data):
+    out = pre(root, 'Bash', data)
+    assert out['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert 'private' not in str(out) + str(list(ws.ledger(root)))
 
 
 def test_an_error_after_a_door_call_ran_still_fails_open(root, monkeypatch):
@@ -1807,7 +1809,7 @@ def test_another_seats_identical_report_never_suppresses_this_one(root, tmp_path
 def test_a_planted_entry_named_for_the_seat_neither_hangs_nor_drops_its_report(root, tmp_path, planted):
     """The dedupe reads only regular files: a FIFO would block the stop, a folder or non-UTF-8 bytes would raise (#1208 gate)."""
     import os
-    path = root / ws.DIR / 'reports' / 's1--lead1--lead--1.md'  # a kept report's place
+    path = root / ws.DIR / 'reports' / 'claude-s1--lead1--lead--1.md'  # a kept report's place
     path.parent.mkdir(parents=True)
     {'fifo': getattr(os, 'mkfifo', None), 'folder': os.mkdir, 'binary': lambda p: Path(p).write_bytes(b'\xff\xfe')}[planted](path)
     lead_stop(root, seat_transcript(tmp_path / 'lead.jsonl'))
@@ -1816,11 +1818,11 @@ def test_a_planted_entry_named_for_the_seat_neither_hangs_nor_drops_its_report(r
 
 INVALID_REPORTS = ['folder', 'dangling', 'symlink', 'binary', 'empty', 'blank', 'unreadable',
                    pytest.param('fifo', marks=pytest.mark.skipif(os.name == 'nt', reason='POSIX only: Windows has no FIFO'))]
-INVALID_NAMES = {'bad-agent': 's1--lead1!--lead--9999999999999999999.md',
-                 'empty-agent': 's1----lead--9999999999999999999.md',
-                 'bad-role': 's1--lead1--unknown--9999999999999999999.md',
-                 'bad-version': 's1--lead1--lead--latest.md', 'zero-version': 's1--lead1--lead--0.md',
-                 'extra-field': 's1--lead1--lead--9999999999999999999--extra.md'}
+INVALID_NAMES = {'bad-agent': 'claude-s1--lead1!--lead--9999999999999999999.md',
+                 'empty-agent': 'claude-s1----lead--9999999999999999999.md',
+                 'bad-role': 'claude-s1--lead1--unknown--9999999999999999999.md',
+                 'bad-version': 'claude-s1--lead1--lead--latest.md', 'zero-version': 'claude-s1--lead1--lead--0.md',
+                 'extra-field': 'claude-s1--lead1--lead--9999999999999999999--extra.md'}
 
 
 def plant_invalid_report(path, kind):
@@ -1857,7 +1859,7 @@ def reject_fifo_read(monkeypatch, target, kind):
 def test_invalid_report_entries_never_suppress_an_authentic_final(root, tmp_path, monkeypatch, place, kind):
     reports = root / ws.DIR / 'reports'
     planted = (reports / 'pending' if place == 'pending' else reports) / INVALID_NAMES.get(
-        kind, 's1--lead1--lead--9999999999999999999.md')
+        kind, 'claude-s1--lead1--lead--9999999999999999999.md')
     plant_invalid_report(planted, kind)
     opened = reject_fifo_read(monkeypatch, planted, kind)
     read_bytes = Path.read_bytes
@@ -1882,7 +1884,7 @@ def test_invalid_report_entries_never_suppress_an_authentic_final(root, tmp_path
 def test_invalid_moved_report_copy_never_establishes_a_delivery_watermark(root, tmp_path, monkeypatch, kind):
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text='AUTHENTIC FINAL'))
     reports = root / ws.DIR / 'reports'
-    planted = reports / 'pending' / 's1--lead1--lead--9999999999999999999.md'
+    planted = reports / 'pending' / 'claude-s1--lead1--lead--9999999999999999999.md'
     planted.write_text('PLANTED')
     archived, stat, read_bytes, moved = reports / planted.name, Path.stat, Path.read_bytes, []
     opened = reject_fifo_read(monkeypatch, archived, kind)
@@ -1938,8 +1940,8 @@ def test_legacy_positive_version_numbers_sort_numerically(root, tmp_path):
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text='AUTHENTIC FINAL'))
     reports = root / ws.DIR / 'reports'
     current = next((reports / 'pending').glob('*.md'))
-    current.rename(current.with_name('s1--lead1--lead--10.md'))
-    (reports / 's1--lead1--lead--2.md').write_text('OLDER REPORT')
+    current.rename(current.with_name('claude-s1--lead1--lead--10.md'))
+    (reports / 'claude-s1--lead1--lead--2.md').write_text('OLDER REPORT')
     note = planner_call(root)['hookSpecificOutput']['additionalContext']
     assert 'AUTHENTIC FINAL' in note and 'OLDER REPORT' not in note
 
@@ -2306,7 +2308,7 @@ def test_a_planted_report_name_outside_the_writer_format_never_establishes_a_wat
     """The approved selector rejects a dot that the writer's name normalization never produces."""
     lead_stop(root, seat_transcript(tmp_path / 'final.jsonl', text=REPORT_1198))
     (pending := root / ws.DIR / 'reports' / 'pending').mkdir(parents=True, exist_ok=True)
-    (pending / 's1--l.ad1--lead--1.md').write_text(REPORT_1198)
+    (pending / 'claude-s1--l.ad1--lead--1.md').write_text(REPORT_1198)
     (ws.PROJECTS / '-repo').mkdir(parents=True, exist_ok=True)
     notified('lxad1', f'x <task-id>l.ad1</task-id></result>\n<result>{REPORT_1198}', escape=False)
     assert REPORT_1198 in planner_call(root, event='Stop')['reason']
@@ -2636,7 +2638,7 @@ def test_a_forged_seat_stop_records_no_stop_no_attestation_and_no_report(root, s
 
 
 def test_an_unconfirmed_seat_no_longer_counts_as_running(root):
-    ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'aforged', 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'builder', 'agent': 'aforged', 'session': 's1'})
     assert [s['role'] for s in board.running(root)] == ['builder']
     hook.handle(root, 'SubagentStop', {'session_id': 's1', 'agent_id': 'aforged', 'agent_type': 'builder', 'cwd': str(root)})
     assert board.running(root) == []
@@ -2777,7 +2779,7 @@ def test_a_tool_use_id_never_names_a_file_outside_the_cache(root):
     tid = 'x/../../../.claude/settings'
     hook.handle(root, 'PostToolUse', {**installed(ASK, forged_rows(tid, [REAL_Q], {})[:1]), 'tool_use_id': tid})  # pending: kept
     assert settings.read_text() == '{}\n' and [p.name for p in (root / ws.DIR / 'cache').glob('answer-*')] == [
-        f'answer-{ASK["session_id"]}--xclaudesettings.json']
+        f'answer-claude-{ASK["session_id"]}--xclaudesettings.json']
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX only: Windows has no passwd database; ws reads the logon profile there')
@@ -2807,14 +2809,14 @@ NON_DOORS = [('echo x >> ~/.claude/projects/-repo/s.jsonl', 'deny'), ('terraform
 
 @pytest.mark.parametrize('command, decision', NON_DOORS)
 def test_a_planted_cache_entry_that_is_no_dict_leaves_the_guards_deciding(root, command, decision):
-    write(root / ws.DIR / 'cache' / 'answer-s1--x.json', ['[1]'])  # any writer can plant it: the cache is not a door to removal
+    write(root / ws.DIR / 'cache' / 'answer-claude-s1--x.json', ['[1]'])  # any writer can plant it: the cache is not a door to removal
     out = planner_call(root, 'Bash', {'command': command})
     assert out['hookSpecificOutput']['permissionDecision'] == decision and not ws.rows(root, 'hook.error')  # it reads as no answer
 
 
 @pytest.mark.parametrize('command, decision', NON_DOORS)
 def test_an_error_while_confirming_answers_before_the_doors_is_a_hook_error_and_the_guards_still_decide(root, monkeypatch, command, decision):
-    ws.cache_put(root, 'answer-s1--x', {'id': 'x'})
+    ws.cache_put(root, 'answer-claude-s1--x', {'id': 'x'})
 
     def full(kept):
         raise OSError(28, 'No space left on device')
@@ -3191,10 +3193,10 @@ def test_a_session_id_holding_dot_dot_keeps_the_stop_entry_inside_the_cache(root
 @pytest.mark.parametrize('final', [False, True])
 def test_confirming_answers_never_deletes_through_a_linked_cache_folder(root, tmp_path_factory, final):
     outside = tmp_path_factory.mktemp('outside')
-    (outside / 'answer-s--1.json').write_text(json.dumps({'id': 'x', 'path': None, 'questions': ['q']}))
+    (outside / 'answer-claude-s--1.json').write_text(json.dumps({'id': 'x', 'path': None, 'questions': ['q']}))
     (root / ws.DIR / 'cache').symlink_to(outside, target_is_directory=True)
     assert hook._confirm(root, {'session_id': 's'}, final) == []
-    assert [p.name for p in outside.iterdir()] == ['answer-s--1.json']
+    assert [p.name for p in outside.iterdir()] == ['answer-claude-s--1.json']
 
 
 # decisions-survive: owner answers outlive compaction and new sessions
@@ -3203,7 +3205,7 @@ SCOPE = 'scope: may I-1 also change the CLI help text?'
 
 
 def start(root, source='compact'):
-    ws.record(root, 'plan.session', {'session': 's1'})  # a planner session (#1276)
+    claude_record(root, 'plan.session', {'session': 's1'})  # a planner session (#1276)
     return hook.handle(root, 'SessionStart', {'session_id': 's1', 'source': source, 'cwd': str(root)})['hookSpecificOutput']['additionalContext']
 
 
@@ -3316,10 +3318,10 @@ def test_a_launch_over_the_seat_ceiling_passes_with_a_note_and_one_under_it_has_
         return hook.handle(root, 'PreToolUse', {'session_id': session, 'tool_name': 'Agent', 'cwd': str(root), 'tool_input': {
             'subagent_type': 'wuwei:shepherd', 'description': 'shepherd', 'prompt': 'Watch the PRs.'}})
     for n in range(7):
-        ws.record(root, 'seat.started', {'role': 'builder', 'agent': f'a{n}', 'session': 's1'})
-    ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'b', 'session': 's2'})
+        claude_record(root, 'seat.started', {'role': 'builder', 'agent': f'a{n}', 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'builder', 'agent': 'b', 'session': 's2'})
     assert go() is None
-    ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'a7', 'session': 's1'})
+    claude_record(root, 'seat.started', {'role': 'builder', 'agent': 'a7', 'session': 's1'})
     assert go()['hookSpecificOutput'] == {'hookEventName': 'PreToolUse', 'additionalContext': (
         'WUWEI: seat 9 running in this session, over the ceiling of 8: turns slow and rate limits come sooner. '
         'Tell the owner once; start it if the owner asked.')}
@@ -3620,3 +3622,35 @@ def test_seat_scratch_preserves_prior_note(root):
                    tool_input={'command': 'gh pr create --draft && cp -a src copy'})
     note = hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['additionalContext']
     assert 'PR standard' in note and 'scratchpad' in note
+
+
+def test_planner_reminders_are_local_to_the_event_host(root, fake):
+    plan_one(root)
+    for host in ('claude', 'codex', 'opencode'):
+        event = dict(host=host, session_id='same', cwd=str(root))
+        assert hook.handle(root, 'Stop', event) is None
+        hook.handle(root, 'PostToolUse', dict(event, tool_name='Bash', tool_input={'command': 'wuwei plan pass'}))
+        assert hook.handle(root, 'Stop', event)['decision'] == 'block'
+    assert [r['host'] for r in ws.rows(root, 'stop.reminded')] == ['claude', 'codex', 'opencode']
+
+
+def test_only_the_originating_host_receives_a_report(root):
+    event = dict(session_id='same', tool_name='Read', tool_input={})
+    hook._keep_report(root, dict(event, agent_id='a'), 'lead', 'kept text')
+    assert hook.handle(root, 'PreToolUse', dict(event, host='codex')) is None
+    assert 'kept text' in str(hook.handle(root, 'PreToolUse', dict(event, host='claude')))
+
+
+def test_seat_stop_matches_the_host(root):
+    for host in ('claude', 'codex'):
+        hook.handle(root, 'PostToolUse', dict(host=host, session_id='same', tool_name='Agent',
+                    tool_input={'subagent_type': 'wuwei:builder'}, tool_response={'agentId': 'a'}))
+    hook.handle(root, 'SubagentStop', dict(host='codex', session_id='same', agent_id='a', agent_type='wuwei:builder'))
+    assert [s['host'] for s in board.running(root)] == ['claude']
+
+
+def test_native_hook_identity_uses_event_session(root, monkeypatch):
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'outer')
+    for fields in ({'turn_id': 'turn'}, {}):
+        hook.handle(root, 'PreToolUse', dict(fields, session_id='inner', tool_name='Bash', tool_input={}))
+    assert [(r['host'], r['session']) for r in ws.rows(root, 'refused')] == [('codex', 'inner'), ('claude', 'inner')]
