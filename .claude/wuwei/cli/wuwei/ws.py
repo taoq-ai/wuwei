@@ -349,15 +349,21 @@ def answers(root, days=7):
             continue
         who, tid, given = identity(row), d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
-        questions = d.get('questions') if isinstance(d.get('questions'), list) else []
-        if kind == 'answer.unconfirmed' or kind == 'answer.pending' and (*who, tid) not in done and not (
-                given and all((tid, q, a) in refused or settled(prompts, who, tid, q, a) for q, a in given.items())
-                or not given and questions and all(any(t == tid and name == q for t, name, _ in refused) for q in questions)):
-            left.append(f'{ts[:10]} unrecorded, ask again: {d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
-        if kind == 'answer.unconfirmed':  # this row lists them, whoever kept them pending
+        questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
+        if kind == 'answer.unconfirmed':
             refused += [(tid, q, given.get(q)) for q in questions]
-        else:  # a refusal closes only what it names
+            asked = d.get('questions')
+        else:
+            if (*who, tid) in done:
+                continue
             done.add((*who, tid))
+            if kind == 'prompt':
+                continue
+            asked = ([q for q, a in given.items() if (tid, q, a) not in refused and not settled(prompts, who, tid, q, a)] if given else
+                     [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
+            if not asked and (given or questions):
+                continue
+        left.append(f'{ts[:10]} unrecorded, ask again: {asked!s:.100} ({d.get("reason", "pending")!s:.100})')
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

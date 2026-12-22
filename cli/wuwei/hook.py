@@ -631,14 +631,18 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
         same, why = shown or ({}, f'no tool_result row in {BOUND // 60} minutes')
         if why and (final or shown is None and fresh):  # with no row a later call rereads it;
             continue  # a Stop leaves an unrecorded answer to the next call, so its note never blocks the stop (#1231)
-        try:
-            ws.take(root, path)  # of two racing hooks, one records the answer
-        except OSError:
+        if (lock := ws._cached(root, 'answers', '.lock')) is None:
             continue
-        notes += [_unconfirmed(root, kept, why, same)] if why else []
-        prompts, who = ws.rows(root, 'prompt'), ws.masked(root)
-        if new := {q: a for q, a in same.items() if not ws.settled(prompts, who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
-            notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
+        # Answers before plan and ledger. A lock timeout leaves the pending file for the next call.
+        with open(lock, 'a+', encoding='utf-8') as handle, ws._locked(handle):
+            try:
+                ws.take(root, path)  # of two racing hooks, one records the answer
+            except OSError:
+                continue
+            notes += [_unconfirmed(root, kept, why, same)] if why else []
+            prompts, who = ws.rows(root, 'prompt'), ws.masked(root)
+            if new := {q: a for q, a in same.items() if not ws.settled(prompts, who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
+                notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
     return notes
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}

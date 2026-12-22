@@ -4000,3 +4000,87 @@ def test_a_refusal_of_a_question_without_answers_is_listed_once(root):
     assert len(pending(root)) == 1
     hook.handle(root, 'PostToolUse', dict(p, transcript_path=None))
     assert len(ws.answers(root)[1]) == 1 and not pending(root)
+
+
+@pytest.mark.parametrize('pending_first', [True, False])
+def test_mixed_pending_reminder(root, pending_first):
+    both = {REAL_Q: 'Yes', 'Colour?': 'red'}
+    questions = [{'question': q} for q in both]
+    second = json.loads(json.dumps(ASK).replace(ASK['session_id'], 'second'))
+    batch = dict(installed(second, late_rows(REAL_ID, questions, both)[:1]),
+                 tool_input={'questions': questions}, tool_response={'answers': both})
+    confirmed = installed(ASK, ASK_FLOW)
+    for payload in ((batch, confirmed) if pending_first else (confirmed, batch)):
+        hook.handle(root, 'PostToolUse', payload)
+    reminder, = [line for line in opened(root, 'reader').splitlines() if 'ask again:' in line]
+    assert REAL_Q not in reminder and 'Colour?' in reminder
+    installed(second, late_rows(REAL_ID, questions, both))
+    planner_read(root, 'second')
+    assert ws.rows(root, 'prompt')[-1]['data']['questions'] == ['Colour?']
+
+
+def test_refusals_without_answers(root):
+    ws.record(root, 'answer.pending', {'id': 't', 'questions': ['a?', 'b?']})
+    for tid, q in [('other', 'a?'), ('t', 'c?')]:
+        ws.record(root, 'answer.unconfirmed', {'id': tid, 'questions': [q], 'reason': 'r'})
+        assert "['a?', 'b?']" in pending(root)[0]
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': ['a?'], 'reason': 'r'})
+    assert "['b?']" in pending(root)[0]
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': ['b?'], 'reason': 'r'})
+    assert not pending(root)
+
+
+def test_empty_pending_and_malformed_refusal(root):
+    ws.record(root, 'answer.pending', {'id': 't'})
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': [[], {}], 'reason': 'invalid'})
+    assert len(pending(root)) == 1 and 'invalid' in opened(root, 'reader')
+
+
+def test_concurrent_answer_replay(root, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    payload = installed(ASK, ASK_FLOW[:1])
+    for change in ({}, {'turn_id': 't'}):
+        hook.handle(root, 'PostToolUse', dict(payload, **change))
+    installed(ASK, ASK_FLOW)
+    paused, resume = Event(), Event()
+    record, lock = hook._answers, ws._locked
+
+    def pause_first(*args):
+        if not paused.is_set():
+            paused.set()
+            assert resume.wait(10)
+        return record(*args)
+
+    def signal_waiter(handle):
+        if paused.is_set() and Path(handle.name).name == 'answers.lock':
+            resume.set()
+        return lock(handle)
+
+    monkeypatch.setattr(hook, '_answers', pause_first)
+    monkeypatch.setattr(ws, '_locked', signal_waiter)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(planner_read, root)
+        assert paused.wait(10)
+        hook.handle(root, 'PreToolUse', {'session_id': ASK['session_id'], 'turn_id': 't', 'tool_name': 'Read'})
+        answer(root, REAL_Q, 'No')
+        resume.set()  # without the lock the delayed writer now repeats Yes after the correction
+        first.result()
+    assert [r['data']['answer'] for r in ws.rows(root, 'ruling')] == ['Yes', 'No']
+
+
+def test_busy_answer_lock_leaves_pending_for_retry(root, monkeypatch):
+    lock = ws._locked
+
+    def busy(handle):
+        if Path(handle.name).name == 'answers.lock':
+            raise OSError('stayed locked')
+        return lock(handle)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ws, '_locked', busy)
+        hook.handle(root, 'PostToolUse', installed(ASK, ASK_FLOW))
+        assert not ws.rows(root, 'prompt')
+    planner_read(root)
+    assert len(ws.rows(root, 'ruling')) == 1

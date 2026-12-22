@@ -27,6 +27,7 @@ def projects(monkeypatch, tmp_path_factory):
     """The harness's projects folder for every test, never the real ~/.claude/projects."""
     path = tmp_path_factory.mktemp('claude') / 'projects'
     monkeypatch.setattr(ws, 'PROJECTS', path)
+    monkeypatch.setattr(ws, 'SESSIONS', tmp_path_factory.mktemp('sessions'))
     return path
 
 
