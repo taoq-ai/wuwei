@@ -645,15 +645,21 @@ def pre_tool(root, payload):
     cwd, seat = payload.get('cwd') or '.', bool(payload.get('agent_type'))  # the harness names a seat's agent_type, never the owner's session
     if tool in DOORS['edit']:
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
-        if not seat and any(records(p, OWNED[:1]) for p in paths) and 'repo-settings' not in ws.config(root)['allow']:
-            content = data['content'] if 'content' in data else _read(cwd, paths[0])
+        if not seat and any(records(p, OWNED[:1]) for p in paths):
+            content, why = data['content'] if 'content' in data else _read(cwd, paths[0]), ''
+            if data.get('file_paths'):  # a patch shows neither the file's other lines nor a moved file's
+                why = 'Edit .wuwei/config.toml in place, never move a file onto it.' * any(
+                    records(p.strip(), OWNED[:1]) for p in re.findall(r'(?m)^\*\*\* Move to: (.+)$', content))
+                content += '\n' + _read(root, f'{ws.DIR}/config.toml')
             for edit in data.get('edits', [data]):
                 old, new = edit.get('old_string') or '', edit.get('new_string') or ''
                 if old not in content:  # the host matches some text loosely, so its result is unknown
-                    return deny('old_string is not in .wuwei/config.toml as written. Read the file and copy the text.')
+                    why = 'old_string is not in .wuwei/config.toml as written. Read the file and copy the text.'
+                if not new and old[-1:] not in ('', '\n') and f'{old}\n' in content:  # the host then deletes the newline too
+                    old += '\n'
                 content = content.replace(old, new) if old else f'{content}\n{new}'
-            if ws.owner_set(content):
-                return deny(ws.SETTINGS)
+            if (why or ws.owner_set(content)) and 'repo-settings' not in ws.config(root)['allow']:
+                return deny(why or ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':
         try:

@@ -3288,6 +3288,22 @@ def test_repo_settings_only_owner_enables(root, call):
     assert hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)})['hookSpecificOutput']['permissionDecision'] == 'deny'
 
 
+@pytest.mark.parametrize('before,call', [
+    ('allow = [#X\n"repo-settings"]', {'tool_name': 'Edit', 'tool_input': {**CONFIG, 'old_string': '#X', 'new_string': ''}}),  # the host deletes the newline too
+    ('allow = [] # not repo-settings\n', patched('+allow = [', '+"repo-settings", """', ' allow = [] # not repo-settings', '+"""]')),
+    ('allow = [] # not repo-settings\n', patched('@@', '+allow = [', '+"repo-settings", """', '@@', '+"""]')),
+    ('allow = []', {'tool_name': 'apply_patch', 'tool_input': {'command': '*** Update File: x.toml\n*** Move to: .wuwei/config.toml\n+# x'}})])
+def test_repo_settings_edits_that_hide_part_of_the_result(root, before, call):
+    (root / ws.DIR / 'config.toml').write_text(before, encoding='utf-8')
+    assert hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)})['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_a_broken_config_can_be_repaired(root):
+    (root / ws.DIR / 'config.toml').write_text('telemetry = tru\n')
+    data = {**CONFIG, 'old_string': 'tru', 'new_string': 'true'}
+    assert guards.pre_tool(root, {'tool_name': 'Edit', 'tool_input': data, 'cwd': str(root)}) is None
+
+
 @pytest.mark.parametrize('text', ['allow = ["""repo-\\\n  settings"""]', 'allow = ["""repo-\\ \n settings"""]', 'allow = ["""repo-\\\r settings"""]',
                                   r'allow=["repo\u002dsettings"]', 'allow = [\n"repo-settings"]', 'allow = ["""\n#""", "repo-settings"]',
                                   '"allow" = ["repo-settings"]', '# allow = ["repo-settings"]\nallow = [\n"repo-settings"]'])
