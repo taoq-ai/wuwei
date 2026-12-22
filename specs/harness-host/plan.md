@@ -4,7 +4,7 @@
 
 ## Summary
 
-Keep OpenCode's normal UI. A small project plugin forwards calls to the existing
+Keep OpenCode's normal UI. A small plugin in the user's OpenCode folder forwards calls to the existing
 Python doors. The OpenCode CLI call consumes a single-use stamp. The ledger
 identifies the caller and GitHub supplies owner answers. [B2, B5 and D1-D6](research.md) explain why
 a second client, a permission veto and periodic probes add little here.
@@ -40,16 +40,25 @@ including their long-call proofs. Keep existing native planners unchanged.
 ### Installation
 
 From a trusted installation, `wuwei init --opencode` runs normal workspace init
-and adds only these project files beside the existing setup. Use rooted
-`ws.atomic_write`, preflight all targets, refuse links or conflicting content,
+and adds only these files beside the existing setup: the forwarder in the user's
+OpenCode folder, the rest in the project. Use `ws.atomic_write` rooted at each
+target's own folder, preflight all targets, refuse links or conflicting content,
 skip identical bytes and allow a partial install to be rerun. Keep machine policy,
-logins, owner instructions and OpenCode configuration untouched.
+logins, owner instructions and OpenCode configuration files untouched.
 
 | File | Content |
 |---|---|
-| `.opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
+| `~/.config/opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
 | `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
 | `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
+
+The forwarder stays outside every working tree ([B7](research.md#b7)): no Git command
+in a workspace can stash, clean or replace it, and one file serves every workspace
+of that user. Where no workspace is found the hook passes the call. Write it to the
+folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`, else
+`~/.config/opencode`) and refuse when `guards.opencode_path` does not protect that
+folder. Rerun init after an upgrade: a forwarder that names a missing executable
+refuses every OpenCode call of that user, in any folder.
 
 ```text
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
@@ -66,7 +75,8 @@ pass, read the charter, goals, standards, plan and board. Use the installed
 charter path from SessionStart. Preserve `AGENTS.md`. The plugin supplies context
 again after compaction, including directions to reread the active skill.
 
-Print that project configuration must be enabled, how to check for OFF and the
+Print that project configuration must be enabled and can switch a plugin off
+([B7](research.md#b7)), how to check for OFF and the
 [GitHub prerequisites](contracts/planner-host.md#decisions). Also print this
 optional administrator advice for `/etc/opencode/opencode.json` as static text.
 Replace both placeholders with the same managed plugin path. Never write there.

@@ -60,6 +60,31 @@ seat. A later turn read the results. Claude and Codex needed clean environments 
 the logged-in home. Native background shell also woke the planner with a result
 message. A wake-up alone proves neither successful completion nor verdict authorship.
 
+## B7
+
+Same pin, an isolated home and a scripted local model, with a force push against a
+local origin as the probe.
+
+| Where the forwarder is | Loaded in | Against a project configuration that excludes it or denies `plugin.use` |
+|---|---|---|
+| `.opencode/plugins/` in the project | run | off |
+| `plugins/` in the user's folder | run, UI and a background service started elsewhere | off |
+| A `plugins` entry in the user's file or in `OPENCODE_CONFIG` | run | off |
+| A `plugins` entry in `OPENCODE_CONFIG_CONTENT` | run | survives the exclusion, not the deny |
+
+A configured entry loaded as a folder with an `index.js` and did nothing as a file.
+Against a project plugin with its ID the user's copy won. A user `plugin.use` allow
+beat a project deny. `OPENCODE_DISABLE_PROJECT_CONFIG=1` closed both and removed the
+project's skill and `AGENTS.md` from the request. A nested repository's `.opencode`
+and `opencode.json` did not load in a session at the workspace root. A running
+service dropped the user's plugin within two seconds of the file leaving and loaded
+it again on its return.
+
+With the project file listed in `.git/info/exclude`, Git 2.43 kept it through
+`clean -fd`, `stash -u` and `add -A` with `stash`. `clean -fdx`, `stash -a` and
+`add -f` with `stash` removed it. A checkout or merge of a branch that tracks the
+same path replaced it without a message.
+
 ## A and C
 
 - A1-A4 measured ACP for a launched seat. Some actions skipped permission requests

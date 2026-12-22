@@ -4222,11 +4222,19 @@ def test_opencode_after_only_records_a_successful_pass(root):
     assert ws.identity(next(iter(ws.rows(root, 'plan.session')))) == ('opencode', 'root')
 
 
-def test_opencode_entry(root, monkeypatch, capsys):
+def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
     monkeypatch.chdir(root)
     monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(root))))
     hook.main('OpenCode')
     assert json.loads(capsys.readouterr().out) == {'kind': 'before', 'ok': True, 'text': ''}
+    # the forwarder is the user's, so it also runs where no workspace is: there WUWEI judges nothing, here it refuses
+    force = {'command': 'git push --force'}
+    for folder, refused in ((tmp_path_factory.mktemp('plain'), False), (root, True)):
+        monkeypatch.chdir(folder)
+        monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(folder, data=force))))
+        hook.main('OpenCode')
+        reply = json.loads(capsys.readouterr().out)
+        assert (reply['kind'], reply['ok'], bool(reply['text'])) == ('before', True, refused)
 
 
 @pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item',

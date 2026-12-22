@@ -3221,7 +3221,7 @@ def test_opencode_mcp(root, fake, tool):
 
 @pytest.mark.parametrize('tool', ['edit', 'write', 'shell'])
 @pytest.mark.parametrize('path', ['src/app.py', '.wuwei/cache/x', '.wuwei/ledger.jsonl', '.codex/sessions/x',
-                                  '~/.config/opencode/plugins/x.js', 'custom/opencode/plugin/x.js', '~/.config/opencode/opencode.json',
+                                  '~/.config/opencode/plugins/x.js', 'custom/opencode/plugin/x.js', '~/.config/opencode/opencode.json', '~/.config/opencode/commands/x.md',
                                   '.opencode/plugins/wuwei.js', 'opencode.json', 'sub/../opencode.jsonc'])
 def test_opencode_files(root, tool, path):
     from test_hook import oc
@@ -3236,11 +3236,34 @@ def test_opencode_files(root, tool, path):
 
 @pytest.mark.parametrize('command', ['cd ~/.config/opencode && tee plugins/x.js', 'rm ~/opencode/plugin/x', 'cd .opencode && touch plugin', 'env -C .opencode rm plugin', 'sudo -D .opencode tee plugin',
                                      'rm .opencode//plugins/x', 'tee .opencode/./x', 'rm x/../opencode.jsonc',
-                                     'tee opencode.json', 'echo x > opencode.json "'])
+                                     'tee opencode.json', 'echo x > opencode.json "',
+                                     # the user's folder as a whole: a folder copied, moved or linked into it, and the folder above it
+                                     'cp -r plugins ~/.config/opencode/', 'mv plugins ~/.config/opencode', 'ln -s plugins $HOME/.config/opencode/p',
+                                     'cp -r dot/.config ~/', 'mv ~/.config ~/old', 'rm -rf ~/.config/opencode', 'mkdir -p ~/.config/opencode/x',
+                                     'cp -r plugins ~/.config/opencode "', 'cd $HOME/.config/opencode && cp -r "$OLDPWD/plugins" .',
+                                     'cd ~/.config/opencode/plugins && rm -rf /proc/self/cwd/wuwei.js', 'cd custom/opencode && tee plugins/x.js',
+                                     'cd a b c d e f g h i; cd a b c d e f g h i; cd .opencode; tee x',
+                                     # git run there, or told to use it
+                                     'git -C ~/.config/opencode clean -fd', 'cd ~/.config/opencode && git stash -u',
+                                     'git --work-tree ~/.config/opencode --git-dir ~/.config/opencode/.git checkout -f'])
 def test_opencode_shell_config(root, command):
     from test_hook import oc
     assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
     assert guards.pre_tool(root, bash(command)) is None
+
+
+@pytest.mark.parametrize('command', [
+    # git in the workspace cannot reach the forwarder, so no git verb is read: the routes a rule per verb refused or missed
+    'git clean -fd', 'git clean -fd "$PWD"', 'cd src/a && git clean -fd ../..', 'git add -A && git stash', 'git stash -u',
+    'cd lnk/.. && git clean -fd', 'cd other && git status && cd .. && git clean -fd', 'git checkout main', 'git switch -c x origin/main',
+    'git reset --hard origin/main', 'git -C other restore .', 'git log -- .opencode', 'git commit -m "note on opencode.json"',
+    # reads of the protected folders, and writes beside them
+    'ls ~/.config/opencode', 'cat ~/.config/opencode/opencode.json', 'rm ~/.config/gh/hosts.yml', 'cp -r plugins ~/.config/other/',
+    'tee repo/.config/nextest.toml', 'cp a ~/configs/opencode',
+])
+def test_opencode_passes(root, command):
+    from test_hook import oc
+    assert hook.handle(root, 'OpenCode', oc(root, data={'command': command})) == {'kind': 'before', 'ok': True, 'text': ''}
 
 
 def test_opencode_config_refusal_names_the_file_family(root):
@@ -3277,66 +3300,11 @@ def test_opencode_config_bash_matrix(root, monkeypatch):
     stub.chmod(0o755)
     monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
     (root / '.opencode').mkdir()
-    shutil.copy(stub, root / 'git')
-    for path in ('opencode/plugins/x', '.opencode/plugin', 'opencode.json', 'opencode.jsonc', 'normal', 'opencode%2ejson'):
+    for path in ('opencode/plugins/x', '.opencode/plugin', 'opencode.json', 'opencode.jsonc', '.config/opencode/x', '.config', 'normal', 'opencode%2ejson', '.config/other'):
         for prefix in ('', 'true && ', 'true | ', 'false || ', 'true; '):
-            for form in ('git clean -fd {}', 'git rm -rf {}', 'git restore -- {}', 'tee {}', 'env tee "./{}"', "tee '{}'", "bash -c 'tee {}'"):
+            for form in ('tee {}', 'env tee "./{}"', "tee '{}'", "bash -c 'tee {}'"):
                 command = prefix + form.format(path)
                 subprocess.run(['bash', '-c', command], cwd=root, check=True, timeout=5)
                 (root / 'marker').unlink()
                 reply = hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
-                assert bool(reply['text']) == (path not in ('normal', 'opencode%2ejson')), command
-
-
-@pytest.mark.parametrize('args', [
-    '-C .opencode clean -f plugins', '-C .opencode/plugins rm wuwei.js', '-C opencode restore plugin/x.js',
-    'clean -f', 'clean -fd .', 'clean -f .?pencode', 'switch -- main', 'checkout main --', 'reset --hard HEAD', 'clean --force .opencode', 'clean -df -- .opencode/plugins/wuwei.js',
-    'stash -u', 'stash push --all', 'stash -qa', 'stash --include-untracked', 'rm -rf .opencode',
-    'mv .opencode old', 'checkout HEAD -- .', 'restore .opencode/plugins/wuwei.js', 'reset --hard',
-    'reset HEAD .opencode', 'switch --discard-changes main', 'checkout -f main', 'switch main',
-    'checkout main',
-])
-def test_opencode_git_protection(root, args):
-    from test_hook import oc
-    assert 'OpenCode' in hook.handle(root, 'OpenCode', oc(root, data={'command': 'git ' + args}))['text']
-
-
-@pytest.mark.parametrize('args', [
-    'clean -fd some/dir', 'checkout -- src/app.py', 'stash', 'checkout -b x', 'restore src/app.py', 'clean -nd', 'clean -nfd',
-])
-def test_opencode_git(root, args):
-    from test_hook import oc
-    reply = hook.handle(root, 'OpenCode', oc(root, data={'command': 'git ' + args}))
-    assert reply['text'] == ''
-
-
-def test_opencode_git_worktrees(root, tmp_path_factory):
-    from test_hook import oc
-
-    def reply(command):
-        return hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
-
-    nested = root / 'other'
-    linked = tmp_path_factory.mktemp('linked')
-    subprocess.run(['git', 'init', '-q', root], check=True)
-    subprocess.run(['git', 'init', '-q', nested], check=True)
-    subprocess.run(['git', '-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.org',
-                    'commit', '-qm', 'base', '--allow-empty'], check=True)
-    subprocess.run(['git', '-C', root, 'worktree', 'add', '-q', '--detach', linked], check=True)
-    for prefix in ('git -C ./other', 'cd other && git', f'git -C {linked}'):
-        for args in ('checkout main', 'switch main', 'reset --hard origin/main', 'stash -u', 'clean -fd .'):
-            assert not reply(f'{prefix} {args}'), (prefix, args)
-        assert reply(f'{prefix} checkout -- .opencode/plugins/wuwei.js')
-        assert reply(f'{prefix} --work-tree={root} reset --hard')
-        assert reply(f'{prefix} --git-dir={root}/.git checkout main')
-        assert reply(f'GIT_WORK_TREE={root} {prefix} switch main')
-    with ws.calling(('opencode', 'root')):
-        assert not guards.bash(root, 'git switch main', str(nested), 'root')
-        assert guards.bash(root / 'workspace', 'git switch main', str(root), 'root')['decision'] == 'deny'
-    assert reply(f'GIT_WORK_TREE={root} git -C other switch main')
-    assert not reply('git switch -c x')
-    assert not reply('git checkout -- src/app.py')
-    for command in ('git switch main', 'git switch -c x origin/main', 'git checkout -b x origin/main',
-                    'git -C other -C .. reset --hard', 'cd other && git -C .. checkout main', 'git -C missing clean -fd'):
-        reason = reply(command)
-        assert "WUWEI's OpenCode plugin" in reason and 'git switch -c <name>' in reason
+                assert bool(reply['text']) == (path not in ('normal', 'opencode%2ejson', '.config/other')), command

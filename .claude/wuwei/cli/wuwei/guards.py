@@ -121,8 +121,8 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
 
 OPENCODE = 'OpenCode configuration and plugins are protected.'
-def opencode_path(path):
-    return records(path, None, name='.opencode')
+def opencode_path(path):  # a project's .opencode, the user's .config/opencode (and .config, its parent), a config file or plugin folder by name
+    return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
 def opencode_write(lands, paths):
     return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
@@ -142,16 +142,6 @@ def _git(cwd, *args, failed=''):  # failed: what a git that cannot run or finish
         return subprocess.run(['git', '-C', cwd, *args], capture_output=True, text=True, timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return failed
-
-def _plugin_repo(root, cwd, command, parts, options):
-    if 'GIT_' in command or any(o != '-C' for o in options[::2]):
-        return True
-    if any(a and a[0] in ('cd', 'pushd', 'popd') for a, _ in parts):
-        if len(parts) != 2 or not re.match(r'\s*cd\s+.+?\s*&&\s*git\b', command) or len(parts[0][0]) != 2:
-            return True
-        cwd = join(cwd, parts[0][0][1])
-    top = _git(cwd, *options, 'rev-parse', '--show-toplevel')
-    return not top or root.resolve().is_relative_to(Path(top).resolve())
 
 def origin(cwd):  # owner/repo of the origin remote at cwd, or ''
     match = re.search(r'github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$', _git(cwd, 'remote', 'get-url', 'origin'))
@@ -583,7 +573,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     opencode = ws.caller()[0] == 'opencode'
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
     if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
-            w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat + ((r'\.opencode|opencode[/.]',),) * opencode if all(re.search(w, text, re.I) for w in d)]):
+            w, text, re.I)[0]).strip()[:40] for w in d) for d in DOOR_WORDS + SEAT_WORDS * seat + ((r'\.opencode|opencode[/.]|\.config/opencode',),) * opencode if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
@@ -606,7 +596,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
         if seat and program not in READERS and (len(lands) > 64 or any(records(d, LEDGER + own) or any(records(join(d, b), LEDGER + own, bare=False) for a in words for b in (
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
-        lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
+        lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
         if opencode and (writer or targets) and opencode_write(lands, (*targets, *(words if writer else ()))):
             return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
@@ -631,18 +621,9 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             if odd and ((run := (m := GIT_OPTS.match(odd.replace(' ', '\0', 1) + '\0')) and m['run']) or 'push' in rest):  # alias or include: anywhere
                 return deny(f'git {odd}: ' + ('an alias or include can run a command the guard cannot read: set it with git config first.' if run else
                             'an unknown option, or -c remote, branch, url or push.default, hides a push: run git push without it, or use git config.'))
+            if opencode and opencode_write(lands, rest[:i]):  # git run in an OpenCode folder or told to use one (cd, -C, --git-dir, --work-tree): its clean, stash and checkout empty it
+                return deny(OPENCODE)
             flags, dirs, top = _flags(rest[i + 1:], ex := {'exclude'[:j] for j in range(1, 8)}), rest[1:i:2], normpath(join('.', *rest[1:i:2]))
-            if opencode and i < len(rest) and rest[i] in ('clean', 'stash', 'rm', 'mv', 'restore', 'checkout', 'switch', 'reset'):
-                verb, args = rest[i], rest[i + 1:]
-                opts, paths = {n for n, _ in flags}, [v for n, v in flags if not n]
-                reaches = any(normpath(p) in ('.', '..', str(root)) or p.startswith(':') or '*' in p for p in paths)
-                if opencode_write(lands, args) or (verb == 'clean' and opts & {'f', 'force'} and not opts & {'n', 'dry-run'} and (not paths or reaches) or
-                        verb == 'stash' and opts & {'u', 'a', 'include-untracked', 'all'} or
-                        verb in ('rm', 'mv', 'restore', 'checkout', 'switch', 'reset') and (reaches or 'pathspec-from-file' in opts) or
-                        verb == 'reset' and opts & {'hard', 'merge', 'keep'} or
-                        verb in ('switch', 'checkout') and not (len(args) == 2 and args[0] in ('-b', '-c', '--create') or
-                            verb == 'checkout' and '--' in args[:-1])) and _plugin_repo(root, cwd, command, parts, rest[:i]):
-                    return deny("This command could remove WUWEI's OpenCode plugin. Name the paths to change or use git switch -c <name>.")
             if 'clean' in str(rest) and ((other := {*rest[:i:2]} - {'-C'}) or rest[i:i + 1] == ['clean']) and ('GIT_' in command or other or any(  # only -C
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(
                     not plain(w) for w in dirs + paths) or any(re.match(r'\.{0,2}(/|$)', normpath(p := join(top, w))) or records(p, None) for w in paths))):

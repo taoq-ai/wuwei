@@ -503,9 +503,16 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 (`apply_patch`, `spawn_agent`, `request_user_input`) onto the ones the guards read; `wuwei init
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
-OpenCode loads the project plugin from the working tree, so switching to a branch without a committed plugin removes it on reload and leaves subsequent calls unguarded.
-WUWEI checks destructive Git commands when the worktree contains the workspace or Git cannot identify it. Explicit plugin paths stay protected everywhere.
-Name the paths to change or use `git switch -c <name>` from HEAD. In the protected worktree, `switch -c` and `checkout -b` with an explicit start point stay blocked because the guard cannot verify that the target keeps the plugin.
+OpenCode: the forwarder is one file in the user's own OpenCode folder (`~/.config/opencode/plugins/wuwei.js`),
+outside every working tree. No Git command in a workspace can stash, clean or replace it, so WUWEI reads
+no Git verb to protect it. The hook passes a call made where no workspace is found and judges the rest.
+Under OpenCode the write tools and the shell writers refuse `.config/opencode` and the `.config` above it,
+a project's `.opencode`, and any `opencode.json` or `opencode.jsonc`. Git is refused when it runs in one of
+those folders or is told to use one. A project configuration can still switch a plugin off: a session
+cannot write one, but a branch that already carries one applies when it is checked out at the workspace
+root. `OPENCODE_DISABLE_PROJECT_CONFIG=1` closes that and also drops the project's skills and `AGENTS.md`.
+Programs outside the writer list, a name held in a variable and a change made outside the session stay
+outside this protection, as they do for `.wuwei` records.
 
 ## 12. Deferred
 
