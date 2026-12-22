@@ -3187,6 +3187,9 @@ def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github
     *[(f"gh api repos/o/r/pulls/3/reviews -f '{key}=Generated with Codex'", 'Generated with')
       for key in ('comments[][body]', 'review[commit][message]')],
     ("gh api repos/o/r/pulls/3/reviews -f 'comments[][body]=Generated with Codex' -f 'comments[][body]=ok'", 'Generated with'),
+    *[(f"git commit -m 'Co-authored-by: {who}'", 'Co-authored-by') for who in (  # the trailers these tools add by default
+        'Cursor <cursoragent@cursor.com>', 'Copilot <1+Copilot@users.noreply.github.com>', 'aider <aider@aider.chat>',
+        'devin-ai-integration[bot] <1+devin-ai-integration[bot]@users.noreply.github.com>', 'Codex <codex@users.noreply.github.com>')],
     ("git commit --trailer='Assisted-by=OpenAI'", 'Assisted-by'),
     ("git commit --message 'Generated-by: Haiku'", 'Generated-by'),
     ('git commit --file=body', 'Reviewed-by'),

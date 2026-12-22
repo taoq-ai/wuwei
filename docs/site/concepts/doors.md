@@ -82,7 +82,8 @@ the check. A local tag cannot hide a branch commit. Even a push that sends nothi
 `HEAD`. Run `git fetch` and push again. If the same commit still appears, amend the tip or
 reword the earlier commit.
 
-Human signatures in history pass. So do people with a single name and an ordinary address,
-unrelated bots, product discussion and fenced examples. A known tool address, a product name
-with a version or another product word, or an advert for a tool or vendor counts.
+Human signatures in history pass. So do people named Ai, Claude, Cline, Devin, Gemini, Kiro
+or Opus with an ordinary address, unrelated bots, product discussion and fenced examples.
+Any other product name, a known tool address, one of those names with a version or product
+word, or an advert for a tool or vendor counts.
 Describe substantial help and how it was checked without naming products.

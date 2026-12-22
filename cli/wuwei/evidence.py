@@ -54,7 +54,7 @@ DECIDE, MCCABE = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.Excep
 PR_TTL = 900  # ponytail: a CI re-run or a thread resolved without a reply moves no update time; it shows within this window
 
 # Open to additions as new tool, model and vendor names appear.
-CREDIT_NAME = (r'(?:claude|codex|chatgpt|gpt[0-9]*o?|gemini|(?:github )?copilot|copilot-swe-agent|cursor|opencode|aider|windsurf|codeium|'
+CREDIT_NAME = (r'(?:claude|codex|chatgpt|gpt[0-9]*o?|gemini|(?:github )?copilot|copilot-swe-agent|devin-ai-integration|cursor|opencode|aider|windsurf|codeium|'
                r'deepseek|grok|mistral|qwen|llama|sonnet|opus|haiku|devin|amazon q|kiro|cline|ai|anthropic|openai(?: codex)?|google|microsoft|meta|xai)'
                r'(?:[ -](?:v?[0-9][0-9.]*[a-z]?|opus|sonnet|haiku|pro|max|mini|flash|code|codex|cli|assist|agent|bot))*(?:\[bot\])?')
 
@@ -69,7 +69,7 @@ def credit(text, signing=False):
             folded = re.compile(r'(?:\n[ \t]++(?![\w-]+-by[ \t]*[:=]).*)*').match(text, line.end())[0]
             name, _, address = ' '.join((line[2] + folded).lower().split()).partition('<')
             tool = re.fullmatch(r'(?:(?:no-?reply|claude)@anthropic|(?:no-?reply|codex|chatgpt)@openai|gemini@google|copilot@github)\.com>?', address or name)
-            if not tool and (address and name.strip().isalpha() or not re.fullmatch(CREDIT_NAME, name.strip())):
+            if not tool and (address and name.strip() in ('ai', 'claude', 'cline', 'devin', 'gemini', 'kiro', 'opus') or not re.fullmatch(CREDIT_NAME, name.strip())):
                 continue
         elif not re.match(r'(?i)(?:(?:the|an?)\s+|\U0001f916\ufe0f?\s*)*\[?' + CREDIT_NAME + r'(?=$|[.,!?:;)\]]|\s+(?:https?://|\[|\(|$))', line[2]):
             continue
