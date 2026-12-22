@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile, unicodedata
+import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -26,7 +26,6 @@ def _top(path):
         return _text(path, 'rev-parse', '--show-toplevel')
     except (RuntimeError, OSError):
         return None
-
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
     try:
@@ -41,11 +40,12 @@ def _tree(top, commit):
         info, name = entry.split('\t', 1)
         yield name, None if info.startswith('160000 ') else info.split()[-1]
 def _fold(name):
-    return unicodedata.normalize('NFD', guards.windows(name).casefold())
+    return guards.windows(name).casefold()
 def _plain(name):
-    return (name.isprintable() and '\\' not in name and _fold(name.split('/')[0]) not in LOCAL
-            and (name == 'config.toml' or _fold(name) != 'config.toml')
-            and all(_fold(p) not in ('', '.', '..', '.git') and not ntpath.splitdrive(p)[0] for p in name.split('/')))
+    parts = name.split('/')
+    return (name.isprintable() and '\\' not in name and (folded := _fold(parts[0])) not in LOCAL
+            and (parts[0] == folded or folded not in (*OWNER, 'plan.json', 'config.toml', 'ledger', 'verdicts'))
+            and all(_fold(p) not in ('', '.', '..', '.git') and not ntpath.splitdrive(p)[0] for p in parts))
 def _show(name):
     return name if len(name) <= 80 and name.isascii() and name.isprintable() else ascii(name)[:80]
 def _names(names):
@@ -56,7 +56,6 @@ def files(root):
     base, canary = Path(root) / ws.DIR, ws.canary(root)
     return {name: guards.mask(path.read_bytes(), canary) if name.startswith('verdicts/') else path.read_bytes() for path in sorted(base.rglob('*'))
             if path.is_file() and not path.is_symlink() and (name := path.relative_to(base).as_posix()).split('/')[0] not in LOCAL and not path.name.endswith('.tmp')}
-
 def _sendable(root):
     """Hold and name files with a refused name, a guards.SECRETS match or the canary."""
     found, canary = files(root), ws.canary(root).encode()
@@ -79,7 +78,7 @@ def pull(root):
     here, kept, took, branch, skipped = files(root), [], [], {}, set()
     base = Path(root) / ws.DIR
     for name, blob in _tree(top, commit):
-        if not blob or not _plain(name) or name not in here and os.path.lexists(base / name):
+        if not blob or not _plain(name) or name not in here and not name.endswith('.tmp') and os.path.lexists(base / name):
             skipped.add(name)
             continue
         data = _git(top, 'cat-file', 'blob', blob)
@@ -96,7 +95,7 @@ def pull(root):
         try:  # no link a seat planted is followed: the pull stops there and names the file
             ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
-            if exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, 'winerror', None) in (123, 206):
+            if local is None and (exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, 'winerror', None) in (123, 206)):
                 del branch[name]
                 skipped.add(name)
                 continue
@@ -146,7 +145,8 @@ def push(root):
         except RuntimeError:
             if attempt == 2:
                 raise
-    ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped & {*OWNER, 'config.toml'}}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
+    skipped &= {*OWNER, 'config.toml'}
+    ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {state}{note}' + (f'; skipped {_names(sorted(skipped))}' if skipped else '')
 
 def restore(cwd):

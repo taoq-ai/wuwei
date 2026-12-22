@@ -569,8 +569,8 @@ def test_push_refuses_numeric_id(remote, tmp_path):
     assert not git(a, 'ls-remote', '--heads', 'origin', ws.state_branch())
 
 
-def state_tree(remote, names, folders=(), links=()):
-    blob = bytes.fromhex(sync._text(remote, 'hash-object', '-w', '--stdin', data=b'state'))
+def state_tree(remote, names, folders=(), links=(), data=b'state'):
+    blob = bytes.fromhex(sync._text(remote, 'hash-object', '-w', '--stdin', data=data))
 
     def tree(entries):
         raw = b''.join(mode + b' ' + name.encode(errors='surrogateescape') + b'\0' + oid for name, mode, oid in sorted(entries, key=lambda e: e[0] + ('/' if e[1] == b'40000' else '')))
@@ -789,3 +789,76 @@ def test_push_keeps_distinct_local_spellings(remote, tmp_path):
     for name in names:
         assert git(remote, 'show', f'wuwei/state:{name}') == name
     assert git(remote, 'show', 'wuwei/state:line\nbreak') == 'state'
+
+
+@pytest.mark.parametrize('name', ['x' * 245, 'notes.md'], ids=['long', 'replace'])
+def test_failed_update_stops_pull(remote, tmp_path, monkeypatch, name):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    b = workspace(clone(remote, tmp_path / 'b'))
+    for root in (a, b):
+        (root / ws.DIR / name).write_bytes(b'v1')
+    sync.push(a)
+    sync.pull(b)
+    (a / ws.DIR / name).write_bytes(b'v2')
+    sync.push(a)
+    replace = os.replace
+
+    def checked(src, dst, **kwargs):
+        if os.path.basename(dst) == 'notes.md':
+            raise OSError(errno.EINVAL, 'invalid replacement')
+        replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, 'replace', checked)
+    with pytest.raises(OSError):
+        sync.pull(b)
+    assert (b / ws.DIR / name).read_bytes() == b'v1'
+    sync.push(b)
+    assert git(remote, 'show', f'wuwei/state:{name}') == 'v2'
+
+
+def test_pull_updates_report_tmp(remote, tmp_path):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    for data in (b'v1', b'v2', b'v3'):
+        state_tree(remote, ['report.tmp'], data=data)
+        sync.pull(root)
+        assert (root / ws.DIR / 'report.tmp').read_bytes() == data
+
+
+@pytest.mark.parametrize('ignore_case', [False, True])
+def test_exact_state_names_arrive_after_variants(remote, tmp_path, monkeypatch, ignore_case):
+    root = workspace(clone(remote, tmp_path / 'a'))
+    base = root / ws.DIR
+    variants = ['Standards.md', 'Verdicts/x', 'Ledger/x']
+    exact = [name.lower() for name in variants]
+    if ignore_case:
+        exists, write = os.path.lexists, ws.atomic_write
+
+        def resolve(path):
+            for name in variants:
+                if path == base / name.lower() and (base / name.split('/')[0]).exists():
+                    return base / name
+            return path
+
+        monkeypatch.setattr(os.path, 'lexists', lambda p: exists(resolve(p)))
+        monkeypatch.setattr(ws, 'atomic_write', lambda p, *args: write(resolve(p), *args))
+
+    state_tree(remote, variants, data=b'first')
+    note = sync.pull(root)
+    state_tree(remote, variants + exact)
+    sync.pull(root)
+    files = sync.files(root)
+    assert all(files.get(name) == b'state' for name in exact)
+    assert all(name in note and name not in files for name in variants)
+
+
+def test_push_note_omits_other_ledgers(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    b = workspace(clone(remote, tmp_path / 'b'))
+    ws.record(a, 'local', {})
+    sync.push(a)
+    sync.pull(b)
+    for root in (a, b):
+        for name in (*sync.OWNER, 'config.toml'):
+            (root / ws.DIR / name).write_text(root.name)
+    sync.push(a)
+    assert sync.push(b).endswith('; skipped config.toml, goals.md, standards.md')
