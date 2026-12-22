@@ -125,7 +125,8 @@ box <job> <profile> <role> <head> <model>
    admission. Bind the source by the checked prepare invocation, never by SHA
    alone. Launch only that fresh job once with the matching profile digest and
    model setting for the requested model and effort. B1 preflights
-   the runtime, image, limits, relay and effective mounts. Require one trusted
+   the runtime, image, limits and relay. Before the harness starts, the box
+   compares its own mount table with the expected list and stops on a difference. Require one trusted
    `READY <job> <profile> <box-id>` before accepting stdin. S4 checks the tuple,
    records the launch and only then sends the bounded, digest-checked brief.
    Any missing or mismatched preparation, confinement or launch proof aborts

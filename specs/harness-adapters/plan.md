@@ -270,11 +270,9 @@ consuming once and dispatching release. S7 provides the result to that code.
 | Seats S1-S8 | 440 | 44 | 484 |
 | Total | 5,038 | 66 | 5,104 |
 
-The approved 4,800 leaves 422 lines for 660 lines of work. The shortfall is
-238 before reserve. Recommend **5,104** for the single release. Until approved,
-keep the full route blocked. At 4,800 the planner foundations can fit, but the
-owner loses boxed builds and gate credit and therefore the full OpenCode item.
-There is no second stage to absorb the excess.
+The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
+4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner
+foundations would fit, without boxed builds or gate credit.
 
 The checkout still enforces 4,400. Coordinate the approved limit once across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
