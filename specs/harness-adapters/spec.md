@@ -4,8 +4,9 @@ Branch `spec/harness-adapters` | 2026-12-21 | Proposed | G-22 | HARNESS-DESIGN-W
 
 ## Seat harness selection
 
-The owner chooses the host by starting the planner session there. The SessionStart hook reports
-the host for `/wuwei-run`. The host environment determines what is installed and signed in.
+The owner starts the planner in Claude Code or Codex, the only supported hosts in this change.
+SessionStart reports the host to `/wuwei-run`. Host detection returns `unknown` for OpenCode.
+The host environment determines what is installed and signed in.
 Availability alone never selects a seat. No seat, including the planner or lead, chooses per item.
 
 1. In `.wuwei/config.toml`, the owner can pair a model row with an independent harness row.
@@ -21,6 +22,11 @@ Availability alone never selects a seat. No seat, including the planner or lead,
    the primary mode for sentinel-arch, use Codex for that role.” The planner records the switch
    on the item before retrying. Ambiguous instructions or an unavailable route without a
    matching rule leave the seat unlaunched.
+
+Hosting the planner in OpenCode needs a separate design. An ACP client controls only the server
+it launches. A session the owner opens needs WUWEI hooks inside it for session start and stop,
+door checks and owner questions with verifiable answers. The ACP seat launcher does not depend
+on that work.
 
 Door and verdict rules stay the same. This first open-source mapping ships no runtime,
 tests, second target or changes to the [research](research.md) from [#1391](https://github.com/taoq-ai/wuwei/pull/1391).
