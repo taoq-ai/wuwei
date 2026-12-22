@@ -958,3 +958,20 @@ def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
     sync.push(a)
     identity = [git(a, 'config', key) for key in ('user.name', 'user.email')]
     assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
+
+
+def test_repo_settings_is_local(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    ws.set_config(a, 'allow', 'auto-approve, repo-settings')
+    assert sync.push(a).startswith('pushed')
+    assert 'repo-settings' not in git(a, 'show', 'origin/wuwei/state:config.toml')
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b
+    assert ws.config(b)['allow'] == ['auto-approve']
+
+
+def test_settings_filtered_from_existing_state(remote, tmp_path):
+    state_tree(remote, ['config.toml'], data=b'allow=["repo-settings", "auto-approve"]')
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b
+    assert ws.config(b)['allow'] == ['auto-approve']

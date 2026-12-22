@@ -262,6 +262,21 @@ in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command na
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 
+Only the owner can opt into `repo-settings` outside the session. The hook refuses visible
+attempts to add it through the CLI and config edits, including opaque copies to the config.
+An arbitrary program running as you can still construct a write. Init sets no such default.
+State sync strips it from outgoing config and from config restored into a fresh clone.
+
+[Claude Code](https://code.claude.com/docs/en/hooks#pretooluse-decision-control) asks for one
+REST settings write in `default`, `acceptEdits` or `auto` and denies an unanswered prompt in print mode.
+In `auto`, the classifier can deny a call that Claude Code also flags. If it approves,
+the hook's request normally still goes to the owner.
+WUWEI refuses in `plan`, `dontAsk`, `bypassPermissions`, absent or unknown modes,
+seats, and with `owner-on-github`. [Codex](https://developers.openai.com/codex/hooks/) can
+continue after an unsupported `ask`, so WUWEI refuses in every Codex mode.
+The prompt shows the full masked body from one `--input` file or indicates an empty request.
+Because `gh` reopens the file after approval, a writer can change the body between preview and transmission.
+
 The Bash guards read a `gh api` call the way gh's flag parser does: the method in every spelling
 (`-X PUT`, `-XPUT`, `--method=put`, and POST when a field or `--input` is given; an empty attached
 value such as `-X=` or `--jq=` is a value, as in gh), the endpoint without a scheme and host in any

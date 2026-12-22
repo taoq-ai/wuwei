@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile
+import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -60,13 +60,22 @@ def files(root):
     base, canary = Path(root) / ws.DIR, ws.canary(root)
     return {name: guards.mask(path.read_bytes(), canary) if name.startswith('verdicts/') else path.read_bytes() for path in sorted(base.rglob('*'))
             if path.is_file() and not path.is_symlink() and (name := path.relative_to(base).as_posix()).split('/')[0] not in LOCAL and not path.name.endswith('.tmp')}
+def _local_settings(data):
+    try:
+        config = tomllib.loads(data.decode())
+    except ValueError:
+        return data  # malformed config cannot enable an allow entry
+    if isinstance(allow := config.get('allow'), list) and 'repo-settings' in allow:
+        return ws.config_text({**config, 'allow': [v for v in allow if v != 'repo-settings']}).encode()
+    return data
+
 def _sendable(root):
     """Hold and name files with a refused name, a guards.SECRETS match or the canary."""
     found, canary = files(root), ws.canary(root).encode()
     if 'plan.json' in found:
         plan.parse(found['plan.json'])
     held = [name for name, data in found.items() if not _plain(name) or guards.SECRETS.search(data.decode('utf-8', 'replace')) or canary and canary in data]
-    return {name: data for name, data in found.items() if name not in held}, held
+    return {name: _local_settings(data) if name == 'config.toml' else data for name, data in found.items() if name not in held}, held
 def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
@@ -101,7 +110,7 @@ def pull(root):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
         try:  # no link a seat planted is followed: the pull stops there and names the file
-            ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
+            ws.atomic_write(base / name, _local_settings(data) if name == 'config.toml' else data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
             if local is None and (exc.errno in (errno.ENAMETOOLONG, errno.EINVAL) or getattr(exc, 'winerror', None) in (123, 206)):
                 del branch[name]
