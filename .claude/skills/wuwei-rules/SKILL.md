@@ -43,6 +43,9 @@ the harness. With `owner-on-github` in `allow`, every owner question and infrast
 refused in the session instead: questions go to GitHub through `wuwei ask`, and an infrastructure
 step parks its item for the owner to run. Everything else passes and is recorded.
 
+WUWEI refuses AI tool, model or vendor credits in commits, PRs, issues and comments, including
+unpublished commits at push. Only a person signs off and the person who merges answers for the change.
+
 Eligible default-branch pushes, direct writes and merges defer to GitHub when WUWEI verifies
 a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
 specify its repository with `-R` or `--repo` in a plain command.

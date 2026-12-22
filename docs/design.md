@@ -272,6 +272,9 @@ GitHub URL or names the repository with `-R` or `--repo`. In the owner's session
 `wuwei init --rulesets` creates a ruleset where a configured repository has none, after the first
 commit in an empty repository.
 
+WUWEI refuses credit lines for AI tools, models or vendors in outward text and commit messages,
+including unpublished commits at push. Only a person signs off.
+
 Refused: a merge with safety gaps by any route (`gh pr merge`, a REST PUT on `pulls/<n>/merge` or
 `ccr/auto_merge` in any spelling of method, path, host or `{owner}/{repo}`, a GitHub MCP merge
 tool; arming auto-merge passes while only pending review, permitted CI waits or GitHub's own merge hold remains); a PR

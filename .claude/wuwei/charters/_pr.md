@@ -10,6 +10,7 @@ WUWEI PR standard. Start from this body (keep the repository's own template sect
 <the tests that cover the change; or a line "No test: <reason>">
 
 ## Review notes
+<Optional: describe what tools did and what a person or test checked, without product names.>
 <residual non-blocking findings; or none>
 
 ---

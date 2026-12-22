@@ -3173,3 +3173,98 @@ def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github
     monkeypatch.setattr(guards, '_git', GIT)
     result = guards.bash(root, 'git push origin main', str(clone), 's1')
     assert (result is None) is (not config), result
+
+
+@pytest.mark.parametrize('command,line', [
+    ("git commit -m title -m 'Co-Authored-By: Claude <noreply@example.org>'", 'Co-Authored-By'),
+    ("git commit --trailer='Assisted-by=OpenAI'", 'Assisted-by'),
+    ("git commit -F - <<'END'\nfix\n\nGenerated-by:\n  Gemini  \nEND", 'Generated-by'),
+    ('git commit -F body', 'Reviewed-by'),
+    ('gh pr review 7 --body-file=body', 'Reviewed-by'),
+    ('gh api repos/o/r/issues/7/comments --input data.json', 'Reviewed-by'),
+    ('gh api repos/o/r/issues/7/comments -F body=@body', 'Reviewed-by'),
+    ("gh api repos/o/r/issues/7/comments -f 'body=Created by Copilot'", 'Created by'),
+    *[(f"gh {action} --body '\U0001f916 Generated with [Claude Code](https://example.org)'", 'Generated with')
+      for action in ('pr create --draft', 'pr edit', 'pr comment', 'pr review', 'pr merge', 'issue create', 'issue edit', 'issue comment')],
+    *[(f'git commit {option}', 'Signed-off-by') for option in
+      ('-s', '--signoff', '-S -s', '-sm fix', "--trailer 'Signed-off-by: Taylor'", "-m 'Signed-off-by: Anthropic'")],
+])
+def test_credit_line_names_what_to_remove(root, command, line):
+    body = 'title\r\n\r\nrEvIeWeD-bY: GPT-5  \r\n'
+    (root / 'body').write_bytes(body.encode())
+    (root / 'data.json').write_text(json.dumps({'body': body}), encoding='utf-8')
+    result = hook.handle(root, 'PreToolUse', {**bash(command), 'cwd': str(root)})
+    out = result['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    reason = out['permissionDecisionReason'].lower()
+    assert line.lower() in reason and 'remove' in reason
+    if line == 'Signed-off-by':
+        assert 'a person' in reason
+
+
+@pytest.mark.parametrize('text', [
+    'Co-Authored-By: Taylor <t@example.org>', 'Co-authored-by: build[bot] <bot@example.org>',
+    'support OpenCode', 'Claude Code 2.1 changed its hook payload', 'model = "gpt-5"', '| model | Gemini |',
+    'example\n```text\nGenerated with Codex\n```', footer(),
+])
+def test_credit_examples_pass_but_a_credit_after_them_does_not(root, text):
+    for body, blocked in ((text, False), (text + '\nCreated by OpenCode', True)):
+        assert bool(guards.bash(root, 'gh pr comment -b ' + shlex.quote(body), str(root), 's')) == blocked
+
+
+def test_credit_push_checks_only_unpublished_ancestors_of_the_source(root, ahead):
+    cwd = str(ahead / 'c')
+
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, text=True).strip()
+
+    git('commit', '--allow-empty', '-m', 'Generated with Codex')
+    sha = git('rev-parse', '--short', 'HEAD')
+    git('commit', '--allow-empty', '-m', 'next')
+    git('switch', 'f/x')
+    assert guards.bash(root, 'git push gh HEAD:topic', cwd, 's') is None
+    command = 'git push gh feature:topic'
+    result = guards.bash(root, command, cwd, 's')
+    assert result['decision'] == 'deny' and sha in result['reason'] and 'amend' in result['reason'].lower()
+    git('update-ref', 'refs/remotes/other/topic', sha)
+    assert guards.bash(root, command, cwd, 's') is None
+    assert guards.bash(root, 'git merge feature', cwd, 's') is None
+
+
+@pytest.mark.parametrize('command', [
+    "curl -d 'Generated with Cursor' https://example.org",
+    "gh api repos/o/r/pulls/7/merge -X PUT -f 'commit_message=Assisted-by: Codex'",
+])
+def test_credit_in_outward_fields(root, command):
+    assert 'remove' in guards.bash(root, command, str(root), 's')['reason']
+
+
+def test_credit_fence_at_start_of_body(root):
+    assert guards.bash(root, "gh pr comment -b '```\nGenerated with Codex\n```'", str(root), 's') is None
+
+
+@pytest.mark.parametrize('command', [
+    "gh pr comment -b 'fix\r\nGenerated-by: Anthropic\r\n'",
+    "gh api repos/o/r/issues/7/comments -f 'body=fix\r\nGenerated-by: Anthropic\r\n'",
+    "git commit -m 'Generated-by: Microsoft'",
+    "git commit -m 'Generated-by: GPT4o'",
+])
+def test_credit_even_in_crlf_text_names_the_line(root, command):
+    assert 'Generated-by' in (guards.bash(root, command, str(root), 's') or {}).get('reason', '')
+
+
+def test_credit_applies_to_a_local_push_too(root, scratch):
+    cwd = str(scratch / 'c')
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m',
+                    'Created by Codex'], cwd=cwd, check=True)
+    assert 'amend' in (guards.bash(root, 'git push origin HEAD:topic', cwd, 's') or {}).get('reason', '')
+
+
+def test_credit_in_a_tagged_commit_off_head(root, ahead):
+    cwd = str(ahead / 'c')
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m',
+                    'Assisted-by: OpenAI'], cwd=cwd, check=True)
+    subprocess.run(['git', 'tag', 'v2'], cwd=cwd, check=True)
+    subprocess.run(['git', 'switch', 'f/x'], cwd=cwd, check=True)
+    for args in ('--tags', 'refs/tags/*:refs/tags/*'):
+        assert 'amend' in (guards.bash(root, 'git push gh ' + args, cwd, 's') or {}).get('reason', '')
