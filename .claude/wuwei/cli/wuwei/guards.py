@@ -139,10 +139,11 @@ SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
-    out, i, depth, pending, lost, word, subs, brace, case, index = [], 0, 0, [], False, False, [], 0, False, 0
+    out, i, depth, pending, lost, word, subs, brace, case = [], 0, 0, [], False, False, [], 0, False
     while i < len(command):
-        if command[i] == '#' and not word and not brace and not index:  # a comment starts a word: not after \x, inside ${ } or a[ ], or after $( )'s )
+        if command[i] == '#' and not word and not brace:  # a comment starts a word: not after \x, inside ${ }, or after $( )'s )
             i = command.find('\n', i) % (len(command) + 1)
+            out.append('\0')  # _assigned looks for one inside an open index
             continue
         if not depth and not lost and (m := HEREDOC.match(command, i)):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
@@ -152,8 +153,6 @@ def heredocs(command):
             depth = (depth + (m[0] == '(') - (m[0] == ')' and not case and depth % 2048 > 0)) ^ (2048 * (m[0] == '`'))  # pattern: it closes nothing
             subs += [t not in ' \t\n;&|()'] * (m[0] == '(')  # a ( glued to a word ($( <( x=( @( ...) is part of it; a subshell's ( ) are not
             brace += (m[0] == '{' and t == '$') - (m[0] == '}' and brace > 0)
-            for mark in re.findall(r'\w\[|\]', m[0]) if m[0][0] not in '\'"\\' else ():
-                index = max(0, index + (1 if mark != ']' else -1))
             word = (case or (subs.pop() if subs else False)) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
         i = m.end()
@@ -167,58 +166,155 @@ def heredocs(command):
             pending = []
     return ''.join(out)
 
+ASSIGN, NAME = ('\0[', '\0]'), re.compile(r'[A-Za-z_]\w*(\[|\+?=)')  # the words _assigned puts around an assignment, and how one starts
+EASY = re.compile(r'([A-Za-z_]\w*=[\w./,:@%+=-]*[ \t]+)+')  # read in one step
+SIMPLE = re.compile(r'\w+=[^\s;&|()<>`]*')  # shlex keeps it whole and _unwrap drops it
+WORD_TEXT = re.compile(r"\\[\s\S]|'[^']*'|`(?:\\[\s\S]|[^\\`])*`|\$[({[]|[<>]\(|" + OPS + r'|\n|[^\S\n]+|[\w./,:@%+=-]+|[\s\S]')
+
+class _Level:  # one open $( ( <( " ${ or [ in _assigned, with the state of the command inside it
+    close, quoted, literal = '', False, False  # what ends it; it lies in ".."; a ' is text in it
+    inner, ends, math = False, (), False  # it lies in an assignment; the last lines of its here-documents, still to come; it is the inner ( of ((
+    first, wrap, target, case = True, False, False, 0  # an assignment may come next; after a wrapper; a redirect's word comes next; open cases
+    start, assign, index, array = None, False, False, False  # the word being read; it is an assignment; its a[ is open; this is the ( ) of a=( )
+
+def _assigned(text):
+    """text with ASSIGN around each assignment in front of a command that shlex would split: a[..]=, += and the whole value are one word, as in
+    bash. Then whether one is unreadable: bash and dash differ (a # in an open index, $[ ]), or its end is not found. Then the body of each
+    "$( )" or `..` with a quote or backslash in it, where segments' own patterns cut it."""
+    if not re.search(r'\w(\[|\+?=)', text):
+        return text, False, []
+    out, levels, unread, bodies, body, i, text = [], [_Level()], False, [], None, 0, text + ' '
+    while i < len(text):
+        at, c, opens = levels[-1], WORD_TEXT.match(text, i)[0], ''
+        if c[0] == '`' and re.search(r'["\\]', c):
+            bodies.append(re.sub(rf'\\([$`\\{chr(34) * at.literal}])', r'\1', c[1:-1]))
+            body = body and [*body[:2], True]
+        unread = unread or c == '`' or c == '$[' and (at.inner or at.assign)  # a ` that nothing closes
+        if at.close in ('"', '}', ']'):
+            c = c[0] if c[0] == "'" and at.literal else c
+            opens = c if c in ('$(', '${', '$[') or c == '"' != at.close or c == '[' and at.close == ']' else ''
+            unread = unread or c == '\0' and at.close == ']'
+        else:
+            ends = c.isspace() or c in REDIRECTS or c in CONTROL and c != '(' or c == '\\\n' and not at.start
+            if at.start and ends:
+                begin, slot = at.start
+                word = re.sub(r'''['"]''', '', text[begin:i]) if i - begin <= 4096 else ''  # PATH_MAX: nothing longer is a program
+                if at.assign:
+                    if not at.quoted and not SIMPLE.fullmatch(text, begin, i):
+                        out[slot] = f' {ASSIGN[0]} {out[slot]}'
+                        out.append(f' {ASSIGN[1]} ')
+                elif at.target:
+                    at.target = False
+                elif word == '{' or at.first and re.fullmatch('do|then|else|elif|if|while|until|!', word):
+                    at.first = True
+                elif not (c in REDIRECTS and re.fullmatch(r'[0-9]+|\{\w+\}', word)):  # an fd is no word
+                    at.case = max(0, at.case + at.first * ((word == 'case') - (word == 'esac')))
+                    at.wrap = at.first and (at.wrap or progname(word) in WRAPPERS)
+                    at.first = at.wrap and progname(word) not in READ  # as _unwrap finds the command behind a wrapper
+                at.start, at.assign = None, False
+            if c in REDIRECTS:
+                at.target = True
+                if c == '<<' and levels[1:] and not at.math:  # at the top heredocs has read it
+                    m = HEREDOC.match(text, i)
+                    at.ends += next(d for d in m.groups()[1:] if d is not None) if m else '\0',
+            elif c == '\n' or c in CONTROL and (c != '(' or not at.start):  # a ) that closes nothing ends a case pattern
+                at.first, at.wrap, at.target, opens, end = True, False, False, c * (c == '('), i
+                for line in at.ends if c == '\n' else ():  # each here-document is text up to its last line
+                    m = None if unread else re.compile(rf'\n\t*{re.escape(line)}(?=\n)').search(text, end)
+                    unread, end = not m, m.end() if m else end
+                at.ends, c = () if c == '\n' else at.ends, text[i:end] or c
+            elif c == '#' and at.quoted and not at.start:
+                c = re.compile('.*').match(text, i)[0]  # heredocs drops no comment inside quotes
+            elif at.first and not at.start and not at.target and (easy := EASY.match(text, i)):
+                c = easy[0]
+            elif not ends and c != '\0':
+                name = NAME.match(text, i) if at.first and not at.start and not at.target else None
+                at.index = name[1] == '[' if name else c == '[' and at.array and not at.start
+                at.start, at.assign, c = at.start or (i, len(out)), at.assign or bool(name) and not at.index, name[0] if name else c
+                opens = '[' if at.index else c if c in ('$(', '${', '$[', '<(', '>(', '(', '"') else ''
+        out.append(c)
+        i += len(c)
+        if opens:
+            new = _Level()
+            new.close = {'{': '}', '[': ']', '(': ')'}.get(opens[-1], opens)
+            new.array = opens == '(' and at.assign and text[i - 2] == '='
+            new.quoted = at.quoted or new.close == '"'
+            new.literal = new.close == '"' or new.close == '}' and at.literal
+            new.inner, new.math = at.inner or at.assign or at.index, text[i - 2:i] == '(('
+            if at.quoted and not body and opens == '$(':
+                body = [i, len(levels), False]
+            elif body and opens == '"':
+                body[2] = True
+            levels.append(new)
+        elif c == at.close and not at.case:
+            unread = unread or bool(at.ends)  # a here-document whose text follows the )
+            levels.pop()
+            at = levels[-1]
+            if at.index and (m := re.compile(r'\+?=').match(text, i)):
+                out.append(m[0])
+                at.assign, i = True, m.end()
+            if body and len(levels) <= body[1]:
+                bodies += [text[body[0]:i - 1]] * body[2]
+                body = None
+    return ''.join(out)[:-1], bool(unread or body and body[2]), bodies
+
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
     if depth > 64:  # eval or sh -c nested 65 deep: bash() refuses it, rather than reading it slowly or overflowing Python's stack
         raise RecursionError('nested too deep')
-    command = heredocs(command)
+    command = heredocs(command.replace('\0', ''))  # no shell keeps a NUL: from here one marks a comment or an assignment
     if stdout:  # Advice reads non-stdout redirects as inputs in each shell body.
         command = re.sub(r"""'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|(?<![^\s;&|()<>])((?!1>)[0-9]+>(?:[>&|])?|(?:1)?>&(?=[0-9-]))""",
                          lambda m: '<' if m[2] else m[0], command)
     try:
-        lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
-            posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
+        marked, unread, bodies = _assigned(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
+            lambda m: {'\n': '\n;\n', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command))
+        lexer = shlex.shlex(marked, posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
-        tokens, current = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';'], []
+        marks = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';']
+        tokens, current, clean = [t for t in marks if t not in ('\0', *ASSIGN)], [], [[]]
         dollar = any(m[0][0] == '$' for m in re.finditer(r'\$[\'"]|\'[^\']*\'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]', command))
         # '' keeps the last pair: zip stops at its shortest list, so without it `x >` reads as clean (8,400 of 82,944 probes change)
         glued = any(a in REDIRECTS and (b in REDIRECTS and c != '(' or b in CONTROL - {'('})
                     for a, b, c in zip(tokens, tokens[1:], tokens[2:] + ['']))
-        out = [UNREAD] if dollar or glued else []
-        for token in tokens:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
+        unread = unread or any('\0' in t and t not in ('\0', *ASSIGN) for t in marks)  # shlex and _assigned see other quotes
+        out = [UNREAD] if dollar or glued or unread else []
+        for token in marks:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
             if token in CONTROL:  # <( ;> &&( |& ); split into the operators sh reads
-                out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
-            else:
+                out[len(out):] = read = _unwrap(current, depth, stdout) if current else []  # in place: a copy per token is quadratic
+                if clean[-1] and clean[-1] != current and (more := _unwrap(clean[-1], depth, stdout)) != read:
+                    out += more  # the command without the assignments that split or hid it
+                current, clean[-1] = [], []
+            elif token == ASSIGN[0]:
+                clean.append([])
+            elif token == ASSIGN[1] and clean[1:]:
+                clean.pop()
+            elif token != '\0':
                 current.append(token)
+                clean[-1].append(token)
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
                 t[t.find('$(') + 2:t.rfind(')')] if t.rfind(')') > t.find('$(') else None] * ('$(' in t) if t[:1] == '"' else []
             for s in subs:  # from the first $( to the last ): an over-read, never an under-read
                 out += n if s is not None and (n := segments(s, depth + 1, stdout)) is not None else [UNREAD]
+        for s in bodies:
+            out += n if (n := segments(s, depth + 1, stdout)) is not None else [UNREAD]
         return out
     except ValueError:
         return None
 
-def _assigned(argv):  # how many words the assignment or shell keyword in front takes: an index such as a[ 1 ]=x may hold spaces and operators
-    head, end = ''.join(argv[:1]), next((i for i, a in enumerate(argv) if re.search(r'\]\+?=', a)), -1)
-    if re.fullmatch(r'[A-Za-z_]\w*\+?=.*|do|then|else|elif|if|while|until|!|\{', head, re.DOTALL):
-        return 1
-    return end + 1 if not end or re.match(r'[A-Za-z_]\w*\[', head) else 0
-
 def _unwrap(tokens, depth, stdout):
     argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
-        if tokens[i] in REDIRECTS and i + 1 < len(tokens) and not re.match(r'[^\[]*\]\+?=', tokens[i + 1]):  # not the < of a[1<2]=x
+        if tokens[i] in REDIRECTS and i + 1 < len(tokens):
             targets[len(targets):], i = [tokens[i + 1]] * (not re.fullmatch(r'<[<&]*', tokens[i])), i + 1  # an input redirect's word is only read
             fed += [tokens[i]] * (tokens[i - 1] == '<<<')  # a here-string, or a here-document's body: the program's stdin
         else:
             argv.append(tokens[i])
         i += 1
-    while n := _assigned(argv):  # a body opens
-        argv = argv[n:]
+    argv = argv[next((i for i, a in enumerate(argv) if not re.fullmatch(r'[A-Za-z_]\w*=.*|do|then|else|elif|if|while|until|!|\{', a)), len(argv)):]  # a body opens
     if full := argv and progname(argv[0]) in WRAPPERS and argv:  # a wrapper's options hide nothing: the command is the first program read
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
