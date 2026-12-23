@@ -330,7 +330,7 @@ def native_hosts(root, session):
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
-    if path.is_symlink() or path.exists() and path.stat().st_nlink > 1 or not path.parent.resolve().is_relative_to(Path(root).resolve()):
+    if path.is_symlink() or not path.parent.resolve().is_relative_to(Path(root).resolve()):
         raise ValueError(f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):

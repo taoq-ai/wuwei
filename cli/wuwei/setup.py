@@ -1,6 +1,6 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import contextlib, hashlib, json, os, shlex, shutil, stat, sys
+import contextlib, hashlib, json, os, shlex, shutil, stat, sys, tomllib
 from pathlib import Path
 
 from wuwei import gh, guards, ws
@@ -20,26 +20,37 @@ def _folder(root, name):
             raise ValueError(f'Cannot write folder {str(path)!r}')
     return path.resolve()
 
+@contextlib.contextmanager
+def _reading(path):
+    try:
+        yield
+    except (ValueError, AttributeError, TypeError, RecursionError) as exc:
+        raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
+
 def _write(root, path, data, mode=0o666):
     path = _folder(root, path.parent) / path.name
     if (path.is_symlink() and path.name != 'settings.json' or not path.is_file() or path.read_bytes() != data
             or mode == 0o777 and not os.access(path, os.X_OK)):
         ws.atomic_write(path, data, root, mode)
 
-def merge_settings(directory, cloud=False):
+def merge_settings(directory, cloud=False, check=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
     path = _folder(root := Path(directory).resolve(), '.claude') / 'settings.json'
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-    permissions = data.setdefault('permissions', {})
-    for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
-        current = permissions.setdefault(key, [])
-        current.extend(rule for rule in rules if rule not in current)
-    for event in EVENTS if cloud else ():
-        command = f'"$CLAUDE_PROJECT_DIR"/.claude/wuwei/bin/wuwei hook {event}'
-        entries = data.setdefault('hooks', {}).setdefault(event, [])
-        if not any(h.get('command') == command for entry in entries for h in entry.get('hooks', [])):
-            entries.append({'hooks': [{'type': 'command', 'command': command}]})
-    _write(root, path, (json.dumps(data, indent=2) + '\n').encode())
+    if cloud and not path.resolve().is_relative_to(root):  # the owner's own settings would be copied into files to commit
+        raise ValueError(f'{str(path)!r} leads outside the workspace')
+    with _reading(path):
+        data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        permissions = data.setdefault('permissions', {})
+        for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
+            current = permissions.setdefault(key, [])
+            current.extend(rule for rule in rules if rule not in current)
+        for event in EVENTS if cloud else ():
+            command = f'"$CLAUDE_PROJECT_DIR"/.claude/wuwei/bin/wuwei hook {event}'
+            entries = data.setdefault('hooks', {}).setdefault(event, [])
+            if not any(h.get('command') == command for entry in entries for h in entry.get('hooks', [])):
+                entries.append({'hooks': [{'type': 'command', 'command': command}]})
+    if not check:
+        _write(root, path, (json.dumps(data, indent=2) + '\n').encode())
     return path
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
@@ -55,9 +66,12 @@ def vendor(directory, check=False):
     files.update((claude / p.relative_to(ws.PLUGIN), p) for pattern in ('skills/**/*', 'agents/*.md') for p in ws.PLUGIN.glob(pattern) if p.is_file())
     for folder in (*dict.fromkeys(d for p in files for d in reversed(p.parents[:p.parents.index(claude)])), claude / 'skills/wuwei'):
         _folder(root, folder)
+    for folder in (plugin, claude / 'skills/wuwei'):  # both may be removed below, and a link is not WUWEI's to remove
+        if folder.resolve() != folder.parent.resolve() / folder.name:
+            raise ValueError(f'Cannot replace linked folder {str(folder)!r}')
     if check:
         return
-    if any(p not in files and p.name != '.gitignore' and not p.is_dir() for p in plugin.rglob('*')):
+    if any(p not in files and p.name != '.gitignore' and (p.is_symlink() or not p.is_dir()) for p in plugin.rglob('*')):
         shutil.rmtree(plugin)
     if (old := claude / 'skills/wuwei/SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
         shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules
@@ -187,15 +201,27 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
         raise ValueError(f'Cannot write workspace {str(directory)!r}')
     for name in (ws.DIR, '.wuwei/cache', '.wuwei/ledger', '.claude', *(('.codex', '.codex/agents', '.codex/rules') if codex else ())):
         _folder(directory, name)
-    if ws._cached(directory, 'clone', '') is None:
-        raise ValueError(f'Cannot write {str(directory / ws.DIR / "cache/clone")!r}')
+    base = directory / ws.DIR
+    for name in ('clone', 'plan.lock'):
+        if ws._cached(directory, name, '') is None:
+            raise ValueError(f'Cannot write {str(base / "cache" / name)!r}')
     if cloud:
         vendor(directory, check=True)
-    for path in (directory / ws.DIR / 'ledger').glob('*.jsonl'):
-        if path.is_symlink() or not path.is_file() or path.stat().st_nlink > 1:
+    for path in (p for pattern in ('*', 'memory/*', 'days/*', 'days/*/*', 'days/*/decisions/*') for p in base.glob(pattern)):
+        if path.exists() and not path.resolve().is_relative_to(directory):  # the upgrade copies what it reads here
+            raise ValueError(f'{str(path)!r} leads outside the workspace')
+        if path.is_file() and (path.suffix == '.toml' or path.name in ('goals.md', 'standards.md')):
+            with _reading(path):
+                text = path.read_text(encoding='utf-8')
+                tomllib.loads(text if path.suffix == '.toml' else '')
+    for path in (base / 'ledger').glob('*.jsonl'):
+        if path.is_symlink() or not path.is_file():
             raise ValueError(f'Cannot append to {str(path)!r}')
+        with _reading(path):
+            path.read_text(encoding='utf-8')
+    merge_settings(directory, cloud, check=True)
     advice = _opencode(directory) if opencode else None
-    (base := directory / ws.DIR).mkdir(exist_ok=True)
+    base.mkdir(exist_ok=True)
     from wuwei import upgrade
     done = list(upgrade.run(directory))
     if fresh := not (base / 'config.toml').is_file():

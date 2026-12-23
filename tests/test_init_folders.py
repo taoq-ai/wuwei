@@ -37,6 +37,7 @@ def refused(root, other, path, capsys, *args):
     output = capsys.readouterr()
     assert result == 2 and not output.out and len(output.err.splitlines()) == 1
     assert repr(str(path))[1:-1] in output.err and 'Traceback' not in output.err
+    return output.err
 
 
 @pytest.mark.parametrize('name,flags', [
@@ -161,7 +162,7 @@ def test_settings_write_checks_parent(folders, monkeypatch):
     assert tree(other) == before
 
 
-@pytest.mark.parametrize('kind', ['link', 'hardlink', 'folder'])
+@pytest.mark.parametrize('kind', ['link', 'folder'])
 def test_ledger_write_checks_file(folders, monkeypatch, kind):
     root, other = folders
     record = ws.record
@@ -169,14 +170,8 @@ def test_ledger_write_checks_file(folders, monkeypatch, kind):
         path = root / ws.DIR / 'ledger' / f'{ws.clone(root)}.jsonl'
         if kind == 'folder':
             link(path.parent, other)
-        elif kind == 'link':
-            link(path, other / 'keep', False)
         else:
-            path.parent.mkdir()
-            try:
-                path.hardlink_to(other / 'keep')
-            except OSError as exc:
-                pytest.skip(str(exc))
+            link(path, other / 'keep', False)
         record(root, event, data)
     monkeypatch.setattr(ws, 'record', move)
     before = tree(other)
@@ -211,17 +206,6 @@ def test_gitignore_file(folders):
     assert tree(other) == before and path.read_text() == setup.IGNORE
 
 
-def test_ledger_hard_link(folders, capsys):
-    root, other = folders
-    path = root / ws.DIR / 'ledger/abc.jsonl'
-    path.parent.mkdir(parents=True)
-    try:
-        path.hardlink_to(other / 'keep')
-    except OSError as exc:
-        pytest.skip(str(exc))
-    refused(root, other, path, capsys)
-
-
 @pytest.mark.skipif(not hasattr(os, 'O_NOFOLLOW'), reason='requires O_NOFOLLOW')
 def test_ledger_open_checks_file(folders, monkeypatch):
     root, other = folders
@@ -252,3 +236,89 @@ def test_workspace_writes_start_at_the_root(folders, monkeypatch, fake):
     setup.doctor(root)
     assert {'config.toml', 'config.0x.toml', 'goals.md', 'standards.md', 'plan.json', 'clone', 'canary', '.gitignore',
             'settings.json', 'builder.toml', 'wuwei.rules', 'builder.md', 'SKILL.md', 'wuwei', 'default-acme__app.json'} <= names
+
+
+@pytest.mark.parametrize('name,folder', [
+    ('days/2026-01-01', True), ('days', True), ('memory', True), ('extra', True), ('days/2026-01-01/decisions', True),
+    ('memory/goals.md', False), ('days/2026-01-01/goals.md', False), ('days/2026-01-01/state.json', False),
+    ('days/2026-01-01/decisions/gate-quality-x.md', False), ('config.toml', False), ('standards.md', False), ('plan.json', False)])
+def test_init_reads_only_the_workspace(folders, capsys, name, folder):
+    root, other = folders
+    (other / 'goals.md').write_text('Outcome: not ours')
+    path = root / ws.DIR / name
+    link(path, other if folder else other / 'goals.md', folder)
+    assert f'{str(path)!r} leads outside' in refused(root, other, path, capsys)
+
+
+@pytest.mark.parametrize('name', ['.claude/wuwei', '.claude/skills/wuwei'])
+def test_cloud_keeps_a_linked_folder(folders, capsys, name):
+    root, other = folders
+    (root / 'tools').mkdir()
+    (root / 'tools/mine').write_text('mine')
+    link(root / name, root / 'tools')
+    refused(root, other, root / name, capsys, '--cloud')
+
+
+def test_cloud_works_below_a_linked_skills_folder(folders):
+    root, _ = folders
+    old = root / 'shared/wuwei/SKILL.md'
+    old.parent.mkdir(parents=True)
+    old.write_text('name: wuwei\n')
+    link(root / '.claude/skills', root / 'shared')
+    setup.init(root, cloud=True)
+    assert not old.exists() and (root / 'shared/wuwei-run/SKILL.md').is_file()
+
+
+def test_cloud_removes_a_stray_link(folders):
+    root, other = folders
+    setup.init(root, cloud=True)
+    stray = root / '.claude/wuwei/cli/json'
+    link(stray, root / '.claude/wuwei/cli/wuwei')
+    before = tree(other)
+    setup.init(root, cloud=True)
+    assert not stray.is_symlink() and tree(other) == before and (root / '.claude/wuwei/cli/wuwei/ws.py').is_file()
+
+
+def test_cloud_copies_no_settings_from_outside(folders, capsys):
+    root, other = folders
+    (other / 'settings').write_text('{"env": {"TOKEN": "mine"}}')
+    link(root / '.claude/settings.json', other / 'settings', False)
+    refused(root, other, root / '.claude/settings.json', capsys, '--cloud')
+
+
+@pytest.mark.parametrize('name,data', [
+    ('.claude/settings.json', b'[]'), ('.claude/settings.json', b'{"permissions": []}'), ('.claude/settings.json', b'{"a": '),
+    ('.claude/settings.json', b'{"permissions": {"allow": "Read"}}'), ('.claude/settings.json', b'\xff'),
+    ('.wuwei/config.toml', b'cap = '), ('.wuwei/config.0x.toml', b'cap = '), ('.wuwei/ledger/abc.jsonl', b'\xff'),
+    ('.wuwei/goals.md', b'\xff'), ('.wuwei/standards.md', b'\xff'), ('.wuwei/days/2026-01-01/goals.md', b'\xff')])
+def test_init_names_a_file_it_cannot_read(folders, capsys, name, data):
+    root, other = folders
+    path = root / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    refused(root, other, path, capsys)
+
+
+def test_cloud_names_broken_hooks(folders, capsys):
+    root, other = folders
+    path = root / '.claude/settings.json'
+    path.parent.mkdir()
+    path.write_text('{"hooks": {"Stop": ["x"]}}')
+    refused(root, other, path, capsys, '--cloud')
+
+
+def test_plan_lock_link(folders, capsys):
+    root, other = folders
+    path = root / ws.DIR / 'cache/plan.lock'
+    link(path, other / 'keep', False)
+    refused(root, other, path, capsys)
+
+
+def test_init_names_a_failed_write(folders, capsys, monkeypatch):
+    root, _ = folders
+    def full(path, *args):
+        raise OSError(28, 'No space left on device', str(path))
+    monkeypatch.setattr(ws, 'atomic_write', full)
+    assert __main__.main(['init', str(root)]) == 2
+    error = capsys.readouterr().err
+    assert len(error.splitlines()) == 1 and 'config.toml' in error
