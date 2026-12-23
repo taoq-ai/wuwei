@@ -36,6 +36,7 @@ Done means safety evidence at the PR head. Only these gaps hold a merge or show 
 
 - a test in the diff, or a `No test: <reason>` line (docs alone are exempt);
 - the gates the diff needs, passed at the head before the PR turned ready;
+- no duplicate plan item links;
 - green CI and every review thread answered;
 - owner review on `owner_paths`;
 - a breaking change (a SemVer major) announced (`Announcement: <url>`) and owner-confirmed

@@ -19,6 +19,6 @@ start. What to build is in the [design](docs/design.md).
 
 - `python3 -m pytest -q` passes from the repository root (`pytest -q` where python3 lacks the
   module).
-- The body ends with the WUWEI footer naming the issue as its item (see `charters/_pr.md`);
-  WUWEI audits its own changes. The older `WUWEI-Item: <issue number>` line still links.
+- The body ends with one WUWEI footer naming the issue as its item (see `charters/_pr.md`).
+  Omit the old `WUWEI-Item` line.
 - Conventional commit messages (`feat:`, `fix:`, `docs:` and so on).
