@@ -40,17 +40,17 @@ including their long-call proofs. Keep existing native planners unchanged.
 ### Installation
 
 From a trusted installation, `wuwei init --opencode` runs normal workspace init
-and adds only these files beside the existing setup: the forwarder in the user's
+and adds these files beside the existing setup: the forwarder in the user's
 OpenCode folder, the rest in the project. Use `ws.atomic_write` rooted at each
-target's own folder, preflight all targets, refuse links or conflicting content,
+workspace or filesystem root, preflight all targets, refuse links or conflicting content,
 skip identical bytes and allow a partial install to be rerun. Keep machine policy,
 logins, owner instructions and OpenCode configuration files untouched.
 
 | File | Content |
 |---|---|
-| `~/.config/opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
-| `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
-| `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
+| `~/.config/opencode/plugins/wuwei.js` | `hooks/wuwei.js` with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei`, plus the checksum line |
+| `.agents/skills/<name>/SKILL.md` | Shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close`, plus the checksum line |
+| `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command, plus the checksum line |
 
 The forwarder stays outside every working tree ([B7](research.md#b7)), and one file
 serves every workspace of that user. Where no workspace is found the hook passes the
@@ -58,8 +58,16 @@ call, and the forwarder refuses it for a session or folder judged before. Write 
 the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
 else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
 both that folder and the installed file, or when the file resolves inside the
-workspace. Rerun init after an upgrade: a forwarder that names a missing executable
-refuses every OpenCode call of that user, in any folder.
+workspace. Refuse any `.git` entry in a folder above the forwarder.
+
+End each body with a newline if needed. Append one final line, `// wuwei sha256 <hex>`
+for JavaScript or `<!-- wuwei sha256 <hex> -->` for Markdown, followed by a newline.
+Use the lowercase SHA-256 of every byte before that line. Skip identical files.
+Replace a differing file only if its own final line has the right form and matches
+its body, even if an older release was restored. Otherwise stop before writing
+anything and name the file for the owner to move aside. Rerun init
+after an upgrade. A forwarder that names a missing executable refuses every
+OpenCode call of that user, in any folder.
 
 ```text
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
@@ -79,6 +87,10 @@ again after compaction, including directions to reread the active skill.
 Print how to check for OFF and the
 [GitHub prerequisites](contracts/planner-host.md#decisions). Then print which of these
 two installs the user has, and the managed file below as static text. Never write it.
+Report root ownership only for a regular managed file and plugin `index.js` whose
+paths contain no links. Both files and all parents must belong to root and allow
+no group or other writes. If the managed file exists but this check fails, report
+that the install is uncertain.
 
 | Install | What holds |
 |---|---|
@@ -89,8 +101,10 @@ The second install needs all four parts. Only root can write any file or folder 
 
 1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
    same absolute plugin path twice. The path is a folder that holds the forwarder as
-   `index.js`. Name each provider in use with its settings, and pin its `package` and
-   the `package` of each of its models. Use only packages built into OpenCode, such as
+   `index.js`. Init recognizes the shipped forwarder template around an absolute executable
+   path, with or without its checksum line. Keep provider keys out of this file. Name each provider in use with
+   its settings and pin its `package` and the `package` of each of its models.
+   Use only packages built into OpenCode, such as
    `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache
    without a check. OpenCode's own provider (`opencode`) cannot be used here, because
    its account names the server it takes settings from.
@@ -127,49 +141,9 @@ check the doctor's hooks line after each start.
 
 ### Forwarder
 
-Proposed complete template. `hooks/wuwei.js` is the source once it exists: render
-that file. Register before any executable lookup. Only the before callback can veto.
+Render [hooks/wuwei.js](../../hooks/wuwei.js) directly. Register before any executable lookup. Only the before callback can veto.
 A callback error after execution emits a fixed diagnostic and returns normally. The
 CLI gets JSON on stdin without shell interpolation.
-
-```js
-import { execFile } from "node:child_process"
-export default { id: "wuwei", async setup(ctx) {
-  async function send(kind, e) {
-    const {sessionID, id, agent, tool, input, codemode, status, result} = e
-    const reply = await ctx.session.get({sessionID})
-    const s = reply?.data ?? reply
-    if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
-    const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status,
-      result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
-    const out = await new Promise((resolve, reject) => {
-      const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
-        {timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
-        (err, stdout) => err ? reject(err) : resolve(stdout))
-      child.stdin.on("error", reject).end(body)
-    })
-    const r = JSON.parse(out)
-    if (r?.kind !== kind || r.ok !== true || typeof r.text !== "string") throw Error()
-    if (r.token !== undefined && (kind !== "before" || tool !== "shell" || r.text ||
-        typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token))) throw Error()
-    if (r.token) input.command = `WUWEI_CALL=${r.token} ${input.command}`
-    return r.text
-  }
-  await ctx.tool.hook("execute.before", async e => {
-    const reason = await send("before", e).catch(() => "WUWEI doors are OFF. Hook failed.")
-    if (reason) throw Error(reason)
-  })
-  const audit = fn => e => fn(e).catch(() => { try { console.warn("WUWEI audit unavailable") } catch {} })
-  await ctx.tool.hook("execute.after", audit(e => send("after", e)))
-  for (const kind of ["context", "compaction"]) await ctx.session.hook(kind, audit(async e => {
-    e.system.push({type: "text", text: await send(kind, e)})
-  }))
-  await ctx.session.hook("experimental.idle", audit(async e => {
-    const text = await send("idle", e)
-    if (text) await ctx.session.synthetic({sessionID: e.sessionID, text})
-  }))
-}}
-```
 
 Dispatch `hook OpenCode` before the native malformed-input and no-root exits.
 Validate [the envelope](contracts/planner-host.md#calls-and-doors) in Python.
