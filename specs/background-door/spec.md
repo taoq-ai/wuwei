@@ -7,6 +7,13 @@
 
 Every tool carrying a shell command meets the same Bash doors.
 
+## Clarifications
+
+- Which tools count? The shell tools each host is known to have, and any other tool whose input has
+  a `command` field. Agent and question tools, and MCP tools, keep their own doors.
+- What about a known shell tool without a readable command? It gets the refusal Bash gives.
+- Do the checks on a finished shell call change? No. They read the planner's own foreground result.
+
 ## Acceptance
 
 1. Each shell tool gets the same refusal and reason as Bash and passes the allowed control.
