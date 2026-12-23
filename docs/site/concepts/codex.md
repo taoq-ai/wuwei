@@ -29,8 +29,57 @@ merges defer to GitHub when WUWEI verifies
 a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
 specify its repository with `-R` or `--repo` in a plain command.
 
-Codex asks you to trust a new or changed hook before it runs: trust WUWEI's five hooks once, and again
-after an upgrade changes them. Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and
+## Check setup
+
+Run `wuwei doctor` inside Codex. There, `wuwei init --codex` gives the same
+warnings. Outside a session, setup only lists what to check. Neither command
+edits Codex settings.
+
+- If no WUWEI hook fired here in two minutes, review the five WUWEI hooks in
+  `/hooks` and approve those you trust. Review changes again after upgrades.
+  A recent hook shows activity, but cannot prove that all five are approved.
+- If project trust is unconfirmed, review the workspace first. Trust lets Codex
+  load its project settings, agents and rules. If you want that, start Codex in
+  this folder and accept its trust prompt. Doctor looks for a trusted entry for this folder in
+  `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`). A missing,
+  unreadable, malformed or oversized file (over 1 MiB) leaves trust unconfirmed.
+- Doctor tries to create and remove one empty temporary file in Git's common
+  directory. Use the reported path for a linked worktree. Writing there lets
+  commands change Git metadata, including branches shared by other worktrees.
+  Doctor writes nothing through a link, so it does not check a linked `.git`.
+- Doctor reads `CODEX_SANDBOX_NETWORK_DISABLED` without making a connection.
+  An absent flag cannot guarantee that a specific host is reachable.
+
+### Scope sandbox access to this project
+
+First check that the trusted project's `.codex` directory is separate from
+`CODEX_HOME` and that their config files do not point to the same file.
+If they coincide, every workspace using that home inherits the grants.
+Separate the home and files before adding any grants.
+
+In the trusted project's `.codex/config.toml`, change a read-only
+`sandbox_mode` to `"workspace-write"` if you want to allow workspace edits.
+Check the mode again after trusting a project, when local settings take effect.
+If a permissions profile controls access, review that profile too.
+Only add the grants you need. Network access allows **all outbound connections**,
+including destinations beyond the code host.
+
+```toml
+sandbox_mode = "workspace-write"
+sandbox_workspace_write.writable_roots = ["/absolute/path/to/workspace/.git"]
+sandbox_workspace_write.network_access = true
+```
+
+Keep `sandbox_mode` at the top level above every table. Put new dotted keys
+there too. If you already have a `[sandbox_workspace_write]` table, edit
+`writable_roots` and `network_access` inside it instead. Keep existing roots.
+On Windows, workspace-write settings have no effect without the Windows
+sandbox. To enable it, add `windows.sandbox = "elevated"` above every table
+or set `sandbox = "elevated"` in an existing `[windows]` table.
+
+## Hook launchers
+
+Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and
 Linux, and through `cmd.exe` on Windows, where it reads each hook's `commandWindows` entry:
 `bin/wuwei.cmd`. That entry tries `WUWEI_PYTHON`, then `py -3`, then `python`, and needs Python
 3.11 or newer, as `bin/wuwei` does. The login shell may put an older `python3` first, so if every
