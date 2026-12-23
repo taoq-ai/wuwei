@@ -145,7 +145,7 @@ waived, since the hook ends its gap there.
 
 | Evidence | Applies |
 |---|---|
-| The WUWEI footer names a plan item (the older `WUWEI-Item: <id>` line still links, with a process-fit line naming the footer) | every PR |
+| One WUWEI footer per item, without a separate item line. The old line alone still links. | every PR |
 | The repository's PR template sections | when it has a template |
 | A test in the diff, or `No test: <reason>` (docs-only exempt) | every PR |
 | At most 400 changed lines (generated files aside), or `Size: <reason>` | every PR |
@@ -156,7 +156,7 @@ waived, since the hook ends its gap there.
 | Owner review, or an `owner review:` ruling, at that head (a `breaking:` or `exception:` ruling is not one) | `owner_paths` touched and the latest arch verdict for the PR says `Breaking: yes`, its latest security verdict says `Trust: widened`, either is missing, or the entry starts `always:`; and any change to the owner-review rule or a verdict shape (`cli/wuwei/verdict.py`, an `evidence.py` or `ws.py` patch naming the owner rule). Otherwise the passed gates carry it, and the day report lists the merge with its gates |
 | Open under three days | every PR |
 
-Safety and process: only safety gaps (a test, gates at the head, CI, threads, owner review,
+Safety and process: only safety gaps (a repeated plan item, a test, gates at the head, CI, threads, owner review,
 readable evidence, breaking changes, the spec engine's steps at full) hold a merge or show on the
 board. Process fit (plan link, PR template, size,
 `Rollback:`, the spec engine's steps below full, a reviewer, staleness) never blocks and is shown to nobody
@@ -272,6 +272,10 @@ GitHub URL or names the repository with `-R` or `--repo`. In the owner's session
 `wuwei init --rulesets` creates a ruleset where a configured repository has none, after the first
 commit in an empty repository.
 
+No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.
+The [authorship door](site/concepts/doors.md#authorship) checks unpublished messages at push,
+the PR title and body in evidence and a closed list of plain commands as they run.
+
 Refused: a merge with safety gaps by any route (`gh pr merge`, a REST PUT on `pulls/<n>/merge` or
 `ccr/auto_merge` in any spelling of method, path, host or `{owner}/{repo}`, a GitHub MCP merge
 tool; arming auto-merge passes while only pending review, permitted CI waits or GitHub's own merge hold remains); a PR
@@ -282,7 +286,8 @@ CI runs; the flip to ready (`gh pr ready`, a REST POST on `pulls/<n>/ccr/ready_f
 --add-reviewer`, a REST POST on `pulls/<n>/requested_reviewers`, MCP `reviewers` or
 `request_copilot_review`) before the gates pass at the PR head, so review starts at a gated head
 (#1050, #1074), unless the owner accepted the gate gap for that PR at that head (#1168); the same
-flip and reviewer request on a draft until CI is green at the PR head, naming each CI gap (`CI
+flip and reviewer request on a draft until each item appears at most once in the body (the one an MCP update
+submits; `gh pr edit` changes the body in its own call first) and CI is green at the PR head, naming each CI gap (`CI
 failing`, `CI running`, `CI not started`, a required check not run) unless the owner accepted that
 exact gap there; a review-triggered status is review evidence, never CI, and a ready PR's reviewer
 request is not read: gates start at push, in parallel with CI, and a red check found after they
@@ -360,7 +365,17 @@ read as one, so process substitution, glued separators and redirects reach their
 inside a loop, an if or a brace group, a shell's `-c` body after combined flags (`bash -lc`), the
 words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command, builtin, time,
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
-Asked through the harness: terraform, tofu, pulumi, kubectl and helm writes.
+The owner can opt into one exception by adding `repo-settings` to `allow` by hand
+in `.wuwei/config.toml`, spelled out on that line. Any other spelling TOML would accept is ignored,
+so the edit guard has one form to recognise, and `wuwei config` refuses to add it. One plain REST write to `rulesets[/<id>]`, `branches/<branch>/protection` or
+`environments[/<name>[/deployment-branch-policies[/<id>]]]` under a literal repository asks through the harness for that command.
+Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode without `owner-on-github`
+can ask. Omit the body or pass one JSON object with `--input file.json`.
+The prompt shows the method, endpoint and complete JSON body with ASCII escapes.
+Unreadable or oversize bodies, duplicate keys, numbers that are not whole and detected leaks stay refused.
+Sync carries the config unchanged. No answer is reused.
+
+Infrastructure writes to terraform, tofu, pulumi, kubectl and helm also ask through the harness.
 
 Builder briefs must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
 match the whole ID against the plan, including spaces and punctuation in the ID. Repeated

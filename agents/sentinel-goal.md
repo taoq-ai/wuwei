@@ -36,6 +36,7 @@ Done means safety evidence at the PR head. Only these gaps hold a merge or show 
 
 - a test in the diff, or a `No test: <reason>` line (docs alone are exempt);
 - the gates the diff needs, passed at the head before the PR turned ready;
+- no duplicate plan item links;
 - green CI and every review thread answered;
 - owner review on `owner_paths`;
 - a breaking change (a SemVer major) announced (`Announcement: <url>`) and owner-confirmed
@@ -71,8 +72,8 @@ gap the owner should carry.
 
 ## Boundaries
 
-1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass branch
-   protection, force push, or write the ledger (`.wuwei/ledger/`).
+1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass or change
+   branch protection, rulesets or environments, force push, or write `.wuwei/ledger/`.
 2. Keep scratch files, copies, archives and probe output only in the session scratchpad
    (the harness's scratch directory), never in `~/.cache`, the workspace or on a data disk.
    Reserve `<scratchpad>/<role>-<item>/` for yourself.

@@ -262,6 +262,21 @@ in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command na
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 
+The name counts only when it is spelled out on the `allow = [...]` line of the file.
+`wuwei config allow` does not add it and the hook refuses an edit that leaves such a line.
+A program running as the owner can set the key. Each settings write still stops at the
+owner's prompt or is refused. The key records a preference to be asked.
+
+WUWEI sends [Claude Code](https://code.claude.com/docs/en/hooks#pretooluse-decision-control)
+an `ask` for one REST settings write in `default`, `acceptEdits` or `auto`. The host must
+require an explicit yes and deny unanswered prompts. In `auto`, it can also deny a flagged call.
+WUWEI refuses in `plan`, `dontAsk`, `bypassPermissions`, absent or unknown modes,
+seats, and with `owner-on-github`. [Codex](https://developers.openai.com/codex/hooks/) can
+continue after an unsupported `ask`, so WUWEI refuses in every Codex mode.
+Before asking, the hook refuses duplicate JSON keys, detected secrets and the workspace canary.
+The prompt shows the whole parsed object in file order with ASCII escapes, or indicates an empty request.
+Because `gh` reopens the file after approval, a writer can change the body between preview and transmission.
+
 The Bash guards read a `gh api` call the way gh's flag parser does: the method in every spelling
 (`-X PUT`, `-XPUT`, `--method=put`, and POST when a field or `--input` is given; an empty attached
 value such as `-X=` or `--jq=` is a value, as in gh), the endpoint without a scheme and host in any
