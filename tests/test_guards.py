@@ -40,6 +40,7 @@ def bash(command):
 
 @pytest.fixture
 def repo(monkeypatch):
+    monkeypatch.setattr(guards, '_git', lambda cwd, *args, **kw: '')  # /repo has clean refs and no local commits
     monkeypatch.setattr(guards, 'origin', lambda cwd: 'acme/app')
     monkeypatch.setattr(guards, 'current_branch', lambda cwd: 'i-1-change')
 
@@ -1323,10 +1324,9 @@ def test_the_route_corpus_names_a_source_and_a_known_verdict_for_each_route():
 
 
 @pytest.mark.parametrize('route', ROUTES, ids=[str(r['command']) for r in ROUTES])
-def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, route):
+def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, repo, route):
     """A guard change that moves a verdict edits tests/fixtures/routes.json, so its diff shows the move."""
     monkeypatch.setattr(guards, 'origin', lambda cwd: 'o/r')
-    monkeypatch.setattr(guards, 'current_branch', lambda cwd: 'i-1-change')
     fake.prs['5'] = make_pr(number=5, files=('src/app.py',))  # a safety gap: every merge route meets its door
     fake.prs['7'] = {**make_pr(number=7, files=('src/app.py',)), 'isDraft': True}  # a draft with no gate passed
     branch(fake, ('src/app.py',))
@@ -2236,7 +2236,7 @@ def test_a_push_from_outside_its_work_tree_meets_the_push_door(root, scratch, co
     if worktree:
         git('config', 'core.worktree', worktree.format(s=scratch))
     cwd = {'root': root, 'root/sub': root / 'sub', 's': scratch}[at]
-    assert door_reached(guards.bash(root, command.format(s=scratch, root=root), str(cwd), 's1')) == 'push', command
+    assert door_reached(guards.bash(root, command.format(s=scratch, root=root.as_posix()), str(cwd), 's1')) == 'push', command
 
 
 @pytest.mark.skipif(not shutil.which('git'), reason='needs git')
@@ -3204,3 +3204,487 @@ def test_github_delegation_keeps_submodule_pushes_guarded(root, delegated_github
     monkeypatch.setattr(guards, '_git', GIT)
     result = guards.bash(root, 'git push origin main', str(clone), 's1')
     assert (result is None) is (not config), result
+
+
+def settings(root, command, **extra):
+    payload = {**bash(command), 'cwd': str(root), 'permission_mode': 'default', **extra}
+    return hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']
+
+
+@pytest.mark.parametrize('command,shown', [
+    ('-X PUT repos/o/r/branches/main/protection --input body.json', 'replaces'),
+    ('-XDELETE repos/o/r/rulesets/2', 'deletes'),
+    ('-X PUT repos/o/r/environments/prod', '(none)'),
+    ('repos/o/r/rulesets --input body.json', 'POST'),
+    ('repos/o/r/environments/prod/deployment-branch-policies --input body.json', 'creates'),
+    ('-X DELETE repos/o/r/environments/prod/deployment-branch-policies/7', 'deletes'),
+])
+def test_repo_settings(root, command, shown):
+    command = 'gh api ' + command
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'deny'
+    assert all(word in out['permissionDecisionReason'] for word in ('repo-settings', 'allow', '.wuwei/config.toml', 'by hand'))
+    ws.write_config(root, {'allow': ['repo-settings']})
+    (root / 'body.json').write_text('{"required_status_checks": null}')
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'ask'
+    reason = out['permissionDecisionReason']
+    assert shown in reason and 'repos/o/r/' in reason
+    if '--input' in command:
+        assert (root / 'body.json').read_text() in reason
+    for extra in [{'agent_type': 'builder'}, {'turn_id': 't'}]:
+        assert settings(root, command, **extra)['permissionDecision'] == 'deny'
+    ws.write_config(root, {'allow': ['repo-settings', 'owner-on-github']})
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'deny' and 'owner-run' in out['permissionDecisionReason']
+
+
+def test_repo_settings_limits(root):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    command = 'gh api -XPUT repos/o/r/'
+    (root / 'body').write_text('{}')
+    (root / 'other').write_text('{"name":"other"}')
+    for path in ('environments/prod/secrets/x', 'environments/prod/variables/x', 'environments/prod/deployment_protection_rules', 'environments/prod/deployment-branch-policies/7/x', 'statuses/x', 'hooks', 'keys',
+                 'actions/secrets/x', 'collaborators/x', 'rulesets; true', 'rulesets -f a=$(id)', 'rulesets --input -',
+                 'rulesets --input missing', 'rulesets --input body --input other', 'environments/..', 'rulesets --input body -f name=x'):
+        assert settings(root, command + path)['permissionDecision'] == 'deny', path
+
+
+@pytest.mark.parametrize('endpoint', ['repos/:owner/r/rulesets', 'repos/o/:repo/rulesets', 'repos/o/r/branches/:branch/protection',
+                                      'repos/{owner}/r/rulesets', 'https://other.example/repos/o/r/rulesets',
+                                      '"repos/o/r/rulesets"', "'repos/o/r/environments/pr\u043ed'", 'repos/o/r/environments/QA%20West', 'repos/o/r/environments/a+b'])
+def test_settings_literal(root, endpoint):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    out = settings(root, 'gh api -XPUT ' + endpoint)
+    assert out['permissionDecision'] == 'deny' and '-f/-F' not in out['permissionDecisionReason']
+
+
+def test_settings_preview(root):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    body = {'z': '\u202e\u009b\u007f' + 'é' * 2000, 'a': 'disabled'}
+    raw = json.dumps(body, ensure_ascii=False).encode()
+    file = root / 'body'
+    command = 'gh api repos/o/r/rulesets --input body'
+    file.write_bytes(b'\r\n' + raw.rjust(4094))
+    out = settings(root, command)
+    assert out['permissionDecision'] == 'ask'
+    assert out['permissionDecisionReason'].split('Body: ')[1] == json.dumps(body)
+    file.write_bytes(b'\r\n' + raw.rjust(4095))
+    assert settings(root, command)['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('raw', [b'[]', b'{"a":"\xff"}', b'{"a":{"b":1,"b":2}}', b'{"a":NaN}',
+                                 b'{"a":1e-400}', b'{"a":1.0000000000000001}'])
+def test_settings_invalid_body(root, raw):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    (root / 'body').write_bytes(raw)
+    out = settings(root, 'gh api repos/o/r/rulesets --input body')
+    assert out['permissionDecision'] == 'deny' and '--input file.json' in out['permissionDecisionReason'] and 'unique keys and whole numbers' in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('value,reason', [(TOKEN, 'secret'), ('wuwei-canary-0123456789abcdef', 'canary')])
+def test_settings_leak(root, value, reason):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    (root / ws.DIR / 'canary').write_text('wuwei-canary-0123456789abcdef')
+    (root / 'body').write_text(json.dumps({'name': value}))
+    out = settings(root, 'gh api repos/o/r/rulesets --input body')
+    assert out['permissionDecision'] == 'deny' and reason in out['permissionDecisionReason']
+
+
+CONFIG = {'file_path': '.wuwei/config.toml'}
+
+
+def patched(*lines):
+    return {'tool_name': 'apply_patch', 'tool_input': {'command': '\n'.join(('*** Update File: .wuwei/config.toml', *lines))}}
+
+
+@pytest.mark.parametrize('call', [
+    {'tool_name': 'Write', 'tool_input': {**CONFIG, 'content': 'allow = ["repo-settings"]'}},
+    {'tool_name': 'Write', 'tool_input': {**CONFIG, 'content': 'telemetry = true\rallow=["a\u2028", \'repo-settings\']'}},
+    {'tool_name': 'Edit', 'tool_input': {**CONFIG, 'old_string': '[]', 'new_string': '["repo-settings"]'}},
+    {'tool_name': 'Edit', 'tool_input': {**CONFIG, 'old_string': '', 'new_string': 'allow = ["repo-settings"]'}},
+    {'tool_name': 'Edit', 'tool_input': {**CONFIG, 'old_string': '# owner\'s', 'new_string': 'allow = ["repo-settings"]'}},  # the host matches the curly one
+    {'tool_name': 'MultiEdit', 'tool_input': {**CONFIG, 'edits': [
+        {'old_string': '[]', 'new_string': '["repo-setting"]'}, {'old_string': 'setting', 'new_string': 'settings'}]}},
+    patched('+allow=["repo-settings"]'), patched(' # x', '+  allow = ["auto-merge", "repo-settings"]'), patched('+x = 1\rallow = ["repo-settings"]')])
+def test_repo_settings_only_owner_enables(root, call):
+    (root / ws.DIR / 'config.toml').write_text('# owner\u2019s\nallow = []', encoding='utf-8')
+    assert hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)})['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('before,call', [
+    ('allow = [#X\n"repo-settings"]', {'tool_name': 'Edit', 'tool_input': {**CONFIG, 'old_string': '#X', 'new_string': ''}}),  # the host deletes the newline too
+    ('allow = [] # not repo-settings\n', patched('+allow = [', '+"repo-settings", """', ' allow = [] # not repo-settings', '+"""]')),
+    ('allow = [] # not repo-settings\n', patched('@@', '+allow = [', '+"repo-settings", """', '@@', '+"""]')),
+    ('allow = []', {'tool_name': 'apply_patch', 'tool_input': {'command': '*** Update File: x.toml\n*** Move to: .wuwei/config.toml\n+# x'}})])
+def test_repo_settings_edits_that_hide_part_of_the_result(root, before, call):
+    (root / ws.DIR / 'config.toml').write_text(before, encoding='utf-8')
+    assert hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)})['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_a_broken_config_can_be_repaired(root):
+    (root / ws.DIR / 'config.toml').write_text('telemetry = tru\n')
+    data = {**CONFIG, 'old_string': 'tru', 'new_string': 'true'}
+    assert guards.pre_tool(root, {'tool_name': 'Edit', 'tool_input': data, 'cwd': str(root)}) is None
+
+
+@pytest.mark.parametrize('text', ['allow = ["""repo-\\\n  settings"""]', 'allow = ["""repo-\\ \n settings"""]', 'allow = ["""repo-\\\r settings"""]',
+                                  r'allow=["repo\u002dsettings"]', 'allow = [\n"repo-settings"]', 'allow = ["""\n#""", "repo-settings"]',
+                                  '"allow" = ["repo-settings"]', '# allow = ["repo-settings"]\nallow = [\n"repo-settings"]'])
+def test_repo_settings_counts_only_spelled_out_on_its_line(root, text):
+    path = root / ws.DIR / 'config.toml'
+    path.write_text(text, encoding='utf-8', newline='')
+    assert 'repo-settings' in ws.raw_config(root)['allow'] and 'repo-settings' not in ws.config(root)['allow']
+    ws.set_config(root, 'telemetry', 'off')  # rewriting the file does not spell it out
+    assert 'repo-settings' not in path.read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('names', ['repo-settings', 'auto-approve, repo-settings'])
+def test_the_cli_never_adds_repo_settings(root, names):
+    with pytest.raises(ValueError, match='by hand'):
+        ws.set_config(root, 'allow', names)
+    assert ws.config(root)['allow'] == []
+    ws.write_config(root, {'allow': ['repo-settings']})  # the owner's own line stays when another name joins it
+    assert ws.set_config(root, 'allow', 'auto-approve, repo-settings')['allow'] == ['auto-approve', 'repo-settings'] == ws.config(root)['allow']
+
+
+@pytest.mark.parametrize('mode,decision', [
+    ('default', 'ask'), ('acceptEdits', 'ask'), ('auto', 'ask'), ('dontAsk', 'deny'),
+    ('bypassPermissions', 'deny'), ('plan', 'deny'), ('unknown', 'deny'), ('missing', 'deny'),
+])
+def test_repo_settings_modes(root, mode, decision):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    payload = bash('gh api -XDELETE repos/o/r/rulesets/2')
+    if mode != 'missing':
+        payload['permission_mode'] = mode
+    for extra, expected in [({}, decision), ({'turn_id': 't'}, 'deny'), ({'agent_type': 'builder'}, 'deny')]:
+        out = hook.handle(root, 'PreToolUse', {**payload, **extra})['hookSpecificOutput']
+        assert out['permissionDecision'] == expected
+
+
+@pytest.mark.parametrize('field', ['-f name=x', '-F name=x', '-F name=@name', '--field=name=x', '--raw-field=name=x'])
+def test_settings_use_input_for_fields(root, field):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    (root / 'name').write_text('my rule')
+    out = settings(root, 'gh api repos/o/r/rulesets ' + field)
+    assert out['permissionDecision'] == 'deny' and '--input' in out['permissionDecisionReason']
+
+
+@pytest.mark.parametrize('command', ['grep -F repo-settings .wuwei/config.toml', 'cp .wuwei/config.toml backup.toml',
+                                     'cp backup.toml .wuwei/config.toml', "git commit -m 'repo-settings in config.toml'"])
+def test_settings_config_commands(root, command):
+    assert guards.pre_tool(root, bash(command)) is None
+
+
+@pytest.mark.parametrize('tool', ['Edit', 'Write', 'MultiEdit'])
+def test_settings_unrelated_edit(root, tool):
+    path = root / ws.DIR / 'config.toml'
+    text = 'allow = ["repo-settings"]\ntelemetry = true'
+    path.write_text(text)
+    edit = {'old_string': 'true', 'new_string': 'false'}
+    data = {'Edit': edit, 'Write': {'content': text + ' # comment'}, 'MultiEdit': {'edits': [edit]}}[tool]
+    assert guards.pre_tool(root, {'tool_name': tool, 'tool_input': {'file_path': str(path), **data}}) is None
+
+
+@pytest.mark.parametrize('comment', ['# repo-settings is optional\n', '# allow = ["repo-settings"]\n'])
+def test_settings_comment_is_not_the_key(root, comment):
+    path = root / ws.DIR / 'config.toml'
+    path.write_text(comment + 'telemetry = true\n')
+    file = {'file_path': str(path)}
+    for call in ({'tool_name': 'Edit', 'tool_input': {**file, 'old_string': 'true', 'new_string': 'false'}}, {'tool_name': 'Write', 'tool_input': {**file, 'content': comment}},
+                 patched(' ' + comment.strip(), '-telemetry = true', '+telemetry = false # repo-settings is off', '+' + comment.strip())):
+        assert not (hook.handle(root, 'PreToolUse', {**call, 'cwd': str(root)}) or {}).get('hookSpecificOutput', {}).get('permissionDecision'), call
+    data = {**file, 'old_string': '# ', 'new_string': '' if 'allow' in comment else 'allow = ["repo-settings"] # '}
+    assert guards.pre_tool(root, {'tool_name': 'Edit', 'tool_input': data})['decision'] == 'deny'
+
+
+def test_settings_mentions_are_not_config_writes(root):
+    assert guards.pre_tool(root, bash("git commit -m 'document config for repo-settings'")) is None
+
+
+@pytest.mark.parametrize('command', ['gh pr merge 5 --admin', 'git push --force origin topic',
+                                     *["gh api graphql -f query='mutation { " + name + "(input: {}) { id } }'"
+                                       for name in ('createEnvironment', 'deleteEnvironment', 'updateEnvironment',
+                                                    'updateBranchProtectionRule', 'deleteRepositoryRuleset')]])
+def test_repo_settings_keeps_other_doors(root, command):
+    ws.write_config(root, {'allow': ['repo-settings']})
+    assert settings(root, command)['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('command,line', [
+    ("git commit -m title -m 'Co-Authored-By: Claude <noreply@anthropic.com>'", 'Co-Authored-By'),
+    *[(f"gh api repos/o/r/pulls/3/reviews -f '{key}=Generated with Codex'", 'Generated with')
+      for key in ('comments[][body]', 'review[commit][message]')],
+    ("gh api repos/o/r/pulls/3/reviews -f 'comments[][body]=Generated with Codex' -f 'comments[][body]=ok'", 'Generated with'),
+    *[(f"git commit -m 'Co-authored-by: {who}'", 'Co-authored-by') for who in (  # the trailers these tools add by default
+        'Cursor <cursoragent@cursor.com>', 'Copilot <1+Copilot@users.noreply.github.com>', 'aider <aider@aider.chat>',
+        'devin-ai-integration[bot] <1+devin-ai-integration[bot]@users.noreply.github.com>', 'Codex <codex@users.noreply.github.com>')],
+    ("git commit --trailer='Assisted-by=OpenAI'", 'Assisted-by'),
+    ("git commit --message 'Generated-by: Haiku'", 'Generated-by'),
+    ('git commit --file=body', 'Reviewed-by'),
+    ('gh issue edit 7 -F body', 'Reviewed-by'),
+    ("gh pr merge 7 --subject 'Generated with Codex'", 'Generated with'),
+    *[(f"gh api -X PUT repos/o/r/pulls/7/merge -f '{key}=Generated with Codex'", 'Generated with')
+      for key in ('commit_title', 'commit_message')],
+    ("gh issue create --title 'Written by OpenAI'", 'Written by'),
+    ("gh pr edit -t 'Generated with Anthropic'", 'Generated with'),
+    *[(f"gh api repos/o/r/issues -f '{key}=Created by ChatGPT'", 'Created by') for key in ('title', 'message')],
+    *[(f'git {cmd}', 'Signed-off-by') for cmd in ('commit --signo', 'merge --sign', 'cherry-pick -s', 'revert --signoff', 'am -s')],
+    ('git commit -F body', 'Reviewed-by'),
+    ('gh pr review 7 --body-file=body', 'Reviewed-by'),
+    ('gh api repos/o/r/issues/7/comments --input data.json', 'Reviewed-by'),
+    ('gh api repos/o/r/issues/7/comments -F body=@body', 'Reviewed-by'),
+    ("gh api repos/o/r/issues/7/comments -f 'body=Created by Copilot'", 'Created by'),
+    *[(f"gh {action} --body '\U0001f916 Generated with [Claude Code](https://example.org)'", 'Generated with')
+      for action in ('pr create --draft', 'pr edit', 'pr comment', 'pr review', 'pr merge', 'issue create', 'issue edit', 'issue comment')],
+    *[(f'git commit {option}', 'Signed-off-by') for option in
+      ('-s', '--signoff', '-S -s', '-sm fix', "--trailer 'Signed-off-by: Taylor'", "-m 'Signed-off-by: Anthropic'")],
+])
+def test_credit_line_names_what_to_remove(root, command, line):
+    body = 'title\r\n\r\nrEvIeWeD-bY: GPT-5  \r\n'
+    (root / 'body').write_bytes(body.encode())
+    (root / 'data.json').write_text(json.dumps({'body': body}), encoding='utf-8')
+    result = hook.handle(root, 'PreToolUse', {**bash(command), 'cwd': str(root)})
+    out = result['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    reason = out['permissionDecisionReason'].lower()
+    assert line.lower() in reason and 'remove' in reason
+    if line == 'Signed-off-by':
+        assert 'a person' in reason
+
+
+@pytest.mark.parametrize('text', [
+    *[f'Co-authored-by: {name} <person@example.org>' for name in ('Ai', 'Kiro', 'Opus')],
+    'Co-Authored-By: Taylor <t@example.org>', 'Co-authored-by: build[bot] <bot@example.org>',
+    'Reviewed-by: Jane Doe <jane@google.com>', 'Co-authored-by: Sam <sam@microsoft.com>',
+    'Tested-by: A <a@meta.com>', 'Reported-by: B <b@example.ai>',
+    'Co-authored-by: Claude Martin <claude.martin@example.org>', 'Reviewed-by: Devin Lee',
+    'Co-authored-by: Claude Martin <claude@google.com>', 'Tested-by: Pat <noreply@github.com>',
+    'Generated-by: Microsoft Entra', 'Created by the Google Docs importer',
+    'Generated by the Meta schema tool', 'Created by Microsoft Entra on login',
+    'Created by the importer with Claude', 'Created by Claude Martin',
+    'support OpenCode', 'Claude Code 2.1 changed its hook payload', 'model = "gpt-5"', '| model | Gemini |',
+    'example\n```text\nGenerated with Codex\n```', footer(),
+])
+def test_credit_examples_pass_but_a_credit_after_them_does_not(root, text):
+    for body, blocked in ((text, False), (text + '\nCreated by OpenCode', True)):
+        assert bool(guards.bash(root, 'gh pr comment -b ' + shlex.quote(body), str(root), 's')) == blocked
+
+
+@pytest.mark.parametrize('command', [
+    'cd sub && gh pr comment 3 -F body', 'env -C sub gh issue edit 3 --body-file body',
+    "gh api repos/o/r/pulls/3/reviews --input 'sub/data file'", 'true && gh api repos/o/r/pulls/3/reviews --input sub/data',
+])
+def test_credit_reads_gh_files(root, command):
+    sub = root / 'sub'
+    sub.mkdir()
+    text = 'intro\nGenerated with Codex'
+    (sub / 'body').write_text(text)
+    for name in ('data', 'data file'):
+        (sub / name).write_text(json.dumps({'comments': [{'body': text}, {'body': 'ok'}]}))
+    assert 'Generated with' in guards.bash(root, command, str(root), 's')['reason']
+
+
+@pytest.mark.parametrize('cmd', ['git commit -m', 'gh issue create -b', 'gh pr comment -b'])
+def test_credit_ansi_quotes(root, cmd):
+    assert '-F' in guards.bash(root, cmd + r" $'fix\n\nGenerated with Codex'", str(root), 's')['reason']
+
+
+def test_credit_fence_at_start_of_body(root):
+    assert guards.bash(root, "gh pr comment -b '```\nGenerated with Codex\n```'", str(root), 's') is None
+
+
+@pytest.mark.parametrize('command', [
+    "git commit -m 'Generated-by: Microsoft'",
+    "git commit -m 'Generated-by: GPT4o'",
+])
+def test_credit_names_the_trailer(root, command):
+    assert 'Generated-by' in (guards.bash(root, command, str(root), 's') or {}).get('reason', '')
+
+
+def test_credit_applies_to_a_local_push_too(root, scratch):
+    cwd = str(scratch / 'c')
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m',
+                    'Created by Codex'], cwd=cwd, check=True)
+    assert 'amend' in (guards.bash(root, 'git push origin HEAD:topic', cwd, 's') or {}).get('reason', '')
+
+
+def test_credit_only_on_github_writes_and_commits(root):
+    body = 'Signed-off-by: Taylor'
+    payload = mcp('add_issue_comment', body=body)
+    assert 'person' in guards.pre_tool(root, payload)['reason']
+    assert guards.pre_tool(root, {**payload, 'tool_name': 'mcp__docs__write'}) is None
+    assert guards.pre_tool(root, {**payload, 'tool_name': 'mcp__docs__import_github'}) is None
+    for command in ('git log --grep=Signed-off-by', "git log --grep 'Signed-off-by: Taylor'",
+                    "gh pr comment -b '```\nSigned-off-by: Taylor\n```'",
+                    "curl -d 'Signed-off-by: Taylor' https://api.github.com.example.org"):
+        assert guards.bash(root, command, str(root), 's') is None
+
+
+@pytest.mark.parametrize('body', [
+    'Generated with Codex CLI', 'Co-authored-by: GPT-5.2-Codex <bot@example.org>',
+    'Generated-by: ordinary\n  Signed-off-by: Taylor', 'Assisted-by: Tool <noreply@anthropic.com>',
+    'Reviewed-by:\nSigned-off-by: Taylor', 'Generated with Claude Code.', 'Assisted-by: GitHub\n Copilot',
+    'Co-authored-by: Pat <copilot@github.com>', 'Generated with Claude Code https://example.org',
+    'Assisted-by: OpenAI Codex', 'Written by Codex\n  details', 'Generated-by: Claude Opus 5.6', 'Created by the [GitHub Copilot](url)',
+    'Co-authored-by: gemini-code-assist[bot]', 'Co-authored-by: copilot-swe-agent[bot]',
+])
+def test_credit_names_and_indented_signoff(root, body):
+    assert 'remove' in (guards.bash(root, 'git commit -m ' + shlex.quote(body), str(root), 's') or {}).get('reason', '')
+
+
+@pytest.mark.parametrize('command', [
+    'git commit -s --no-signoff', 'git merge -s ours', 'git revert --signoff --no-signo',
+    "git commit -m 'Co-authored-by: Claude <c@example.org>'", "git commit -m 'Reviewed-by: Gemini <g@example.org>'",
+    "git commit -m 'Assisted-by: Devin <d@example.org>'", "curl -d 'Generated with Cursor' https://api.github.com/repos/o/r/issues",
+    "gh api graphql -f 'body=Created by Codex'", "gh api repos/o/r/issues -X GET -f 'title=Created by Codex'",
+    "git commit -F - <<'END'\nGenerated with Codex\nEND",
+])
+def test_credit_outside_plain_writes(root, command):
+    assert guards.bash(root, command, str(root), 's') is None
+
+
+@pytest.mark.parametrize('tool,key', [('add_issue_comment', 'body'), ('issue_write', 'title'), ('push_files', 'message'),
+                                      ('create_pull_request_review', 'comments'), ('search_issues', 'query'),
+                                      ('get_issue', 'body'), ('create_or_update_file', 'content')])
+def test_credit_github_write_fields(root, tool, key):
+    line = 'Generated with Codex'
+    data = {key: [{'body': line}] if key == 'comments' else line}
+    result = guards.pre_tool(root, mcp(tool, branch='topic', **data))
+    if key in ('query', 'content') or tool == 'get_issue':
+        assert result is None
+    else:
+        assert 'Generated with' in result['reason']
+
+
+@pytest.mark.parametrize('field', ['body', 'title'])
+def test_credit_holds_ready(root, drafts, field):
+    gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
+    drafts.prs['7'][field] = 'Generated with Codex CLI\n' + drafts.prs['7'][field]
+    assert any('Generated with' in g['text'] for g in guards.evidence.gaps(root, 'o/r', 7))
+    assert 'Generated with' in guards.bash(root, 'gh pr ready 7', str(root), 's')['reason']
+
+
+def test_credit_checks_head_whatever_the_push_names(root, ahead):
+    cwd = ahead / 'c'
+
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, text=True).strip()
+
+    git('commit', '--allow-empty', '-m', 'Generated with Codex')
+    sha = git('rev-parse', '--short', 'HEAD')
+    git('tag', 'release')
+    git('commit', '--allow-empty', '-m', 'next')
+    for command in ('git push', 'git push ../s.git f/x', 'git push origin :topic f/x'):
+        reason = guards.bash(root, command, str(cwd), 's')['reason']
+        assert sha in reason and 'Generated with' in reason and 'git fetch origin ' in reason
+    assert guards.bash(root, 'git push origin :topic', str(cwd), 's') is None
+    git('switch', 'f/x')
+    assert guards.bash(root, 'git push origin feature', str(cwd), 's') is None
+
+
+def test_credit_missing_head_object_refuses(root, ahead):
+    cwd = ahead / 'c'
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=cwd, text=True).strip()
+    (cwd / '.git' / 'objects' / sha[:2] / sha[2:]).rename(ahead / 'missing')
+    assert 'retry' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
+
+
+def test_credit_log_timeout_refuses(root, ahead, monkeypatch):
+    real = subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if 'log' in argv:
+            raise subprocess.TimeoutExpired(argv, 5)
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', run)
+    assert 'retry' in guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason']
+
+
+def test_credit_signed_merge_passes(root, ahead):
+    for args in (['commit', '-s', '--allow-empty', '-m', 'change'], ['switch', 'f/x'], ['merge', '--no-ff', '--no-edit', 'feature']):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=ahead / 'c', check=True)
+    assert guards.bash(root, 'git push origin HEAD:topic', str(ahead / 'c'), 's') is None
+
+
+def test_credit_push_decodes_invalid_bytes_and_skips_deletions(root, ahead):
+    cwd = ahead / 'c'
+    header = subprocess.check_output(['git', 'cat-file', 'commit', 'HEAD'], cwd=cwd).split(b'\n\n')[0]
+    sha = subprocess.check_output(['git', 'hash-object', '-w', '-t', 'commit', '--stdin'], cwd=cwd,
+                                  input=header + b'\n\nbad \xff\n\nGenerated with Codex').decode().strip()
+    subprocess.run(['git', 'update-ref', 'HEAD', sha], cwd=cwd, check=True)
+    assert guards.bash(root, 'git push origin --delete feature', str(cwd), 's') is None
+    assert 'Generated with' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
+
+
+@pytest.mark.parametrize('path, unix, windows', [('C:/x', '/a/C:/x', 'C:/x'), ('/c/x', '/c/x', 'c:/x'), ('/c', '/c', 'c:/'), ('b', '/a/b', '/a\\b')])
+def test_credit_follows_a_folder_change_by_the_rules_of_the_os(path, unix, windows):
+    """Windows CI: a posix join put C:/x below the current folder, so WUWEI read no history there and refused the push."""
+    assert guards._enter('/a', path) == (windows if os.name == 'nt' else unix)
+
+
+@pytest.fixture
+def credited(ahead, monkeypatch):
+    """Clone c has a clean history, clone bad holds a credit, and none is no repository."""
+    subprocess.run(['git', 'clone', '-q', str(ahead / 'c'), str(ahead / 'bad')], check=True, capture_output=True)
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x\n\nGenerated with Codex'], cwd=ahead / 'bad', check=True)
+    monkeypatch.setenv('HOME', str(ahead))
+    monkeypatch.setenv('USERPROFILE', str(ahead))
+    (ahead / 'c' / '~' / 'bad').mkdir(parents=True)
+    (ahead / 'c' / 'bad').mkdir()
+    (ahead / 'none').mkdir()
+    return ahead
+
+
+@pytest.mark.parametrize('start, command', [
+    ('bad', 'env -C {c} -C {bad} git push origin feature'), ('bad', 'git -C {c} -C ~/bad push origin feature'), ('bad', '(cd {c}); git push origin feature'),
+    ('bad', 'false && cd {c}; git push origin feature'), ('bad', 'cd {c} | true; git push origin feature'), ('bad', 'bash -c "cd {c}" && git push origin feature'),
+    ('bad', 'if false; then cd {c}; fi; git push origin feature'), ('bad', 'cd {c} & git push origin feature'), ('bad', 'x="$(cd {c} && pwd)" && git push origin feature'),
+    ('c', 'cd {bad} && (cd {c} && git status) && git push origin feature'), ('none', 'cd ~/bad && (cd ~/c && git status) && git push origin feature'),
+    ('.', '(cd ~/c && git status) && git -C bad push origin feature'), ('.', '(cd ~/c && git status) && cd bad && git push origin feature'),
+    ('.', '(cd ~/c && git status) && env -C bad git push origin feature'), ('.', '(cd ~/c && git status) && env -C . git -C bad push origin feature')])
+def test_credit_is_read_where_the_push_may_run(root, credited, start, command):
+    """Gates at 74e1cc5, 6354556 and 5958290: a folder change the push never saw led WUWEI to a clean history."""
+    command = command.format(c=(credited / 'c').as_posix(), bad=(credited / 'bad').as_posix())
+    assert 'Generated with' in guards.bash(root, command, str(credited / start), 's')['reason']
+
+
+@pytest.mark.parametrize('start', ['c', 'bad', 'none'])
+@pytest.mark.parametrize('command', ['cd {c} && git push origin feature', 'git -C {c} push origin feature', 'cd {c}\ngit status 2>&1\ngit push origin feature\n',
+                                     "cd {c} && git add . && git commit -m 'fix(x): y | z' && git push origin feature", 'cd {c}; git push origin feature'])
+def test_credit_elsewhere_does_not_hold_a_clean_push(root, credited, start, command):
+    assert guards.bash(root, command.format(c=(credited / 'c').as_posix()), str(credited / start), 's') is None
+
+
+@pytest.mark.parametrize('command', ['cd ~/c && (git status) && git push origin feature', '(cd ~/none && ls) && git -C ../c push origin feature'])
+def test_an_unsure_folder_need_not_be_a_repository(root, credited, command):
+    assert guards.bash(root, command, str(credited / 'none'), 's') is None
+
+
+def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeypatch):
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=tmp_path, text=True).strip()
+
+    command = 'git push upstream topic'
+    git('init', '-b', 'main')
+    assert guards.bash(root, command, str(tmp_path), 's') is None
+    git('init', '--bare', '-b', 'main', 'remote.git')
+    git('commit', '--allow-empty', '-m', 'base')
+    git('switch', '-c', 'topic')
+    git('commit', '--allow-empty', '-m', 'Generated with Codex')
+    sha = git('rev-parse', '--short', 'HEAD')
+    git('push', './remote.git', 'main', 'topic')
+    git('remote', 'add', '-t', 'main', 'upstream', './remote.git')
+    git('fetch', 'upstream')
+    reason = guards.bash(root, command, str(tmp_path), 's')['reason']
+    assert sha in reason and 'Generated with' in reason
+    fetch = "git fetch upstream '+refs/heads/*:refs/remotes/upstream/*'"
+    assert reason.index(fetch) < reason.index('push again') < reason.index('amend') < reason.index('reword')
+    for spelled in ('git push --repo=upstream', 'git push --rep upstream'):
+        assert fetch in guards.bash(root, spelled, str(tmp_path), 's')['reason']
+    with monkeypatch.context() as patched:  # credit is read first: a failed ref read on a scratch remote cannot hide it
+        patched.setattr(guards, '_sources', lambda *args: None)
+        assert sha in guards.bash(root, command, str(tmp_path), 's')['reason']
+    git(*shlex.split(fetch)[1:])
+    assert guards.bash(root, command, str(tmp_path), 's') is None

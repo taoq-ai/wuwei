@@ -123,6 +123,12 @@ Omit native write and edit tools, including the shared worktree permission
 only inside the box. Even an inspection request needs confinement. A shell can
 perform arbitrary local actions. A missing grant cannot silently narrow the test.
 
+As built, `seat.profile(plugin, role)` also requires each role's reviewed `Write`
+grant, and `Edit` for the builder. Both are done through `shell`, so neither
+becomes an OpenCode tool. A missing, repeated or extra grant refuses the profile.
+The four gates may also use `/tmp/work` and the files below it, which the
+reference box sets aside for their probes. Every other action is denied.
+
 ## Job lifetime
 
 OpenCode can move a long shell call to the background without an exit code
