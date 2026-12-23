@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from conftest import claude_record, HEAD, answered, launched, make_pr, verdict_text, write_plan
+from conftest import claude_record, HEAD, answered, launched, make_pr, stdin, verdict_text, write_plan
 from wuwei import __main__ as cli, board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
@@ -1306,9 +1306,9 @@ def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_w
     written = checkout / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md'  # the gate's cwd was the checkout
     written.parent.mkdir(parents=True)
     written.write_text(verdict_text())
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(launched({
+    monkeypatch.setattr('sys.stdin', stdin(launched({
         'hook_event_name': 'SubagentStop', 'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
-        'last_assistant_message': f'Verdict file: {written}', 'agent_transcript_path': '/t/agent.jsonl', 'cwd': str(checkout)}))))
+        'last_assistant_message': f'Verdict file: {written}', 'agent_transcript_path': '/t/agent.jsonl', 'cwd': str(checkout)})))
     assert hook.main('SubagentStop') == 0 and capsys.readouterr().out == ''
     assert (root / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md').read_bytes() == written.read_bytes()
     assert ws.rows(root, 'attest')[0]['data']['path'] == '.wuwei/verdicts/I-1/quality-aaaaaaa.md'
@@ -1317,8 +1317,8 @@ def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_w
 
 @pytest.mark.skipif(os.name == 'nt' or os.geteuid() == 0, reason='POSIX modes; root reads past them')
 def test_a_workspace_folder_the_hook_cannot_search_still_shuts_a_door(root, monkeypatch, capsys):
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 's1', 'tool_name': 'Bash',
-                                                             'cwd': str(root), 'tool_input': {'command': 'git ' + 'push origin HEAD:main'}})))
+    monkeypatch.setattr('sys.stdin', stdin({'hook_event_name': 'PreToolUse', 'session_id': 's1', 'tool_name': 'Bash',
+                                                             'cwd': str(root), 'tool_input': {'command': 'git ' + 'push origin HEAD:main'}}))
     (root / ws.DIR).chmod(0)
     try:
         assert hook.main('PreToolUse') == 0
@@ -3190,6 +3190,22 @@ def test_a_working_install_keeps_its_hook_exit_codes(root, tmp_path):
     assert run('hook').returncode == 2 and run('nonesuch').returncode == 2  # argparse's own usage errors
 
 
+@pytest.mark.parametrize('raw', [b'{"tool_name": "Read", "n": ' + b'9' * 5000 + b'}', b'{"tool_name": "Read"', b'\xff\xfe\xfd'], ids=['number', 'cut short', 'bytes'])
+def test_a_call_whose_input_cannot_be_parsed_is_refused(root, tmp_path, raw):
+    import subprocess
+    entry = ['sh', str(ws.PLUGIN / 'bin' / 'wuwei'), 'hook']
+    before = subprocess.run([*entry, 'PreToolUse'], input=raw, capture_output=True, cwd=tmp_path)
+    assert before.returncode == 2 and not before.stdout and before.stderr.startswith(b'wuwei')
+    assert subprocess.run([*entry, 'PostToolUse'], input=raw, capture_output=True, cwd=tmp_path).returncode == 0
+
+
+def test_the_hook_reads_its_input_as_utf_8_under_any_code_page(root, monkeypatch, capsys):
+    payload = {'cwd': str(root), 'tool_name': 'Bash', 'tool_input': {'command': 'git push --force origin main  # \u201cnow\u201d'}}
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(json.dumps(payload, ensure_ascii=False).encode()), encoding='cp1252'))
+    hook.main('PreToolUse')
+    assert json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 def test_a_session_id_holding_dot_dot_keeps_the_stop_entry_inside_the_cache(root, fake):
     plan_one(root)
     fake.prs['42'] = make_pr(files=('src/app.py',))
@@ -4397,14 +4413,14 @@ def test_opencode_after_only_records_a_successful_pass(root):
 
 def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
     monkeypatch.chdir(root)
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(root))))
+    monkeypatch.setattr('sys.stdin', stdin(oc(root)))
     hook.main('OpenCode')
     assert json.loads(capsys.readouterr().out) == {'kind': 'before', 'ok': True, 'text': ''}
     # the forwarder is the user's, so it also runs where no workspace is: there WUWEI judges nothing, here it refuses
     force = {'command': 'git push --force'}
     for folder, refused in ((tmp_path_factory.mktemp('plain'), False), (root, True)):
         monkeypatch.chdir(folder)
-        monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(folder, data=force))))
+        monkeypatch.setattr('sys.stdin', stdin(oc(folder, data=force)))
         hook.main('OpenCode')
         reply = json.loads(capsys.readouterr().out)
         assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)

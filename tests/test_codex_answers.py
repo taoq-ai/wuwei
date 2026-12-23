@@ -205,6 +205,13 @@ def test_a_batch_wuwei_cannot_read_in_full_is_refused_and_never_recorded(root, r
         assert 'not recorded' in line and not ws.rows(root, 'prompt') and not ws.rows(root, 'hook.error')
 
 
+def test_two_questions_with_one_text_are_refused_before_asking(root, recorded):
+    questions = recorded[0]['tool_input']['questions']
+    questions.append({**questions[0], 'id': 'other'})
+    decision = hook.handle(root, 'PreToolUse', recorded[0])['hookSpecificOutput']
+    assert decision['permissionDecision'] == 'deny' and 'repeated' in decision['permissionDecisionReason']
+
+
 def test_an_owner_question_stays_shut_when_the_hook_fails(root, recorded, monkeypatch):
     monkeypatch.setattr(hook, 'codex', lambda *a: 1 / 0)
     decision = hook.handle(root, 'PreToolUse', recorded[0])['hookSpecificOutput']

@@ -830,8 +830,8 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
             with contextlib.suppress(ValueError, RecursionError):
                 response = json.loads(response)
         raw = response.get('answers') if isinstance(response, dict) else None
-        ids = [q.get('id') for q in questions]
-        repeated = [q['question'] for q in questions if unread or ids.count(q.get('id')) > 1]
+        ids, texts = [q.get('id') for q in questions], [q['question'] for q in questions]
+        repeated = [q['question'] for q in questions if unread or ids.count(q.get('id')) > 1 or texts.count(q['question']) > 1]
         answers = {q['question']: '\n'.join(labels) for q in questions if isinstance(raw, dict) and isinstance(q.get('id'), str)
                    and isinstance(a := raw.get(q['id']), dict) and isinstance(labels := a.get('answers'), list)
                    and all(isinstance(label, str) for label in labels)}
@@ -996,8 +996,10 @@ def main(event):
     if VENDORED and not sync.remote():
         return 0  # on a machine the installed plugin serves; the vendored copy is for cloud sessions
     try:
-        payload = json.loads(sys.stdin.read() or '{}')
+        payload = json.loads(sys.stdin.buffer.read() or b'{}')  # bytes: Windows decodes text stdin as its code page
     except ValueError:
+        if event == 'PreToolUse':  # a call nobody could read is refused: bin/wuwei exits 2
+            raise
         return 0
     if event == 'OpenCode':
         print(json.dumps(handle(ws.find(), event, payload)))

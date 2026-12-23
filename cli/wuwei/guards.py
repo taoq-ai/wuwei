@@ -795,7 +795,7 @@ def pre_tool(root, payload):
         if payload.get('codex_unread'):
             return deny('WUWEI cannot read every question of this batch. Send an object with a list of questions, each an object with its own text id and question.')
         if payload.get('codex_repeated'):
-            return deny('Use distinct question ids. A repeated id cannot confirm an answer.')
+            return deny('Use distinct question ids and texts. A repeated one cannot confirm an answer.')
         try:
             questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
             process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(
