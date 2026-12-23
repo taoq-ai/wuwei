@@ -1,0 +1,6 @@
+{"type":"step_start","sessionID":"s0","part":{"id":"p2","sessionID":"s0","messageID":"m1","type":"step-start"}}
+{"type":"tool_use","sessionID":"s0","part":{"partID":"p3","sessionID":"s0","messageID":"m1","type":"tool","id":"c4","tool":"shell","state":{"status":"completed","output":"output","metadata":{"metadata":{"status":"completed","truncated":false,"exit":3}}}}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p5","sessionID":"s0","messageID":"m1","type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"s0","part":{"id":"p7","sessionID":"s0","messageID":"m6","type":"step-start"}}
+{"type":"text","sessionID":"s0","part":{"id":"p8","sessionID":"s0","messageID":"m6","type":"text","text":"Verdict: PASS plain"}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p9","sessionID":"s0","messageID":"m6","type":"step-finish","reason":"stop"}}

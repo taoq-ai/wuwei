@@ -15,7 +15,7 @@ WUWEI PR standard. Start from this body (keep the repository's own template sect
 ---
 <sub>[WUWEI <version>](https://taoq-ai.github.io/wuwei/) · Item `<id>` · <item title> · Goal <G-n> · Tier <tier></sub>
 
-End the body with that footer, filled from `wuwei plan show <id>`; it links the PR to its plan item.
+End the body with one footer per item, filled from `wuwei plan show <id>`. Omit the old `WUWEI-Item` line.
 
 The PR opens as a draft, and the gates the diff needs read the draft head while CI runs. It turns
 ready once they pass and CI is green, and the shepherd requests the reviewer then. Before merge, CI
