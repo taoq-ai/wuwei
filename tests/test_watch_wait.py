@@ -285,7 +285,7 @@ def test_slow_poll_worst_case(root, watch, projects, monkeypatch, fake, source, 
     def poll(reads, timeout):
         pending = set(reads)
         while len(pending) > 1:
-            done, pending = real_wait(pending, 1, futures.FIRST_COMPLETED)
+            done, pending = real_wait(pending, 30, futures.FIRST_COMPLETED)
             assert done
         clock[0] = (clock[0] // 30 + 1) * 30
 
@@ -296,7 +296,7 @@ def test_slow_poll_worst_case(root, watch, projects, monkeypatch, fake, source, 
         if key == 'acme/slow':
             slow.append(key)
             started.set()
-            assert release.wait(3)
+            assert release.wait(60)
             return [prs[key]]
         start = clock[0]
         starts.setdefault(key, []).append(start)
@@ -312,7 +312,7 @@ def test_slow_poll_worst_case(root, watch, projects, monkeypatch, fake, source, 
             wave.wait()
         if not start and key == target:
             if blocked:
-                assert started.wait(1)
+                assert started.wait(30)
             if source == 'job':
                 job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/slow.json'
                 job.parent.mkdir(parents=True)

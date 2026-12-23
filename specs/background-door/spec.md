@@ -10,8 +10,9 @@ Every tool carrying a shell command meets the same Bash doors.
 ## Clarifications
 
 - Which tools count? The shell tools each host is known to have, and any other tool whose input has
-  a `command` field. Agent and question tools, and MCP tools, keep their own doors.
-- What about a known shell tool without a readable command? It gets the refusal Bash gives.
+  a `command` field. Edit, agent, question and MCP tools keep their own doors.
+- What about a known shell tool without a readable command? It gets the refusal Bash gives. `Monitor`
+  can watch a WebSocket instead of running a command, so a call without a `command` field passes.
 - Do the checks on a finished shell call change? No. They read the planner's own foreground result.
 
 ## Acceptance

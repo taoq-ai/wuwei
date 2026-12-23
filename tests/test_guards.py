@@ -1323,14 +1323,22 @@ def test_shell_tools_share_the_bash_doors(root, monkeypatch, tool):
     assert judge(tool, command) == judge('Bash', command)
 
 
-@pytest.mark.parametrize('tool', ['Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'Edit', 'mcp__test__read'])
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input', 'Edit', 'mcp__test__read'])
 def test_non_shell_tools_keep_their_own_doors(root, tool):
     assert guards.pre_tool(root, {**bash('gh repo delete'), 'tool_name': tool}) is None
+
+
+@pytest.mark.parametrize('tool, data', [('Monitor', {'ws': {'url': 'wss://example.org/events'}}), ('FutureTool', ['command']),
+                                        ('Bash', {'command': ''})])
+def test_a_call_with_no_shell_command_passes(root, tool, data):
+    assert hook.handle(root, 'PreToolUse', {**bash(''), 'tool_name': tool, 'tool_input': data}) is None
 
 
 @pytest.mark.parametrize('tool', CORPUS['shell_tools'])
 @pytest.mark.parametrize('data', [{}, {'command': None}, {'command': ['private']}, {'command': {'private': 1}}, {'command': False}])
 def test_bad_bash_command_never_dispatches(root, monkeypatch, data, tool):
+    if tool == 'Monitor' and not data:
+        pytest.skip('Monitor can watch a WebSocket instead of a command')
     monkeypatch.setattr(guards, 'bash', lambda *args: pytest.fail('dispatched'))
     decision = guards.pre_tool(root, {**bash(''), 'tool_name': tool, 'tool_input': data})
     assert decision['decision'] == 'deny' and 'private' not in decision['reason']

@@ -729,7 +729,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
     return soft
 
 def shell_tool(tool, data):
-    return tool in ('Bash', 'Monitor', 'PowerShell', 'bash', 'shell') or (isinstance(data, dict) and 'command' in data
+    return tool in ('Bash', 'PowerShell', 'bash', 'shell') or (isinstance(data, dict) and 'command' in data
         and tool not in ('Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input'))
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
