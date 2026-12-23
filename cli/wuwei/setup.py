@@ -1,7 +1,7 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import contextlib, hashlib, json, os, re, shlex, shutil, stat, sys, tomllib
-from pathlib import Path, PureWindowsPath
+import contextlib, hashlib, json, os, shlex, shutil, stat, sys, tempfile, tomllib
+from pathlib import Path
 
 from wuwei import gh, guards, ws
 
@@ -41,7 +41,6 @@ def vendor(directory):
     shutil.rmtree(claude / 'wuwei', ignore_errors=True)
     for name in ('bin', 'cli', 'charters', '.claude-plugin'):
         shutil.copytree(ws.PLUGIN / name, claude / 'wuwei' / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    shutil.copytree(ws.PLUGIN / 'hooks', claude / 'wuwei/hooks', ignore=shutil.ignore_patterns('*.js'))
     (claude / 'wuwei' / 'agents').mkdir()
     shutil.copy2(ws.PLUGIN / 'agents' / 'allowlist.json', claude / 'wuwei' / 'agents')
     ws.atomic_write(claude / 'wuwei' / '.gitignore', '__pycache__/\n')
@@ -52,92 +51,6 @@ def vendor(directory):
     for agent in (ws.PLUGIN / 'agents').glob('*.md'):
         shutil.copy2(agent, claude / 'agents' / agent.name)
     return claude
-
-def _codex_settings(root, doctor=False):
-    def read(folder):
-        with contextlib.suppress(FileNotFoundError):
-            with open(folder / 'config.toml', 'rb', buffering=0,
-                      opener=lambda p, f: os.open(p, f | getattr(os, 'O_NONBLOCK', 0))) as file:
-                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                    raise ValueError
-                data = file.read((1 << 20) + 1)
-                if len(data) > 1 << 20:
-                    raise ValueError
-                return tomllib.loads(data.decode())
-        return {}
-
-    def quote(path):
-        return json.dumps(str(path), ensure_ascii=False).replace('\x7f', r'\u007f')
-
-    try:
-        home = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex')
-        if doctor and not (home.exists() or os.getenv('CODEX_THREAD_ID') or shutil.which('codex')):
-            return
-        user = read(home)
-        projects = user.get('projects', {})
-        windows = isinstance(root, PureWindowsPath)
-        fold = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
-        key = str(root).translate(fold) if windows else str(root)
-        if windows and key not in projects:
-            key = min((k for k in projects if k.translate(fold) == key), default=key)
-        trust = projects.get(key, {}).get('trust_level')
-        if trust not in (None, 'trusted', 'untrusted') or 'profile' in user:
-            raise ValueError
-        local = Path(root) / '.codex'
-        overlay = read(local) if trust == 'trusted' else {}
-        mode = overlay.get('sandbox_mode', user.get('sandbox_mode', 'workspace-write' if trust else 'read-only'))
-        overrides = overlay.get('sandbox_workspace_write', {})
-        sandbox = user.get('sandbox_workspace_write', {}) | overrides
-        roots, network = sandbox.get('writable_roots', []), sandbox.get('network_access', False)
-        if not isinstance(network, bool) or not isinstance(roots, list) or not all(isinstance(p, str) for p in roots):
-            raise ValueError
-        folder = type(root)(local if 'writable_roots' in overrides else home)
-        writable = any(type(root)(os.path.normpath(folder / p)) == root / '.git' for p in roots)
-        selector = overlay if 'sandbox_mode' in overlay or 'default_permissions' in overlay else user
-        win = (user.get('windows', {}) | overlay.get('windows', {})).get('sandbox')
-        if (mode not in ('workspace-write', 'read-only', 'danger-full-access') or win not in (None, 'elevated', 'unelevated', 'mxc')
-                or not isinstance(selector.get('default_permissions', ''), str)):
-            raise ValueError
-        features = user.get('features', {}) | overlay.get('features', {})
-        legacy = ('experimental_windows_sandbox', 'elevated_windows_sandbox', 'enable_experimental_windows_sandbox')
-        states = {}
-        for k, v in user.get('hooks', {}).get('state', {}).items():
-            states.setdefault(k.strip(), {}).update(v.items())
-        hooks = json.loads((ws.PLUGIN / 'hooks/hooks.json').read_bytes())['hooks']
-        # Codex hashes the normalized platform command before expanding CLAUDE_PLUGIN_ROOT.
-        hashes, approved = set(), True
-        for name in EVENTS:
-            event = re.sub(r'(?<!^)[A-Z]', r'_\g<0>', name).lower()
-            state = states.get(f'wuwei@wuwei:hooks/hooks.json:{event}:0:0', {})
-            if not all(isinstance(state.get(k, t()), t) for k, t in (('enabled', bool), ('trusted_hash', str), ('trusted_content_hash', str))):
-                raise ValueError
-            command = hooks[name][0]['hooks'][0]['commandWindows' if windows else 'command']
-            handler = {'type': 'command', 'command': command, 'timeout': 600, 'async': False}
-            data = json.dumps({'event_name': event, 'hooks': [handler]}, sort_keys=True, separators=(',', ':'))
-            expected = 'sha256:' + hashlib.sha256(data.encode()).hexdigest()
-            approved &= state.get('enabled', True) and state.get('trusted_hash') == expected
-            hashes.add(state.get('trusted_content_hash', ''))
-        if not approved or len(hashes) != 1 or not re.fullmatch('sha256:[0-9a-f]{64}', hashes.pop()):
-            yield 'cannot confirm hook trust in user config.toml. Review, enable and approve the five WUWEI hooks in /hooks'
-        if trust != 'trusted':
-            yield f'Project trust missing. Trust loads project settings and rules. After review, in user config.toml set [projects.{quote(root)}] then trust_level = "trusted"'
-        if 'default_permissions' in selector:
-            source = 'project .codex/config.toml' if selector is overlay else 'user config.toml'
-            yield f'Git and network access depend on the profile selected by default_permissions in {source}. Check that profile'
-            return
-        if mode == 'danger-full-access':
-            return
-        where = 'In project .codex/config.toml, use existing tables for dotted keys if present. At top level above every table set '
-        if windows and not win and not any(features.get(k) is True for k in legacy):
-            yield f'workspace-write settings have no effect without the Windows sandbox. {where}windows.sandbox = "elevated"'
-        prefix = 'sandbox_mode = "workspace-write" then ' if mode == 'read-only' else ''
-        if prefix or not writable:
-            yield (f'.git read-only. To allow workspace edits and Git metadata writes, keep existing roots and add .git. {where}'
-                   f'{prefix}sandbox_workspace_write.writable_roots = [{quote(root / ".git")}]')
-        if prefix or not network:
-            yield f'Network closed. Enabling it allows all outbound connections. {where}sandbox_workspace_write.network_access = true'
-    except (OSError, ValueError, AttributeError, TypeError, RuntimeError, KeyError, IndexError):
-        yield 'cannot determine settings in the config file. Check Codex config.toml and trusted .codex/config.toml'
 
 def codex_files(directory):
     """Write project role agents and exec-policy rules under .codex."""
@@ -256,6 +169,46 @@ def _opencode(directory):
         raise ValueError(f'Cannot install {str(path)!r}.{hint} Check the path and move conflicting files aside before retrying.') from exc
     return advice.replace('<install>', _install(left, right)).rstrip()
 
+def _trusted(root):
+    with contextlib.suppress(OSError, ValueError, AttributeError, RuntimeError):
+        path = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
+        with open(path, 'rb', buffering=0, opener=lambda p, f: os.open(p, f | getattr(os, 'O_NONBLOCK', 0))) as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode) or len(data := file.read((1 << 20) + 1)) > 1 << 20:
+                return False
+        for name, entry in tomllib.loads(data.decode()).get('projects', {}).items():
+            with contextlib.suppress(OSError, ValueError):
+                if (isinstance(entry, dict) and entry.get('trust_level') == 'trusted'
+                        and Path(name).is_absolute() and root.samefile(name)):
+                    return True
+    return False
+
+def _diagnostics(root):
+    session = os.getenv('CODEX_THREAD_ID')
+    seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
+    under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
+    if isinstance(seen, (int, float)):
+        yield 'hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}'
+    else:
+        fix = '. Review and approve the five WUWEI hooks in /hooks' if session else ''
+        yield 'hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off' + fix
+    if not session:
+        return
+    if not _trusted(Path(root)):
+        yield 'codex', 'warn', 'Project trust not confirmed. After review, start Codex in this folder and accept the trust prompt'
+    guide = 'See docs/site/concepts/codex.md'
+    if common := guards._git(root, 'rev-parse', '--git-common-dir'):
+        folder = Path(root) / common
+        try:
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise PermissionError
+            with tempfile.NamedTemporaryFile(dir=folder):
+                pass
+        except OSError:
+            yield 'codex', 'warn', f'Git write refused. To write Git metadata, add {folder} to sandbox_workspace_write.writable_roots. {guide}'
+    if os.getenv('CODEX_SANDBOX_NETWORK_DISABLED') == '1':
+        yield 'codex', 'warn', f'Network closed. To allow all outbound connections, set sandbox_workspace_write.network_access = true. {guide}'
+
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
     advice = _opencode(directory) if opencode else None
@@ -275,7 +228,10 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     done.append(f'permissions: {merge_settings(directory, cloud)} (allow everyday work, deny the doors, ask for infrastructure)')
     if codex:
         done.append(f'codex: role agents and door rules in {codex_files(directory)}')
-        done.extend(f'codex: {line}' for line in _codex_settings(directory))
+        if os.getenv('CODEX_THREAD_ID'):
+            done.extend(f'codex: {line}' for _, status, line in _diagnostics(directory) if status == 'warn')
+        else:
+            done.append('Run wuwei doctor inside Codex to check hook trust, project trust, .git writes and network access')
     if cloud:
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
     if rulesets:
@@ -300,7 +256,6 @@ def doctor(root):
     rows += [('workspace', 'ok', str(root)), ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
              ('ledger', 'ok' if not broken else 'fail', 'intact' if not broken else f'broken at {", ".join(broken)}'),
              ('canary', 'ok' if (Path(root) / ws.DIR / 'canary').is_file() else 'warn', '.wuwei/canary')]
-    rows.extend(('codex', 'warn', line) for line in _codex_settings(Path(root), doctor=True))
     if (roles := Path(root) / '.codex' / 'agents').is_dir():
         from wuwei import agents
         stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file()
@@ -314,10 +269,7 @@ def doctor(root):
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
     missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
-    seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
-    under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
-    rows.append(('hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}') if isinstance(seen, (int, float))
-                else ('hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off'))
+    rows.extend(_diagnostics(root))
     for repo in repos:
         delegated = guards._delegated(root, repo)
         try:

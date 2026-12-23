@@ -31,25 +31,37 @@ specify its repository with `-R` or `--repo` in a plain command.
 
 ## Check setup
 
-`wuwei init --codex` and `wuwei doctor` warn about four settings. They read
-`~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) and leave it alone.
-Decide which permissions this workspace needs.
+Run `wuwei doctor` inside Codex. There, `wuwei init --codex` gives the same
+warnings. Outside a session, setup only lists what to check. Neither command
+edits Codex settings.
 
-- Review WUWEI's five hooks in `/hooks` and approve the ones you trust. Codex
-  records each declaration in `hooks.state` with `trusted_hash` and pins the
-  plugin contents with `trusted_content_hash`. After an upgrade, review changes
-  there again. Doctor checks the declarations and looks for a common saved
-  content hash. Codex verifies the installed files when it runs the hooks.
-- Review the workspace before setting `trust_level = "trusted"` under
-  `[projects."/absolute/path/to/workspace"]` in your user file. Trust lets
-  Codex load project settings, agents and rules.
+- If no WUWEI hook fired here in two minutes, review the five WUWEI hooks in
+  `/hooks` and approve those you trust. Review changes again after upgrades.
+  A recent hook shows activity, but cannot prove that all five are approved.
+- If project trust is unconfirmed, review the workspace, start Codex in this
+  folder and accept its trust prompt. Trust lets Codex load project settings,
+  agents and rules. Doctor looks for a trusted entry for this folder in
+  `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`). A missing,
+  unreadable, malformed or oversized file (over 1 MiB) leaves trust unconfirmed.
+- Doctor tries to create and remove one empty temporary file in Git's common
+  directory. Use the reported path for a linked worktree. Writing there lets
+  commands change Git metadata, including branches shared by other worktrees.
+- Doctor reads `CODEX_SANDBOX_NETWORK_DISABLED` without making a connection.
+  An absent flag cannot guarantee that a specific host is reachable.
 
-For the last two checks, put sandbox settings in the trusted workspace's
-`.codex/config.toml`. Settings in the user file can open access in other
-projects, and this file can override them. The example grants workspace
-edits, writes to Git metadata for commits and branch updates, and **all
-outbound connections**, including destinations beyond the code host.
-Omit grants you do not need.
+### Scope sandbox access to this project
+
+First check that the trusted project's `.codex` directory is separate from
+`CODEX_HOME` and that their config files do not point to the same file.
+If they coincide, every workspace using that home inherits the grants.
+Separate the home and files before adding any grants.
+
+In the trusted project's `.codex/config.toml`, change a read-only
+`sandbox_mode` to `"workspace-write"` if you want to allow workspace edits.
+Check the mode again after trusting a project, when local settings take effect.
+If a permissions profile controls access, review that profile too.
+Only add the grants you need. Network access allows **all outbound connections**,
+including destinations beyond the code host.
 
 ```toml
 sandbox_mode = "workspace-write"
@@ -63,15 +75,6 @@ there too. If you already have a `[sandbox_workspace_write]` table, edit
 On Windows, workspace-write settings have no effect without the Windows
 sandbox. To enable it, add `windows.sandbox = "elevated"` above every table
 or set `sandbox = "elevated"` in an existing `[windows]` table.
-
-These checks cover saved defaults for an ordinary checkout with a `.git`
-directory. A linked worktree may need access to Git metadata elsewhere.
-When `default_permissions` selects a profile, doctor names the file that
-selects it. Check the profile for Git and network access. A trusted project's
-`sandbox_mode` can supersede a user profile. Codex 0.179.0 can also apply
-`--profile work` from `work.config.toml` or session overrides. Doctor cannot
-see those choices or test live access. Both commands leave both settings
-files alone and report unreadable files or files larger than 1 MiB.
 
 ## Hook launchers
 
