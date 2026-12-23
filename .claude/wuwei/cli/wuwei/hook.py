@@ -680,7 +680,8 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
     for path in sorted(_files(root, folder, 'answer-{}--*.json'), key=arrival):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
             continue
-        kept = entry if isinstance(entry := ws.cache_get(root, path.stem, 7 * 86400), dict) else {}  # a planted [1] reads as nothing
+        entry = ws.cache_get(root, path.stem, 7 * 86400)
+        kept = entry if isinstance(entry, dict) and isinstance(qs := entry.get('questions') or [], list) and all(isinstance(q, str) for q in qs) else {}  # a planted [1] reads as nothing
         fresh = ws.cache_get(root, path.stem, BOUND) is not None  # kept less than BOUND seconds ago: a Stop waits for its row
         while (shown := _shown(kept)) is None and fresh and time.monotonic() < end:
             time.sleep(0.1)

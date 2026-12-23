@@ -191,8 +191,8 @@ def as_array(q):
 @pytest.mark.parametrize('event', ['PreToolUse', 'PostToolUse'])
 @pytest.mark.parametrize('spell', [
     lambda qs: {'questions': [qs[0], as_array(qs[1])]}, lambda qs: {'questions': [as_array(qs[0]), qs[1]]}, lambda qs: [qs], lambda qs: json.dumps({'questions': qs}),
-    lambda qs: {'questions': [qs[0], {**qs[1], 'id': 7}]}, lambda qs: {'questions': [qs[0], {'id': 'b'}]}, lambda qs: {'questions': {'0': qs[0]}}, lambda qs: {'questions': []}, lambda qs: {},
-], ids=['second array', 'first array', 'all array', 'text', 'number id', 'no question', 'object', 'empty', 'nothing'])
+    lambda qs: {'questions': [qs[0], {**qs[1], 'id': 7}]}, lambda qs: {'questions': [qs[0], {'id': 'b'}]}, lambda qs: {'questions': {'0': qs[0]}}, lambda qs: {'questions': []}, lambda qs: {'questions': 7}, lambda qs: {},
+], ids=['second array', 'first array', 'all array', 'text', 'number id', 'no question', 'object', 'empty', 'number', 'nothing'])
 def test_a_batch_wuwei_cannot_read_in_full_is_refused_and_never_recorded(root, recorded, event, spell):
     payload, rows = recorded
     first = payload['tool_input']['questions'][0]
@@ -211,7 +211,12 @@ def test_an_owner_question_stays_shut_when_the_hook_fails(root, recorded, monkey
     assert decision['permissionDecision'] == 'deny'
 
 
-@pytest.mark.parametrize('left', ['expired', [1], {}, {'path': 'x', 'id': 'exec-1234', 'questions': ['q'], 'answers': {'q': 5}, 'options': {}}], ids=['expired', 'list', 'empty', 'number'])
+def pending(questions, answer='Approve', options=()):
+    return {'path': 'x', 'id': 'exec-1234', 'questions': questions, 'answers': {'q': answer}, 'options': {'q': options}}
+
+
+@pytest.mark.parametrize('left', ['expired', [1], {}, pending(['q'], 5), pending(['q'], options=5), pending(5), pending([['q']]), pending([{}])],
+                         ids=['expired', 'list', 'empty', 'number', 'options', 'questions number', 'questions list', 'questions object'])
 def test_an_unreadable_pending_answer_never_stops_the_next(root, recorded, left):
     payload, rows = recorded
     with ws.calling(('codex', 'thread')):
