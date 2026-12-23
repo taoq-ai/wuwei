@@ -144,13 +144,34 @@ def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, comman
 
 @pytest.mark.parametrize('command', [
     'echo `A\\\\\n+=x git push -f`', 'echo "`A\\\\\n[0]=x git push -f`"', 'echo `A\\\\\n=$(echo 1).2 git push -f`', 'echo `A\\\\\n+=x gi\\\\\nt push -f`',  # in `..`
-    'bash -c "A+=x\\\\\\\ny git push -f"', 'eval "A=x\\\\\\\ny git push -f"',  # in a body in ".."
+    'echo `A+\\\\\n=x git push -f`', 'bash -c "A+=x\\\\\\\ny git push -f"', 'eval "A=x\\\\\\\ny git push -f"',  # in a body in ".."
     'A=x<\\\n(echo 1)y git push -f', 'A=x>\\\n(cat)y git push -f',
     'bash -c \'A+=x git pu\\\'"\nsh -f"', "eval A+=x git pu\\\\'\n'sh -f",  # its backslash and its newline in two quotes
     "A=$(echo 1).2 true\nbash <<'E'\n# c\\\ngit push -f\nE", 'A+=x true; X=\n# c\\\ngit $X push -f',  # a comment goes on nowhere
-    "A+=x true\nsh <<'E'\n# c\\\ngi\\\nt push -f\nE", 'case x in x) # c\\\nA+=x git push -f;; esac'])
+    "A+=x true\nsh <<'E'\n# c\\\ngi\\\nt push -f\nE", 'case x in x) # c\\\nA+=x git push -f;; esac',
+    "A='x\ny' bash -c '# c\\\ngi\\\nt push -f'", 'A=$(echo 1).2 bash -c "echo a\\\\\\\\\ngi\\\\\nt push -f"',  # glued to what stands before it, and broken
+    "A+=x bash -c '# c\\\ngit push -f'", "A+=x bash -c 'echo a\\\\\ngi\\\nt push -f'", 'bash -c "echo a\\\\\\\\\ngit push -f"',
+    "A+=x bash -c '# c\\\ntee .wu\\\nwei/ledger/f'", 'A+=x tee .\\\nwuwei/ledger/f', 'A+=x tee .wuwei/\\\nledger/f', 'A+=x git --config-env ${k}.p=V p'])
 def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('command', [
+    'bash -c "true $(# c\\\ngit push -f)"', 'eval "echo $(# c\\\ngh pr merge 5 --admin)"', 'sh -c "echo $(bash -c \'# c\\\ngit push -f\')"',  # no assignment
+    'A=$(echo 1).2 eval "# c\\\\\ng\\\\\nh pr merge 5 --admin"', 'A+=x sh -c "true x\\\\\\\\\ngi\\\\\nt push -f"', 'echo `# 9\\\\\nA\\\\\n+=x git push -f`',
+    "A+=x sh -c 'true x\\\\\ngi\\\nt push -f'",
+    "eval true ';' 'A+=x' git push -f", "eval true \\; 'A[0]=x' git push -f", 'eval true "&&" "A+=x" gh pr merge 5 --admin', "eval true ';' 'A=x\ny' git push -f",
+    "eval true ';' then 'A[0' ']=x' git push -f", 'bash -c "eval true \'&&\' \'A\\\n+=x\' git push -f"',
+    'A+=x git -c incl\\ude.path=f p'])
+def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('line', ['echo x > ledger.jsonl', 'cp x ledger.jsonl'])
+def test_an_unread_body_with_an_assignment_still_counts_as_a_write(root, line):
+    body = f'bash -c "A[0]=1; {line}; cat <<E\n\\$(true) it\'s\nE"'
+    assert guards.pre_tool(root, {**bash(body), 'cwd': str(root / '.wuwei')})['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(body)) is None
 
 
 @pytest.mark.parametrize('opening', ['if (true) then ', '{ true; } && if { true; } then ', 'time ', 'coproc ', 'for i do '])
