@@ -1460,7 +1460,11 @@ def test_a_free_text_goal_answer_is_kept_and_counts_as_met_only_on_an_exact_labe
     assert view.goal_status(root)[0] == []
 
 
-def goal_met_probe(root, monkeypatch):
+GOAL_PREFIXES = [('goal: ', True), ('Goal:', True), ('  GOAL:  ', True), ('goal: is ', False), ('goal: not ', False),
+                 ('scope: goal: ', False), ('goal: G-1 and ', False), ('goal:\n', False)]
+
+
+def goal_met_probe(root, monkeypatch, prefixes=GOAL_PREFIXES):
     """Generated: prefixes x ids x joins x tails x answers, each asked through guards.pre_tool and answered through
     the hook. A question the guard refuses, or a ruling other than the one asked (goal id, yes or no), is a hole.
     The shape the owner reads: "goal: G-n met?" at the start, then the evidence. The rows the hook writes are
@@ -1468,8 +1472,6 @@ def goal_met_probe(root, monkeypatch):
     import itertools
     rows = []
     monkeypatch.setattr(ws, 'record', lambda root, kind, data: rows.append((kind, data)))
-    prefixes = [('goal: ', True), ('Goal:', True), ('  GOAL:  ', True), ('goal: is ', False), ('goal: not ', False),
-                ('scope: goal: ', False), ('goal: G-1 and ', False), ('goal:\n', False)]
     ids = [('G-2', 'G-2'), ('g-2', 'G-2'), ('G-23', 'G-23'), ('G-٢', None), ('G-2a', None), ('G2', None),
            ('G-', None), ('the release goal', None)]
     joins = [(' met?', True), (' Met?', True), (' met ?', False), (' met', False), (' is met?', False),
@@ -1495,9 +1497,10 @@ def goal_met_probe(root, monkeypatch):
     return generated, recorded, holes
 
 
-def test_every_goal_met_question_records_exactly_the_goal_and_answer_asked(root, monkeypatch):
-    generated, recorded, holes = goal_met_probe(root, monkeypatch)
-    assert generated > 10000 and recorded > 400 and holes == [], holes[:5]
+@pytest.mark.parametrize('prefix', GOAL_PREFIXES, ids=repr)
+def test_every_goal_met_question_records_exactly_the_goal_and_answer_asked(root, monkeypatch, prefix):
+    generated, recorded, holes = goal_met_probe(root, monkeypatch, [prefix])
+    assert generated == 3456 and recorded == 378 * prefix[1] and holes == [], holes[:5]
 
 
 CLOSED = 'Previous findings at e418c1d: all closed.'

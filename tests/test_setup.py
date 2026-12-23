@@ -10,6 +10,12 @@ from wuwei import agents, setup, ws
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
+def test_pre_tool_use_receives_every_tool(tmp_path):
+    for path in (PLUGIN / 'hooks/hooks.json', PLUGIN / '.claude/settings.json', setup.merge_settings(tmp_path, cloud=True)):
+        entries = json.loads(path.read_text(encoding='utf-8'))['hooks']['PreToolUse']
+        assert any('matcher' not in entry and any('wuwei hook PreToolUse' in h['command'] for h in entry['hooks']) for entry in entries)
+
+
 def test_init_creates_the_workspace_and_merges_harness_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: 'acme/app')
     settings = tmp_path / '.claude' / 'settings.json'
