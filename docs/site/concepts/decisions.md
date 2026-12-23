@@ -72,8 +72,13 @@ leaves the others holding the merge.
 
 ## ADRs
 
-When you answer a `one-way:` question, the planner records the decision as a short Architecture
-Decision Record (context, decision, consequences) through the item's PR. It goes where the
+For a hard-to-undo choice under [Decisions](https://github.com/taoq-ai/wuwei/blob/main/charters/_common.md#decisions),
+the planner adds a spike first. The board shows the build waiting on the spike until its Architecture Decision Record (ADR)
+lands. Cheap reversals and choices an ADR already compares skip the spike.
+
+The planner records each `one-way:` answer and each choice between `trust:` or `infra:` options
+in a short ADR (context, decision, consequences) through the item's PR. The ADR names the
+options compared and separates measurements from what the team read. It goes where the
 repository keeps its ADRs: an existing `docs/adr/` or `docs/decisions/`, else the item's spec
 folder. When your answer re-confirms an existing ADR, the planner amends that ADR instead of adding
 a file.

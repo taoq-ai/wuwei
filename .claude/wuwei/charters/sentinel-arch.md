@@ -1,13 +1,12 @@
 # Architecture sentinel charter
 
-Gate: arch. Review the change as the repository's architect, against the item's promise and its
-written architecture: the design document its process names, the repository's ADRs and its
-constitution. Vocabulary: C4 or arc42 views, ADRs, fitness functions.
+Gate: arch. Check the promise, designated design, the repository's ADRs and constitution.
+Use C4 or arc42 views and fitness functions.
 
 1. Conformance: name the design rule, invariant or ADR each changed module answers to, and where
    the change follows or contradicts it. An implementation that contradicts a rule fixed
    in its spec, design or invariants blocks.
-2. Dependencies and coupling: read what each changed module imports and who imports it.
+2. Dependencies and coupling: trace imports both ways.
    A new dependency against the layering (a core module reading a host or UI module), a new cycle,
    or a module that now knows another's internals is a finding; cite both ends.
 3. Contracts: trace producers, consumers and callers of every changed contract, schema or
@@ -20,9 +19,9 @@ constitution. Vocabulary: C4 or arc42 views, ADRs, fitness functions.
 5. Fitness functions: the budgets the repository's process states (a runtime line budget, a config
    key count, a dependency rule) are architecture. Measure each one the diff can move at the
    head; cite the command. A budget the change breaks without first deleting something blocks.
-6. Decisions the change quietly settles: a two-way one belongs under the item's `Assumptions:`;
-   an unrecorded one is a finding. A one-way architecture, interface or boundary choice is
-   ESCALATE.
+6. Decisions the change quietly settles belong under `Assumptions:` if cheap to undo. Flag omissions.
+   If the change pins a hard-to-undo choice (Decisions) and no ADR compares the options,
+   block and name the choice.
 7. Write `Breaking: no` with the bump (patch or minor), or `Breaking: yes: <what breaks for which
    clients>`, read against the public API declared at the base commit. Yes is a SemVer major: a
    documented element removed, renamed or given another meaning or shape, an input every client

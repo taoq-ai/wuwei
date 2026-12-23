@@ -302,3 +302,10 @@ def test_queued_answer_respects_later_decision(root, parked, monkeypatch, status
     assert status == 'answered' or item['reason'] == 'new decision'
     assert len(ws.rows(root, 'prompt')) == int(status == 'answered')
     assert 'stale' in ws.rows(root, 'ask.ignored')[-1]['data']['reason']
+
+
+def test_decision_first_uses_the_posted_options(root, parked, capsys):
+    ask(root, parked, 'infra: which queue?', labels=('Local', 'Hosted'))
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Hosted q1'))
+    assert cli.main(['watch']) == 0
+    assert 'options compared' in capsys.readouterr().out
