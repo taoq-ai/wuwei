@@ -38,7 +38,8 @@ def codex_setting(role, models=None, tier='standard'):
 
 def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
-    body = (f"WUWEI command: {shlex.quote((Path(plugin) / 'bin' / 'wuwei').as_posix())}\n"
+    path = (Path(plugin) / 'bin' / 'wuwei').as_posix()  # TOML cannot hold every byte of a folder name
+    body = (f"WUWEI command: {shlex.quote(path if path.isprintable() else 'wuwei')}\n"
             "Use that command for wuwei in sh. If it moves, rerun wuwei init --codex from the new release.\n"
             "On Codex use exec_command for Bash, apply_patch for Write and Edit, spawn_agent for Agent, "
             "request_user_input for AskUserQuestion and send_message for SendMessage.\n\n" + charter(plugin, role))

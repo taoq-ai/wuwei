@@ -10,7 +10,7 @@ import tomllib
 import pytest
 
 from conftest import verdict_text, write_plan
-from wuwei import board, hook, setup, ws
+from wuwei import agents, board, hook, setup, ws
 
 PLUGIN = Path(__file__).resolve().parents[1]
 PATCH = '*** Begin Patch\n*** Update File: src/app.py\n@@\n-a\n+b\n*** Add File: .wuwei/ledger/0a1b2c3d.jsonl\n+{}\n*** End Patch\n'
@@ -114,13 +114,20 @@ def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch)
             assert 'apply_patch' in instructions
 
 
+@pytest.mark.parametrize('folder', ['a\x7fb', 'a\x01b', 'a\nb', 'a\udcffb'])
+def test_codex_roles_stay_readable_for_a_folder_name_toml_cannot_hold(monkeypatch, folder):
+    monkeypatch.setattr(agents, 'charter', lambda plugin, role: 'the charter\n')
+    role = agents.render_codex(Path('/opt') / folder, 'builder').encode().decode()
+    assert tomllib.loads(role)['developer_instructions'].startswith('WUWEI command: wuwei\n')
+
+
 def test_init_codex_writes_the_role_agents_and_the_door_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
     setup.init(tmp_path, codex=True)
     setup.init(tmp_path, codex=True)
     role = tomllib.loads((tmp_path / '.codex' / 'agents' / 'sentinel-quality.toml').read_text())
     assert role['name'] == 'sentinel-quality' and 'Quality sentinel charter' in role['developer_instructions']
-    for tool in ('apply_patch', 'spawn_agent', 'request_user_input', 'send_message'):
+    for tool in ('exec_command', 'apply_patch', 'spawn_agent', 'request_user_input', 'send_message'):
         assert tool in role['developer_instructions']
     assert (role['model'], role['model_reasoning_effort']) == ('gpt-6-luna', 'high')
     assert len(list((tmp_path / '.codex' / 'agents').glob('*.toml'))) == 8
