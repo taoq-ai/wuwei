@@ -2119,3 +2119,28 @@ def test_the_base_branch_name_is_encoded_in_the_required_reads(root, fake, base,
     evidence.gaps(root, 'acme/app', 42)
     assert ['api', f'repos/acme/app/branches/{path}'] in fake.calls
     assert ['api', f'repos/acme/app/rules/branches/{path}?per_page=100&page=1'] in fake.calls
+
+
+@pytest.mark.skipif(ws.os.mkdir not in ws.os.supports_dir_fd, reason='boxed seats require directory descriptors')
+def test_planner_fix_needs_supersession_and_unchanged_bytes(root, fake):
+    from test_seat import admitted, candidate, publish
+
+    def gaps():
+        return evidence.gate_gaps(root, 'acme/app', 'I-1', ['quality'], HEAD, audit={})
+
+    fake.ancestors.add((OLD, HEAD))
+    old = admitted(head=OLD, path=admitted()['path'].replace(HEAD[:7], OLD[:7]))
+    assert publish(root, old, candidate(head=OLD, verdict='FIX')) is None
+    assert gaps()
+    assert publish(root, admitted(), candidate()) is None
+    assert not gaps()
+    fix = admitted(suffix='-2')
+    assert publish(root, fix, candidate(verdict='FIX')) is None
+    assert publish(root, admitted(suffix='-3'), candidate()) is None
+    assert gaps()
+    latest = admitted(suffix='-4')
+    assert publish(root, latest, candidate() + f'Supersedes: {fix["path"]}\n') is None
+    assert not gaps()
+    (root / latest['path']).write_bytes(b'changed')
+    with pytest.raises(gh.GhError, match='edited'):
+        gaps()
