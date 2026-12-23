@@ -343,10 +343,13 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
     if others := [row for row in earlier if row.get('agent') != payload.get('agent_id')]:
         return (f'{rel} held the {others[-1].get("verdict")} verdict another seat wrote; yours replaced it, and theirs still '
                 f'counts as recorded. Write yours to {free(path)} and end with its Verdict file: line.')
+    return _finish(root, payload, role, item, source, rel, body, lambda: free(path), sha=sha)
+def _finish(root, payload, role, item, source, rel, body, retry, publish=None, sha=None, canary=None):
+    canary = canary or ws.canary(root)
     parsed = verdict.parse(content := body.decode('utf-8', 'replace'), strict=True)
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
-                + f'\nWrite the corrected verdict to {free(path)} in this shape:\n' + verdict.format_guide())
+                + f'\nWrite the corrected verdict to {retry()} in this shape:\n' + verdict.format_guide())
     if item and parsed['item'] != item:
         return 'the verdict item differs from the gate launch'
     probes = re.search(r'^## Probes[ \t]*\r?$(.*?)(?=^##? |\Z)', content, re.M | re.S)
@@ -357,7 +360,9 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
         return f'you are {role}; your verdict must say Gate: {gate}.'
     seat = next((r['data'] for r in reversed(ws.rows(root, 'seat.started')) if r['data'].get('agent') == payload.get('agent_id')
                  and ws.owns(root, r)), {})
-    ws.record(root, 'attest', {**({'source': source} if source else {}), 'path': rel, 'sha256': sha, 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
+    if publish and (problem := publish(parsed, probes[1] if probes else '')):
+        return problem
+    ws.record(root, 'attest', {**({'source': source} if source else {}), 'path': rel, 'sha256': sha or hashlib.sha256(body).hexdigest(), 'gate': gate, 'item': parsed['item'], 'head': parsed['head'],
                                'pr': f'{parsed["repo"]}#{parsed["pr"]}' if parsed['pr'] else parsed['repo'], 'verdict': parsed['verdict'],
                                'confidence': parsed['confidence'], 'role': role, 'agent': payload.get('agent_id'),
                                'transcript': guards.mask(p, canary) if isinstance(p := payload.get('agent_transcript_path'), str) else None, 'model': seat.get('model', 'unrecorded'),
@@ -691,9 +696,10 @@ def _answers(root, kept):
             name, outcome = goal[1].upper(), {k.upper(): v[0] for k, v in view.goals(root).items()}.get(goal[1].upper(), '')  # the goal answered
             ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := bool(word)), 'question': question, 'answer': answer})
             notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if met else 'open; the plan pass offers it again once its date moves.'))
-        if question.lower().startswith('one-way:') and answer:
-            notes.append("WUWEI: record this one-way decision as an ADR (context, decision, consequences, the owner's answer) through the item's PR, "
-                         "where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
+        if question.strip().lower().startswith(('one-way:', 'trust:', 'infra:')) and answer:
+            notes.append("WUWEI: unless this is cheap to undo or an ADR already compares its options, record the decision as an ADR (context, decision, "
+                         "consequences, the owner's answer) through the item's PR. Name the options compared and keep what was measured apart from what was read. "
+                         "It goes where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
                          'When the answer re-confirms an existing ADR, amend that ADR instead of adding a file.')
     return notes
 REF = re.compile(r'(?:([\w.-]+/[\w.-]+))?#([0-9]+) at ([0-9a-f]{7,40})\b')

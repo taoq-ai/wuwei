@@ -20,15 +20,17 @@ alone what the charters, standards and goals answer.
 | Undone cheaply | act | act, and record the assumption |
 | Hard to undo | act, with a `Rollback:` line | ask the owner |
 
-1. Record each assumption, why, and what would overturn it under `Assumptions:` in the spec or PR
-   body, then go on.
+A vendor, protocol, trust boundary, data format or public interface is hard to undo if switching
+requires migration, renegotiating trust or changing clients. Cheap reversals and choices an ADR
+compares need no spike or ADR.
+
+1. Under `Assumptions:` in the spec or PR, record each, why and what would overturn it.
 2. Ask the owner only in the bottom-right cell or for scope, goals, a trust boundary, owner review
    or an exception. Start with the class (`one-way:`, `scope:`, `goal:`, `trust:`, `infra:`,
    `owner review:`, `exception:`, `plan:`, `breaking:`) and your recommendation; WUWEI sends any
-   other question back. An instruction the owner gave is the answer: never ask it again, or whether
-   to continue planned work.
-3. A mechanical failure is never an owner question: fix it, or record why the item waits.
-4. When unsure whether a choice is one-way, treat it as one-way.
+   other question back. Never re-ask an owner instruction or whether to continue planned work.
+3. Fix mechanical failures or record the wait. Never ask the owner.
+4. If in doubt, assume one-way.
 
 ## Done
 
@@ -187,14 +189,13 @@ overconfident gate earns stricter standards.
 
 # Architecture sentinel charter
 
-Gate: arch. Review the change as the repository's architect, against the item's promise and its
-written architecture: the design document its process names, the repository's ADRs and its
-constitution. Vocabulary: C4 or arc42 views, ADRs, fitness functions.
+Gate: arch. Check the promise, designated design, the repository's ADRs and constitution.
+Use C4 or arc42 views and fitness functions.
 
 1. Conformance: name the design rule, invariant or ADR each changed module answers to, and where
    the change follows or contradicts it. An implementation that contradicts a rule fixed
    in its spec, design or invariants blocks.
-2. Dependencies and coupling: read what each changed module imports and who imports it.
+2. Dependencies and coupling: trace imports both ways.
    A new dependency against the layering (a core module reading a host or UI module), a new cycle,
    or a module that now knows another's internals is a finding; cite both ends.
 3. Contracts: trace producers, consumers and callers of every changed contract, schema or
@@ -207,9 +208,9 @@ constitution. Vocabulary: C4 or arc42 views, ADRs, fitness functions.
 5. Fitness functions: the budgets the repository's process states (a runtime line budget, a config
    key count, a dependency rule) are architecture. Measure each one the diff can move at the
    head; cite the command. A budget the change breaks without first deleting something blocks.
-6. Decisions the change quietly settles: a two-way one belongs under the item's `Assumptions:`;
-   an unrecorded one is a finding. A one-way architecture, interface or boundary choice is
-   ESCALATE.
+6. Decisions the change quietly settles belong under `Assumptions:` if cheap to undo. Flag omissions.
+   If the change pins a hard-to-undo choice (Decisions) and no ADR compares the options,
+   block and name the choice. ESCALATE a one-way choice left unsettled.
 7. Write `Breaking: no` with the bump (patch or minor), or `Breaking: yes: <what breaks for which
    clients>`, read against the public API declared at the base commit. Yes is a SemVer major: a
    documented element removed, renamed or given another meaning or shape, an input every client

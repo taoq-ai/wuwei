@@ -57,8 +57,10 @@ The configured framework ranks the queue; never hand-order it.
 - `rice`: reach, impact (0.25, 0.5, 1, 2, 3), confidence (0.5, 0.8, 1.0) and effort in seat-days,
   each with one line of evidence.
 
-Red-team the plan: name the riskiest item in the queue and the cheapest way to learn early whether
-it works (a spike, a probe, a prototype), and rank that learning first.
+Name the riskiest item and rank its cheapest probe first.
+For a hard-to-undo choice without a comparison ADR (Decisions), rank a spike first.
+Name the choice in its title, require the ADR for completion and put the spike ID in the
+build candidate's `after` list.
 
 Write the candidates to `.wuwei/candidates.json`, a list of objects with `id`, `title`, `goal`,
 `repo`, `tier`, `domain`, `in_doubt`, `scores` (named as the framework names them: `value`, `time`, `risk`, `size`, or
