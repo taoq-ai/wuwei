@@ -1,0 +1,16 @@
+{"type":"step_start","sessionID":"s0","part":{"id":"p2","sessionID":"s0","messageID":"m1","type":"step-start"}}
+{"type":"tool_use","sessionID":"s0","part":{"partID":"p3","sessionID":"s0","messageID":"m1","type":"tool","id":"c4","tool":"shell","state":{"status":"completed","output":"output","metadata":{"metadata":{"status":"running","truncated":false,"shellID":"j5"}}}}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p6","sessionID":"s0","messageID":"m1","type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"s0","part":{"id":"p8","sessionID":"s0","messageID":"m7","type":"step-start"}}
+{"type":"text","sessionID":"s0","part":{"id":"p9","sessionID":"s0","messageID":"m7","type":"text","text":"waiting"}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p10","sessionID":"s0","messageID":"m7","type":"step-finish","reason":"stop"}}
+{"type":"background_wait","sessionID":"s0","jobs":[{"id":"j5","kind":"shell"}]}
+{"type":"step_start","sessionID":"s0","part":{"id":"p12","sessionID":"s0","messageID":"m11","type":"step-start"}}
+{"type":"tool_use","sessionID":"s0","part":{"partID":"p13","sessionID":"s0","messageID":"m11","type":"tool","id":"c14","tool":"shell","state":{"status":"completed","output":"output","metadata":{"metadata":{"status":"running","truncated":false,"shellID":"j15"}}}}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p16","sessionID":"s0","messageID":"m11","type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"s0","part":{"id":"p18","sessionID":"s0","messageID":"m17","type":"step-start"}}
+{"type":"text","sessionID":"s0","part":{"id":"p19","sessionID":"s0","messageID":"m17","type":"text","text":"waiting again"}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p20","sessionID":"s0","messageID":"m17","type":"step-finish","reason":"stop"}}
+{"type":"step_start","sessionID":"s0","part":{"id":"p22","sessionID":"s0","messageID":"m21","type":"step-start"}}
+{"type":"text","sessionID":"s0","part":{"id":"p23","sessionID":"s0","messageID":"m21","type":"text","text":"Verdict: PASS chain"}}
+{"type":"step_finish","sessionID":"s0","part":{"id":"p24","sessionID":"s0","messageID":"m21","type":"step-finish","reason":"stop"}}

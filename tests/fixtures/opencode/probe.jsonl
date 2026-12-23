@@ -1,0 +1,6 @@
+{"type": "step_start", "sessionID": "s", "part": {"type": "step-start", "sessionID": "s", "messageID": "probe", "id": "0"}}
+{"type": "tool_use", "sessionID": "s", "part": {"type": "tool", "sessionID": "s", "messageID": "probe", "id": "1", "tool": "shell", "partID": "p", "state": {"status": "completed", "metadata": {"metadata": {"status": "completed", "truncated": false, "exit": 1}}, "output": "probe failed"}}}
+{"type": "step_finish", "sessionID": "s", "part": {"type": "step-finish", "sessionID": "s", "messageID": "probe", "id": "2", "reason": "tool-calls"}}
+{"type": "step_start", "sessionID": "s", "part": {"type": "step-start", "sessionID": "s", "messageID": "answer", "id": "3"}}
+{"type": "text", "sessionID": "s", "part": {"type": "text", "sessionID": "s", "messageID": "answer", "id": "4", "text": "Done"}}
+{"type": "step_finish", "sessionID": "s", "part": {"type": "step-finish", "sessionID": "s", "messageID": "answer", "id": "5", "reason": "stop"}}
