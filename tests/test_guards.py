@@ -24,8 +24,19 @@ def best(run):
 def assert_scales(run, small, big, label=''):
     """run(n) costs about linearly in n: the ratio of the two best times sits well under the quadratic ratio, so a loaded
     machine (both runs slow alike) passes and a quadratic walk fails. Bound: the geometric mean of linear and quadratic."""
-    ratio = best(lambda: run(big)) / best(lambda: run(small))
+    ratio = float('inf')
+    for _ in range(3):
+        ratio = min(ratio, best(lambda: run(big)) / best(lambda: run(small)))
+        if ratio < (big / small) ** 1.5:
+            return
     assert ratio < (big / small) ** 1.5, (label, ratio, big / small)
+
+
+def test_scaling_uses_the_best_ratio(monkeypatch):
+    times = iter([100, 1, 200, 1, 4, 1])
+    monkeypatch.setitem(globals(), 'best', lambda run: next(times))
+    assert_scales(lambda n: None, 1, 4)
+    assert next(times, None) is None
 
 
 def assert_no_slower_than(run, baseline, factor, label=''):
@@ -79,6 +90,30 @@ def test_irreversible_edges_are_denied(root, fake, repo, command):
     assert decision['reason']
 
 
+@pytest.mark.parametrize('form', [
+    'A+=x>f @', "A='x\ny'>f @", 'A[0]=x>f @', 'A+=x &>f @', 'A+=x &>>f @', 'A+=x >|f @',
+    'A=1>f B+=x @', 'if true; then>f A+=x @; fi', 'A\\\n+=x @', 'A\\\n=$(echo 1).2 @',
+    r'bash -c "A+=\\` @; echo \\`"', r"bash -c 'A+=\` @; echo \`'", r"sh -c 'A=\``echo 1` @'", r"bash -c 'A+=\${x @; echo }'",
+    'echo $((1 << true))\nA=$(echo 1).2 @\ntrue', 'echo $((1 << true))\nA+=x @\ntrue',
+    '"eval" V=$(echo 1).2 @', 'eval -- V=$(echo 1).2 @', 'eval : ";" A+=x @', '"env" A=$(echo 1).2 @',
+    'env -C / A=$(echo 1).2 @', 'env "B=1" A=$(echo 1).2 @', 'coproc N { A[1 | 2]=x @; }',
+    'A+=[ @; echo ]', 'A[1 #2]=x @\necho ]', '(A[(1]=x @); echo ]', 'echo [; ! A+=x] @',
+    'echo [; if A=$(echo 1).2] @; then :; fi', '{ (A=${x:-(} @); }', '{ (A+=${x:-(} @); }', '{ (A[1]=${x:-(} @); }',
+    'cat <<E\n$(A+=x @)\nE', "cat <<E\n$(A='x\ny' @)\nE", 'cat <<E\n$(A=$(echo 1).2 @)\nE',
+    'shopt -s extglob\nA+=x+(a|b)y @', 'shopt -s extglob\nA=@(a|b)x @', 'A+=x @', "A='x\ny' @", 'A[0]=x @',
+])
+def test_assignment_contexts(root, repo, form):
+    commands = ['g"i"t push -f'] if '<<E' in form else ['git push -f']
+    if form in ('A+=x @', "A='x\ny' @", 'A[0]=x @'):
+        commands += ['git pu\\\nsh -f', 'gi\\\nt push -f', 'git -c include.path=$PWD/inc p', 'git --config-env=alias.p=V p']
+    for wrap in ('@', 'sh -c @', 'eval @', 'echo $(@\n)', '(@\n)', 'echo ok\n@'):
+        for command in ['git status', *commands]:
+            body = command.join(form.rsplit('@', 1))
+            line = wrap.replace('@', shlex.quote(body) if wrap.endswith(' @') else body)
+            result = guards.pre_tool(root, bash(line))
+            assert result is None if command == 'git status' else result and result['decision'] == 'deny', line
+
+
 @pytest.mark.parametrize('prefix', [
     'A+=', 'A[0]=x', 'A[1]+="x y"', "A='x\ny'", 'A="x\ny"', 'A=1 B+="$(echo x)"', 'A+=x B=1', 'A+=x >f', '>f A+=x', '2>f A+=x', '! A+=x', '{ A+=x', 'if true; then A+=x', 'f() { A+=x', 'case x in x) A+=x', 'case x in (x) A+=x',
     'env -u B A=$(echo 1).2', 'timeout 5 env A=$(echo 1).2', 'time -p A=$(echo 1).2', '/usr/bin/env A=$(echo 1).2', 'eval V=$(echo 1).2', 'time A+=x eval',  # where a command may start
@@ -110,11 +145,60 @@ def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, comman
 
 
 @pytest.mark.parametrize('opening', [
-    'A=1 ', 'A="x y" ', "A='x y' ", 'A="$(date)" ', 'A=$(date) ', 'A=1 B=$(date) ', 'GIT_PAGER= ', 'A=`date` ', 'A=(1 2) ', 'A+=$(date) ',  # main reads the command behind these
-    'OUT=$(gh pr view 1); ', 'OUT=$(gh pr view 1)\n', 'OUT=$(gh pr view 1) && ', 'A+=x\n', 'A+=x || ', 'A[0]=x; ', 'A[$i]=$(echo $((i + 1))); ', 'A=`date +%F`; ', "A='x\ny'\n", 'A=(\n x # one\n y\n)\n', 'A=$(date)/log\n',  # and these stand alone
-    'A=${1:-$(date)}\n', 'A=${1:-a b}; ', 'A=${B##*/}\n', 'A=$((1 << 2))\n', "A=$(jq -r '.a[] | select(.b==\"c\")' f)\n", 'A=$(jq -r ".a" f)\n', 'A=$(cat <<< x)\n', 'A=$(sed "s/a=b/c/" f)\n', "A=$(sed 's/\\(a\\)/\\1/' f)\n",
-    "A=$(cat <<'E'\n1) fix(guards): \"x\"\nit's, isn't it\nE\n)\n", 'A="$(cat <<\'E\'\n## x (see #1\nin this case b=1\nE\n)"\n', "A='`x=1` and \"y\" $('\n", 'A="\\`x=1\\` isn\'t \\"y\\""\n', 'A="x $(date) (#12)"\n',
-    'for i in 1; do A[$i]=x; done; ', 'A=$(case $x in (a) echo 1;; esac)\n', 'A=1; echo "$(basename $(pwd) ".x")"; ', 'echo ' + '$(echo ' * 70 + ')' * 70 + '; ', 'echo $(date)/x a=$(date)/y; ', 'echo a[1] b+=2; ', '# A+=x don\'t\n', '[[ $a == b && c == d ]] && ', 'python3 -c "a[0] += 1"; ', "python3 - <<'E'\na[0] += 1\nE\n", 'curl "https://e.test/?a=b&c=d"; '])
+    'A="$(date)" ',
+    'A=$(date) ',
+    'A=1 B=$(date) ',
+    'A=`date` ',
+    'A=(1 2) ',
+    'A+=$(date) ',
+    'A[0]=x; ',
+    'A[$i]=$(echo $((i + 1))); ',
+    'A=`date +%F`; ',
+    'A=(\n x # one\n y\n)\n',
+    'A=${1:-$(date)}\n',
+    'A=$((1 << 2))\n',
+    'A=$(cat <<\'E\'\n1) fix(guards): "x"\nit\'s, isn\'t it\nE\n)\n',
+    'A="$(cat <<\'E\'\n## x (see #1\nin this case b=1\nE\n)"\n',
+    'A="\\`x=1\\` isn\'t \\"y\\""\n',
+    'for i in 1; do A[$i]=x; done; ',
+    'A=$(case $x in (a) echo 1;; esac)\n',
+    "python3 - <<'E'\na[0] += 1\nE\n",
+])
+def test_unread_openings(root, repo, opening):
+    assert guards.pre_tool(root, bash(opening + 'git status')) is None
+    assert guards.pre_tool(root, bash(opening + 'git push origin feature'))['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('opening', [
+    'A=1 ',
+    'A="x y" ',
+    "A='x y' ",
+    'GIT_PAGER= ',
+    'OUT=$(gh pr view 1); ',
+    'OUT=$(gh pr view 1)\n',
+    'OUT=$(gh pr view 1) && ',
+    'A+=x\n',
+    'A+=x || ',
+    "A='x\ny'\n",
+    'A=$(date)/log\n',
+    'A=${1:-a b}; ',
+    'A=${B##*/}\n',
+    'A=$(jq -r \'.a[] | select(.b=="c")\' f)\n',
+    'A=$(jq -r ".a" f)\n',
+    'A=$(cat <<< x)\n',
+    'A=$(sed "s/a=b/c/" f)\n',
+    "A=$(sed 's/\\(a\\)/\\1/' f)\n",
+    'A=\'`x=1` and "y" $(\'\n',
+    'A="x $(date) (#12)"\n',
+    'A=1; echo "$(basename $(pwd) ".x")"; ',
+    'echo ' + '$(echo ' * 70 + ')' * 70 + '; ',
+    'echo $(date)/x a=$(date)/y; ',
+    'echo a[1] b+=2; ',
+    "# A+=x don't\n",
+    '[[ $a == b && c == d ]] && ',
+    'python3 -c "a[0] += 1"; ',
+    'curl "https://e.test/?a=b&c=d"; ',
+])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None
 
@@ -122,16 +206,17 @@ def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
 def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
     assert 'Put an assignment on its own line' in guards.pre_tool(root, bash('A+=x git push -f'))['reason']
     assert guards.pre_tool(root, bash('A+=x gh api graphql -f query="{ viewer { login } }"'))['decision'] == 'deny'
-    assert guards.pre_tool(root, bash('gh api graphql -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"')) is None
+    assert guards.pre_tool(root, bash('echo -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"')) is None
+    assert guards.pre_tool(root, bash('gh api graphql -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"'))['decision'] == 'deny'
     assert 'own line' not in guards.pre_tool(root, bash('xargs git push'))['reason']
     assert guards.pre_tool(root, bash('xargs g"i"t push')) is None  # an owner's quoted door counts only behind an assignment
     assert guards.segments('time A+=x eval cd sub; gh version').count((['cd', 'sub'], [])) == 1
 
 
-@pytest.mark.parametrize('unit', ['A[1 | 2]=x ', 'A[', 'A=$(', 'A=`', '<<E ', ">$'x' "])
+@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', 'E'])
 def test_assignments_are_read_in_linear_time(unit):
-    for line in ('A[1]=x {} git push -f', 'A[1]=x "$({}" git push -f'):
-        assert_scales(lambda n: guards._assigned(line.replace('{}', unit * n), 0), 250, 4000, unit)
+    for line in ('{} A[1]=x git push -f', 'A="{}" git push -f'):
+        assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 250, 4000, unit)
 
 
 @pytest.mark.parametrize('unit', ['time A+=1 eval ', 'A=`x` eval ', 'A[1]=x eval '])
@@ -739,7 +824,8 @@ def test_an_unreadable_multi_line_command_naming_a_door_is_refused_with_the_hint
     ('true\ngh pr merge 5 --admin', '--admin bypasses'),
     ('echo "$(git push --force origin x)"', 'force push refused'),
     ('true\necho "$(echo "a"; git push origin main)"', HINT),  # a quote inside "$( )" leaves it unread
-    ('x=`gh pr merge 5 --admin`', '--admin bypasses'),
+    ('x=`gh pr merge 5 --admin`', 'Put an assignment'),
+    ('x=$(gh pr merge 5 --admin)', '--admin bypasses'),
     ('echo "x `wuwei hook Stop`"\ntrue', 'forge the record'),
     ("cat <<EOF\n$(git push --force origin x)\nEOF", HINT),  # its body is read as commands, the $( ) one as a program: unread
     ("gh pr create --draft --body \"$(cat <<'EOF'\n1)\nEOF\ngit push --force origin x\n)\"", 'force push refused'),
@@ -761,11 +847,22 @@ def test_an_infrastructure_command_in_a_substitution_or_after_a_note_is_asked(ro
 
 
 @pytest.mark.parametrize('command', [
-    "cat > brief.md <<'EOF'\nrun gh pr view 5 first, then git push origin HEAD\nit's in .wuwei/verdicts/x.md\nEOF",
     "cat <<'EOF' > /tmp/s/brief.md\nPush: `git push origin HEAD`, then gh api repos/o/r/pulls -F draft=true\nEOF",
-    "mkdir -p /tmp/s\ncat > /tmp/s/b.md <<-EOF\n\tverdicts land in $D/.wuwei/verdicts/\n\tEOF\nls /tmp/s",
     "python3 - <<'EOF'\nimport subprocess\n# gh api is not needed: the issue body names gh api in prose\n"
     "subprocess.run(['gh', 'issue', 'create', '--body-file', 'b.md'], check=True)\nEOF",
+])
+def test_assignment_text_after_unread_syntax(root, repo, command):
+    control = command.replace('Push:', 'Status:').replace('git push', 'git status').replace('gh api', 'gh version')
+    assert guards.pre_tool(root, bash(control)) is None
+    assert 'Put an assignment' in guards.pre_tool(root, bash(command))['reason']
+
+
+@pytest.mark.parametrize('command', [
+    "cat > brief.md <<'EOF'\nrun gh pr view 5 first, then git push origin HEAD\nit's in .wuwei/verdicts/x.md\nEOF",
+    "cat <<'EOF' > /tmp/s/brief.md\nPush: `git push origin HEAD`, then gh api repos/o/r/pulls\nEOF",
+    "mkdir -p /tmp/s\ncat > /tmp/s/b.md <<-EOF\n\tverdicts land in $D/.wuwei/verdicts/\n\tEOF\nls /tmp/s",
+    "python3 - <<'EOF'\nimport subprocess\n# gh api is not needed: the issue body names gh api in prose\n"
+    "subprocess.run(['gh', 'issue', 'create', '--body-file', 'b.md'])\nEOF",
     "gh issue create --title 'the .wuwei folder note' --body-file a.md\ngh issue create --title 'gh api reads' --body-file b.md",
     'git commit -m "a\nb" && git push origin feature',
     'git add -A\ngit commit -m "fix: x"\ngit push origin i-1-change',

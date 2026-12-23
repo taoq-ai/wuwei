@@ -160,7 +160,7 @@ EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executa
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
 SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
-def heredocs(command, deep=False):
+def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
     out, i, depth, pending, lost, word, subs, brace, case = [], 0, 0, [], False, False, [], 0, False
@@ -168,7 +168,7 @@ def heredocs(command, deep=False):
         if command[i] == '#' and not word and not brace:  # a comment starts a word: not after \x, inside ${ }, or after $( )'s )
             i = command.find('\n', i) % (len(command) + 1)
             continue
-        if (deep or not depth) and not lost and (m := HEREDOC.match(command, i)):
+        if not depth and not lost and (m := HEREDOC.match(command, i)):
             pending.append((len(out), m[1], ''.join(d for d in m.groups()[1:] if d is not None), not re.search(r'''['"\\]''', m[0])))
         else:
             m, t = SHELL_TEXT.match(command, i), command[i - 1:i]
@@ -179,10 +179,10 @@ def heredocs(command, deep=False):
             word = (case or (subs.pop() if subs else False)) if m[0] == ')' else word if m[0] == '\\\n' else m[0][0] == '\\' or m[0][-1] not in ' \t\n;&|()<>'
         out.append(m[0])
         i = m.end()
-        if m[0] == '\n' and (deep or not depth):  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks unless deep
+        if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
             for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
                 end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
-                if not end or deep and re.search('''['"]''', QUOTED.sub('', command[i:end.start()])) or expands and not deep and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
+                if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
                     lost = True  # WUWEI reads the rest as commands
                     break
                 out[slot], i = '<<< ' + shlex.quote(command[i:end.start()].removesuffix('\n')), end.end()
@@ -190,49 +190,49 @@ def heredocs(command, deep=False):
     return ''.join(out)
 
 OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
-SHAPE = re.compile(r'''(?:^|[\s;&|()`{'"])[A-Za-z_]\w*(?:\[|\+?=)''')
-QUOTED = re.compile(r'''(?:\\?\$)?'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]''')
-WORD = r'[^ \t\n;&|()<>`\x03]'
-VALUE = rf'[A-Za-z_]\w*\x04?\+?=(?:(?!\$[{{[(]){WORD})*+'
-FRONT = (rf'(?:(?:[0-9]*|\{{\w+\}})[<>]+[&|]?[ \t]*{WORD}*+|(?:{OPENS}|eval|(?:(?!{WORD}*=){WORD}*/)?(?:{"|".join(WRAPPERS)})(?:[ \t]+(?:-{WORD}*(?:[ \t]+\w+)?|[0-9.]+\w?)(?=[ \t]))*|'
-         rf'(?!\w+[+\x04]|{WORD}*[\x01\x02]){VALUE}|{VALUE}(?<=\x01))(?=[ \t]))[ \t]*')  # what may stand in front of a command and is read right
-HIDES = re.compile(rf'(?:^|[\n;&|()`\x03])[ \t]*(?:{FRONT})*+(?:[A-Za-z_]\w*(?:[\[\x03]|\x04\])|{VALUE}(?:[\x03`]|[$<>]?\(|\$[{{[]|'
-                   rf'[ \t]+(?:(?:[<>]+&?[ \t]*{WORD}+|{VALUE})[ \t]*)*+[^ \t\n;&|)<>]))')  # an assignment with no sure end, or one kept as a word before a command
+SHAPE = re.compile(r'(?<!\w)[A-Za-z_]\w*+(?:\[|\+?=)')
+VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
+TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}-]++|\\[^\n]""")
+DOUBLE = re.compile(rf'[^"\\`$]++|{VAR}|\$\((?!\()|"')
+ALONE = re.compile(r'[ \t]*+(?:\n|;|&&|\|\||\))')
+DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
 
-def _assigned(text, depth):
-    r"""Whether a command follows an assignment that shlex and _unwrap read as something else, or whose end is not sure. Each pass reads the
-    innermost groups and leaves a mark: \1 a $( ) or a=( ), \2 one that shlex splits, \3 one whose end is not sure, \4 an index."""
-    found = []
-    def quoted(m):
-        if m[0][0] == '\\' and m[0][-1] != "'":
-            return m[0][1] if depth and m[0][1] in '$`' else '_' * (m[0] != '\\\n')
-        text = re.sub(r'\\(?=[$`])|\\[\s\S]' if depth else r'\\[\s\S]', '', m[0])  # a ".." body keeps the \ its shell drops
-        doc = re.match(r'''(?:(?!<<)[\s\S])*+<<-?[ \t]*['"]?([A-Za-z_]\w*)[^\n]*\n(?:[\s\S]*\n)?\1\n\s*\)''', text)  # its text ends nothing
-        text = text[:text.find('<<')].rpartition('$(')[0] + text[doc.end():] if doc else text
-        if m[0][0] == '"' and ('`' in text and (text.count('`') % 2 or '\\' in m[0]) or '${' in text and text.count('{') != text.count('}') or '$(' in text and (
-                text.count('(') != text.count(')') or re.search(r'(?<!<)<<-?\s*[^\s0-9<-]|\bcase\s+\S+\s+in\b', text) or re.search(r'[\s;&|(]#', text[:text.rfind('\n') + 1]))):  # a quote in it ended shlex's word
-            found.append(depth or SHAPE.search(m[0]))
-            return '\3'
-        return '\3' if m[0][0] in '$\\' else '\2' if '\n' in m[0] else '_'
-    def group(m):
-        found.append(HIDES.search(m[0]) or m[0][0] == '[' and re.search(r'[\n;&|][ \t]*[A-Za-z_]\w*[\x04+=[]', m[0]))  # x[ is no index
-        if '\3' in m[0] or m[0][-1] in ')`' and ('${' in m[0] or m[0].count('[') > m[0].count(']') or re.search(
-                r'[\s;&|(]#|(?<!<)<<-?\s*[^\s0-9<-]', m[0]) or re.search(r'\bcase\s+\S+\s+in\b', m[0].rpartition('esac')[2])):
-            return '\3'
-        return ';' if m[0][0] == '(' and m.string[m.start() - 1:m.start()] != '=' else '\1' if m[0][-1] == ')' else '\4' if m[0][0] == '[' else '\2' if re.search(r'[\s;&|<>\1\2]', m[0]) else '_'
-    text = QUOTED.sub(quoted, heredocs(re.sub('[\1-\4]', '_', text), True))
-    for _ in range(64):  # nested deeper: not read
-        before, text = text, re.sub(r'[$<>]?\([^()`]*\)|`[^()`]*`', group, re.sub(r'\$\{[^{}()`]*\}|\$?\[[^][()`]*\]', group, text))
-        if text == before:
-            return any(found) or bool(HIDES.search(text))
-    return True
+def unread_assignment(text):
+    """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
+    text, stack, i, start, head, quoted, odd = text.replace('\\\n', '') + '\n', [], 0, None, None, False, False
+    while i < len(text):
+        if start is None and text[i] == '#':
+            i = text.index('\n', i)
+        if not (m := (DOUBLE if quoted else TOKEN).match(text, i)) or (t := m[0]) == '(' and not quoted and (start is not None or head is not None):
+            break
+        if quoted or t[0] not in ' \t\n;&|()<>':
+            start, quoted = i if start is None else start, quoted ^ (t == '"')
+            odd |= '\n' in t or t.startswith('\\') or t.startswith('${') and ' ' in t or bool(stack and t[0] in "'\"")
+        elif start is not None:
+            if head not in DATA and (a := SHAPE.match(text, start)):
+                if a[0].endswith('[') or (odd or a[0].endswith('+=')) and not ALONE.match(text, i):
+                    return True
+            elif head is None and not re.fullmatch(OPENS, word := '' if odd else text[start:i]):
+                if (head := word) in ('case', '[['):
+                    break
+            start, odd = None, False
+        if t == '$(' or not quoted and t == '(':
+            stack.append((start, head, quoted))
+            start, head, quoted, odd = None, None, False, False
+        elif not quoted and t == ')':
+            if not stack:
+                break
+            (start, head, quoted), odd = stack.pop(), True
+        elif not quoted and (t in CONTROL or t == '\n' or t in REDIRECTS):
+            head = (head or '') if t in REDIRECTS else None
+        i = m.end()
+    return bool(SHAPE.search(text, next((s for s, *_ in stack if s is not None), i if start is None else start)))
 
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
     if depth > 64:  # eval or sh -c nested 65 deep: bash() refuses it, rather than reading it slowly or overflowing Python's stack
         raise RecursionError('nested too deep')
-    command = heredocs(command)
-    cut = [UNREAD] + [ASSIGNED] * bool(SHAPE.search(command))  # what a text that ends too early leaves
+    assigned, command = unread_assignment(command), heredocs(command)
     if stdout:  # Advice reads non-stdout redirects as inputs in each shell body.
         command = re.sub(r"""'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|(?<![^\s;&|()<>])((?!1>)[0-9]+>(?:[>&|])?|(?:1)?>&(?=[0-9-]))""",
                          lambda m: '<' if m[2] else m[0], command)
@@ -247,7 +247,7 @@ def segments(command, depth=0, stdout=False):
         # '' keeps the last pair: zip stops at its shortest list, so without it `x >` reads as clean (8,400 of 82,944 probes change)
         glued = any(a in REDIRECTS and (b in REDIRECTS and c != '(' or b in CONTROL - {'('})
                     for a, b, c in zip(tokens, tokens[1:], tokens[2:] + ['']))
-        out = [UNREAD] * (dollar or glued) + [ASSIGNED] * (len(cut) > 1 and _assigned(command, depth))
+        out = [UNREAD] * (dollar or glued) + [ASSIGNED] * assigned
         for token in tokens:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
             if token in CONTROL:  # <( ;> &&( |& ); split into the operators sh reads
                 out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
@@ -257,12 +257,11 @@ def segments(command, depth=0, stdout=False):
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
                 t[t.find('$(') + 2:t.rfind(')')] if t.rfind(')') > t.find('$(') else None] * ('$(' in t) if t[:1] == '"' else []
-            out += cut[1:] * (m[0][:1] == '`' and '\\' in m[0])  # sh drops a \ in `..` before it reads it
             for s in subs:  # from the first $( to the last ): an over-read, never an under-read
-                out += n if s is not None and (n := segments(s, depth + 1, stdout)) is not None else cut
+                out += n if s is not None and (n := segments(s, depth + 1, stdout)) is not None else [UNREAD]
         return out
     except ValueError:
-        return cut if cut[1:] else None
+        return [ASSIGNED] if assigned else None
 
 def _unwrap(tokens, depth, stdout):
     argv, targets, fed, i = [], [], [], 0
@@ -707,11 +706,11 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    opencode = ws.caller()[0] == 'opencode'
-    own, text = OWNED * seat, command + ' ' + unquoted(command) * ((assigned := ASSIGNED in (parts or ())) or seat)  # a seat's text, or one that may hide a command, unquoted and decoded too
-    doors = DOOR_WORDS + SEAT_WORDS * seat
+    raw = command.replace('\\\n', '') if (assigned := ASSIGNED in (parts or ())) else command
+    own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat)
+    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\binclude\w*+\.|--config-env|GIT_CONFIG\w*'),) * assigned
     doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
-    doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * opencode
+    doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * (opencode := ws.caller()[0] == 'opencode')
     if (parts is None or UNREAD in parts or assigned or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in doors if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
