@@ -55,13 +55,13 @@ def test_receive_requires_bound_old_tip(job, origin, window, change, compete):
     assert out.strip() == ('' if compete else job.tip)
 
 
-@pytest.mark.parametrize('sig', [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize('sig', ['SIGTERM', 'SIGHUP'])  # Windows has no SIGHUP, and collection reads this line there
 def test_interrupted_push(job, origin, monkeypatch, sig):
     scratch = job.root / 'scratch'
     scratch.mkdir()
     monkeypatch.setenv('TMPDIR', str(scratch))
     with paused_push(job, origin, 'advertised', ZERO) as (proc, _):
-        proc.send_signal(sig)
+        proc.send_signal(getattr(signal, sig))
         out, err = proc.communicate(timeout=10)
         assert proc.returncode == 1 and not out and 'inspect destination' in err
         assert state(origin) == {'refs/heads/trunk': job.base}
