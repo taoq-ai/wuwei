@@ -78,6 +78,16 @@ def test_irreversible_edges_are_denied(root, fake, repo, command):
     assert decision['reason']
 
 
+@pytest.mark.parametrize('prefix', ['A+=', 'A[0]=x', 'A[1]+="x y"', "A='x\ny'", 'A=1 B+="$(echo x)"'])
+@pytest.mark.parametrize('form', ['{}', 'sh -c {}', 'eval {}', 'echo $({})'])
+def test_assignment_prefix_preserves_the_command(root, fake, repo, prefix, form):
+    fake.prs['42'] = make_pr()
+    for command in ('git push -f', 'gh pr merge 42 --admin', 'gh api -X PUT repos/o/r/branches/main/protection', 'git status'):
+        body = f'{prefix} {command}'
+        wrapped = form.format(shlex.quote(body) if form in ('sh -c {}', 'eval {}') else body)
+        assert guards.pre_tool(root, bash(wrapped)) == guards.pre_tool(root, bash(command))
+
+
 @pytest.mark.parametrize('command, decision', [
     ('git.exe push --force origin i-1-change', 'deny'), ('GIT push origin main', 'deny'), ('Git.EXE push origin main', 'deny'),
     ("'C:\\Program Files\\Git\\cmd\\git.exe' push origin main", 'deny'), ('/c/Program\\ Files/Git/cmd/git.exe push -f', 'deny'),

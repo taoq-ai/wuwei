@@ -203,7 +203,7 @@ def _unwrap(tokens, depth, stdout):
         else:
             argv.append(tokens[i])
         i += 1
-    while argv and re.fullmatch(r'[A-Za-z_]\w*=.*|do|then|else|elif|if|while|until|!|\{', argv[0]):  # a body opens
+    while argv and re.fullmatch(r'[A-Za-z_]\w*(?:\[.+\])?\+?=.*|do|then|else|elif|if|while|until|!|\{', argv[0], re.DOTALL):  # a body opens
         argv = argv[1:]
     if full := argv and progname(argv[0]) in WRAPPERS and argv:  # a wrapper's options hide nothing: the command is the first program read
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
