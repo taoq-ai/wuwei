@@ -958,3 +958,13 @@ def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
     sync.push(a)
     identity = [git(a, 'config', key) for key in ('user.name', 'user.email')]
     assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
+
+
+def test_settings_sync_preserves_config(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    config = 'allow = ["repo-settings"]\n[merge]\nowner_paths = ["docs/𐐀/*"]\nnever_auto_paths = ["ops/*"]\n'
+    (a / ws.DIR / 'config.toml').write_text(config, encoding='utf-8')
+    assert sync.push(a).startswith('pushed')
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b
+    assert (b / ws.DIR / 'config.toml').read_text(encoding='utf-8') == config
