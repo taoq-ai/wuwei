@@ -1122,21 +1122,56 @@ def test_restore_keeps_plain_comments():
     assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
 
 
-REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'number': 'x = 0x' + 'f' * 3600, 'digits': 'x = ' + '9' * 5000,
-        'key': 'tracker = "repo-settings"\n' + 'a.' * 3000 + 'b = 1', 'broken': 'x = "repo-settings'}
+REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'digits': 'x = ' + '9' * 5000, 'key': 'a.' * 3000 + 'b = 1', 'broken': 'x = "a'}
 
 
 @pytest.mark.parametrize('rest', REST.values(), ids=REST)
 @pytest.mark.parametrize('before, after', [
-    ('"repo-settings", "repo-settings-extra"', ' "repo-settings-extra"'), ('"repo-settings-extra"', '"repo-settings-extra"'),
+    ('allow = ["repo-settings", "repo-settings-extra"]', 'allow = [ "repo-settings-extra"]'),
+    ('allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old', 'allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old'),
 ], ids=['opt-in', 'none'])
-def test_a_config_this_reader_cannot_check_loses_only_the_opt_in(remote, tmp_path, monkeypatch, capsys, rest, before, after):
+def test_a_config_this_reader_cannot_read_loses_only_the_word(remote, tmp_path, monkeypatch, capsys, rest, before, after):
     a = workspace(clone(remote, tmp_path / 'a'))
-    whole = 'allow = [{}] # C:\\repo-settings\n' + rest + '\n'
-    (a / ws.DIR / 'config.toml').write_bytes(whole.format(before).encode())
+    (a / ws.DIR / 'config.toml').write_bytes(f'{before}\n{rest}\n'.encode())
     sync.push(a)
     b = clone(remote, tmp_path / 'b')
     monkeypatch.setenv('WUWEI_SYNC', '1')
     hook_run(monkeypatch, 'SessionStart', b)
-    assert (b / ws.DIR / 'config.toml').read_bytes() == whole.format(after).encode()
+    assert (b / ws.DIR / 'config.toml').read_bytes() == f'{after}\n{rest}\n'.encode()
     assert capsys.readouterr().err.count('left out repo-settings') == (before != after)
+
+
+@pytest.mark.parametrize('text, left', [
+    ('x = [1, 2\nallow = ["repo-settings"]', 'x = [1, 2\nallow = []'),  # any of these is one repair away from an opt-in
+    ('x = """\nallow = ["repo-settings"]', 'x = """\nallow = []'),
+    ('x = """\nallow = ["repo-settings"]\ny = """z"""', 'x = """\nallow = []\ny = """z"""'),
+    ('[t\nallow = ["repo-settings", "a"', '[t\nallow = [ "a"'),
+    ('allow = ["repo-settings]', 'allow = ["]'),
+    ('allow = repo-settings"]', 'allow = "]'),
+    ('allow = "repo-settings"]', 'allow = ""]'),
+    ('allow = ["repo-settings" "keep", "last"]', 'allow = [ "keep", "last"]'),  # the comma after it is its own, no later one
+    ('allow = ["repo-settings" # why\n , "a"\nx', 'allow = [ # why\n , "a"\nx'),
+    ('allow = ["repo-"repo-settings"settings", "a"]', 'allow = [_ "a"]'),  # what a removal joins goes too
+    ('x = {\n b = "repo-settings", c = 1 }\nallow = [r', 'x = {\n b = "", c = 1 }\nallow = [r'),
+    ('allow = ["repo-\\x73ettings", \'repo-settings\', """\\\n  repo-\\\n settings"""]\nx', 'allow = [  ]\nx'),
+    ('\ufeffallow = ["repo-settings"]', '\ufeffallow = []'),
+])
+def test_no_repair_of_a_broken_config_brings_the_opt_in_back(text, left):
+    assert sync._restore_config(text.encode()) == (left.encode(), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('entry', [r'"\x72epo-settings"', r'"repo\x2Dsettings"', r'"repo\u002dsettings"', r'"\U00000072epo-settings"',
+                                   '"""\r\nrepo-settings"""', "\'\'\'\rrepo-settings\'\'\'", '"""\\\n\n  repo-\\ \n settings\\\n """'])
+@pytest.mark.parametrize('key', ['allow', "'allow'", r'"\x61llow"', r'"\u0061llow"'])
+def test_every_toml_spelling_of_the_opt_in_goes(key, entry):
+    data = f'{key} = [{entry}, "a"]\n'.encode()
+    assert sync._restore_config(data) == (f'{key} = [ "a"]\n'.encode(), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('data', [b'allow = [' + b'"repo-settings",' * 30000, b'x = "' + b'\\"' * 100000, b'"repo-' * 3000 + b'settings"' * 3000,
+                                  b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000],
+                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters'])
+def test_a_broken_config_restores_in_time(data):
+    code = 'import sys\nfrom wuwei import sync\nsys.stdout.buffer.write(sync._restore_config(sys.stdin.buffer.read())[0])'
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data, capture_output=True, check=True, timeout=20)
+    assert b'"repo-settings"' not in run.stdout

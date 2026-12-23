@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
+import errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -72,16 +72,25 @@ def _digests(found):
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
 TOML = re.compile(r"""#[^\r\n]*|"{3}(?:\\[\s\S]|[^\\])*?"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[][{},=\r\n]""")
-def _parsed(toml):  # with the newlines read_text gives every other reader
-    with contextlib.suppress(ValueError, RecursionError):
-        return tomllib.loads(re.sub('\r\n?', '\n', toml))
+def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
+    join = r'(?:\\[ \t]*(?:\r\n?|\n)\s*+)*+'  # a line that ends in a backslash goes on
+    text = join.join(rf'(?:{re.escape(c)}|\\(?:x|u00|U000000)(?i:{ord(c):02x}))' for c in word)
+    return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
+WORD, ENTRY = _spelled('repo-settings')
+KEY = rf'[ \t]*(?:allow|{_spelled("allow")[1]})[ \t]*'
+ANY = re.compile(rf'(=\s*+){ENTRY}|{ENTRY}(?:[ \t]*+,)?|(?<![\w-]){WORD}(?![\w-])')
 def _restore_config(data):
     """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
-    It reads tokens, so no depth or number stops it, and every byte outside that list stays."""
+    In a file this Python cannot read no list is certain, and a later repair would bring the word back: there it goes everywhere."""
     text, out, i, line, key, depth, ours, gone = data.decode('utf-8', 'surrogateescape'), [], 0, 0, None, 0, False, False
+    try:
+        tomllib.loads(re.sub('\r\n?', '\n', text))  # with the newlines read_text gives every other reader
+    except (ValueError, RecursionError, MemoryError):
+        kept = ANY.sub('_', ANY.sub(lambda m: m[1] + '""' if m[1] else '', text))  # the second time for what a removal joined
+        return kept.encode('utf-8', 'surrogateescape'), '; left out repo-settings' * (kept != text)
     for m in TOML.finditer(text):
         t, drop = m[0], False
-        if depth == 1 and ours and (t[0] in '"\'' and _parsed('x=' + t) == {'x': 'repo-settings'} or t == ',' and gone):  # its comma goes too
+        if depth == 1 and ours and (re.fullmatch(ENTRY, t) or t == ',' and gone):  # its comma goes too
             drop, gone = True, t != ','
         elif not depth and t in '\r\n':
             line, key = m.end(), None
@@ -90,7 +99,7 @@ def _restore_config(data):
         elif not depth and t in '[{':
             if key is None:  # a table: no top-level key follows
                 break
-            ours, gone = t == '[' and _parsed(key + '=0') == {'allow': 0}, False
+            ours, gone = t == '[' and bool(re.fullmatch(KEY, key)), False
         depth += (t in '[{') - (t in ']}')
         if drop:
             out.append(text[i:m.start()])

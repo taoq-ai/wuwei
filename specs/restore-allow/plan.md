@@ -1,5 +1,5 @@
 # Plan
 
-Read the branch file token by token and take every `repo-settings` entry out of the top-level `allow` list, with its comma. Every byte outside that list stays, so no setting has to be written again. Reading tokens has no depth or number limit, so a config that one reader cannot parse is handled like any other. Keep the fetched digest for the existing push comparison.
+If this Python parses the branch file, read it token by token and take every `repo-settings` entry out of the top-level `allow` list, with its comma. Every byte outside that list stays, so no setting has to be written again. If it cannot parse the file, take the word out everywhere, in any TOML spelling, and run once more for a word that the first removal joined. Keep the fetched digest for the existing push comparison.
 
-Assumptions: The entry also leaves a file that no reader can parse, since a later repair would bring it back. The rest of such a file stays for the existing diagnostic. Revisit if the config stops being TOML.
+Assumptions: A file this Python cannot parse may be read by a newer one, or repaired by hand later, and either would bring the entry back. Losing the word in a comment or another key of such a file is the smaller harm. Revisit if the config stops being TOML.

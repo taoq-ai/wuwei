@@ -373,7 +373,7 @@ Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode 
 can ask. Omit the body or pass one JSON object with `--input file.json`.
 The prompt shows the method, endpoint and complete JSON body with ASCII escapes.
 Unreadable or oversize bodies, duplicate keys, numbers that are not whole and detected leaks stay refused.
-A restored config leaves out `repo-settings`. No answer is reused.
+A restored config leaves out `repo-settings`. If this Python cannot parse the config, the word goes wherever it stands. No answer is reused.
 
 Infrastructure writes to terraform, tofu, pulumi, kubectl and helm also ask through the harness.
 
