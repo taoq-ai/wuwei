@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.13.0](https://github.com/taoq-ai/wuwei/compare/v5.12.1...v5.13.0) (2026-12-23)
+
+
+### Features
+
+* **box:** a tested reference box for one Linux host ([#1401](https://github.com/taoq-ai/wuwei/issues/1401)) ([bbb5e34](https://github.com/taoq-ai/wuwei/commit/bbb5e3457d1a6bccc2a7a48a55b031efdbd4b27b))
+* **evidence:** attest boxed gate verdicts from planner admission ([#1407](https://github.com/taoq-ai/wuwei/issues/1407)) ([37ac17b](https://github.com/taoq-ai/wuwei/commit/37ac17be15e1293b39c0ec66c77b43e4c7482bfe))
+* **guards:** let the owner approve repository settings writes in the session ([#1405](https://github.com/taoq-ai/wuwei/issues/1405)) ([01eaf82](https://github.com/taoq-ai/wuwei/commit/01eaf820fc71a5f37c25a302c75cf9dbb59477c2))
+* **guards:** refuse AI credit lines and agent sign-offs ([#1400](https://github.com/taoq-ai/wuwei/issues/1400)) ([c0ab199](https://github.com/taoq-ai/wuwei/commit/c0ab1991af78b14e9765273c2fd4b413f33991f3))
+* **hooks:** scope planner sessions by host and reject malformed Bash commands ([#1398](https://github.com/taoq-ai/wuwei/issues/1398)) ([28cb136](https://github.com/taoq-ai/wuwei/commit/28cb1361024b7964a8f89ed2eb42bf88087f8c62))
+* require a comparison ADR before building on a hard-to-undo choice ([#1410](https://github.com/taoq-ai/wuwei/issues/1410)) ([9b23fee](https://github.com/taoq-ai/wuwei/commit/9b23fee749ecf6489d7730ec128d2ab771cd692d))
+* **seat:** render fixed OpenCode profiles from reviewed charters ([#1406](https://github.com/taoq-ai/wuwei/issues/1406)) ([e9f8528](https://github.com/taoq-ai/wuwei/commit/e9f85283f76edfd982c43ea3f8f1e511144df83b))
+* **seat:** verify the final OpenCode answer against the host digest ([#1404](https://github.com/taoq-ai/wuwei/issues/1404)) ([761d857](https://github.com/taoq-ai/wuwei/commit/761d857eb9d027f1f49105aafbf8069d030700d1))
+
+
+### Bug Fixes
+
+* hold ready and merge when a PR names a plan item twice ([#1408](https://github.com/taoq-ai/wuwei/issues/1408)) ([37dc1bb](https://github.com/taoq-ai/wuwei/commit/37dc1bbb869e3f8005325ba7b4c43436d57536d9))
+
 ## [5.12.1](https://github.com/taoq-ai/wuwei/compare/v5.12.0...v5.12.1) (2026-12-22)
 
 

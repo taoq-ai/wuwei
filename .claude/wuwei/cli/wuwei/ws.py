@@ -70,20 +70,40 @@ def atomic_write(path, text, root=None):  # every folder below root and the file
         root, _ = path.parent, path.parent.mkdir(parents=True, exist_ok=True)
     if os.mkdir not in os.supports_dir_fd:
         return _write_by_name(path, text, Path(root))
-    fd, temp = os.open(root, os.O_RDONLY | os.O_DIRECTORY), f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp'  # threads share a pid (#1121)
+    temp = f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp'  # threads share a pid (#1121)
+    with _parent(root, path) as fd:
+        with contextlib.suppress(FileNotFoundError):  # a link planted at the temporary name is removed, never written through
+            os.unlink(temp, dir_fd=fd)
+        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'wb') as out:
+            out.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+        os.replace(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+@contextlib.contextmanager
+def _parent(root, path, exclusive=False):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | (os.O_NOFOLLOW if exclusive else 0))
     try:
         for part in path.parent.relative_to(root).parts:
             with contextlib.suppress(FileExistsError):
                 os.mkdir(part, dir_fd=fd)
             fd, up = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
             os.close(up)
-        with contextlib.suppress(FileNotFoundError):  # a link planted at the temporary name is removed, never written through
-            os.unlink(temp, dir_fd=fd)
-        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'wb') as out:
-            out.write(text if isinstance(text, bytes) else text.encode('utf-8'))
-        os.replace(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+        yield fd
     finally:
         os.close(fd)
+
+def publish(root, path, body, prior):
+    if os.mkdir not in os.supports_dir_fd or '..' in path.relative_to(root).parts:
+        raise OSError('descriptor walk unavailable')
+    with _parent(root, path, True) as fd:
+        if prior and not prior.issubset(os.listdir(fd)):
+            raise ValueError('skipped verdict suffix')
+        with open(os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd), 'wb') as out:
+            created = os.fstat(out.fileno())
+            if os.write(out.fileno(), body) != len(body):
+                raise OSError('short write')
+    with _parent(root, path, True) as fd:
+        with open(os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), 'rb') as saved:
+            if not os.path.samestat(created, os.fstat(saved.fileno())) or saved.read(len(body) + 1) != body:
+                raise OSError('changed verdict')
 
 def _write_by_name(path, text, root):  # Windows has no dir_fd: each folder below root is held, then checked for a link
     folder, temp, held = root, f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp', []
