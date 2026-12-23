@@ -8,6 +8,7 @@ import sys
 
 import pytest
 
+from conftest import stdin
 from wuwei import plan, sync, ws
 
 
@@ -303,9 +304,8 @@ def test_a_plan_that_is_not_a_plan_is_never_merged(root, theirs):
 
 
 def hook_run(monkeypatch, event, cwd):
-    import io
     from wuwei import hook
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'cwd': str(cwd)})))
+    monkeypatch.setattr('sys.stdin', stdin({'cwd': str(cwd)}))
     return hook.main(event)
 
 

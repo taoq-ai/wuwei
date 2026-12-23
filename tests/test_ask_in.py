@@ -1,6 +1,8 @@
 """gh-ask-in: wuwei watch records an owner answer given on GitHub like a widget answer, only from the owner's login, unedited, with an
 exact label and the question id, created after the question; review classes only by the owner's approval at the asked head."""
 
+import json
+
 import pytest
 
 from conftest import HEAD, OLD, footer, make_pr, write_plan
@@ -309,3 +311,67 @@ def test_decision_first_reaches_an_answer_on_github(root, parked, capsys):
     parked.issue_comments['42'].append(comment(101, 'the-owner', 'Hosted q1'))
     assert cli.main(['watch']) == 0
     assert 'options compared' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('watch', [[], ['--due']])
+def test_codex_fallback_keeps_approved_work_moving(root, fake, monkeypatch, watch):
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread')
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    item = dict(id='A', title='first', repo='acme/app', goal='G-1', tier='light', approved=True,
+                promise='show status', acceptance=['status prints the item'])
+    write_plan(root, [item, dict(item, id='B', approved=False)])
+    question = 'plan: approve this plan? ' + view.render(root)[2]
+    event = dict(tool_name='request_user_input_async', session_id='thread', cwd=str(root), turn_id='t')
+    questions = [dict(title='Which folder?')]
+    event['tool_input'] = dict(questions=questions)
+    assert hook.handle(root, 'PreToolUse', event) is None
+    questions.append(dict(title=question, options=['Approve', 'Change']))
+    decision = hook.handle(root, 'PreToolUse', event)['hookSpecificOutput']
+    assert decision['permissionDecision'] == 'deny' and 'wuwei ask' in decision['permissionDecisionReason']
+    hook.handle(root, 'PostToolUse', dict(event, tool_response=json.dumps({'accepted': True})))
+    assert not ws.rows(root, 'answer.pending') and not ws.rows(root, 'prompt')
+
+    def run(args, timeout=30):
+        if args[:2] == ['api', 'repos/acme/app/issues']:
+            return {'number': 7}
+        if args[:2] == ['issue', 'pin']:
+            return ''
+        if args[:2] == ['api', 'repos/acme/app/issues/7/comments'] and '-f' in args:
+            posted = comment(100, 'bot', args[-1], ASKED, number=7)
+            fake.issue_comments['7'] = [posted]
+            return {'html_url': posted['html_url']}
+        return fake(args, timeout)
+
+    monkeypatch.setattr(gh, 'run', run)
+    assert cli.main(['ask', question, '--option', 'Approve', '--option', 'Change', '--recommend', 'Approve']) == 0
+    qid = ws.rows(root, 'ask.posted')[0]['data']['id']
+    assert question in fake.issue_comments['7'][0]['body'] and not plan.find(root, 'B')['approved']
+    launch = dict(event, tool_name='spawn_agent', tool_input=dict(agent_type='builder', task_name='build', message='Item: A'))
+    assert 'permissionDecision' not in (hook.handle(root, 'PreToolUse', launch) or {}).get('hookSpecificOutput', {})
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=json.dumps({'agent_id': 'worker'})))
+    assert ws.rows(root, 'seat.started')[0]['data']['item'] == 'A'
+    fake.issue_comments['7'].append(comment(101, 'the-owner', f'Approve {qid}', number=7))
+    assert cli.main(['watch', *watch]) == 0 and plan.find(root, 'B')['approved']
+
+
+@pytest.mark.parametrize('watch', [[], ['--due']])
+def test_codex_watch_names_missing_login_for_pending_questions(root, parked, monkeypatch, capsys, watch):
+    ws.set_config(root, 'allow', '')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread')
+
+    def check(count):
+        monkeypatch.delenv('WUWEI_OWNER', raising=False)
+        assert cli.main(['watch', *watch]) == 0
+        assert capsys.readouterr().out.count('WUWEI_OWNER') == count
+
+    check(0)
+    for i in (1, 2):
+        ask(root, parked, f'scope: include {i}?', qid=f'q{i}', item=None)
+        parked.issue_comments['42'].append(comment(100 + i, 'the-owner', f'Approve q{i}'))
+    check(1)
+    assert not ws.rows(root, 'prompt')
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    assert cli.main(['watch', *watch]) == 0 and len(ws.rows(root, 'prompt')) == 2
+    capsys.readouterr()
+    check(0)
