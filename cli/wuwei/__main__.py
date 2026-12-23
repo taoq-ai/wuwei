@@ -517,7 +517,7 @@ def main(argv=None):
     try:
         with ws.calling(ws.caller()):
             return args.func(args) or 0  # a command that returns nothing succeeded
-    except ValueError as exc:
+    except ((ValueError, OSError, RuntimeError) if args.command == 'init' else ValueError) as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2
 

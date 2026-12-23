@@ -12,11 +12,24 @@ ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'des
                                                      ('pulumi', ('up', 'destroy')), ('kubectl', ('apply', 'delete')),
                                                      ('helm', ('install', 'upgrade', 'uninstall'))) for verb in verbs]
 
+def _folder(root, name):
+    path = root / name
+    with contextlib.suppress(FileNotFoundError):
+        path.lstat()
+        if not path.is_dir() or not path.resolve(strict=True).is_relative_to(root) or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+            raise ValueError(f'Cannot write folder {str(path)!r}')
+    return path.resolve()
+
+def _write(root, path, data, mode=0o666):
+    path = _folder(root, path.parent) / path.name
+    if (path.is_symlink() and path.name != 'settings.json' or not path.is_file() or path.read_bytes() != data
+            or mode == 0o777 and not os.access(path, os.X_OK)):
+        ws.atomic_write(path, data, root, mode)
+
 def merge_settings(directory, cloud=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
-    path = Path(directory) / '.claude' / 'settings.json'
-    prior = path.read_bytes() if path.is_file() else None
-    data = json.loads(prior.decode('utf-8')) if prior is not None else {}
+    path = _folder(root := Path(directory).resolve(), '.claude') / 'settings.json'
+    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     permissions = data.setdefault('permissions', {})
     for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
         current = permissions.setdefault(key, [])
@@ -26,42 +39,43 @@ def merge_settings(directory, cloud=False):
         entries = data.setdefault('hooks', {}).setdefault(event, [])
         if not any(h.get('command') == command for entry in entries for h in entry.get('hooks', [])):
             entries.append({'hooks': [{'type': 'command', 'command': command}]})
-    content = json.dumps(data, indent=2) + '\n'
-    if prior != content.encode():
-        ws.atomic_write(path, content)
+    _write(root, path, (json.dumps(data, indent=2) + '\n').encode())
     return path
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
 GUARDED = '; WUWEI keeps guarding: no verified no-bypass PR rule'
 IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a working branch.\n*\n'
 
-def vendor(directory):
+def vendor(directory, check=False):
     """Install the plugin, skills and agents under .claude for cloud sessions."""
-    claude = Path(directory) / '.claude'
-    shutil.rmtree(claude / 'wuwei', ignore_errors=True)
-    for name in ('bin', 'cli', 'charters', '.claude-plugin'):
-        shutil.copytree(ws.PLUGIN / name, claude / 'wuwei' / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    (claude / 'wuwei' / 'agents').mkdir()
-    shutil.copy2(ws.PLUGIN / 'agents' / 'allowlist.json', claude / 'wuwei' / 'agents')
-    ws.atomic_write(claude / 'wuwei' / '.gitignore', '__pycache__/\n')
-    if (old := claude / 'skills' / 'wuwei' / 'SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
-        shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules; a repository's own skills stay
-    shutil.copytree(ws.PLUGIN / 'skills', claude / 'skills', dirs_exist_ok=True)
-    (claude / 'agents').mkdir(exist_ok=True)
-    for agent in (ws.PLUGIN / 'agents').glob('*.md'):
-        shutil.copy2(agent, claude / 'agents' / agent.name)
+    claude = _folder(root := Path(directory).resolve(), '.claude')
+    plugin = claude / 'wuwei'
+    files = {plugin / p.relative_to(ws.PLUGIN): p for pattern in ('bin/**/*', 'cli/**/*', 'charters/**/*', '.claude-plugin/**/*', 'agents/allowlist.json')
+             for p in ws.PLUGIN.glob(pattern) if '__pycache__' not in p.parts and p.suffix != '.pyc' and p.is_file()}
+    files.update((claude / p.relative_to(ws.PLUGIN), p) for pattern in ('skills/**/*', 'agents/*.md') for p in ws.PLUGIN.glob(pattern) if p.is_file())
+    for folder in (*dict.fromkeys(d for p in files for d in reversed(p.parents[:p.parents.index(claude)])), claude / 'skills/wuwei'):
+        _folder(root, folder)
+    if check:
+        return
+    if any(p not in files and p.name != '.gitignore' and not p.is_dir() for p in plugin.rglob('*')):
+        shutil.rmtree(plugin)
+    if (old := claude / 'skills/wuwei/SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
+        shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules
+    for target, source in files.items():
+        _write(root, target, source.read_bytes(), 0o777 if source == ws.PLUGIN / 'bin/wuwei' else 0o666)
+    _write(root, plugin / '.gitignore', b'__pycache__/\n')
     return claude
 
 def codex_files(directory):
     """Write project role agents and exec-policy rules under .codex."""
     from wuwei import agents
-    base = Path(directory) / '.codex'
+    base = _folder(root := Path(directory).resolve(), '.codex')
     for role in agents.DESCRIPTIONS:
-        ws.atomic_write(base / 'agents' / f'{role}.toml', agents.render_codex(ws.PLUGIN, role, ws.config(directory)['models']))
+        _write(root, base / 'agents' / f'{role}.toml', agents.render_codex(ws.PLUGIN, role, ws.config(directory)['models']).encode())
     pattern = lambda rule: json.dumps(rule[len('Bash('):-len(':*)')].split())  # noqa: E731
     rules = [f'prefix_rule(pattern = {pattern(r)}, decision = "forbidden")' for r in DENY if r.startswith('Bash(')]
     rules += [f'prefix_rule(pattern = {pattern(r)}, decision = "prompt")' for r in ASK]
-    ws.atomic_write(base / 'rules' / 'wuwei.rules', '# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n')
+    _write(root, base / 'rules/wuwei.rules', ('# WUWEI doors for Codex, written by wuwei init --codex.\n' + '\n'.join(rules) + '\n').encode())
     return base
 
 def apply_ruleset(root, repo):
@@ -132,8 +146,6 @@ def _opencode(directory):
     xdg = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
     config = Path(os.getenv('OPENCODE_CONFIG_DIR') or xdg / 'opencode').absolute()
     js, command = config / 'plugins/wuwei.js', directory / '.opencode/commands/wuwei-run.md'
-    if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
-        raise ValueError(f'Cannot write workspace {str(directory)!r}')
     template = ws.PLUGIN / 'hooks/wuwei.js'
     if not template.is_file() or not (ws.PLUGIN / 'skills').is_dir():
         raise ValueError('OpenCode needs a full installation of WUWEI.')
@@ -171,6 +183,17 @@ def _opencode(directory):
 
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
+    if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
+        raise ValueError(f'Cannot write workspace {str(directory)!r}')
+    for name in (ws.DIR, '.wuwei/cache', '.wuwei/ledger', '.claude', *(('.codex', '.codex/agents', '.codex/rules') if codex else ())):
+        _folder(directory, name)
+    if ws._cached(directory, 'clone', '') is None:
+        raise ValueError(f'Cannot write {str(directory / ws.DIR / "cache/clone")!r}')
+    if cloud:
+        vendor(directory, check=True)
+    for path in (directory / ws.DIR / 'ledger').glob('*.jsonl'):
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink > 1:
+            raise ValueError(f'Cannot append to {str(path)!r}')
     advice = _opencode(directory) if opencode else None
     (base := directory / ws.DIR).mkdir(exist_ok=True)
     from wuwei import upgrade
@@ -182,7 +205,7 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     goals = Path(__file__).with_name('goals.md').read_text(encoding='utf-8')
     for name, template in (('goals.md', goals), ('.gitignore', IGNORE), ('canary', None)):
         if not (path := base / name).is_file():
-            ws.atomic_write(path, template if template is not None else f'wuwei-canary-{os.urandom(12).hex()}\n')
+            ws.atomic_write(path, template if template is not None else f'wuwei-canary-{os.urandom(12).hex()}\n', directory)
             if name == 'goals.md':
                 done.append('goals: .wuwei/goals.md (fill G-1, or let the first plan pass propose goals)')
     done.append(f'permissions: {merge_settings(directory, cloud)} (allow everyday work, deny the doors, ask for infrastructure)')
@@ -192,7 +215,7 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
     if rulesets:
         done.extend(apply_ruleset(directory, repo) for repo in ws.config(directory)['repos'])
-    if fresh or not opencode:
+    if fresh or not ws.rows(directory, 'workspace.init'):
         ws.record(directory, 'workspace.init', {'version': ws.version()})
     if advice:
         done.append(advice)

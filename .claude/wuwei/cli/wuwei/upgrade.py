@@ -20,7 +20,7 @@ def review_channel(root):
         return []
     path = Path(root) / ws.DIR / 'standards.md'
     text = path.read_text(encoding='utf-8') if path.is_file() else '# Standards\n'
-    ws.atomic_write(path, text.rstrip('\n') + f'\n\nReview requests: {channel.strip()}\n')
+    ws.atomic_write(path, text.rstrip('\n') + f'\n\nReview requests: {channel.strip()}\n', root)
     return [f'standards: Review requests: {channel.strip()} (from the 0.34 review_channel)']
 
 def config(root):
@@ -28,7 +28,7 @@ def config(root):
         return []
     backup = Path(root) / ws.DIR / 'config.0x.toml'
     if not backup.exists():
-        backup.write_text((Path(root) / ws.DIR / 'config.toml').read_text(encoding='utf-8'), encoding='utf-8')
+        ws.atomic_write(backup, (backup.parent / 'config.toml').read_bytes(), root)
     ws.write_config(root, ws.config(root))
     return ['config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
 
@@ -40,7 +40,7 @@ def goals(root):
     found = next((s for s in sources if s.is_file() and s.read_text(encoding='utf-8').strip()), None)
     if found is None:
         return []
-    ws.atomic_write(target, found.read_text(encoding='utf-8'))
+    ws.atomic_write(target, found.read_text(encoding='utf-8'), root)
     return [f'goals: copied from {found.relative_to(root)}']
 
 def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
