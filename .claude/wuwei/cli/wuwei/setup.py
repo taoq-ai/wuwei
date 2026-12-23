@@ -1,6 +1,6 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import contextlib, hashlib, json, os, shlex, shutil, stat, sys
+import contextlib, hashlib, json, os, re, shlex, shutil, stat, sys, tomllib
 from pathlib import Path
 
 from wuwei import gh, guards, ws
@@ -51,6 +51,62 @@ def vendor(directory):
     for agent in (ws.PLUGIN / 'agents').glob('*.md'):
         shutil.copy2(agent, claude / 'agents' / agent.name)
     return claude
+
+def _codex_settings(root, doctor=False):
+    def read(folder):
+        with contextlib.suppress(FileNotFoundError):
+            if not stat.S_ISREG((path := folder / 'config.toml').stat().st_mode):
+                raise ValueError
+            return tomllib.loads(path.read_text(encoding='utf-8'))
+        return {}
+
+    try:
+        home = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex')
+        if doctor and not (home.exists() or os.getenv('CODEX_THREAD_ID') or shutil.which('codex')):
+            return
+        user = read(home)
+        projects = user.get('projects', {})
+        project = projects.get(str(root), next((v for k, v in projects.items() if type(root)(k) == root), {}))
+        trust = project.get('trust_level')
+        if trust not in (None, 'trusted', 'untrusted') or 'profile' in user:
+            raise ValueError
+        local = Path(root) / '.codex'
+        overlay = read(local) if trust == 'trusted' else {}
+        mode = overlay.get('sandbox_mode', user.get('sandbox_mode', 'workspace-write' if trust else 'read-only'))
+        if mode not in ('workspace-write', 'read-only', 'danger-full-access') or 'default_permissions' in user | overlay:
+            raise ValueError
+        overrides = overlay.get('sandbox_workspace_write', {})
+        sandbox = user.get('sandbox_workspace_write', {}) | overrides
+        roots, network = sandbox.get('writable_roots', []), sandbox.get('network_access', False)
+        if not isinstance(network, bool) or not isinstance(roots, list) or not all(isinstance(p, str) for p in roots):
+            raise ValueError
+        folder = type(root)(local if 'writable_roots' in overrides else home)
+        writable = any(type(root)(os.path.normpath(folder / p)) == root / '.git' for p in roots)
+        states = user.get('hooks', {}).get('state', {})
+        # Codex hashes the normalized platform command before expanding CLAUDE_PLUGIN_ROOT.
+        hashes, approved = set(), True
+        for name in EVENTS:
+            event = re.sub(r'(?<!^)[A-Z]', r'_\g<0>', name).lower()
+            state = states.get(f'wuwei@wuwei:hooks/hooks.json:{event}:0:0', {})
+            if not all(isinstance(state.get(k, t()), t) for k, t in (('enabled', bool), ('trusted_hash', str), ('trusted_content_hash', str))):
+                raise ValueError
+            path = r'\bin\wuwei.cmd' if os.name == 'nt' else '/bin/wuwei'
+            handler = {'type': 'command', 'command': f'"${{CLAUDE_PLUGIN_ROOT}}"{path} hook {name}', 'timeout': 600, 'async': False}
+            data = json.dumps({'event_name': event, 'hooks': [handler]}, sort_keys=True, separators=(',', ':'))
+            expected = 'sha256:' + hashlib.sha256(data.encode()).hexdigest()
+            approved &= state.get('enabled', True) and state.get('trusted_hash') == expected
+            hashes.add(state.get('trusted_content_hash', ''))
+        if not approved or len(hashes) != 1 or not re.fullmatch('sha256:[0-9a-f]{64}', hashes.pop()):
+            yield 'cannot confirm hook trust in the config file. Review and enable the five WUWEI hooks in /hooks and approve them'
+        if trust != 'trusted':
+            yield f'project trust missing in the config file. After review set trust_level = "trusted" under [projects.{json.dumps(str(root))}]'
+        prefix = 'set sandbox_mode = "workspace-write", then ' if mode == 'read-only' else ''
+        if mode == 'read-only' or mode == 'workspace-write' and not writable:
+            yield f'.git read-only in the config file. For Git metadata writes, {prefix}add {json.dumps(str(root / ".git"))} to sandbox_workspace_write.writable_roots'
+        if mode == 'read-only' or mode == 'workspace-write' and not network:
+            yield f'network closed in the config file. For outbound connections, {prefix}set sandbox_workspace_write.network_access = true'
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+        yield 'cannot determine settings in the config file. Check Codex config.toml and trusted .codex/config.toml'
 
 def codex_files(directory):
     """Write project role agents and exec-policy rules under .codex."""
@@ -187,7 +243,8 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
                 done.append('goals: .wuwei/goals.md (fill G-1, or let the first plan pass propose goals)')
     done.append(f'permissions: {merge_settings(directory, cloud)} (allow everyday work, deny the doors, ask for infrastructure)')
     if codex:
-        done.append(f'codex: role agents and door rules in {codex_files(directory)} (trust the WUWEI hooks once in Codex)')
+        done.append(f'codex: role agents and door rules in {codex_files(directory)}')
+        done.extend(f'codex: {line}' for line in _codex_settings(directory))
     if cloud:
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
     if rulesets:
@@ -212,6 +269,7 @@ def doctor(root):
     rows += [('workspace', 'ok', str(root)), ('repos', 'ok' if config['repos'] else 'warn', ', '.join(config['repos']) or 'none configured'),
              ('ledger', 'ok' if not broken else 'fail', 'intact' if not broken else f'broken at {", ".join(broken)}'),
              ('canary', 'ok' if (Path(root) / ws.DIR / 'canary').is_file() else 'warn', '.wuwei/canary')]
+    rows.extend(('codex', 'warn', line) for line in _codex_settings(Path(root), doctor=True))
     if (roles := Path(root) / '.codex' / 'agents').is_dir():
         from wuwei import agents
         stale = [r for r in agents.DESCRIPTIONS if not (roles / f'{r}.toml').is_file()

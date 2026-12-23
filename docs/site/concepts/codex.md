@@ -29,8 +29,35 @@ merges defer to GitHub when WUWEI verifies
 a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
 specify its repository with `-R` or `--repo` in a plain command.
 
-Codex asks you to trust a new or changed hook before it runs: trust WUWEI's five hooks once, and again
-after an upgrade changes them. Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and
+## Check setup
+
+`wuwei init --codex` and `wuwei doctor` warn about four settings. They read
+`~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) and leave it alone.
+Decide which permissions this workspace needs.
+
+- Review WUWEI's five hooks in `/hooks` and approve the ones you trust. Codex
+  records each declaration in `hooks.state` with `trusted_hash` and pins the
+  plugin contents with `trusted_content_hash`. After an upgrade, review changes
+  there again. Doctor checks the declarations and looks for a common saved
+  content hash. Codex verifies the installed files when it runs the hooks.
+- Review the workspace before setting `trust_level = "trusted"` under
+  `[projects."/absolute/path/to/workspace"]` in your user file. Trust lets
+  Codex load project settings, agents and rules.
+- With `sandbox_mode = "workspace-write"`, Git metadata stays protected by
+  default. To allow branch and commit updates, add only the absolute path to
+  the repository's `.git` directory to `writable_roots` under
+  `[sandbox_workspace_write]`. Keep any existing entries.
+- In the same table, `network_access = true` allows outbound network connections
+  for pushes and code host requests. This opens access beyond the code host.
+
+These checks describe the config file. In Codex 0.179.0 a trusted workspace's
+`.codex/config.toml` can override user sandbox settings. A session can also
+select `--profile work` to layer `work.config.toml` over the user file, or
+override settings directly. Doctor cannot see those choices or test live access.
+
+## Hook launchers
+
+Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and
 Linux, and through `cmd.exe` on Windows, where it reads each hook's `commandWindows` entry:
 `bin/wuwei.cmd`. That entry tries `WUWEI_PYTHON`, then `py -3`, then `python`, and needs Python
 3.11 or newer, as `bin/wuwei` does. The login shell may put an older `python3` first, so if every
