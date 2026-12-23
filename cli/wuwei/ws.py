@@ -340,23 +340,23 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
+def _batch(tid):  # rows whose tool ID is missing, blank or not text belong to no batch
+    return tid if isinstance(tid, str) and tid.strip() else None
 def settler(book):
     """Read the ledger once; the result says whether an answer is recorded, or a newer one is. A batch dates from its first
     receipt, or from its prompt. Rows without a tool ID have no date, and an empty answer replaces none."""
     first, newest, told = {}, {}, {}
     for i, row in enumerate(book):
         kind, d = row.get('kind'), row.get('data') or {}
-        tid = kind == 'prompt' and d.get('url') or d.get('id')
-        if not isinstance(tid, str) or not tid:
-            tid = None
+        tid = _batch(kind == 'prompt' and d.get('url') or d.get('id'))
         if kind in ('answer.pending', 'answer.unconfirmed') and tid:
             first.setdefault(tid, i)
         elif kind == 'prompt':
-            given = d['answers'] if isinstance(d.get('answers'), dict) else {}
+            given = {q: a for q, a in (d['answers'] if isinstance(d.get('answers'), dict) else {}).items() if str(a)}  # as a ruling reads it
             told.setdefault(tid, []).append((identity(row), given))
-            newest |= {q: max(newest.get(q, 0), first.get(tid, i)) for q in (tuple(q.casefold().split()) for q, a in given.items() if a)}
+            newest |= {q: max(newest.get(q, 0), first.get(tid, i)) for q in (tuple(q.casefold().split()) for q in given)}
     return lambda who, tid, q, a: first.get(tid, len(book)) < newest.get(tuple(q.casefold().split()), 0) or any(
-        by == who or q in given and given[q] == a for by, given in told.get(tid, ()))
+        by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
@@ -366,14 +366,14 @@ def answers(root, days=7):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
         if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
             continue
-        who, tid, given = identity(row), d['id'] if isinstance(d.get('id'), str) else None, d['answers'] if isinstance(d.get('answers'), dict) else {}
+        who, tid, given = identity(row), _batch(d.get('id')), d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
         questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
         if kind == 'answer.unconfirmed':
             refused += [(tid, q, given.get(q)) for q in questions]
             asked, who = questions, None  # a partial prompt from this session leaves its refused questions open
         else:
-            if (*who, tid) in done:
+            if tid and (*who, tid) in done:
                 continue
             done.add((*who, tid))
             if kind == 'prompt':

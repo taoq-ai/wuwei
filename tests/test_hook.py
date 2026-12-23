@@ -3991,6 +3991,31 @@ def test_answer_order_uses_the_first_receipt_of_each_batch(root):
     assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True, False]
 
 
+def test_answer_order_keeps_the_newest_receipt_whatever_order_the_prompts_come_in(root):
+    replayed = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    for tid in ('first', replayed['tool_use_id'], 'last'):
+        ws.record(root, 'answer.pending', {'id': tid, 'questions': [REAL_Q]})
+    for tid in ('last', 'first'):
+        ws.record(root, 'prompt', {'id': tid, 'questions': [REAL_Q], 'answers': {REAL_Q: 'No'}})
+    hook.handle(root, 'PostToolUse', replayed)
+    assert not ws.rows(root, 'ruling')
+
+
+@pytest.mark.parametrize('said', [False, 0, None, [], {}])
+def test_an_answer_that_is_not_text_still_replaces_an_older_one(root, said):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': {REAL_Q: 'No'}}))
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: said}, session='later'))
+    hook.handle(root, 'PostToolUse', dict(first, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
+def test_an_empty_answer_with_the_same_id_keeps_the_reminder(root):
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': ['X?'], 'answers': {'X?': ''}, 'reason': 'r'})
+    ws.record(root, 'prompt', {'id': 't', 'questions': ['X?'], 'answers': {'X?': ''}})
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
 def test_an_empty_answer_replaces_none(root):
     first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
     hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': {REAL_Q: 'No'}}))
@@ -4001,7 +4026,7 @@ def test_an_empty_answer_replaces_none(root):
 
 
 @pytest.mark.parametrize('kind', ['answer.pending', 'answer.unconfirmed', 'prompt'])
-@pytest.mark.parametrize('tid', [[], {}, 1, None])
+@pytest.mark.parametrize('tid', [[], ['x'], {}, {'a': 1}, 1, True, None, '', ' '])
 def test_a_row_with_an_odd_tool_id_loses_no_answer(root, kind, tid):
     ws.record(root, kind, {'id': tid, 'questions': ['X?'], 'answers': {'X?': 'Yes'}, 'reason': 'odd'})
     hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
@@ -4009,7 +4034,15 @@ def test_a_row_with_an_odd_tool_id_loses_no_answer(root, kind, tid):
     assert any('X?' in line for line in ws.answers(root)[1])
 
 
-@pytest.mark.parametrize('tid', [None, '', 'absent'])
+@pytest.mark.parametrize('ids', [(2, 3), (42, True), (None, None), (' ', ' '), ([], {})])
+@pytest.mark.parametrize('last', ['answer.pending', 'prompt'])
+def test_rows_without_a_usable_tool_id_hide_no_other_question(root, ids, last):
+    for tid, question, kind in zip(ids, ('X?', 'Y?'), ('answer.pending', last)):
+        ws.record(root, kind, {'id': tid, 'questions': [question], 'answers': {question: 'Yes'}})
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
+@pytest.mark.parametrize('tid', [None, '', ' ', 'absent'])
 def test_refusals_without_a_tool_id_are_not_one_batch(root, tid):
     odd = {} if tid == 'absent' else {'id': tid}
     ws.record(root, 'answer.unconfirmed', {**odd, 'questions': ['X?'], 'reason': 'first'})
@@ -4026,9 +4059,11 @@ def test_a_refusal_without_a_readable_question_keeps_its_reason(root):
 def test_the_order_check_reads_the_ledger_once(root, monkeypatch):
     for n in range(40):
         ws.record(root, 'answer.unconfirmed', {'id': f't{n}', 'questions': [f'Q{n}?'], 'reason': 'r'})
+    for n in range(2):
+        ws.record(root, 'prompt', {'id': f'p{n}', 'questions': [f'P{n}?'], 'answers': {f'P{n}?': 'Yes'}})
     calls, real = [], ws.identity
     monkeypatch.setattr(ws, 'identity', lambda row: calls.append(row) or real(row))
-    assert len([line for line in ws.answers(root)[1] if 'ask again' in line]) == 40 and len(calls) <= 80
+    assert len([line for line in ws.answers(root)[1] if 'ask again' in line]) == 40 and len(calls) <= 84
 
 
 def test_answer_order_without_a_ledger_receipt(root):
