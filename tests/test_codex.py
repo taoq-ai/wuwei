@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tomllib
 
@@ -93,12 +94,34 @@ def test_a_codex_gate_verdict_is_unconfirmed_until_a_codex_transcript_reader_exi
     assert ws.rows(root, 'attest') == [] and ws.rows(root, 'seat.unconfirmed')[0]['data']['agent'] == 'a1'
 
 
+def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch):
+    root = tmp_path / "team's workspace"
+    root.mkdir()
+    plugin = setup.vendor(root) / 'wuwei'
+    monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
+    for release in ('old', 'new' if os.name == 'nt' else 'new "build"\\𐐀'):
+        plugin = plugin.rename(root / release)
+        monkeypatch.setattr(ws, 'PLUGIN', plugin)
+        setup.init(root, codex=True)
+        for role in ('builder', 'sentinel-quality'):
+            path = root / '.codex' / 'agents' / f'{role}.toml'
+            instructions = tomllib.loads(path.read_text(encoding='utf-8'))['developer_instructions']
+            command = instructions.splitlines()[0].removeprefix('WUWEI command: ')
+            assert shlex.split(command) == [(plugin / 'bin' / 'wuwei').as_posix()]
+            version = subprocess.check_output(['sh', '-c', command + ' --version'], cwd=root, text=True)
+            assert version.strip() == ws.version()
+            assert 'init --codex' in instructions
+            assert 'apply_patch' in instructions
+
+
 def test_init_codex_writes_the_role_agents_and_the_door_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
     setup.init(tmp_path, codex=True)
     setup.init(tmp_path, codex=True)
     role = tomllib.loads((tmp_path / '.codex' / 'agents' / 'sentinel-quality.toml').read_text())
     assert role['name'] == 'sentinel-quality' and 'Quality sentinel charter' in role['developer_instructions']
+    for tool in ('apply_patch', 'spawn_agent', 'request_user_input', 'send_message'):
+        assert tool in role['developer_instructions']
     assert (role['model'], role['model_reasoning_effort']) == ('gpt-6-luna', 'high')
     assert len(list((tmp_path / '.codex' / 'agents').glob('*.toml'))) == 8
     rules = (tmp_path / '.codex' / 'rules' / 'wuwei.rules').read_text()

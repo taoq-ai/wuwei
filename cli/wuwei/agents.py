@@ -1,6 +1,7 @@
 """The role agents, generated from the charters: the charters are the one source."""
 
 import json
+import shlex
 from pathlib import Path
 
 DESCRIPTIONS = {'lead': 'Discovery, scope, tier and ranked candidates for a WUWEI plan pass.',
@@ -37,11 +38,15 @@ def codex_setting(role, models=None, tier='standard'):
 
 def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
-    body = charter(plugin, role)
+    body = (f"WUWEI command: {shlex.quote((Path(plugin) / 'bin' / 'wuwei').as_posix())}\n"
+            "Use that command for wuwei in sh. If it moves, rerun wuwei init --codex from the new release.\n"
+            "On Codex use exec_command for Bash, apply_patch for Write and Edit, spawn_agent for Agent, "
+            "request_user_input for AskUserQuestion and send_message for SendMessage.\n\n" + charter(plugin, role))
     model, effort = codex_setting(role, models, tier)
     return ('# Generated from charters/ by wuwei init --codex; edit the charters, not this file.\n'
             f'name = {json.dumps(role)}\ndescription = {json.dumps(DESCRIPTIONS[role])}\n'
-            f'model = {json.dumps(model)}\nmodel_reasoning_effort = {json.dumps(effort)}\n' f"developer_instructions = '''\n{body}'''\n")
+            f'model = {json.dumps(model)}\nmodel_reasoning_effort = {json.dumps(effort)}\n'
+            f'developer_instructions = {json.dumps(body, ensure_ascii=False)}\n')
 
 def grants(plugin):
     return json.loads((Path(plugin) / 'agents' / 'allowlist.json').read_text(encoding='utf-8'))
