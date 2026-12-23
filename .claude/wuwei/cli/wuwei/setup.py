@@ -1,7 +1,7 @@
 """Set up workspace permissions and report the strength of each door."""
 
 import contextlib, hashlib, json, os, re, shlex, shutil, stat, sys, tomllib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from wuwei import gh, guards, ws
 
@@ -41,6 +41,7 @@ def vendor(directory):
     shutil.rmtree(claude / 'wuwei', ignore_errors=True)
     for name in ('bin', 'cli', 'charters', '.claude-plugin'):
         shutil.copytree(ws.PLUGIN / name, claude / 'wuwei' / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    shutil.copytree(ws.PLUGIN / 'hooks', claude / 'wuwei/hooks', ignore=shutil.ignore_patterns('*.js'))
     (claude / 'wuwei' / 'agents').mkdir()
     shutil.copy2(ws.PLUGIN / 'agents' / 'allowlist.json', claude / 'wuwei' / 'agents')
     ws.atomic_write(claude / 'wuwei' / '.gitignore', '__pycache__/\n')
@@ -55,10 +56,18 @@ def vendor(directory):
 def _codex_settings(root, doctor=False):
     def read(folder):
         with contextlib.suppress(FileNotFoundError):
-            if not stat.S_ISREG((path := folder / 'config.toml').stat().st_mode):
-                raise ValueError
-            return tomllib.loads(path.read_text(encoding='utf-8'))
+            with open(folder / 'config.toml', 'rb', buffering=0,
+                      opener=lambda p, f: os.open(p, f | getattr(os, 'O_NONBLOCK', 0))) as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise ValueError
+                data = file.read((1 << 20) + 1)
+                if len(data) > 1 << 20:
+                    raise ValueError
+                return tomllib.loads(data.decode())
         return {}
+
+    def quote(path):
+        return json.dumps(str(path), ensure_ascii=False).replace('\x7f', r'\u007f')
 
     try:
         home = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex')
@@ -66,15 +75,17 @@ def _codex_settings(root, doctor=False):
             return
         user = read(home)
         projects = user.get('projects', {})
-        project = projects.get(str(root), next((v for k, v in projects.items() if type(root)(k) == root), {}))
-        trust = project.get('trust_level')
+        windows = isinstance(root, PureWindowsPath)
+        fold = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+        key = str(root).translate(fold) if windows else str(root)
+        if windows and key not in projects:
+            key = min((k for k in projects if k.translate(fold) == key), default=key)
+        trust = projects.get(key, {}).get('trust_level')
         if trust not in (None, 'trusted', 'untrusted') or 'profile' in user:
             raise ValueError
         local = Path(root) / '.codex'
         overlay = read(local) if trust == 'trusted' else {}
         mode = overlay.get('sandbox_mode', user.get('sandbox_mode', 'workspace-write' if trust else 'read-only'))
-        if mode not in ('workspace-write', 'read-only', 'danger-full-access') or 'default_permissions' in user | overlay:
-            raise ValueError
         overrides = overlay.get('sandbox_workspace_write', {})
         sandbox = user.get('sandbox_workspace_write', {}) | overrides
         roots, network = sandbox.get('writable_roots', []), sandbox.get('network_access', False)
@@ -82,7 +93,17 @@ def _codex_settings(root, doctor=False):
             raise ValueError
         folder = type(root)(local if 'writable_roots' in overrides else home)
         writable = any(type(root)(os.path.normpath(folder / p)) == root / '.git' for p in roots)
-        states = user.get('hooks', {}).get('state', {})
+        selector = overlay if 'sandbox_mode' in overlay or 'default_permissions' in overlay else user
+        win = (user.get('windows', {}) | overlay.get('windows', {})).get('sandbox')
+        if (mode not in ('workspace-write', 'read-only', 'danger-full-access') or win not in (None, 'elevated', 'unelevated', 'mxc')
+                or not isinstance(selector.get('default_permissions', ''), str)):
+            raise ValueError
+        features = user.get('features', {}) | overlay.get('features', {})
+        legacy = ('experimental_windows_sandbox', 'elevated_windows_sandbox', 'enable_experimental_windows_sandbox')
+        states = {}
+        for k, v in user.get('hooks', {}).get('state', {}).items():
+            states.setdefault(k.strip(), {}).update(v.items())
+        hooks = json.loads((ws.PLUGIN / 'hooks/hooks.json').read_bytes())['hooks']
         # Codex hashes the normalized platform command before expanding CLAUDE_PLUGIN_ROOT.
         hashes, approved = set(), True
         for name in EVENTS:
@@ -90,22 +111,32 @@ def _codex_settings(root, doctor=False):
             state = states.get(f'wuwei@wuwei:hooks/hooks.json:{event}:0:0', {})
             if not all(isinstance(state.get(k, t()), t) for k, t in (('enabled', bool), ('trusted_hash', str), ('trusted_content_hash', str))):
                 raise ValueError
-            path = r'\bin\wuwei.cmd' if os.name == 'nt' else '/bin/wuwei'
-            handler = {'type': 'command', 'command': f'"${{CLAUDE_PLUGIN_ROOT}}"{path} hook {name}', 'timeout': 600, 'async': False}
+            command = hooks[name][0]['hooks'][0]['commandWindows' if windows else 'command']
+            handler = {'type': 'command', 'command': command, 'timeout': 600, 'async': False}
             data = json.dumps({'event_name': event, 'hooks': [handler]}, sort_keys=True, separators=(',', ':'))
             expected = 'sha256:' + hashlib.sha256(data.encode()).hexdigest()
             approved &= state.get('enabled', True) and state.get('trusted_hash') == expected
             hashes.add(state.get('trusted_content_hash', ''))
         if not approved or len(hashes) != 1 or not re.fullmatch('sha256:[0-9a-f]{64}', hashes.pop()):
-            yield 'cannot confirm hook trust in the config file. Review and enable the five WUWEI hooks in /hooks and approve them'
+            yield 'cannot confirm hook trust in user config.toml. Review, enable and approve the five WUWEI hooks in /hooks'
         if trust != 'trusted':
-            yield f'project trust missing in the config file. After review set trust_level = "trusted" under [projects.{json.dumps(str(root))}]'
-        prefix = 'set sandbox_mode = "workspace-write", then ' if mode == 'read-only' else ''
-        if mode == 'read-only' or mode == 'workspace-write' and not writable:
-            yield f'.git read-only in the config file. For Git metadata writes, {prefix}add {json.dumps(str(root / ".git"))} to sandbox_workspace_write.writable_roots'
-        if mode == 'read-only' or mode == 'workspace-write' and not network:
-            yield f'network closed in the config file. For outbound connections, {prefix}set sandbox_workspace_write.network_access = true'
-    except (OSError, ValueError, AttributeError, TypeError, RuntimeError):
+            yield f'Project trust missing. Trust loads project settings and rules. After review, in user config.toml set [projects.{quote(root)}] then trust_level = "trusted"'
+        if 'default_permissions' in selector:
+            source = 'project .codex/config.toml' if selector is overlay else 'user config.toml'
+            yield f'Git and network access depend on the profile selected by default_permissions in {source}. Check that profile'
+            return
+        if mode == 'danger-full-access':
+            return
+        where = 'In project .codex/config.toml, use existing tables for dotted keys if present. At top level above every table set '
+        if windows and not win and not any(features.get(k) is True for k in legacy):
+            yield f'workspace-write settings have no effect without the Windows sandbox. {where}windows.sandbox = "elevated"'
+        prefix = 'sandbox_mode = "workspace-write" then ' if mode == 'read-only' else ''
+        if prefix or not writable:
+            yield (f'.git read-only. To allow workspace edits and Git metadata writes, keep existing roots and add .git. {where}'
+                   f'{prefix}sandbox_workspace_write.writable_roots = [{quote(root / ".git")}]')
+        if prefix or not network:
+            yield f'Network closed. Enabling it allows all outbound connections. {where}sandbox_workspace_write.network_access = true'
+    except (OSError, ValueError, AttributeError, TypeError, RuntimeError, KeyError, IndexError):
         yield 'cannot determine settings in the config file. Check Codex config.toml and trusted .codex/config.toml'
 
 def codex_files(directory):

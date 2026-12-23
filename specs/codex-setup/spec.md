@@ -12,6 +12,10 @@ and how to grant each one. The owner keeps control of every setting.
 3. After either command, the Codex home has the same entries, contents and modification
    times. An unreadable or unfamiliar configuration gets a single actionable warning.
 
+Apply the printed fixes in order to the user and trusted project files. Doctor
+should then be quiet. Explain the Windows sandbox prerequisite when missing.
+For named permissions, identify the selecting file and leave access undetermined.
+
 ## Assumptions
 
 The workspace root is the project being checked. Report saved settings because a
