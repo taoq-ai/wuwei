@@ -72,15 +72,15 @@ def _digests(found):
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
 TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
-def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
+def _spelled(word, more=''):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
     odd = r'\0-\x08\x0b\x0c\x0e-\x1f\x7f\udc80-\udcff'  # no TOML holds these: a repair drops them, wherever they stand in the word or its escapes
-    stray = f'[{odd}]*+'
-    join = rf'{stray}(?:\\[ \t{odd}]*+(?:\r\n?|\n)[ \t\r\n{odd}]*+)*+'  # a line that ends in a backslash goes on
+    stray = f'[{more}{odd}]*+'
+    join = rf'{stray}(?:\\(?!{stray}[xuU])[ \t{odd}]*+(?:\r\n?|\n)[ \t\r\n{odd}]*+)*+'  # a line that ends in a backslash goes on
     text = join.join(rf'(?:{re.escape(c)}|\\{stray}(?:x|u{stray}(?:0{stray}){{2}}|U{stray}(?:0{stray}){{6}}){stray}(?i:{stray.join(f"{ord(c):02x}")}))' for c in word)
     return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
-WORD, ENTRY = _spelled('repo-settings')
+ENTRY = _spelled('repo-settings')[1]
 KEY = rf'[ \t]*(?:allow|{_spelled("allow")[1]})[ \t]*'
-ANY = re.compile(rf'(?<![\w\\-]){WORD}(?![\w-]|\\[xuU])')
+ANY = re.compile(rf'(?<![\w\\-]){_spelled("repo-settings", chr(9) + chr(13))[0]}(?![\w-]|\\[xuU])')
 def _restore_config(data):
     """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
     In a file this Python cannot read, or over 16 KB, no list is certain, and a later repair would bring the word back: there an underscore replaces it everywhere."""

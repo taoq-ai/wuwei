@@ -1169,6 +1169,12 @@ def test_another_word_stays(data):
     assert sync._restore_config(data) == (data, '')
 
 
+@pytest.mark.parametrize('end', [b'\r', b'\t'])
+def test_white_space_inside_the_word_is_another_word_in_a_config_that_can_be_read(end):
+    data = b'allow = ["""repo-' + end + b'settings"""]\n'
+    assert sync._restore_config(data) == (data, '')
+
+
 @pytest.mark.parametrize('data, left', [
     (b'allow = ["a", "repo-\xffsettings"]', b'allow = ["a", "_"]'), (b'allow = ["repo-settings\xff"]', b'allow = ["_\xff"]'), (b'allow = ["r\0epo-settings"]', b'allow = ["_"]'),
     *[('allow = ["repo-settings"]'.encode(code), 'allow = ["'.encode(code) + tail + '"]'.encode(code[:6] + '-le' if code == 'utf-16' else code))
@@ -1176,7 +1182,8 @@ def test_another_word_stays(data):
     ('allow = ["\\u0072epo-settings"]'.encode('utf-16-le'), 'allow = ["'.encode('utf-16-le') + b'_\0' + '"]'.encode('utf-16-le')),
     *[(b'allow = ["""repo-' + joined + b'settings"""]', b'allow = ["""_"""]') for joined in (b'\\\xff\n', b'\\ \0\r\n \xff ', b'\xff\\\n\0\\\n', b'\\\x01\n')],
     *[(b'allow = ["' + first + b'epo-settings"]', b'allow = ["_"]')
-      for first in (b'\\\xffx72', b'\\x\xff72', b'\\x7\xff2', b'\\u0\xff072', b'\\u007\x002', b'\\U000\xff00072', b'\\U0000007\x012', b'r\x01')]])
+      for first in (b'\\\xffx72', b'\\x\xff72', b'\\x7\xff2', b'\\u0\xff072', b'\\u007\x002', b'\\U000\xff00072', b'\\U0000007\x012', b'\\U\xff00000072', b'r\x01')],
+    *[(b'bad\nallow = ["repo-' + bytes([n]) + b'settings"]', b'bad\nallow = ["_"]') for n in range(256) if n < 32 and n != 10 or n > 126]])
 def test_no_repair_of_unreadable_bytes_brings_the_opt_in_back(data, left):
     assert sync._restore_config(data) == (left, '; left out repo-settings')
 
