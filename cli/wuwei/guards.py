@@ -786,6 +786,9 @@ def pre_tool(root, payload):
             if (why or ws.owner_set(content)) and 'repo-settings' not in ws.config(root)['allow']:
                 return deny(why or ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
+    if tool == 'request_user_input_async' and any(isinstance(q, dict) and str(q.get('title', '')).strip().lower().startswith(OWNER_CLASSES)
+                                                  for q in data.get('questions') or ()):
+        return deny('WUWEI cannot confirm async owner answers. Use wuwei ask and continue approved work.')
     if tool == 'AskUserQuestion':
         try:
             questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]

@@ -26,10 +26,10 @@ the work was done, only whether its evidence exists.
    recorded.
 4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
    reviews, exceptions. A process step never reaches the owner.
-5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first opt-in
-   exception is `wuwei ask`, opt-in by `allow = ["owner-on-github"]`: it posts an owner question as a
-   GitHub comment (creating one pinned workspace issue when needed) and parks the item, because the
-   owner answers on GitHub and never in a session. The second is `wuwei watch --shepherd`
+5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first
+   exception is `wuwei ask`, available in Codex or with `allow = ["owner-on-github"]`. It posts an
+   owner question as a GitHub comment (creating one pinned workspace issue when needed) and parks
+   the item. The second is `wuwei watch --shepherd`
    in the planner session with `auto-merge` in `allow`. It requests a normal squash merge only
    for an open, ready board PR at the exact head with no gaps from `wuwei evidence`. That read
    includes owner-only paths and rename sources, strict attestations, all check pages, current
@@ -421,7 +421,7 @@ flow.
 An owner answer and a seat stop count only when the harness wrote them (#962). The harness keeps
 each session's transcript under the projects folder (`.claude/projects` in the account's home,
 read from the password database on POSIX and from the logon profile in the registry on Windows,
-never from `HOME` or `USERPROFILE`). An answer counts when that transcript holds the
+never from `HOME` or `USERPROFILE`). A Claude Code answer counts when that transcript holds the
 AskUserQuestion tool_use with the payload's `tool_use_id` and, in the last `user` row holding a
 tool_result for it (never the `api-request-blob` copy Claude Code writes after it), the same answer
 to that question; each question in a batch counts on its own. Only the row's
@@ -471,7 +471,12 @@ The final assistant text ends with the verdict path. Both directions use the sam
 item, head, hash, rewrite and report checks. This direction records `source` as `claude`
 and returns the same masked note on failed proof.
 
-Codex owner answers, moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
+For `request_user_input`, Codex must record one `retained_context` row of type `verified_answer`
+for the call in the same root session and turn under the account's `.codex/sessions`.
+Each answer must match its question exactly, allowing the selected label and description
+on the next line. Async owner questions go through `wuwei ask`.
+
+Moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).
 
 ## 9. Learning

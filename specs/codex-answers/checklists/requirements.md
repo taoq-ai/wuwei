@@ -1,0 +1,3 @@
+- [x] The record and the matching fields are named.
+- [x] Each refusal has an observable reason.
+- [x] The fallback preserves work already approved.

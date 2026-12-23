@@ -386,3 +386,12 @@ def test_idle_quiet_is_local(day, capsys, monkeypatch):
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'p1')
     ws.record(day, 'plan.session', {'session': 'p1'})
     assert idle(capsys)[0] == 2
+
+
+def test_codex_fallback_does_not_opt_in_to_automatic_github_notices(root, posted, monkeypatch, capsys):
+    ws.set_config(root, 'allow', '')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread')
+    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(18, 35))
+    assert cli.main(['watch']) == 0 and not posted
+    assert '19:00' in capsys.readouterr().out

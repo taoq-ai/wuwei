@@ -567,14 +567,18 @@ def post_tool(root, payload):
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})
         return context('PostToolUse', 'WUWEI: ' + reason) if tool == 'codex_spawn_unconfirmed' else None
-    if tool == 'AskUserQuestion' and ws.session_key():  # recorded once the session transcript shows it (_confirm)
+    if tool == 'AskUserQuestion' and (ws.session_key() or 'codex_options' in payload):  # recorded once the session transcript shows it (_confirm)
         answers = response.get('answers', {}) if isinstance(response := payload.get('tool_response'), dict) else {}
         kept = {'id': str(payload.get('tool_use_id') or ''), 'path': payload.get('transcript_path'), 'answers': answers,
                 'questions': [s for q in data.get('questions') or () if isinstance(q, dict) and isinstance(s := q.get('question'), str)]}
-        if transcript_rows(kept['path'], kept['id'] or '\0') is None:
+        if 'codex_options' in payload:
+            if not ws.session_key():
+                return context('PostToolUse', _unconfirmed(root, kept, 'missing session id'))
+            kept.update(id=ws._batch(payload.get('tool_use_id')), turn=payload.get('turn_id'), options=payload['codex_options'])
+        elif transcript_rows(kept['path'], kept['id'] or '\0') is None:
             return context('PostToolUse', _unconfirmed(root, kept, _shown(kept)[1]))
         ws.record(root, 'answer.pending', kept)  # never a silent drop: with no later prompt or answer.unconfirmed it reads as unconfirmed
-        name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'])
+        name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'] or '')
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
@@ -607,7 +611,41 @@ def _replied(root, tool, sent, landed):  # Close matching replies and flag missi
     if closed or landed:  # a receipt's 'sent' row may close an owe keyed to a PR it names (board.replies)
         ws.cache_put(root, 'board', None)
         return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.') if closed else None
+def _verified(kept):
+    if (rows := transcript_rows(kept['path'], '', ws.SESSIONS)) is None:
+        return {}, 'not a transcript under .codex/sessions'
+    try:
+        _, rows = native_rows(rows, ws.caller()[1])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}, 'invalid record or different session'
+    if not kept['id']:
+        return {}, 'missing call id'
+    found = [p for r in rows if r.get('type') == 'retained_context' and (p := r['payload']).get('type') == 'verified_answer'
+             and p.get('call_id') == kept['id']]
+    if len(found) != 1:
+        return {}, f"expected one verified_answer for this call, found {len(found)}"
+    if not isinstance(turn := kept['turn'], str) or not turn.strip() or found[0].get('turn_id') != turn:
+        return {}, 'missing or different turn id'
+    pairs, same, why, texts = found[0].get('questions'), {}, [], {}
+    for q in kept['questions']:
+        answer = kept['answers'].get(q)
+        for text in [q] + [f"{q}\n{answer}: {o['description']}" for o in kept['options'].get(q, ())
+                           if isinstance(o, dict) and o.get('label') == answer and isinstance(o.get('description'), str)]:
+            texts.setdefault(text, []).append(q)
+    for q in kept['questions']:
+        matches = [p for p in pairs if isinstance(p, dict) and isinstance(t := p.get('question'), str) and texts.get(t) == [q]] if isinstance(pairs, list) else []
+        if not (answer := kept['answers'].get(q)):
+            why.append('no valid payload answer')
+        elif len(matches) != 1:
+            why.append('missing, different or repeated question')
+        elif matches[0].get('answer') != answer:
+            why.append('the recorded answer differs')
+        else:
+            same[q] = answer
+    return same, '; '.join(dict.fromkeys(why)) if kept['questions'] else 'no payload question'
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
+    if 'turn' in kept:
+        return _verified(kept)
     if (rows := transcript_rows(kept.get('path'), tid := str(kept.get('id') or '\0'))) is None:
         return {}, f'{kept.get("path")} is not a transcript under {ws.PROJECTS}'
     if not any(p.get('id') == tid and p.get('name') == 'AskUserQuestion' for p in parts(rows, 'tool_use')):
@@ -623,7 +661,7 @@ def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion 
     return same, why or ('' if same else 'the payload holds no answer')
 def _unconfirmed(root, kept, why, same=()):
     ws.record(root, 'answer.unconfirmed', {**kept, 'questions': (left := [q for q in kept.get('questions') or () if q not in same]), 'reason': why[:600]})
-    return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
+    return f'WUWEI: the answer to {str(left)[:350] if "turn" in kept else left} is not recorded: {why}.'[:1000]
 def _confirm(root, final):  # Claim each pending answer once. Only Stop waits for the transcript.
     notes, end, folder = [], time.monotonic() + WAIT * final, Path(root) / ws.DIR / 'cache'
     def arrival(path):
@@ -657,6 +695,8 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             settled, who = ws.settler(ws.ledger(root)), ws.masked(root)
             if new := {q: a for q, a in same.items() if not settled(who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
                 notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
+            elif same and 'turn' in kept and not why:
+                notes.append(_unconfirmed(root, kept, 'answer already recorded or superseded'))
     return notes
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
@@ -773,13 +813,17 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
                 'description': data.get('task_name') or '', 'prompt': data.get('message') or '', 'effort': data.get('reasoning_effort')}}
     if tool == 'request_user_input':
-        ids = {q.get('id'): q.get('question', '') for q in data.get('questions') or () if isinstance(q, dict)}
+        questions = [q for q in data.get('questions') or () if isinstance(q, dict) and isinstance(q.get('question'), str)]
         response = payload.get('tool_response')
-        answers = response.get('answers') if isinstance(response, dict) else None
-        if isinstance(answers, dict):
-            response = {'answers': {ids.get(key, key): ', '.join(value.get('answers', [])) if isinstance(value, dict)
-                                    else str(value) for key, value in answers.items()}}
-        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_response': response}
+        if isinstance(response, str):
+            with contextlib.suppress(ValueError, RecursionError):
+                response = json.loads(response)
+        raw = response.get('answers') if isinstance(response, dict) else None
+        answers = {q['question']: ', '.join(labels) for q in questions if isinstance(raw, dict) and isinstance(q.get('id'), str)
+                   and isinstance(a := raw.get(q['id']), dict) and isinstance(labels := a.get('answers'), list)
+                   and all(isinstance(label, str) for label in labels)}
+        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_response': {'answers': answers},
+                'codex_options': {q['question']: q['options'] for q in questions if isinstance(q.get('options'), list)}}
     return payload
 def _native_told(path, agent, text, at, canary=''):
     try:

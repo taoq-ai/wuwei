@@ -45,7 +45,7 @@ warns while the role files differ from the charters.
 | `Bash` | `Bash` (shell and exec) | the same command guards |
 | `Write`, `Edit` | `apply_patch` | the files the patch adds, updates, deletes or moves to; the ledger stays protected |
 | `Agent` with `subagent_type` | `spawn_agent` with a known `agent_type` and successful `agent_id` or `task_name` | a running seat; the Stop hook stays quiet while it runs |
-| `AskUserQuestion` | `request_user_input` | the same owner classes; answers recorded as `answer.unconfirmed` until WUWEI reads Codex's transcript |
+| `AskUserQuestion` | `request_user_input` | the same owner classes, confirmed from the session’s `verified_answer` row |
 | `mcp__server__tool` | `mcp__server__tool` | the same leak and merge doors |
 | SubagentStop | SubagentStop | attested only with protected native launch, identity and latest own report proof |
 | `.claude/settings.json` rules | `.codex/rules/*.rules` | written by `wuwei init` and `wuwei init --codex` |
@@ -190,10 +190,11 @@ author, recipient, report body and a suitable timestamp suppresses repeated deli
 A brief for a seat on Codex tells it not to use MCP tools. Codex can deny an MCP call without
 asking, and a seat treats any denied call as a blocker, so one denial can stop a sound review.
 
-Ordinary native owner replies and `request_user_input` answers remain unconfirmed here. Native
-seat proof does not establish owner-answer origin. Item #1260 owns that separate boundary.
-Owner questions require a supported confirmed answer path, or owner approval on the code host;
-existing human authorization remains valid even when this version cannot attest its receipt.
+In Plan mode, use `request_user_input`. WUWEI checks each answer against the session,
+turn, call and question in Codex's own record. Messages and script output never count.
+If only `request_user_input_async` is available, set `WUWEI_OWNER` to the owner's GitHub
+login, post with `wuwei ask` and continue approved work. `wuwei watch` reads the reply.
+Codex can do this without adding `owner-on-github` to `allow`.
 
 **Why:** the process is the product, not the harness. The same evidence, doors and questions hold
 whichever agent does the work, and a team can run both without two rule books.
