@@ -1169,9 +1169,19 @@ def test_every_toml_spelling_of_the_opt_in_goes(key, entry):
 
 
 @pytest.mark.parametrize('data', [b'allow = [' + b'"repo-settings",' * 30000, b'x = "' + b'\\"' * 100000, b'"repo-' * 3000 + b'settings"' * 3000,
-                                  b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000],
-                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters'])
+                                  b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000,
+                                  b'.'.join([b'a'] * 20000) + b' = 1\nallow = ["repo-settings"]\n', b'"""\n\\"' * 50000 + b'allow = ["repo-settings"]\n'],
+                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters', 'long key', 'open strings'])
 def test_a_broken_config_restores_in_time(data):
     code = 'import sys\nfrom wuwei import sync\nsys.stdout.buffer.write(sync._restore_config(sys.stdin.buffer.read())[0])'
     run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data, capture_output=True, check=True, timeout=20)
     assert b'"repo-settings"' not in run.stdout
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='an address space limit')
+def test_a_long_string_restores_in_little_memory():
+    code = ('import resource, sys\nfrom wuwei import sync\nresource.setrlimit(resource.RLIMIT_AS, (800 << 20,) * 2)\n'
+            'kept, note = sync._restore_config(b\'allow = ["repo-settings"]\\nx = "\' + b"\\\\\\\\" * 5_000_000 + b\'"\\n\')\n'
+            'assert note and len(kept) == 10_000_018, len(kept)')
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr[-500:]

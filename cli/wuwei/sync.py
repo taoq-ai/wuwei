@@ -71,7 +71,7 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-TOML = re.compile(r"""#[^\r\n]*|"{3}(?:\\[\s\S]|[^\\])*?"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|[][{},=\r\n]""")
+TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
 def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
     join = r'(?:\\[ \t]*(?:\r\n?|\n)\s*+)*+'  # a line that ends in a backslash goes on
     text = join.join(rf'(?:{re.escape(c)}|\\(?:x|u00|U000000)(?i:{ord(c):02x}))' for c in word)
@@ -83,9 +83,11 @@ def _restore_config(data):
     """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
     In a file this Python cannot read no list is certain, and a later repair would bring the word back: there it goes everywhere."""
     text, out, i, line, key, depth, ours, gone = data.decode('utf-8', 'surrogateescape'), [], 0, 0, None, 0, False, False
-    try:
-        tomllib.loads(re.sub('\r\n?', '\n', text))  # with the newlines read_text gives every other reader
+    try:  # with the newlines read_text gives every other reader. A key's parts cost tomllib their square: no config has 2,000
+        sure = text.count('.') < 2000 and tomllib.loads(re.sub('\r\n?', '\n', text)) is not None
     except (ValueError, RecursionError, MemoryError):
+        sure = False
+    if not sure:
         kept = ANY.sub('_', ANY.sub(lambda m: m[1] + '""' if m[1] else '', text))  # the second time for what a removal joined
         return kept.encode('utf-8', 'surrogateescape'), '; left out repo-settings' * (kept != text)
     for m in TOML.finditer(text):
