@@ -569,3 +569,9 @@ def test_every_seat_keeps_scratch_in_the_session_scratchpad(path):
     text = ' '.join(path.read_text().split())
     assert 'copies, archives and probe output only in the session scratchpad' in text
     assert 'never in `~/.cache`, the workspace or on a data disk' in text
+
+
+def test_credit_rule_reaches_the_session_and_pr_template():
+    for path in ('AGENTS.md', 'charters/_way.md', 'charters/_pr.md', 'skills/wuwei-rules/SKILL.md', 'docs/site/concepts/doors.md'):
+        text = ' '.join((PLUGIN / path).read_text(encoding='utf-8').split())
+        assert 'No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.' in text

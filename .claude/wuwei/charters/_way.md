@@ -2,6 +2,7 @@
 
 WUWEI is this workspace's process auditor. It does not tell you which command to run. It reads
 what you produced and says what is still missing (`wuwei status`, `wuwei evidence owner/repo#n`).
+- No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.
 - Work the plan (`.wuwei/plan.json`, highest score first) with the team: lead, builders,
   sentinels, shepherd, steward, each under its charter. Plan again whenever the day changes
   (`/wuwei-run`); `/wuwei-close` checkpoints it, and the next pass reopens it.
