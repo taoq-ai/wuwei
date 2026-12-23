@@ -105,6 +105,8 @@ def windows(path):  # as Windows reads a path: \ is /, a drive-relative X: goes,
     return '/'.join(p if p in ('.', '..') else re.sub(r':.*', '', p).rstrip('. ') or p for p in parts)
 
 def named(n, p):  # p names n as sh globs it, in any case (macOS and Windows), or as a Windows 8.3 short name (WUWEI~1 for .wuwei)
+    if '[' in p[p.rfind(']') + 1:]:  # one that never closes is itself, and no name holds it: fnmatch would search for its end once for each
+        return False
     short = re.fullmatch(r'([^~.]{1,6})~[0-9]+(\.[^.]*)?', p)
     return fnmatchcase(n, p) or fnmatchcase(n, p.lower()) or bool(short) and n.replace('.', '').upper().startswith(short[1].upper())
 
@@ -120,25 +122,29 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
     return any((p[:1] == '.' or '~' in p) and named(name, p) and (below is None or (bare or bool(re.search(r'[^.*?]', p))) if i + 1 == len(parts) else below is None or any(  # * ? [..] skip a leading dot
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
 
-OPENCODE = ('OpenCode configuration and plugins are protected: the owner changes them outside this session. A git command that names one anywhere is '
-            'refused: read it with cat, pass a message with -F, and name files instead of a wildcard that can match opencode.json.')
+OPENCODE = ('OpenCode configuration and plugins are protected: the owner changes them outside this session. A call that runs git and '
+            'names one anywhere is refused: run git in a call of its own, pass a message with -F, and name files instead of a wildcard '
+            'that can match opencode.json.')
 def opencode_path(path):  # a project's .opencode, the user's .config/opencode (and .config, its parent), a config file or plugin folder by name
     return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
 def opencode_write(lands, paths):
     return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
-ASSIGNED = re.compile(r"""(?s)(?<![\w-])\w+\+?=((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|'"\\])*)""")  # a variable's whole value
-def _texts(command):  # it, and each quoted text in it that a shell may run, at every depth, read as sh reads quotes
-    try:
-        return [command, *(t for w in shlex.split(command) if len(w) < len(command) and re.search(r'\s', w) for t in _texts(w))]
-    except ValueError:
-        return [command]
-def git_words(argv, command, home):  # every word a git command holds, in options, messages, commands it runs and variables: no list of verbs
-    args = [a for a in argv[1:] if not (home and re.fullmatch(r'(--[\w-]+=)?(\+?((?!opencode/)\w[\w-]*/)+\*+:?)+', a))]  # src/*, refs/heads/*: below here
-    values = [v for text in _texts(command) for v in ASSIGNED.findall(text)]
-    text = unquoted('\n'.join([*args, *values]).replace('\\\n', ''))
-    whole = re.split(r'[\s();<>|&`=%]+', text)  # {a,b} and [!x] stay whole
-    words = {*args, *whole, *(part for word in whole for part in re.split('[,:!]+', word))}
-    return words | {re.sub(r'^-\w*?(?=[.~/$]|opencode)', '', w) for w in words}  # -oDIR
+WILD = re.compile(r"""(?s)(?<!\S)(?:--[\w-]+=)?(['"]?)(?:\+?(?:(?!opencode/)\w[\w-]*/)+\*+:?)+\1(?!\S)|'[^']*'|"[^"\\`$]*"|["'\\`#$<].*""")
+def git_words(command, home):  # every word of a call that runs Git, whatever quotes, variable, message or handed command holds it
+    text = re.sub(r"""<<<\s*(?:'[^']*'|"'"|[\w./-])+""", ' ', heredocs(command)) if '<<' in command else command  # a document on stdin is data
+    if home and not re.search('bisect|foreach|filter-branch', text):  # a word src/* or refs/heads/* of the call itself stays below here
+        text = WILD.sub(lambda m: m[0] if m[1] is None else ' ', text)
+    words, found = unquoted(re.sub(r'\\+\n', '', text)).split(), set()
+    for word in words + [d + tail for w in words for head, up, tail in [w.rpartition('../')] if up and re.search('[^./]', head) for d in ('.config/', 'opencode/')]:
+        part = re.search(r'(?:^[^\[\]{}]*(?=[\]}])|[\[{]).*[\]}]|[\[{].*', word)  # from its first bracket or brace to its last; above: "a b/../x"
+        opened, flat = len(re.findall(r'[\[{]', word)), word
+        for _ in range(8 if part and len(word) <= 4096 else 0):  # drop pairs from the inside out: what stays is a mark in a pair, or half of one
+            flat = re.sub(r'\[[^\[\]{}]*\]|\{[^\[\]{}]*\}', '', flat)
+        if part and (len(word) > 4096 or re.search('[();<>|&`=%:]', part[0]) or re.search(r'[\[\]{}]', flat)):
+            loose = word[:part.start()] + '*' + word[part.end():]  # a mark or a space in it: it can spell anything
+            found |= {loose, *re.split('[();<>|&`=%:,!]+', loose)} if loose != '*' or opened > 1 else set()
+        found |= {*re.split('[();<>|&`=%]+', word), *re.split(r'[\[\]{}();<>|&`=%:,!]+', word)}
+    return found | {re.sub(r'^-\w*?(?=[.~/$]|opencode)', '', w) for w in found}  # -oDIR
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
@@ -597,7 +603,8 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
     deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
-    copies = []
+    copies, judged = [], []
+    inner = opencode and re.search(r'\bgit\b', ''.join(re.split(r'\$\(|`', command, maxsplit=1)[1:]))  # Git in "$(...)", which parts keeps as text
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
@@ -611,8 +618,11 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
         lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
-        git = opencode and (program.startswith('git') or '=' in ''.join(argv[:1]))  # or a variable set before it
-        if opencode and (writer or targets or git) and opencode_write(lands, (*targets, *(git_words(argv, command, lands == {cwd}) if git else words if writer else ()))):
+        named_here = ()
+        if opencode and (program.startswith('git') or inner or '=' in ''.join(argv[:1])) and lands not in judged:  # once for each set of folders
+            judged.append({*lands})
+            named_here = git_words(command, lands == {cwd})
+        if opencode and (writer or targets or named_here) and opencode_write(lands, (*targets, *named_here, *(words if writer else ()))):
             return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
