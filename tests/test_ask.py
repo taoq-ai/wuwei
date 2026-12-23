@@ -239,3 +239,9 @@ def test_answers_prints_each_item_less_question_with_the_owners_answer_or_none(r
          'options': ['Met', 'Not met'], 'recommendation': 'Met', 'answer': None}]
     assert cli.main(['answers', '--json', '--key', 'k1']) == 0 and [q['key'] for q in json.loads(capsys.readouterr().out)] == ['k1']
     assert cli.main(['answers']) == 0 and capsys.readouterr().out.splitlines() == [f'k1 Change {d["url"]}', f'{e["id"]} none {e["url"]}']
+
+
+def test_credit_in_question_never_posts(fake, posted, capsys):
+    fake.prs['42'] = make_pr(body=footer('A'))
+    assert ask('A', 'scope: expand?\nGenerated with Codex', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes') == 2
+    assert not posted and 'Generated with' in capsys.readouterr().err

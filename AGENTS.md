@@ -16,9 +16,8 @@ Instructions for coding agents working in this repository.
 - No emojis and no em dashes in anything you write.
 - Every PR body ends with one WUWEI footer in `charters/_pr.md`, naming the issue number as its
   item. Omit the old `WUWEI-Item` line.
-- Commits are authored by the owner, `Leone <leone.lage@gmail.com>`, never by an agent. Before the first
-  commit, check `git config user.name`; if it names an agent (Claude, Codex), set the owner's name and
-  email in the repository config. An agent appears only as a `Co-Authored-By:` trailer.
+- Use the repository's configured human or bot identity. No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off. The person who merges reviews the code,
+  checks the licence and answers for the change.
 
 ## Testing the guards
 

@@ -272,6 +272,10 @@ GitHub URL or names the repository with `-R` or `--repo`. In the owner's session
 `wuwei init --rulesets` creates a ruleset where a configured repository has none, after the first
 commit in an empty repository.
 
+No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off.
+The [authorship door](site/concepts/doors.md#authorship) checks unpublished messages at push,
+the PR title and body in evidence and a closed list of plain commands as they run.
+
 Refused: a merge with safety gaps by any route (`gh pr merge`, a REST PUT on `pulls/<n>/merge` or
 `ccr/auto_merge` in any spelling of method, path, host or `{owner}/{repo}`, a GitHub MCP merge
 tool; arming auto-merge passes while only pending review, permitted CI waits or GitHub's own merge hold remains); a PR
