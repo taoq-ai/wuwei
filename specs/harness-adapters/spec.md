@@ -79,7 +79,7 @@ it can ready and merge that head without another harness or a gate waiver.
 - FR-005 Check untrusted builds and enforce both fast-forward and expected old
   destination or absence in the receiving update.
 - FR-006 Deliver the full OpenCode path within one shared runtime budget.
-  The owner approved the [5,200-line cap](plan.md#constitution-and-runtime-budget) on 2026-12-22.
+  The owner approved the [5,600-line cap](plan.md#constitution-and-runtime-budget) on 2026-12-23.
 
 ## Success Criteria
 

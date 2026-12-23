@@ -317,7 +317,7 @@ The doors and what they leave to the code host are in section 6 of the
   has none, in the workspace above the worktree. Only a `.git` file redirects, never one above
   the nearest repository or at or above a set-up workspace (one with `config.toml`). A door that cannot
   read its evidence stays shut; every other hook fails open and records why.
-- Runtime: Python 3.11+ standard library only, at most 4,400 lines.
+- Runtime: Python 3.11+ standard library only, at most 5,600 lines including one JavaScript forwarder.
 - Integrity: a release ships `MANIFEST.sha256` signed with the key in `keys/`.
 - Network: the plugin uses `gh` for code host reads and explicitly requested setup writes.
   Telemetry is local traces only.
