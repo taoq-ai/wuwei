@@ -48,9 +48,9 @@ logins, owner instructions and OpenCode configuration files untouched.
 
 | File | Content |
 |---|---|
-| `~/.config/opencode/plugins/wuwei.js` | `hooks/wuwei.js` with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
-| `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
-| `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
+| `~/.config/opencode/plugins/wuwei.js` | `hooks/wuwei.js` with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei`, plus the checksum line |
+| `.agents/skills/<name>/SKILL.md` | Shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close`, plus the checksum line |
+| `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command, plus the checksum line |
 
 The forwarder stays outside every working tree ([B7](research.md#b7)), and one file
 serves every workspace of that user. Where no workspace is found the hook passes the
@@ -58,12 +58,14 @@ call, and the forwarder refuses it for a session or folder judged before. Write 
 the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
 else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
 both that folder and the installed file, or when the file resolves inside the
-workspace. After successful preflight and writes, cache each target's SHA-256
-in the workspace, including files already identical. Replace a differing command
-or skill only if it matches its recorded digest. A missing record cannot verify it.
-A shared forwarder also qualifies if it matches the current template with another
-absolute path ending in `/bin/wuwei` that is missing or names an executable regular
-file. Otherwise stop and name the file for the owner to move aside. Rerun init
+workspace. Refuse any `.git` entry in a folder above the forwarder.
+
+End each body with a newline if needed. Append one final line, `// wuwei sha256 <hex>`
+for JavaScript or `<!-- wuwei sha256 <hex> -->` for Markdown, followed by a newline.
+Use the lowercase SHA-256 of every byte before that line. Skip identical files.
+Replace a differing file only if its own final line has the right form and matches
+its body, even if an older release was restored. Otherwise stop before writing
+anything and name the file for the owner to move aside. Rerun init
 after an upgrade. A forwarder that names a missing executable refuses every
 OpenCode call of that user, in any folder.
 
@@ -99,7 +101,8 @@ The second install needs all four parts. Only root can write any file or folder 
 
 1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
    same absolute plugin path twice. The path is a folder that holds the forwarder as
-   `index.js`. Keep provider keys out of this file. Name each provider in use with
+   `index.js`. Init recognizes the shipped forwarder template around an absolute executable
+   path, with or without its checksum line. Keep provider keys out of this file. Name each provider in use with
    its settings and pin its `package` and the `package` of each of its models.
    Use only packages built into OpenCode, such as
    `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache

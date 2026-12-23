@@ -99,7 +99,13 @@ def _checked(path, root=None):  # without a workspace boundary, require root con
             raise ValueError
     return path
 
-def _install():
+def _stamped(body, js):
+    if not body.endswith(b'\n'):
+        body += b'\n'
+    marker = b'// wuwei sha256 %s\n' if js else b'<!-- wuwei sha256 %s -->\n'
+    return body + marker % hashlib.sha256(body).hexdigest().encode()
+
+def _install(left, right):
     try:
         try:
             MANAGED.lstat()
@@ -107,8 +113,11 @@ def _install():
             return 'OpenCode: user folder only.'
         match json.loads(_checked(MANAGED).read_text(encoding='utf-8'), object_pairs_hook=guards._unique):
             case {'plugins': [str(folder)]} if Path(folder).is_absolute():
-                _checked(Path(folder) / 'index.js')
-                return 'OpenCode: root-owned plugin folder configured. Verify all four parts.'
+                index = _checked(Path(folder) / 'index.js').read_bytes()
+                exe = json.loads(index[len(left):].partition(right)[0])
+                body = left + json.dumps(exe).encode() + right
+                if isinstance(exe, str) and exe.startswith('/') and index in (body, _stamped(body, True)):
+                    return 'OpenCode: root-owned plugin folder configured. Verify all four parts.'
     except (OSError, ValueError, RecursionError):
         pass
     return f'OpenCode: cannot tell which install. Check {MANAGED} and its plugin folder.'
@@ -128,10 +137,13 @@ def _opencode(directory):
     template = ws.PLUGIN / 'hooks/wuwei.js'
     if not template.is_file() or not (ws.PLUGIN / 'skills').is_dir():
         raise ValueError('OpenCode needs a full installation of WUWEI.')
-    path = js
+    path, hint = js, ' Set OPENCODE_CONFIG_DIR outside Git working trees.'
     try:
         if '..' in config.parts or js.resolve().is_relative_to(directory) or not all(guards.opencode_path(str(p)) for p in (config, js)):
             raise ValueError
+        if any(os.path.lexists(p / '.git') for p in js.parents):
+            raise ValueError
+        hint = ''
         prompt, advice = Path(__file__).with_name('opencode.md').read_text(encoding='utf-8').split('\n\n', 1)
         left, right = template.read_bytes().split(b'"WUWEI_BIN"')
         exe = str(ws.PLUGIN / 'bin/wuwei')
@@ -139,37 +151,23 @@ def _opencode(directory):
                    command: (prompt.replace('<executable>', shlex.quote(exe)) + '\n').encode()}
         targets.update((directory / '.agents' / p.relative_to(ws.PLUGIN), p.read_bytes())
                        for p in (ws.PLUGIN / 'skills').glob('*/SKILL.md'))
-        record = ws.cache_get(directory, 'opencode', float('inf'))
-        pending, hashes = {}, {}
-        for path, data in targets.items():
-            root = directory if path != js else Path(config.anchor)
+        pending = {}
+        for path, body in targets.items():
+            root = Path(config.anchor) if path == js else directory
             current = _existing(root, path)
-            if path == js and guards._git(next(p for p in js.parents if p.is_dir()), 'rev-parse', '--is-inside-work-tree') == 'true':
-                raise ValueError
-            key = str(js if path == js else path.relative_to(directory))
-            hashes[key] = hashlib.sha256(data).hexdigest()
+            data = _stamped(body, path == js)
             if current == data:
                 continue
-            if current is not None and not (isinstance(record, dict) and record.get(key) == hashlib.sha256(current).hexdigest()):
-                if path != js:
-                    raise ValueError
-                old = json.loads(current[len(left):-len(right)])
-                if not isinstance(old, str) or not old.startswith('/') or not old.endswith('/bin/wuwei') or current != left + json.dumps(old).encode() + right:
-                    raise ValueError
-                with contextlib.suppress(FileNotFoundError):
-                    if not stat.S_ISREG(os.stat(old).st_mode) or not os.access(old, os.X_OK):
-                        raise ValueError
-            pending[path] = root, current
-        for path, (root, prior) in pending.items():
+            if current is not None and current != _stamped(current[:current.rfind(b'\n', 0, -1) + 1], path == js):
+                raise ValueError
+            pending[path] = root, current, data
+        for path, (root, prior, data) in pending.items():
             if _existing(root, path) != prior:
                 raise ValueError
-            ws.atomic_write(path, targets[path], root)
-        if hashes != record:
-            ws.cache_put(directory, 'opencode', hashes)
+            ws.atomic_write(path, data, root)
     except (OSError, RuntimeError, ValueError) as exc:
-        hint = ' Set OPENCODE_CONFIG_DIR outside Git working trees.' if path == js else ''
         raise ValueError(f'Cannot install {str(path)!r}.{hint} Check the path and move conflicting files aside before retrying.') from exc
-    return advice.replace('<install>', _install()).rstrip()
+    return advice.replace('<install>', _install(left, right)).rstrip()
 
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()

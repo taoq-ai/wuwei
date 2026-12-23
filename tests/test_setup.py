@@ -472,22 +472,23 @@ class TestOpenCode:
         out = capsys.readouterr().out
         plan = (PLUGIN / 'specs/harness-host/plan.md').read_text()
         exe = str(PLUGIN / 'bin/wuwei')
-        assert js.read_bytes() == (PLUGIN / 'hooks/wuwei.js').read_bytes().replace(b'"WUWEI_BIN"', json.dumps(exe).encode())
+        def stamped(body, marker=b'<!-- wuwei sha256 %s -->\n'):
+            return body + marker % hashlib.sha256(body).hexdigest().encode()
+        rendered = (PLUGIN / 'hooks/wuwei.js').read_bytes().replace(b'"WUWEI_BIN"', json.dumps(exe).encode())
+        assert js.read_bytes() == stamped(rendered, b'// wuwei sha256 %s\n')
         prompt = plan.split('```text\n', 1)[1].split('```')[0]
         assert 'If missing, failed or OFF' in prompt and 'stop this pass' in prompt
-        assert command.read_bytes() == prompt.replace('<executable>', shlex.quote(exe)).encode()
+        assert command.read_bytes() == stamped(prompt.replace('<executable>', shlex.quote(exe)).encode())
         assert duplicate.read_bytes() == b'mine'
         for skill in (PLUGIN / 'skills').glob('*/SKILL.md'):
-            assert (root / '.agents' / skill.relative_to(PLUGIN)).read_bytes() == skill.read_bytes()
+            assert (root / '.agents' / skill.relative_to(PLUGIN)).read_bytes() == stamped(skill.read_bytes())
         for word in ('user folder', 'session can still switch', 'doctor', 'OFF', 'owner-on-github', 'WUWEI_OWNER',
                      'distinct', 'WUWEI_BOT_LOGIN', '/etc/opencode/opencode.json', 'opencode serve', '--server',
                      'PATH', 'Python', 'Keep provider keys out', 'OPENCODE_DISABLE_PROJECT_CONFIG=1', 'XDG_CONFIG_HOME', 'OPENCODE_MODELS_PATH',
                      plan.split('```json\n')[1].split('```')[0]):
             assert word in out
         assert not setup.MANAGED.exists()
-        record = ws.cache_get(root, 'opencode', 60)
-        files = [js, command, *(root / '.agents').glob('skills/*/SKILL.md')]
-        assert sorted(record.values()) == sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in files)
+        assert not (root / ws.DIR / 'cache/opencode.json').exists()
         def snapshot():
             return {p: p.stat().st_mtime_ns for p in root.parent.rglob('*')}
         before = snapshot()
@@ -542,7 +543,7 @@ class TestOpenCode:
             setup.init(root, opencode=True)
         assert not command.exists()
 
-    @pytest.mark.parametrize('case', ['root', 'user', 'bad', 'empty', 'relative', 'duplicate', 'missing', 'link',
+    @pytest.mark.parametrize('case', ['root', 'stamped', 'foreign', 'modified', 'relative-exe', 'number', 'user', 'bad', 'empty', 'relative', 'duplicate', 'missing', 'link',
                                       'parent', 'group', 'world', 'policy', 'special', 'index', 'folder', 'unreadable', 'policy-owner'])
     def test_policy(self, oc, case, monkeypatch):
         folder = oc[0].parent / 'managed/plugin'
@@ -551,7 +552,13 @@ class TestOpenCode:
         if case == 'link':
             index.symlink_to(path)
         elif case != 'missing':
-            index.touch()
+            exe = {'relative-exe': 'bin/wuwei', 'number': 42}.get(case, '/other install/bin/wuwei')
+            body = (PLUGIN / 'hooks/wuwei.js').read_bytes().replace(b'"WUWEI_BIN"', json.dumps(exe).encode())
+            if case == 'modified':
+                body = b'//' + body[2:]
+            if case == 'stamped':
+                body += b'// wuwei sha256 %s\n' % hashlib.sha256(body).hexdigest().encode()
+            index.write_bytes(b'// unrelated' if case == 'foreign' else body)
         monkeypatch.chdir(folder.parent)
         policy = json.dumps({'plugins': [folder.name if case == 'relative' else str(folder)]})
         path.write_text({'bad': '[', 'empty': '', 'duplicate': '{"plugins": [],' + policy[1:]}.get(case, policy))
@@ -571,7 +578,7 @@ class TestOpenCode:
             uid = int(p == {'user': index, 'parent': folder.parent, 'policy-owner': path}.get(case))
             return os.stat_result((mode, *result[1:4], uid, *result[5:]))
         monkeypatch.setattr(Path, 'lstat', metadata)
-        assert ('root-owned plugin' if case == 'root' else 'cannot tell') in setup._install()
+        assert ('root-owned plugin' if case in ('root', 'stamped') else 'cannot tell') in '\n'.join(setup.init(oc[0], opencode=True))
         assert path.read_bytes() == before
 
     @pytest.mark.parametrize('order', ['old-first', 'new-first', 'uninstalled'])
@@ -591,23 +598,22 @@ class TestOpenCode:
             m.setattr(ws, 'PLUGIN', old)
             setup.init(second, opencode=True)
             if order == 'old-first':
-                saved.parent.mkdir(parents=True)
-                saved.write_bytes(b'old')  # adopt an identical file during repair
                 setup.init(root, opencode=True)
+        earlier = (second / '.agents' / skill).read_bytes()
         if removed:
             shutil.rmtree(old)
-        if order != 'old-first':
-            saved.parent.mkdir(parents=True, exist_ok=True)
-            saved.write_bytes(b'old')  # a local edit even if the other release ships it
-            before = js.read_bytes()
+        if order == 'old-first':
+            setup.init(second, opencode=True)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        before = js.read_bytes()
+        for edit in (b'old', b'edit' + earlier):
+            saved.write_bytes(edit)
             with pytest.raises(ValueError, match='SKILL.md'):
                 setup.init(root, opencode=True)
-            assert saved.read_bytes() == b'old' and js.read_bytes() == before
-            saved.unlink()
-        else:
-            setup.init(second, opencode=True)
+            assert saved.read_bytes() == edit and js.read_bytes() == before
+        saved.write_bytes(earlier)
         setup.init(root, opencode=True)
-        assert saved.read_bytes() == (PLUGIN / skill).read_bytes()
+        assert saved.read_bytes().startswith((PLUGIN / skill).read_bytes())
         assert str(PLUGIN / 'bin/wuwei') in command.read_text()
         assert json.dumps(str(PLUGIN / 'bin/wuwei')).encode() in js.read_bytes()
 
@@ -638,16 +644,6 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
 """)
         assert (root / 'calls').read_text().splitlines() == ['doctor', 'hook OpenCode']
 
-    @pytest.mark.parametrize('which', ['js', 'command'])
-    def test_changed_template(self, oc, which):
-        root, js, command = oc
-        setup.init(root, opencode=True)
-        changed = js if which == 'js' else command
-        changed.write_bytes(b'edit' + changed.read_bytes()[4:])
-        with pytest.raises(ValueError) as err:
-            setup.init(root, opencode=True)
-        assert str(changed) in str(err.value) and changed.read_bytes().startswith(b'edit')
-
     def test_interleaved_edit(self, oc, monkeypatch):
         root, js, command = oc
         write = ws.atomic_write
@@ -664,38 +660,27 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
         setup.MANAGED.symlink_to(oc[0] / 'missing')
         assert 'cannot tell' in '\n'.join(setup.init(oc[0], opencode=True))
 
-    @pytest.mark.parametrize('case', ['relative', 'suffix', 'number', 'directory', 'mode', 'loop', 'command', 'lost'])
-    def test_other_path(self, oc, case, monkeypatch):
+    @pytest.mark.parametrize('case', ['path', 'forwarder', 'cache', 'trailing', 'blank', 'js', 'command'])
+    def test_foreign_content(self, oc, case):
         root, js, command = oc
         setup.init(root, opencode=True)
-        monkeypatch.chdir(root)
-        exe = root / 'bin/wuwei'
-        exe.parent.mkdir()
-        if case == 'directory':
-            exe.mkdir()
-        elif case == 'loop':
-            exe.symlink_to(exe)
-        elif case != 'lost':
-            exe.touch(mode=0o644)
-        if case in ('command', 'lost'):
-            target = command
-            if case == 'lost':
-                (root / ws.DIR / 'cache/opencode.json').unlink()
-                monkeypatch.setattr(ws, 'PLUGIN', root)
-                for folder in ('hooks', 'skills'):
-                    shutil.copytree(PLUGIN / folder, root / folder)
-            else:
-                command.write_text(command.read_text().replace(shlex.quote(str(PLUGIN / 'bin/wuwei')), shlex.quote(str(exe))))
+        target = js if case in ('path', 'cache', 'js') else command
+        if case in ('js', 'command'):
+            target.write_bytes(b'edit' + target.read_bytes()[4:])
+        elif case == 'cache':
+            target.write_bytes(b'mine')
+            ws.cache_put(root, 'opencode', {str(js): hashlib.sha256(b'mine').hexdigest()})
+        elif case == 'path':
+            js.write_bytes(js.read_bytes().replace(json.dumps(str(PLUGIN / 'bin/wuwei')).encode(), b'"/other/bin/wuwei"'))
         else:
-            target = js
-            value = {'relative': 'missing/bin/wuwei', 'suffix': '/other', 'number': 42}.get(case, str(exe))
-            js.write_bytes((PLUGIN / 'hooks/wuwei.js').read_bytes().replace(b'"WUWEI_BIN"', json.dumps(value).encode()))
+            command.write_bytes({'forwarder': js.read_bytes(), 'trailing': command.read_bytes() + b'\n', 'blank': b''}[case])
         before = target.read_bytes()
         with pytest.raises(ValueError) as err:
             setup.init(root, opencode=True)
         assert str(target) in str(err.value) and target.read_bytes() == before
+        assert 'OPENCODE_CONFIG_DIR' not in str(err.value)
 
-    @pytest.mark.parametrize('case', ['tree', 'ancestor', 'inside', 'step', 'loop'])
+    @pytest.mark.parametrize('case', ['tree', 'ancestor', 'inside', 'step', 'loop', 'marker'])
     def test_config_path(self, oc, case, monkeypatch):
         root, js, command = oc
         config = js.parents[1]
@@ -704,6 +689,10 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
                 config = root / '.config/opencode'
                 monkeypatch.setenv('OPENCODE_CONFIG_DIR', str(config))
             subprocess.run(['git', 'init', '-q', config if case == 'tree' else config.parents[1]], check=True)
+            monkeypatch.setenv('PATH', '')
+        elif case == 'marker':
+            js.parent.mkdir(parents=True)
+            (js.parent / '.git').symlink_to(root / 'missing')
         elif case == 'step':
             monkeypatch.setattr(ws, 'atomic_write', lambda *args: pytest.fail('write before validation'))
             monkeypatch.setenv('OPENCODE_CONFIG_DIR', str(config / '../opencode'))
@@ -717,7 +706,7 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
         if case in ('tree', 'ancestor', 'inside'):
             assert str(config) in message and 'OPENCODE_CONFIG_DIR' in message
 
-    @pytest.mark.parametrize('case', ['missing', 'file', 'readonly', 'linked', 'newline', 'cloud'])
+    @pytest.mark.parametrize('case', ['missing', 'file', 'readonly', 'linked', 'newline', 'cloud', 'template'])
     def test_workspace(self, oc, case, monkeypatch):
         root, js, command = oc
         if case == 'linked':
@@ -726,7 +715,13 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
             setup.init(link, opencode=True)
             assert link.is_symlink() and command.exists() and (root / '.agents/skills').is_dir()
             return
-        if case == 'cloud':
+        if case in ('cloud', 'template'):
+            for folder in ('hooks', 'bin', 'skills', '.claude-plugin'):
+                shutil.copytree(PLUGIN / folder, root / folder)
+            if case == 'template':
+                (root / 'hooks/wuwei.js').unlink()
+            else:
+                shutil.rmtree(root / 'skills')
             monkeypatch.setattr(ws, 'PLUGIN', root)
         elif case == 'newline':
             root = root.rename(root.parent / 'a\nb')
@@ -742,7 +737,7 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
         with pytest.raises(ValueError) as err:
             setup.init(root, opencode=True)
         message = str(err.value)
-        expected = {'cloud': 'full installation', 'newline': r'a\nb/.opencode/commands/wuwei-run.md'}
+        expected = {'template': 'full installation', 'cloud': 'full installation', 'newline': r'a\nb/.opencode/commands/wuwei-run.md'}
         assert expected.get(case, f'Cannot write workspace {str(root)!r}') in message and len(message.splitlines()) == 1
         assert not js.exists()
 
