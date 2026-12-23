@@ -1,0 +1,467 @@
+#!/usr/bin/python3 -I
+"""The reference box command for one Linux host with rootless Podman and OpenRouter. See README.md."""
+import contextlib, fcntl, hashlib, http.client, http.server, json, os, re, select, shutil, signal, socketserver, stat
+import struct, subprocess, sys, tempfile, threading, time, urllib.parse
+from pathlib import Path
+
+ROLES = ('builder', 'sentinel-arch', 'sentinel-quality', 'sentinel-security', 'sentinel-goal')
+URL = 'http://127.0.0.1:8123/v1'
+FIELDS = {'model', 'messages', 'tools', 'tool_choice', 'stream', 'stream_options', 'temperature',
+          'max_tokens', 'max_completion_tokens', 'top_p', 'reasoning_effort'}
+MESSAGE = {'role', 'content', 'name', 'tool_calls', 'tool_call_id', 'reasoning', 'reasoning_content', 'reasoning_details'}
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGALRM)
+LIMIT = 1900  # seconds any launcher lives; the box itself stops at 1,800
+install = Path(__file__).resolve().parent
+CLIENT = os.getppid()
+EVENTS = select.poll()  # what ends a job early: a signal, a gone reader of stdout, a gone client, and for the worker a gone launcher
+ENGINE = {'CONTAINERS_CONF': '/dev/null', 'CONTAINERS_CONF_OVERRIDE': '/dev/null'}  # no implicit mounts or settings
+
+# The leader of a process group runs one command and answers for the whole group. SIGTERM goes on to the group, and the
+# kernel sends it too when the parent is lost. SIGKILL follows five seconds later or at the deadline, whichever is first.
+# The wrapper never ends by itself: it reports the exit code of its command and waits, and its parent kills the whole
+# group. A lost parent, a SIGTERM or the deadline make the wrapper do that, whatever signals the caller had blocked. No tool
+# of the host is involved.
+BOUND = """import ctypes, os, signal, subprocess, sys
+kill = lambda *_: os.killpg(0, signal.SIGKILL)
+def end(*_):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    os.killpg(0, signal.SIGTERM)
+    signal.setitimer(signal.ITIMER_REAL, min(5, signal.getitimer(signal.ITIMER_REAL)[0] or 5))
+sys.excepthook = kill
+signal.signal(signal.SIGALRM, kill)
+signal.signal(signal.SIGTERM, end)
+signal.pthread_sigmask(signal.SIG_SETMASK, ())
+signal.setitimer(signal.ITIMER_REAL, float(sys.argv[2]))
+ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+if os.getppid() != int(sys.argv[1]):
+    kill()
+code = subprocess.call(sys.argv[5:], close_fds=sys.argv[3] == 'apart')
+signal.signal(signal.SIGTERM, kill)
+os.write(int(sys.argv[4]), b'%d' % code)
+while os.getppid() == int(sys.argv[1]):
+    signal.pause()
+kill()"""
+
+ENTRY = """
+set -eu
+while read -r _ _ _ _ at _; do case $at in
+/|/tmp|/input|/config|/relay|/out|/etc/hostname|/etc/passwd|/etc/group|/run/.containerenv) ;;
+/proc|/proc/*|/sys|/sys/*|/dev|/dev/*) ;;
+*) echo "box: unexpected mount $at" >&2; exit 97 ;;
+esac; done </proc/self/mountinfo
+mkdir /tmp/home /tmp/seat
+cp -R /input/repo /tmp/work
+if test "$1" = builder; then cd /tmp/work; else cd /tmp/seat; fi
+socat TCP4-LISTEN:8123,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/relay/model </dev/null >/dev/null 2>&1 &
+exec opencode run --standalone --auto --format json --title review --agent "$1" --model "$2"
+"""
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def hexa(length, value):
+    return re.fullmatch('[0-9a-f]{%d}' % length, value)
+
+
+def stop(reason):
+    sys.exit('box: ' + reason)
+
+
+def watch():
+    """The one look at everything that ends a job early. The last look of a job is its commit."""
+    if EVENTS.poll(0):
+        stop('ended by a signal or a lost client')
+
+
+def child(words, held, limit=120, end=None, share='shared', **options):
+    """Run a command the only way this launcher runs one: under BOUND, which has the claim in its hands and shares it with
+    the command unless that is to stay apart. With end, a signal or a lost client stops the wait and sends end to the
+    group. When the wrapper has reported or is gone, its whole group is killed. Returns the process with the exit code of
+    the command, or 126 when there is none."""
+    said, say = os.pipe()
+    over = [said]  # the report of the wrapper, and below its end without one
+    try:
+        try:
+            wrapped = (sys.executable, '-I', '-c', BOUND, str(os.getpid()), str(limit), share, str(say)) + words
+            process = subprocess.Popen(wrapped, pass_fds=[*held, say], process_group=0, **options)
+        finally:
+            os.close(say)
+        over.append(os.pidfd_open(process.pid))
+        try:
+            while not select.select(over, [], [], 0.2)[0]:
+                if end:
+                    watch()
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                if end and not select.select(over, [], [], 0)[0]:
+                    os.killpg(process.pid, end)
+                select.select(over, [], [])
+                os.killpg(process.pid, signal.SIGKILL)  # the wrapper is there or not yet reaped, so this is its group
+            code = os.read(said, 20) if select.select([said], [], [], 0)[0] else b''
+            process.wait()
+    finally:  # also when no process could be started: a sweep goes on with the next job
+        for item in over:
+            os.close(item)
+    process.returncode = int(code or 126)
+    return process
+
+
+def podman(held, *words, **options):
+    return child(('podman',) + words, held, **{'env': {**os.environ, **ENGINE}, 'stdout': subprocess.DEVNULL, **options})
+
+
+def unbox(name, held):
+    """Remove the box. True when the engine says that it is gone."""
+    podman(held, 'rm', '--ignore', '--force', '--time=0', name)
+    return podman(held, 'container', 'exists', name).returncode == 1
+
+
+def remove(root, held, boxed=True):
+    """The box first and the folder last, so that a sweep still finds what is left. True when both are gone."""
+    until = time.monotonic() + LIMIT  # for all of it: the claim is held meanwhile
+    if boxed and not unbox('seat-' + root.name, held):
+        return False
+    # a box may have left closed folders and any depth, width or length of path. find opens each closed folder before it
+    # goes in, and neither tool follows a link. rm comes once more for a file that the relay's thread wrote meanwhile
+    opened = ('find', root, '-type', 'd', '!', '-perm', '-u=rwx', '-execdir', 'chmod', 'u+rwx', '{}', ';')
+    for words in (opened, ('rm', '-rf', root), ('rm', '-rf', root)):
+        if os.path.lexists(root) and (rest := until - time.monotonic()) > 0.01:
+            child(words, held, rest, env={'PATH': '/usr/bin:/bin'}, stderr=subprocess.DEVNULL)
+    return not os.path.lexists(root)
+
+
+def arm():
+    """From here a signal only writes a byte that watch() sees. No handler acts on it."""
+    seen, note = os.pipe()
+    os.set_blocking(note, False)
+    signal.set_wakeup_fd(note, warn_on_full_buffer=False)
+    for number in SIGNALS:
+        signal.signal(number, lambda *_: None)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)  # whatever the client had blocked
+    signal.alarm(LIMIT)
+    for item, mask in ((seen, select.POLLIN), (1, 0), (os.pidfd_open(CLIENT), select.POLLIN)):
+        EVENTS.register(item, mask)
+
+
+def claim(job):
+    """Take a job by its name, so before its folder exists and until it is gone: a lock on one byte of the file .lock in the
+    jobs folder. It belongs to the open file, so the worker and every child that inherits the descriptor hold it too, and
+    it ends when the last of them is gone. BlockingIOError when another launcher or a sweep holds the name."""
+    lock = os.open('.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.fcntl(lock, fcntl.F_OFD_SETLK, struct.pack('hhqqi', fcntl.F_WRLCK, os.SEEK_SET, int(job[:15], 16), 1, 0))
+    except OSError:
+        os.close(lock)
+        raise
+    return lock
+
+
+def take(root, fresh):
+    """Claim a job by its name and see that fresh is not there yet, so what appears there is this job's. Whatever the
+    caller reads of the job from here on cannot change hands. A refusal changes nothing."""
+    arm()
+    try:
+        lock = claim(root.name)
+        if os.path.lexists(fresh) or root.is_symlink() or not fresh.parent.is_dir():
+            raise FileExistsError
+    except (BlockingIOError, FileExistsError):
+        stop('job folder is missing, in use or was used before')
+    return lock
+
+
+@contextlib.contextmanager
+def guarded(root, fresh, lock):
+    """One job from its fork to its commit. The body runs in a worker in a session of its own, and the launcher only waits
+    and passes the worker's exit code on. The commit is the worker's last look at EVENTS: until then every end removes the
+    box and the job folder and is no success, and after it nothing removes them. Either process removes the job when the
+    other is lost. Yields the descriptors that every child inherits: the claim, and the pipe the launcher waits on."""
+    gone, hold = os.pipe()  # gone ends when hold is closed in the worker and in every child that got it
+    launcher = os.pidfd_open(os.getpid())
+    if worker := os.fork():
+        os.close(hold)
+        code = os.waitstatus_to_exitcode(os.waitpid(worker, 0)[1])
+        if code < 0:  # the worker was lost. The kernel tells its children, and each ends with its group
+            os.read(gone, 1)
+            stop('worker was lost' if remove(root, [lock], fresh != root) else 'box or job folder survived teardown')
+        os._exit(code)
+    os.setsid()  # a kill of the launcher's group must miss the worker, and a terminal on stdin must not stop it
+    EVENTS.register(launcher, select.POLLIN)
+    kept = False
+    try:
+        watch()
+        try:
+            fresh.mkdir(mode=0o700)
+        except OSError as error:
+            stop('job folder: ' + os.strerror(error.errno))
+        yield [lock, hold]
+        watch()  # the commit
+        kept = True
+    finally:
+        if not kept and not remove(root, [lock, hold], fresh != root):
+            stop('box or job folder survived teardown')
+
+
+def rules(role):  # the only tool list a config may carry
+    allow = [('read', '*'), ('glob', '*'), ('grep', '*'), ('shell', '*')]
+    if role != 'builder':
+        allow += [('external_directory', '/tmp/work'), ('external_directory', '/tmp/work/*')]
+    return [{'action': '*', 'resource': '*', 'effect': 'deny'}] + [
+        {'action': action, 'resource': resource, 'effect': 'allow'} for action, resource in allow]
+
+
+def prepare(job, role, repository, base, head, brief, config, data=None):
+    root = Path.cwd() / job
+    if not (hexa(32, job) and role in ROLES and hexa(40, base) and hexa(40, head)
+            and hexa(64, brief)) or repository.startswith('-'):
+        stop('bad argument')
+    try:
+        cfg = json.loads(Path(config, 'opencode/opencode.json').read_bytes())
+        fits = (cfg['permissions'] == cfg['agents'][role]['permissions'] == rules(role)
+                and cfg['default_agent'] == role and 'mcp' not in cfg and cfg['providers']
+                and all(p['settings']['baseURL'] == URL for p in cfg['providers'].values()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        fits = False
+    if not fits:
+        stop('config is not the profile for ' + role)
+    with guarded(root, root, take(root, root)) as held:
+        for name in ['input'] + ['out'] * (role == 'builder'):
+            (root / name).mkdir()
+        for source, name in ((config, 'config'), (data, 'input/data')):
+            shutil.copytree(source, root / name, symlinks=True) if source else (root / name).mkdir()
+            if any(p.is_symlink() or not (p.is_dir() or p.is_file()) for p in (root / name).rglob('*')):
+                stop('link or special file in ' + name)
+        clone = root / 'input/repo'
+        env = {'PATH': '/usr/bin:/bin', 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1',
+               'GIT_ALLOW_PROTOCOL': 'file:https:ssh', 'GIT_TERMINAL_PROMPT': '0'}
+
+        def git(*words):
+            out = subprocess.PIPE if words[0] in ('rev-parse', 'remote') else subprocess.DEVNULL
+            process = child(('git', '-C', clone) + words, held, LIMIT, signal.SIGTERM, env=env, stdout=out, text=True)
+            if process.returncode:  # the arguments may name a private source
+                stop('git ' + words[0] + ' failed')
+            return process.stdout.read().strip() if process.stdout else ''
+        clone.mkdir()
+        git('init', '-q', '-b', 'work', '--template=')
+        git('fetch', '-q', '--no-tags', '--no-auto-maintenance', '--no-write-fetch-head', '--upload-pack',
+            'git -c uploadpack.allowAnySHA1InWant=true upload-pack', repository, head)
+        git('checkout', '-q', '-B', 'work', head)
+        git('merge-base', '--is-ancestor', base, head)
+        git('config', 'user.name', 'builder')
+        git('config', 'user.email', 'builder@box.invalid')
+        if git('rev-parse', 'HEAD') != head or git('remote'):
+            stop('clone is not the requested commit')
+        (root / 'meta.json').write_text(json.dumps({'role': role, 'base': base, 'head': head, 'brief': brief}))
+
+
+def refusal(data, upstream, effort):
+    """Why a request is not the pinned streaming chat completion with local tools and plain text, or None."""
+    if not isinstance(data, dict) or set(data) - FIELDS:
+        return 'field list'
+    if data.get('model') != upstream:
+        return 'model'
+    if data.get('stream') is not True:
+        return 'not streaming'
+    if data.get('reasoning_effort') != effort:
+        return 'effort'
+    choice = data.get('tool_choice')
+    if any(set(tool) != {'type', 'function'} or tool['type'] != 'function' for tool in data.get('tools') or []) or not (
+            choice is None or isinstance(choice, str) or choice['type'] == 'function'):
+        return 'tool type'
+    for message in data['messages']:  # no per-message settings, and no URL for the provider to fetch
+        content = message.get('content')
+        if set(message) - MESSAGE or not (content is None or isinstance(content, str)
+                                          or all(part['type'] == 'text' for part in content)):
+            return 'message'
+    return None
+
+
+def relay(root, cfg, model, key):
+    """The only way out of the box: one pinned route on a Unix socket. The key stays in this process."""
+    target, (upstream, effort) = urllib.parse.urlsplit(cfg['endpoint']), cfg['models'][model]
+
+    class Relay(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def setup(self):
+            self.request.settimeout(90)
+            super().setup()
+
+        def refuse(self, status, reason):
+            print('relay: refused,', reason, file=sys.stderr, flush=True)
+            self.send_error(status)
+
+        def do_POST(self):
+            size = self.headers.get('Content-Length', '')
+            if (self.path != '/v1/chat/completions' or self.headers.get('Transfer-Encoding')
+                    or not re.fullmatch('[0-9]{1,7}', size)):
+                return self.refuse(400, 'path or size')
+            try:
+                body = self.rfile.read(int(size))
+                if len(body) != int(size):
+                    return self.refuse(400, 'path or size')
+                data = json.loads(body)
+                reason = refusal(data, upstream, effort)
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                return self.refuse(400, 'malformed request')
+            if reason:
+                return self.refuse(403, reason)
+            data.update(cfg['policy'])
+            conn = http.client.HTTPSConnection(target.hostname, target.port, timeout=90)
+            try:
+                conn.request('POST', target.path, json.dumps(data).encode(),
+                             {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
+                              'X-OpenRouter-Metadata': 'enabled'})
+                response = conn.getresponse()
+                if response.status != 200:  # a redirect too
+                    return self.refuse(502, 'upstream answered %d' % response.status)
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream')
+                self.end_headers()
+                self.answer(response)
+            except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError) as error:
+                print('relay: answer cut,', type(error).__name__, file=sys.stderr, flush=True)
+            finally:
+                conn.close()
+
+        def answer(self, response):
+            text, ends, routes = '', set(), []
+            try:
+                for line in response:
+                    event = json.loads(line[5:]) if line.startswith(b'data:') and line[5:].lstrip()[:1] == b'{' else {}
+                    choices = event.get('choices') or []
+                    more = [delta for delta in (choice.get('delta') or {} for choice in choices) if delta.get('content') or delta.get('tool_calls')]
+                    if len(choices) > 1 or any(choice.get('index') for choice in choices) or 'stop' in ends and more:
+                        raise ValueError('more than one answer')  # OpenRouter's last chunk repeats the end with an empty delta
+                    ends |= {choice['finish_reason'] for choice in choices if choice.get('finish_reason')} | ({'error'} if event.get('error') else set())
+                    if len(ends) > 1:
+                        raise ValueError('more than one end')
+                    for choice in choices:
+                        text += (choice.get('delta') or {}).get('content') or ''
+                    if key.encode() in line or key in text:
+                        raise ValueError('key reflected')
+                    if 'openrouter_metadata' in event:  # which provider served the request
+                        routes.append(event['openrouter_metadata'])
+                    self.wfile.write(line)
+            finally:
+                with open(root / 'route', 'a') as record:  # host-only, as final: one line per answer
+                    record.write(json.dumps(routes) + '\n')
+            if ends == {'stop'}:  # host-only: the box has no path to this file. A pair of escapes may come in two pieces
+                text = text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace')
+                (root / 'final').write_text(sha(text.encode()))
+
+    class Server(socketserver.UnixStreamServer):  # one request at a time, so the last answer is never ambiguous
+        def handle_error(self, *args):
+            pass
+
+    folder = os.open(root / 'relay', os.O_RDONLY | os.O_DIRECTORY)  # through a descriptor: a socket path has 107 characters
+    return Server('/proc/self/fd/%d/model' % folder, Relay)
+
+
+def pinned(cfg):
+    """OpenRouter with one provider, no fallback, no retention and no training, and an image named by digest."""
+    target, route = urllib.parse.urlsplit(cfg['endpoint']), cfg['policy']['provider']
+    return (target.scheme == 'https' and target.hostname and not target.query and not target.username
+            and len(route['only']) == 1 and route['allow_fallbacks'] is False and route['zdr'] is True
+            and route['data_collection'] == 'deny' and re.search('@sha256:[0-9a-f]{64}$', cfg['image']))
+
+
+def run(job, profile, role, head, model):
+    raw, root = (install / 'profile.json').read_bytes(), Path.cwd() / job
+    cfg = json.loads(raw)
+    if not hexa(32, job):
+        stop('not the qualified profile or not the prepared job')
+    lock = take(root, root / 'relay')  # a job runs once, and what is read of it now is what runs
+    try:
+        meta = json.loads((root / 'meta.json').read_bytes())
+        qualified = json.loads((install / 'qualified.json').read_bytes())
+        key = (install / 'key').read_text().strip()
+    except (OSError, ValueError) as error:
+        stop('not qualified or not prepared: ' + str(getattr(error, 'filename', None) or 'malformed file'))
+    if (qualified != {'box': sha(Path(__file__).read_bytes()), 'profile': sha(raw)}
+            or sha(raw) != profile or model not in cfg['models'] or meta.get('role') != role
+            or meta.get('head') != head or not key or not pinned(cfg)):
+        stop('not the qualified profile or not the prepared job')
+    os.umask(0o077)
+    name = 'seat-' + job
+    args = ['create', '--rm', '-i', '--name', name, '--pull=never', '--network=none', '--log-driver=none',
+            '--no-hosts', '--http-proxy=false', '--userns=keep-id', '--read-only',
+            '--read-only-tmpfs=false', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+            '--passwd-entry=seat:x:%d:%d:seat:/tmp/home:/bin/sh' % (os.getuid(), os.getgid()),
+            '--pids-limit=256', '--memory=6g', '--cpus=2', '--timeout=1800',
+            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777',
+            '--tmpfs=/dev/shm:rw,noexec,nosuid,nodev,size=64m']
+    for setting in ('HOME=/tmp/home', 'XDG_CONFIG_HOME=/config',
+                    'OPENCODE_DISABLE_PROJECT_CONFIG=1', 'OPENCODE_DISABLE_CLAUDE_CODE=1',
+                    'OPENCODE_DISABLE_FILEWATCHER=1', 'OPENCODE_DISABLE_MODELS_FETCH=1',
+                    'OPENCODE_RIPGREP_PATH=/usr/bin/rg'):
+        args += ['-e', setting]
+    with guarded(root, root / 'relay', lock) as held:
+        for folder in ['input', 'config', 'relay'] + ['out'] * (role == 'builder'):
+            path = root / folder
+            if not path.is_dir() or path.is_symlink() or path.parent.resolve() != root:
+                stop('job folder is not as prepared')
+            args += ['-v', f'{path}:/{folder}:' + ('rw' if folder == 'out' else 'ro')]
+        with relay(root, cfg, model, key) as server:
+            signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)  # the relay's thread inherits this: each signal goes to the thread that looks
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+            if podman(held, *args, '--entrypoint=/bin/sh', cfg['image'], '-c', ENTRY, 'seat', role, model, end=signal.SIGTERM).returncode:
+                stop('podman refused the box')
+            print('READY', job, profile, name, flush=True)
+            brief, more = b'', True
+            while more and len(brief) <= 1_000_000:  # never a blocking read: a signal just before one would wait for the client
+                watch()
+                if select.select([0], [], [], 0.5)[0]:
+                    brief += (more := os.read(0, 65536))
+            if sha(brief) != meta['brief']:
+                stop('brief is not the prepared one')
+            with tempfile.TemporaryFile(dir=root) as given:
+                given.write(brief)
+                given.seek(0)
+                # apart: the engine's monitor would inherit the claim from its client and keep it while the box lives
+                code = podman(held, 'start', '-a', '-i', name, limit=LIMIT, end=signal.SIGKILL, share='apart', stdin=given, stdout=None).returncode
+        (root / 'relay/model').unlink(missing_ok=True)
+        if code:
+            sys.exit(code)
+        if not unbox(name, held):
+            stop('box survived teardown')
+
+
+def sweep(age='3600'):
+    """Remove what a lost host left: job folders that nobody holds, untouched for longer than any launcher lives."""
+    limit, left = float(age), False
+
+    def old(root):  # a real folder, and nothing was added to it or taken from it for that long
+        try:
+            found = root.lstat()
+        except FileNotFoundError:
+            return False
+        return stat.S_ISDIR(found.st_mode) and time.time() - found.st_mtime > limit
+    for root in sorted(p for p in Path.cwd().iterdir() if hexa(32, p.name)):
+        try:
+            if not old(root):  # a young job is not even claimed, so a sweep never stands in the way of its run
+                continue
+            try:
+                claimed = claim(root.name)
+            except BlockingIOError:  # in use, and only the claim can say so
+                continue
+            with open(claimed):
+                left |= old(root) and not remove(root, [claimed])  # looked at again: it may have run in between
+        except OSError:
+            left = True
+    if left:
+        stop('box or job folder survived teardown')
+
+
+if __name__ == '__main__':
+    verb, words = (sys.argv[1], sys.argv[2:]) if sys.argv[1:2] in (['prepare'], ['sweep']) else ('', sys.argv[1:])
+    call, counts = {'prepare': (prepare, (7, 8)), 'sweep': (sweep, (0, 1)), '': (run, (5,))}[verb]
+    if len(words) not in counts:
+        stop('usage: box prepare <job> <role> <repository> <base> <head> <brief-sha256> <config> [<data>]\n'
+             '       box <job> <profile> <role> <head> <model>\n       box sweep [<seconds>]')
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)  # a client that ignores it would make every exit code 0
+    call(*words)
+    os._exit(0)  # at once: a kill after the commit leaves the folder to sweep
