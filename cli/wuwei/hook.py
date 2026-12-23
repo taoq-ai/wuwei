@@ -539,7 +539,7 @@ def post_tool(root, payload):
         target = data.get('command') or data.get('file_path') or data.get('url') or ''
         ws.trace(root, {'session': payload.get('session_id'), 'agent': payload.get('agent_id'), 'tool': tool,
                         'role': str(payload.get('agent_type', '')).rsplit(':', 1)[-1],
-                        'target': guards.SECRETS.sub('***', str(target))[:160],
+                        'target': guards.mask(str(target), ws.canary(root))[:160],
                         'duration_ms': payload.get('duration_ms')})
     if tool == 'Bash' and not payload.get('agent_id') and not payload.get('agent_type'):
         command = str(data.get('command', ''))
@@ -831,7 +831,54 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
         return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny',
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
+def opencode(root, e):
+    if not isinstance(e, dict):
+        return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
+    kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
+    if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
+        return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
+    refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub.'}
+    if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
+            or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))
+            or not all(re.fullmatch(r'[\w-]+', e[k], re.ASCII) for k in ('sessionID', 'id'))
+            or not Path(e['directory']).is_absolute() or Path(e['directory']).resolve() != root
+            or any(k.lower() in ('cwd', 'workdir', 'directory') for k in data) or kind == 'before' and ('status' in e or 'result' in e)):
+        return refused
+    fields = {'shell': 'command', 'edit': 'path oldString newString', 'write': 'path content', 'read': 'path',
+              'glob': 'pattern', 'grep': 'pattern', 'skill': 'id'}
+    if tool in fields:
+        required = fields[tool].split()
+        if not all(isinstance(data.get(k), str) for k in required) or not data[required[0]].strip():
+            return refused
+        if tool == 'shell' and type(data.get('timeout', 0)) is not int:
+            return refused
+        if 'path' in data:
+            data = {**data, 'file_path': data['path']}
+        tool = 'Bash' if tool == 'shell' else tool.title()
+    else:
+        server, _, name = tool.partition('_')
+        if not re.fullmatch(r'[\w.-]+', server, re.ASCII) or not guards.opencode_mcp(name, data):
+            return refused
+        tool = f'mcp__{server}__{name}'
+    payload = {'tool_name': tool, 'tool_input': data, 'session_id': e['sessionID'], 'tool_use_id': e['id'], 'cwd': e['directory']}
+    text = ''
+    with ws.calling(('opencode', e['sessionID'])):
+        if kind == 'before':
+            spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
+            if 'permissionDecision' in spec:
+                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+        elif e.get('status') == 'completed' and isinstance(result := e.get('result'), dict):
+            if tool == 'Bash':
+                output, meta = result.get('output'), result.get('metadata')
+                if not isinstance(output, dict) or not isinstance(meta, dict) or not isinstance(output.get('output'), str) or any(
+                        type(code) is not int or code for code in (output.get('exitCode'), meta.get('exit'))):
+                    return refused
+                result = {'stdout': output['output']}
+            post_tool(root, dict(payload, tool_response=result))
+    return {'kind': kind, 'ok': True, 'text': text}
 def handle(root, event, payload):
+    if event == 'OpenCode':
+        return opencode(root, payload)
     with ws.calling(ws.event_caller(payload, event)):
         return _handle(root, event, payload)
 def _handle(root, event, payload):
@@ -890,6 +937,9 @@ def main(event):
     try:
         payload = json.loads(sys.stdin.read() or '{}')
     except ValueError:
+        return 0
+    if event == 'OpenCode':
+        print(json.dumps(handle(ws.find(), event, payload)))
         return 0
     root = ws.find(payload.get('cwd'))
     if sync.remote(True) and event == 'SessionStart':

@@ -4,6 +4,7 @@ read a command lets it through unless it names a door program (the audit still s
 
 from fnmatch import fnmatchcase
 from functools import reduce
+from itertools import pairwise
 import json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -25,9 +26,24 @@ WRITERS, FIND = {'tee', 'truncate', 'rm', 'mv', 'cp', 'dd', 'chmod', 'ln', 'shre
 READERS = {'cat', 'head', 'tail', 'grep', 'rg', 'find', 'du', 'jq', 'wc', 'diff', 'cmp', 'ls', 'stat', 'test', '[', 'shasum', 'sha256sum', 'cd', 'pushd'}  # a seat's only programs on records
 READ = {'git', 'gh', 'wuwei', 'sed', 'find', 'eval', 'trap', 'alias'} | SHELLS | set(INFRA) | NETWORK | WRITERS  # the programs a door reads
 UNREAD = ([], ['<an unreadable sh -c body>'])  # the segment an unreadable body leaves for the raw-text rule
-DOORS = {'edit': ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 'merge': ('merge_pull_request', 'enable_pr_auto_merge'),
-         'create': ('create_pull_request',), 'push': ('push_files', 'create_or_update_file', 'delete_file'),
-         'ready': ('update_pull_request', 'request_copilot_review')}  # hook.door() reads it
+def nonblank(value):
+    return isinstance(value, str) and value.strip()
+def files(value):
+    return isinstance(value, list) and value and all(isinstance(f, dict) and nonblank(f.get('path')) and isinstance(f.get('content'), str) for f in value)
+PR_NUMBER = {'pullNumber': lambda n: type(n) is int and n > 0}
+PUSH = {'branch': nonblank, 'message': nonblank}
+MCP = {'merge': {'merge_pull_request': PR_NUMBER, 'enable_pr_auto_merge': PR_NUMBER},
+       'create': {'create_pull_request': {'head': nonblank, 'base': nonblank, 'title': nonblank}},
+       'push': {'push_files': dict(PUSH, files=files), 'create_or_update_file': dict(PUSH, path=nonblank, content=lambda v: isinstance(v, str)),
+                'delete_file': dict(PUSH, path=nonblank)},
+       'ready': {'update_pull_request': PR_NUMBER, 'request_copilot_review': PR_NUMBER}}
+DOORS = {'edit': ('Write', 'Edit', 'MultiEdit', 'NotebookEdit'), **{family: tuple(ops) for family, ops in MCP.items()}}
+REQUIRED = {name: {'owner': nonblank, 'repo': nonblank, **fields} for ops in MCP.values() for name, fields in ops.items()}
+OPTIONAL = {'draft': lambda v: isinstance(v, bool), 'reviewers': lambda v: isinstance(v, list) and all(map(nonblank, v)),
+            'body': lambda v: isinstance(v, str), 'title': nonblank, 'base': nonblank}
+def opencode_mcp(name, data):
+    return name in REQUIRED and all(check(data.get(k)) for k, check in REQUIRED[name].items()) and all(
+        check(data[k]) for k, check in OPTIONAL.items() if k in data)
 DOOR_WORDS = ((r'\bgit\b', r'\bpush\b'), (r'\bgh\b', r'\b(pr|api|repo)\b'), (r'\bwuwei(\.__main__)?[\'"]?(\s|\\\n)+[\'"]?hook\b',), (r'\.wuwei[/.]*(/ledger|/canary|(?![\w./-]))',))
 SECRETS = re.compile(r'gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{22,}|sk-ant-[\w-]{20,}|sk-[A-Za-z0-9]{32,}'
                      r'|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[\w-]{35}')
@@ -99,9 +115,17 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
         return len(alts) > cap or any(records(path[:m.start()] + a + path[m.end():], below, cap // max(len(alts), 2), name, bare) for a in alts)
     path = re.sub(r'(?<![^/])([^/[]*)\[(?=[^/]*?\[[:=.])[^/]*\]', r'\1*', path.replace('[^', '[!'))  # [^x] is [!x]; [[:a:]x] [[=a=]] [[.a.]]: *
     parts = [p for p in re.split(r'[/=]', normpath(path)) if p not in ('', '.')]  # //, /./, .. and of= too
+    if name == '.opencode' and parts and (any(named(n, parts[-1]) for n in ('opencode.json', 'opencode.jsonc')) or any(
+            named('opencode', a) and (named('plugin', b) or named('plugins', b)) for a, b in pairwise(parts))):
+        return True
     return any((p[:1] == '.' or '~' in p) and named(name, p) and (below is None or (bare or bool(re.search(r'[^.*?]', p))) if i + 1 == len(parts) else below is None or any(  # * ? [..] skip a leading dot
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
 
+OPENCODE = 'OpenCode configuration and plugins are protected: the owner changes them outside this session.'
+def opencode_path(path):  # a project's .opencode, the user's .config/opencode (and .config, its parent), a config file or plugin folder by name
+    return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
+def opencode_write(lands, paths):
+    return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
@@ -644,9 +668,11 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
+    opencode = ws.caller()[0] == 'opencode'
     own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
     doors = DOOR_WORDS + SEAT_WORDS * seat
     doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
+    doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * opencode
     if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in doors if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
@@ -661,7 +687,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
     copies, directory, once, seen = [], cwd, None, [cwd]
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
-        writer = program in WRITERS or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
+        writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
             program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
         if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own) for a in words) or (
                 inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
@@ -671,10 +697,15 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         if seat and program not in READERS and (len(lands) > 64 or any(records(d, LEDGER + own) or any(records(join(d, b), LEDGER + own, bare=False) for a in words for b in (
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
-        lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
+        lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
+        if opencode and (writer or targets) and opencode_write(lands, (*targets, *(words if writer else ()))):
+            return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
             return deny(HARNESS)
+        if opencode and program == 'wuwei' and (argv[1:2] in (['seat'], ['init'], ['ask'], ['doctor']) or
+                argv[1:3] in (['plan', 'add'], ['plan', 'view']) or argv[1:2] == ['watch'] and '--help' not in argv):
+            return deny('OpenCode call stamps are unavailable. Run setup outside OpenCode and send owner questions to GitHub.')
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
         if re.search(r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?hook(\0|$)', '\0'.join([program, *argv[1:]])):  # literal spellings
@@ -737,6 +768,8 @@ def pre_tool(root, payload):
     cwd, seat = payload.get('cwd') or '.', bool(payload.get('agent_type'))  # the harness names a seat's agent_type, never the owner's session
     if tool in DOORS['edit']:
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
+        if ws.caller()[0] == 'opencode' and any(map(opencode_path, paths)):
+            return deny(OPENCODE)
         if not seat and any(records(p, OWNED[:1]) for p in paths):
             content, why = data['content'] if 'content' in data else _read(cwd, paths[0]), ''
             if data.get('file_paths'):  # a patch shows neither the file's other lines nor a moved file's
