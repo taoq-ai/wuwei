@@ -123,6 +123,12 @@ Omit native write and edit tools, including the shared worktree permission
 only inside the box. Even an inspection request needs confinement. A shell can
 perform arbitrary local actions. A missing grant cannot silently narrow the test.
 
+As built, `seat.profile(plugin, role)` also requires each role's reviewed `Write`
+grant, and `Edit` for the builder. Both are done through `shell`, so neither
+becomes an OpenCode tool. A missing, repeated or extra grant refuses the profile.
+The four gates may also use `/tmp/work` and the files below it, which the
+reference box sets aside for their probes. Every other action is denied.
+
 ## Job lifetime
 
 OpenCode can move a long shell call to the background without an exit code
@@ -236,6 +242,14 @@ qualify. No builder, nested session or command run inside a box can issue that r
    failure record masked `seat.unconfirmed` where possible. Pair every started job
    with one `seat.stopped` on completion or abandonment, including failed proof.
    Retry with a fresh job.
+
+As built, S6 is `seat.publish(root, admitted, text)`. The admission names the
+file, so the free suffix is chosen before the job runs. When another writer takes
+that name first, publication fails and a fresh job needs a new admission. A crash
+between writing and attesting leaves a file that no later boxed job overwrites or
+adopts. S6 refuses text that masking would change, and text with terminal control
+characters. S7 therefore masks before it calls S6. Where the platform has no
+directory descriptors, as on Windows, S6 refuses to publish.
 
 ## Constitution and runtime budget
 

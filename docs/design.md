@@ -365,7 +365,17 @@ read as one, so process substitution, glued separators and redirects reach their
 inside a loop, an if or a brace group, a shell's `-c` body after combined flags (`bash -lc`), the
 words `eval` runs (joined, as sh joins them), and, after a wrapper (env, command, builtin, time,
 timeout, nice, sudo, xargs), the first program a door reads, `eval` included.
-Asked through the harness: terraform, tofu, pulumi, kubectl and helm writes.
+The owner can opt into one exception by adding `repo-settings` to `allow` by hand
+in `.wuwei/config.toml`, spelled out on that line. Any other spelling TOML would accept is ignored,
+so the edit guard has one form to recognise, and `wuwei config` refuses to add it. One plain REST write to `rulesets[/<id>]`, `branches/<branch>/protection` or
+`environments[/<name>[/deployment-branch-policies[/<id>]]]` under a literal repository asks through the harness for that command.
+Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode without `owner-on-github`
+can ask. Omit the body or pass one JSON object with `--input file.json`.
+The prompt shows the method, endpoint and complete JSON body with ASCII escapes.
+Unreadable or oversize bodies, duplicate keys, numbers that are not whole and detected leaks stay refused.
+Sync carries the config unchanged. No answer is reused.
+
+Infrastructure writes to terraform, tofu, pulumi, kubectl and helm also ask through the harness.
 
 Builder briefs must contain a plain `Item: <id>` line. Ignore surrounding whitespace and
 match the whole ID against the plan, including spaces and punctuation in the ID. Repeated

@@ -1,7 +1,47 @@
-"""OpenCode seat completion."""
+"""OpenCode seat profile, completion and planner publication."""
 import hashlib
 import io
 import json
+import re
+from pathlib import Path
+
+from wuwei import agents, guards, hook, verdict, ws
+
+TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
+
+
+def profile(plugin, role):
+    """Render the primary and its permissions for the box launcher."""
+    builder = role == 'builder'
+    if not builder and role not in ('sentinel-' + gate for gate in verdict.GATES):
+        raise ValueError('unknown seat role')
+    grants = agents.grants(plugin).get(role)
+    expected = [*TOOLS, 'Write'] + (['Edit'] if builder else [])
+    if not isinstance(grants, list) or len(grants) != len(expected) or not all(tool in grants for tool in expected):
+        raise ValueError('unsupported seat grants')
+
+    allow = [(tool, '*') for tool in TOOLS.values()]
+    if not builder:
+        allow += [('external_directory', '/tmp/work'), ('external_directory', '/tmp/work/*')]
+    rules = [{'action': '*', 'resource': '*', 'effect': 'deny'}] + [
+        {'action': action, 'resource': resource, 'effect': 'allow'} for action, resource in allow]
+
+    body = agents.charter(plugin, role)
+
+    def replace(start, end, instruction):
+        nonlocal body
+        first = body.index(start)
+        body = body[:first] + instruction + body[body.index(end, first) + len(end):]
+
+    replace('## Report', '\n\n# ', 'Use the supplied plan extract, standards and review data. Write via shell.\n\n# ')
+    body = body.replace('`wuwei plan show <id>`', 'the supplied plan extract')
+    if builder:
+        replace('7. Commit and push', '\n\n', '7. Commit locally after each green step. Never push or publish.\n\n')
+        replace('Push the branch,', '\n`_common.md` Report.', 'Report the local head, checks and residual risk.')
+    else:
+        replace('This is the one verdict path', 'its `Verdict file:` line.', 'Return one final text verdict in this format. Do not write a verdict file.')
+    agent = {'mode': 'primary', 'description': role, 'permissions': rules, 'system': body}
+    return {'default_agent': role, 'permissions': rules, 'agents': {role: agent}}
 
 
 def result(stdout: bytes, digest: str, exit_code: int) -> str:
@@ -79,3 +119,53 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         return answer
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ValueError('invalid seat result') from None
+
+
+def publish(root, admitted, text):
+    """Return one masked problem or None after attesting the admitted job."""
+    try:
+        role, item, rel = admitted['role'], admitted['item'], admitted['path']
+        gate = role.removeprefix('sentinel-')
+        if role != 'sentinel-' + gate or gate not in verdict.GATES or not admitted['agent']:
+            return 'expected a primary gate job'
+        if not re.fullmatch(r'[\w.-]+', item) or item in ('.', '..') or not admitted['acceptance']:
+            return 'invalid item or missing acceptance'
+        headers = re.findall(r'^(Verdict|Gate|Item|PR|Head|Confidence|Breaking|Trust|Supersedes):', text, re.MULTILINE)
+        if again := next((h for h in headers if headers.count(h) > 1), None):
+            return f'duplicate {again}: line'
+        if re.search(r'^[ \t]*Verdict file:', text, re.MULTILINE | re.IGNORECASE):
+            return 'verdict file directive'
+        if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)', text):
+            return 'control character in verdict'  # evidence prints header values to a terminal
+        canary = ws.canary(root)
+        if guards.mask(text, canary) != text:
+            return 'unmasked verdict'
+        body = text.encode()
+
+        def save(parsed, probes):
+            if any(parsed[k] != admitted[k] for k in ('repo', 'pr', 'head')):
+                return 'repository, PR or head differs from admission'
+            if hook.missing_quotes(root, item, probes, admitted['acceptance']):
+                return 'missing acceptance quote under Probes'
+            stem = f'{gate}-{admitted["head"][:7]}'
+            prior = set()
+            for n in range(1, 999):
+                name = stem + (f'-{n}' if n > 1 else '') + '.md'
+                if rel == f'{ws.DIR}/verdicts/{item}/{name}':
+                    break
+                prior.add(name)
+            else:
+                return 'unexpected verdict path'
+            if any(r['data'].get('path') == rel for r in ws.rows(root, 'attest')):
+                return 'path already attested'
+            ws.publish(root, Path(root) / rel, body, prior)
+
+        problem = hook._finish(root, {'agent_id': admitted['agent']}, role, item, 'opencode', rel, body, lambda: 'a fresh job', save, canary=canary)
+        if problem:
+            return ' '.join(guards.mask(problem, canary).splitlines()[:2])[:300]
+    except FileExistsError:
+        return 'verdict path already occupied'
+    except OSError:
+        return 'cannot safely write or read back verdict'
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return 'verdict target, acceptance or path differs from admission'

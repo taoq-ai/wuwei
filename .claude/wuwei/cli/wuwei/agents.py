@@ -18,14 +18,16 @@ TABLE = {'lead': {'': 'Opus 5.5 xhigh'}, 'sentinel-goal': {'': 'Sonnet 5.5 high'
          'sentinel-security': {'': 'Opus 5.5 high', 'full': 'Opus 5.5 xhigh', PATHS: 'Opus 5.5 xhigh'},
          'sentinel-quality': {'': 'Sonnet 5.5 high', 'full': 'Opus 5.5 high', PATHS: 'Opus 5.5 high'}}
 
-def render(plugin, role, tools):
+def charter(plugin, role):
     charters = Path(plugin) / 'charters'
     parts = ['_common.md'] + (['_common-authoring.md'] if role in AUTHORING else ['_gate.md']) + [f'{role}.md']
-    body = '\n\n'.join((charters / part).read_text(encoding='utf-8').strip() for part in parts)
+    return '\n\n'.join((charters / part).read_text(encoding='utf-8').strip() for part in parts) + '\n'
+
+def render(plugin, role, tools):
     name, effort = TABLE[role][''].rsplit(' ', 1)
     model = f'model: claude-{name.lower().replace(" ", "-").replace(".", "-")}\neffort: {effort}\n'
     return (f'---\nname: {role}\ndescription: {DESCRIPTIONS[role]}\ntools: {", ".join(tools)}\n{model}---\n\n'
-            f'<!-- Generated from charters/ by wuwei agents build; edit the charters, not this file. -->\n\n{body}\n')
+            f'<!-- Generated from charters/ by wuwei agents build; edit the charters, not this file. -->\n\n{charter(plugin, role)}')
 
 def codex_setting(role, models=None, tier='standard'):
     setting = (models or {}).get(f'{role} {tier}') or (models or {}).get(role) or TABLE[role].get(tier, TABLE[role][''])
@@ -35,20 +37,20 @@ def codex_setting(role, models=None, tier='standard'):
 
 def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
-    body = render(plugin, role, []).split('-->\n\n', 1)[1]
+    body = charter(plugin, role)
     model, effort = codex_setting(role, models, tier)
     return ('# Generated from charters/ by wuwei init --codex; edit the charters, not this file.\n'
             f'name = {json.dumps(role)}\ndescription = {json.dumps(DESCRIPTIONS[role])}\n'
             f'model = {json.dumps(model)}\nmodel_reasoning_effort = {json.dumps(effort)}\n' f"developer_instructions = '''\n{body}'''\n")
 
-def _grants(plugin):
+def grants(plugin):
     return json.loads((Path(plugin) / 'agents' / 'allowlist.json').read_text(encoding='utf-8'))
 
 def build(plugin):
-    for role, tools in _grants(plugin).items():
+    for role, tools in grants(plugin).items():
         (Path(plugin) / 'agents' / f'{role}.md').write_text(render(plugin, role, tools), encoding='utf-8')
 
 def stale(plugin):
     base = Path(plugin) / 'agents'
-    return [role for role, tools in _grants(plugin).items() if not (base / f'{role}.md').is_file()
+    return [role for role, tools in grants(plugin).items() if not (base / f'{role}.md').is_file()
             or (base / f'{role}.md').read_text(encoding='utf-8') != render(plugin, role, tools)]

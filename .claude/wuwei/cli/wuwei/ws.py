@@ -70,20 +70,40 @@ def atomic_write(path, text, root=None):  # every folder below root and the file
         root, _ = path.parent, path.parent.mkdir(parents=True, exist_ok=True)
     if os.mkdir not in os.supports_dir_fd:
         return _write_by_name(path, text, Path(root))
-    fd, temp = os.open(root, os.O_RDONLY | os.O_DIRECTORY), f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp'  # threads share a pid (#1121)
+    temp = f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp'  # threads share a pid (#1121)
+    with _parent(root, path) as fd:
+        with contextlib.suppress(FileNotFoundError):  # a link planted at the temporary name is removed, never written through
+            os.unlink(temp, dir_fd=fd)
+        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'wb') as out:
+            out.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+        os.replace(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+@contextlib.contextmanager
+def _parent(root, path, exclusive=False):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | (os.O_NOFOLLOW if exclusive else 0))
     try:
         for part in path.parent.relative_to(root).parts:
             with contextlib.suppress(FileExistsError):
                 os.mkdir(part, dir_fd=fd)
             fd, up = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd), fd
             os.close(up)
-        with contextlib.suppress(FileNotFoundError):  # a link planted at the temporary name is removed, never written through
-            os.unlink(temp, dir_fd=fd)
-        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'wb') as out:
-            out.write(text if isinstance(text, bytes) else text.encode('utf-8'))
-        os.replace(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
+        yield fd
     finally:
         os.close(fd)
+
+def publish(root, path, body, prior):
+    if os.mkdir not in os.supports_dir_fd or '..' in path.relative_to(root).parts:
+        raise OSError('descriptor walk unavailable')
+    with _parent(root, path, True) as fd:
+        if prior and not prior.issubset(os.listdir(fd)):
+            raise ValueError('skipped verdict suffix')
+        with open(os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd), 'wb') as out:
+            created = os.fstat(out.fileno())
+            if os.write(out.fileno(), body) != len(body):
+                raise OSError('short write')
+    with _parent(root, path, True) as fd:
+        with open(os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), 'rb') as saved:
+            if not os.path.samestat(created, os.fstat(saved.fileno())) or saved.read(len(body) + 1) != body:
+                raise OSError('changed verdict')
 
 def _write_by_name(path, text, root):  # Windows has no dir_fd: each folder below root is held, then checked for a link
     folder, temp, held = root, f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp', []
@@ -125,6 +145,9 @@ def canary(root):  # the workspace canary, or '' when the file is missing or not
     with contextlib.suppress(OSError, UnicodeError):
         return path.read_text(encoding='utf-8').strip() if (path := Path(root) / DIR / 'canary').is_file() else ''
     return ''
+SETTINGS = 'Only the owner can enable this. Add repo-settings to the allow = [...] line in .wuwei/config.toml by hand.'
+def owner_set(text):  # repo-settings counts only when an allow line spells it out, the one form the edit guard has to know (+: a patch's added line)
+    return any(re.match(r'[+\s]*allow\s*=.*repo-settings', line) for line in re.split(r'[\r\n]', text))
 def raw_config(root):
     path = Path(root) / DIR / 'config.toml'
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -142,6 +165,8 @@ def config(root):
         out['telemetry'] = out['telemetry'].get('mode', 'on') not in ('off', 'false')
     out['models'] = {k: v for k, v in out['models'].items() if isinstance(v, str) and len(v.split()) > 1} if isinstance(out['models'], dict) else {}
     out['allow'] = [name for name in out['allow'] if isinstance(name, str)] if isinstance(out['allow'], list) else []
+    if 'repo-settings' in out['allow'] and not owner_set((Path(root) / DIR / 'config.toml').read_text(encoding='utf-8')):
+        out['allow'] = [name for name in out['allow'] if name != 'repo-settings']
     merge = data.get('merge') if isinstance(data.get('merge'), dict) else {}
     if not data.get('owner_paths'):
         out['owner_paths'] = [p for key in ('owner_paths', 'never_auto_paths') for p in merge.get(key, []) if isinstance(p, str)]
@@ -173,6 +198,8 @@ def set_config(root, key, value):
         value = value.lower() in ('1', 'true', 'on', 'yes')
     elif isinstance(DEFAULTS[key], dict):  # models: "<role>[ <tier>]=<model> <effort>, ..."
         value = {k.strip(): v.strip() for k, _, v in (part.partition('=') for part in value.split(',')) if k.strip() and len(v.split()) > 1}
+    if key == 'allow' and 'repo-settings' in value and 'repo-settings' not in data[key]:
+        raise ValueError(SETTINGS)
     data[key] = value
     write_config(root, data)
     return data

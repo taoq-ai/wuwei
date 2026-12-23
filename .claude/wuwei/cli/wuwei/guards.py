@@ -43,7 +43,7 @@ API = ((r'(.*/)?\.\.(/.*)?', WRITE, 'dots'), (REPO + '/pulls', ('POST',), 'creat
         WRITE, 'rules'))  # gh api routes to a door, matched on the whole endpoint
 API_VALUED = set('XfFHqtp') | {'method', 'raw-field', 'field', 'input', 'header', 'jq', 'template', 'preview', 'hostname', 'cache'}
 MUTATIONS = re.compile(r'\w*(mergePullRequest|enablePullRequestAutoMerge|createPullRequest|updateRef|deleteRef|createCommitOnBranch'
-                       r'|mergeBranch|enqueuePullRequest|BranchProtectionRule|RepositoryRuleset|markPullRequestReadyForReview|requestReviews)\w*')
+                       r'|mergeBranch|enqueuePullRequest|BranchProtectionRule|RepositoryRuleset|(?:create|update|delete)Environment|markPullRequestReadyForReview|requestReviews)\w*')
 TRUE, FALSE = ('1', 't', 'T', 'true', 'TRUE', 'True'), ('0', 'f', 'F', 'false', 'FALSE', 'False')  # pflag's; any other makes gh exit
 VALUED = set('aBbFHlmpTtR') | {'assignee', 'base', 'body', 'body-file', 'head', 'label', 'milestone', 'project', 'template', 'title', 'repo'}
 PR_VALUED = {'A', 'r', 'reviewer', 'recover', 'subject', 'match-head-commit', 'author-email', *(f'{verb}-{what}' for verb in (
@@ -482,14 +482,29 @@ def _draft(args):
     return not any(n not in VALUED | UNVALUED or n in VALUED and v is None or n in ('d', 'draft') and v not in (None, *TRUE, *FALSE)
                    for n, v in flags) and ([v in (None, *TRUE) for n, v in flags if n in ('d', 'draft')] or [False])[-1]
 
-def _read(cwd, path):
-    return Path(cwd, path).read_text(encoding='utf-8') if path != '-' and Path(cwd, path).is_file() else ''  # gh reads - as stdin
+def _read(cwd, path, limit=None):
+    if path == '-' or not (file := Path(cwd, path)).is_file():  # gh reads - as stdin
+        return ''
+    with file.open(encoding='utf-8', newline='' if limit else None) as stream:
+        return stream.read(limit)
 
-def _api(args, cwd, alone=True):
-    """gh api's method, fields (-XPUT, --method=put, -fk=v, -F k=@file) and endpoint (//, %xx and . read as GitHub does)."""
+def _unique(pairs):
+    if len(result := dict(pairs)) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return result
+
+def _api_words(args):
+    """gh api's options, other words, fields as typed (-XPUT, --method=put, -fk=v), method and endpoint (//, %xx and . read as GitHub does)."""
     flags = _flags(args, API_VALUED)  # an empty attached value (-X=, --method=) is a value; a flag with none takes the next word
     opts, rest = [('-' * min(len(n), 2) + n, v or '') for n, v in flags if n], [v for n, v in flags if not n]
     pairs = [(f, *kv.split('=', 1)) for f, kv in opts if f in ('-f', '--raw-field', '-F', '--field') and '=' in kv]
+    method = ([v.upper() for f, v in opts if f in ('-X', '--method')] or ['POST' if pairs or '--input' in dict(opts) else 'GET'])[-1]
+    endpoint = '/'.join(p for p in unquote(re.sub(r'(?i)^[a-z][\w+.-]*://[^/]*|[?#].*$', '', rest[0] if rest else '')).split('/') if p not in ('', '.'))
+    return opts, rest, pairs, method, endpoint
+
+def _api(args, cwd, alone=True):
+    """gh api's method, endpoint and fields, with the files it reads (-F k=@file, --input)."""
+    opts, _, pairs, method, endpoint = _api_words(args)
     fields = {}
     for f, k, v in pairs:
         value = _read(cwd, v[1:]) if f in ('-F', '--field') and v.startswith('@') else v
@@ -506,13 +521,11 @@ def _api(args, cwd, alone=True):
     body = json.loads(data) if files and data.lstrip().startswith('{') else None
     draft = (bool(alone and body and body.get('draft') is True) if files  # gh reads
              else ([f in ('-F', '--field') and v == 'true' for f, k, v in pairs if k == 'draft'] or [False])[-1])  # the file in its own cwd
-    method = ([v.upper() for f, v in opts if f in ('-X', '--method')] or ['POST' if fields or '--input' in dict(opts) else 'GET'])[-1]
-    endpoint = '/'.join(p for p in unquote(re.sub(r'(?i)^[a-z][\w+.-]*://[^/]*|[?#].*$', '', rest[0] if rest else '')).split('/') if p not in ('', '.'))
     owner, name = ((origin(cwd) if '{' in endpoint else '') or '{owner}/{repo}').split('/')
     write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
     return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write, body
 
-def gh_command(root, args, cwd, session, command=''):
+def gh_command(root, args, cwd, session, command='', interactive=False):
     plain, i, path = command == shlex.join(['gh', *args]), 0, []
     while i < len(args) and len(path) < 2 and args[i] != '--' and [args[j] for j in path] != ['api']:  # gh's command words first, as cobra finds them: gh pr -R o/A merge 5 (api is a leaf)
         path += [i] if args[i][:1] not in ('', '-') else []
@@ -540,8 +553,28 @@ def gh_command(root, args, cwd, session, command=''):
         flags = _flags(args[2:], VALUED | PR_VALUED)
         return ready_door(root, *_repo_number(flags, cwd), rewrites=any(n in ('b', 'body', 'F', 'body-file') for n, _ in flags))
     if args[:1] == ['api'] and len(args) > 1:
-        method, endpoint, fields, draft, unread, write, body = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
-            re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
+        opts, rest, pairs, method, endpoint = _api_words(args[1:])
+        files = [v for f, v in opts if f == '--input']
+        alone = (words := shlex.split(command))[:1] == ['gh'] and all(re.fullmatch(r'[\w./=@:-]+', w) for w in words)  # one plain gh call: its files are the ones gh reads
+        if method in WRITE and '..' not in endpoint.split('/') and re.fullmatch(REPO + r'/(rulesets(/[0-9]+)?|branches/[^/]+/protection|environments(/[^/]+(/deployment-branch-policies(/[0-9]+)?)?)?)', endpoint, re.I):
+            if 'repo-settings' not in ws.config(root)['allow']:
+                return deny(ws.SETTINGS)
+            if not interactive or GITHUB(root):
+                return deny('repo-settings needs an interactive owner prompt without owner-on-github. Park this as an owner-run step.')
+            retry = deny(('Replace -f/-F with' if pairs else 'Use one plain gh api call with a literal endpoint and at most one') +
+                         ' --input file.json (a readable UTF-8 JSON object up to 4096 bytes with unique keys and whole numbers, never stdin).')
+            if not (plain and alone and endpoint.isascii()) or ':' in endpoint or rest not in ([endpoint], ['/' + endpoint]) or len(files) > 1 or set(dict(opts)) - {'-X', '--method', '--input'}:
+                return retry
+            try:
+                raw = _read(cwd, files[0], 4097) if files else ''
+                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique, parse_float=int), dict)):
+                    return retry
+                body = json.dumps(obj, allow_nan=False) if files else '(none)'
+            except (OSError, ValueError, RecursionError):
+                return retry
+            action = {'DELETE': 'deletes the existing setting or rule', 'PUT': 'creates or replaces the setting or rule', 'PATCH': 'changes an existing rule'}.get(method, 'creates a rule')
+            return leak(root, body) or {'decision': 'ask', 'reason': mask(f'gh api {method} {endpoint} {action}. Body: {body}', ws.canary(root))}
+        method, endpoint, fields, draft, unread, write, body = _api(args[1:], cwd, alone)
         if method in WRITE and endpoint.lower() != 'graphql' and (found := credit_fields(body or fields)):
             return found
         if endpoint.lower() == 'graphql' and unread:
@@ -710,7 +743,7 @@ def _scratch(root, command, cwd, parts, copies):
                 if path.is_relative_to(root) or home != '~' and path.is_relative_to(pure(home, '.cache')):
                     return 'WUWEI: keep copies and archives in the session scratchpad, outside the workspace and ~/.cache.'
 
-def bash(root, command, cwd, session, seat=False):  # seat: the payload names an agent_type, so OWNED is not its to write
+def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: the payload names an agent_type, so OWNED is not its to write
     try:
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
@@ -782,7 +815,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 return found
         if seat and program in ('git', 'cp'):
             copies.append((program, rest[i:], here) if program == 'git' else (program, argv[1:], cwd))
-        found = gh_command(root, argv[1:], here, session, command) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
+        found = gh_command(root, argv[1:], here, session, command, interactive and not seat) if program == 'gh' else None  # a clean gh falls to INFRA: no gh key
         if not found and program in INFRA and INFRA[program] & set(argv[1:]):
             said = f'{program} {" ".join(a for a in argv[1:] if a in INFRA[program])} changes infrastructure: a one-way door the owner decides'
             found = deny(said + ', never a session (owner-on-github): park it as an owner-run step, wuwei plan park <id> --reason '
@@ -805,6 +838,21 @@ def pre_tool(root, payload):
     cwd, seat = payload.get('cwd') or '.', bool(payload.get('agent_type'))  # the harness names a seat's agent_type, never the owner's session
     if tool in DOORS['edit']:
         paths = [str(data.get('file_path') or data.get('notebook_path') or ''), *map(str, data.get('file_paths') or ())]
+        if not seat and any(records(p, OWNED[:1]) for p in paths):
+            content, why = data['content'] if 'content' in data else _read(cwd, paths[0]), ''
+            if data.get('file_paths'):  # a patch shows neither the file's other lines nor a moved file's
+                why = 'Edit .wuwei/config.toml in place, never move a file onto it.' * any(
+                    records(p.strip(), OWNED[:1]) for p in re.findall(r'(?m)^\*\*\* Move to: (.+)$', content))
+                content += '\n' + _read(root, f'{ws.DIR}/config.toml')
+            for edit in data.get('edits', [data]):
+                old, new = edit.get('old_string') or '', edit.get('new_string') or ''
+                if old not in content:  # the host matches some text loosely, so its result is unknown
+                    why = 'old_string is not in .wuwei/config.toml as written. Read the file and copy the text.'
+                if not new and old[-1:] not in ('', '\n') and f'{old}\n' in content:  # the host then deletes the newline too
+                    old += '\n'
+                content = content.replace(old, new) if old else f'{content}\n{new}'
+            if (why or ws.owner_set(content)) and 'repo-settings' not in ws.config(root)['allow']:
+                return deny(why or ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
     if tool == 'AskUserQuestion':
         try:
@@ -860,4 +908,5 @@ def pre_tool(root, payload):
     if tool == 'Bash':
         if not isinstance(data, dict) or not isinstance(data.get('command'), str):
             return deny('Bash requires a string command.')
-        return bash(root, data['command'], cwd, ws.session_key(payload), seat)
+        session = ws.session_key(payload)
+        return bash(root, data['command'], cwd, session, seat, bool(session and session.startswith('claude-') and payload.get('permission_mode') in ('default', 'acceptEdits', 'auto')))

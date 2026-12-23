@@ -357,6 +357,7 @@ def test_a_one_way_answer_asks_for_an_adr_where_the_repository_keeps_them(root):
     assert 'ADR' in note and "repository's docs/adr/" not in note
     assert all(home in note for home in ('docs/adr/', 'docs/decisions/', "the item's spec folder"))
     assert 'amend that ADR' in note
+    assert 'options compared' in note and 'measured' in note and 'read' in note
 
 
 def test_an_accepted_exception_becomes_a_follow_up_item(root):
@@ -4177,3 +4178,12 @@ def test_busy_first_answer_defers_the_correction(root, monkeypatch):
     assert not ws.rows(root, 'ruling')
     planner_read(root, 'sessionB')
     assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+@pytest.mark.parametrize('question, asks', [('Trust: which queue?', True), ('  infra: which queue?', True), (' one-way: which queue?', True), ('scope: which queue?', False)])
+@pytest.mark.parametrize('options', [[{'label': 'Drop'}, {'label': 'Accept'}], None, 1])
+def test_decision_first_names_what_an_adr_holds_and_when_none_is_owed(root, question, asks, options):
+    data = {'questions': [{'question': question, 'options': options}]}
+    note = str(hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'Drop'}, data=data)))
+    assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'Drop'}]
+    assert all((words in note) == asks for words in ('unless this is cheap to undo', 'already compares', 'options compared', 'measured apart from what was read'))
