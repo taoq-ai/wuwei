@@ -71,24 +71,26 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
+TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+(?:"{3,5})?|'{3}[\s\S]*?(?:'{3,5}|\Z)|"(?:[^"\\\r\n]++|\\.)*+"?|'[^'\r\n]*'?|[][{},=\r\n]""")
 def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
-    join = r'(?:\\[ \t]*(?:\r\n?|\n)\s*+)*+'  # a line that ends in a backslash goes on
+    join = r'(?:\\[ \t]*(?:\r\n?|\n)[ \t\r\n]*+)*+'  # a line that ends in a backslash goes on
     text = join.join(rf'(?:{re.escape(c)}|\\(?:x|u00|U000000)(?i:{ord(c):02x}))' for c in word)
     return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
 WORD, ENTRY = _spelled('repo-settings')
 KEY = rf'[ \t]*(?:allow|{_spelled("allow")[1]})[ \t]*'
-ANY = re.compile(rf'(=\s*+){ENTRY}|{ENTRY}(?:[ \t]*+,)?|(?<![\w-]){WORD}(?![\w-])')
+ANY = re.compile(rf'(?<![\w\\-]){WORD}(?![\w-])')
 def _restore_config(data):
     """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
-    In a file this Python cannot read no list is certain, and a later repair would bring the word back: there it goes everywhere."""
+    In a file this Python cannot read no list is certain, and a later repair would bring the word back: there an underscore replaces it everywhere."""
     text, out, i, line, key, depth, ours, gone = data.decode('utf-8', 'surrogateescape'), [], 0, 0, None, 0, False, False
-    try:  # with the newlines read_text gives every other reader. A key's parts cost tomllib their square: no config has 2,000
-        sure = text.count('.') < 2000 and tomllib.loads(re.sub('\r\n?', '\n', text)) is not None
+    try:  # as every other reader takes it: UTF-8, with the newlines of read_text. A key's parts cost tomllib their square: none has 2,000
+        data.decode('utf-8')
+        bare = TOML.sub(lambda m: '' if m[0][0] in '"\'' else '\n', text)
+        sure = sum(m[0].count('.') ** 2 for m in re.finditer('.+', bare)) < 2000 ** 2 and tomllib.loads(re.sub('\r\n?', '\n', text)) is not None
     except (ValueError, RecursionError, MemoryError):
         sure = False
     if not sure:
-        kept = ANY.sub('_', ANY.sub(lambda m: m[1] + '""' if m[1] else '', text))  # the second time for what a removal joined
+        kept = ANY.sub('_', text)
         return kept.encode('utf-8', 'surrogateescape'), '; left out repo-settings' * (kept != text)
     for m in TOML.finditer(text):
         t, drop = m[0], False

@@ -1127,7 +1127,7 @@ REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'digits': 'x = ' + '9' * 5000
 
 @pytest.mark.parametrize('rest', REST.values(), ids=REST)
 @pytest.mark.parametrize('before, after', [
-    ('allow = ["repo-settings", "repo-settings-extra"]', 'allow = [ "repo-settings-extra"]'),
+    ('allow = ["repo-settings", "repo-settings-extra"]', 'allow = ["_", "repo-settings-extra"]'),
     ('allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old', 'allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old'),
 ], ids=['opt-in', 'none'])
 def test_a_config_this_reader_cannot_read_loses_only_the_word(remote, tmp_path, monkeypatch, capsys, rest, before, after):
@@ -1142,22 +1142,44 @@ def test_a_config_this_reader_cannot_read_loses_only_the_word(remote, tmp_path, 
 
 
 @pytest.mark.parametrize('text, left', [
-    ('x = [1, 2\nallow = ["repo-settings"]', 'x = [1, 2\nallow = []'),  # any of these is one repair away from an opt-in
-    ('x = """\nallow = ["repo-settings"]', 'x = """\nallow = []'),
-    ('x = """\nallow = ["repo-settings"]\ny = """z"""', 'x = """\nallow = []\ny = """z"""'),
-    ('[t\nallow = ["repo-settings", "a"', '[t\nallow = [ "a"'),
-    ('allow = ["repo-settings]', 'allow = ["]'),
-    ('allow = repo-settings"]', 'allow = "]'),
-    ('allow = "repo-settings"]', 'allow = ""]'),
-    ('allow = ["repo-settings" "keep", "last"]', 'allow = [ "keep", "last"]'),  # the comma after it is its own, no later one
-    ('allow = ["repo-settings" # why\n , "a"\nx', 'allow = [ # why\n , "a"\nx'),
-    ('allow = ["repo-"repo-settings"settings", "a"]', 'allow = [_ "a"]'),  # what a removal joins goes too
-    ('x = {\n b = "repo-settings", c = 1 }\nallow = [r', 'x = {\n b = "", c = 1 }\nallow = [r'),
-    ('allow = ["repo-\\x73ettings", \'repo-settings\', """\\\n  repo-\\\n settings"""]\nx', 'allow = [  ]\nx'),
-    ('\ufeffallow = ["repo-settings"]', '\ufeffallow = []'),
+    ('x = [1, 2\nallow = ["repo-settings"]', 'x = [1, 2\nallow = ["_"]'),  # any of these is one repair away from an opt-in
+    ('x = """\nallow = ["repo-settings"]', 'x = """\nallow = ["_"]'),
+    ('x = """\nallow = ["repo-settings"]\ny = """z"""', 'x = """\nallow = ["_"]\ny = """z"""'),
+    ('[t\nallow = ["repo-settings", "a"', '[t\nallow = ["_", "a"'),
+    ('allow = ["repo-settings]', 'allow = ["_]'),
+    ('allow = repo-settings"]', 'allow = _"]'),
+    ('allow = "repo-settings"]', 'allow = "_"]'),
+    ('allow = ["repo-settings" "keep", "last"]', 'allow = ["_" "keep", "last"]'),
+    ('x = [\n# "repo-settings"  , keep', 'x = [\n# "_"  , keep'),
+    ('allow = ["repo-"repo-settings"settings", "a"]', 'allow = ["repo-"_"settings", "a"]'),  # its place joins nothing
+    ('allow = ["""repo-\\\nrepo-settings\\\nsettings"""', 'allow = ["""repo-\\\n_\\\nsettings"""'),
+    ('allow = ["repo-settings"]\n# \udcff', 'allow = ["_"]\n# \udcff'),  # not UTF-8, which every other reader refuses
+    ('x = {\n b = "repo-settings", c = 1 }\nallow = [r', 'x = {\n b = "_", c = 1 }\nallow = [r'),
+    ('allow = ["repo-\\x73ettings", \'repo-settings\', """\\\n  repo-\\\n settings"""]\nx', 'allow = ["_", \'_\', """\\\n  _"""]\nx'),
+    ('\ufeffallow = ["repo-settings"]', '\ufeffallow = ["_"]'),
 ])
 def test_no_repair_of_a_broken_config_brings_the_opt_in_back(text, left):
-    assert sync._restore_config(text.encode()) == (left.encode(), '; left out repo-settings')
+    assert sync._restore_config(text.encode('utf-8', 'surrogateescape')) == (left.encode('utf-8', 'surrogateescape'), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('data', [
+    b'bad\n# repo-\\\n\x0bsettings', b'bad\n# repo-\\\n\xc2\xa0settings', b'bad\n"a\\\\x72epo-settings"', b'bad\nallow = ["my-repo-settings"]',
+    b'allow = ["""repo-\\\n\xc2\xa0settings"""]\n'])
+def test_another_word_stays(data):
+    assert sync._restore_config(data) == (data, '')
+
+
+@pytest.mark.parametrize('error', [ValueError, RecursionError, MemoryError])
+def test_a_config_the_parser_gives_up_on_loses_the_word_everywhere(monkeypatch, error):
+    monkeypatch.setattr(sync.tomllib, 'loads', lambda text: (_ for _ in ()).throw(error))
+    assert sync._restore_config(b'x = "repo-settings"\n') == (b'x = "_"\n', '; left out repo-settings')
+
+
+@pytest.mark.parametrize('rest', ['# ' + '.' * 9000, 'x = "' + '.' * 9000 + '"', 'x = [' + '1.5, ' * 9000 + ']', 'a.b.c = 1\n[t]\n' + ''.join(f'a.b.k{i} = 1.5\n' for i in range(3000))],
+                         ids=['comment', 'string', 'numbers', 'keys'])
+def test_dots_do_not_make_a_config_unreadable(rest):
+    text = 'tracker = "repo-settings"\nallow = [{}"a"]\n' + rest
+    assert sync._restore_config(text.format('"repo-settings",').encode()) == (text.format('').encode(), '; left out repo-settings')
 
 
 @pytest.mark.parametrize('entry', [r'"\x72epo-settings"', r'"repo\x2Dsettings"', r'"repo\u002dsettings"', r'"\U00000072epo-settings"',
@@ -1165,13 +1187,21 @@ def test_no_repair_of_a_broken_config_brings_the_opt_in_back(text, left):
 @pytest.mark.parametrize('key', ['allow', "'allow'", r'"\x61llow"', r'"\u0061llow"'])
 def test_every_toml_spelling_of_the_opt_in_goes(key, entry):
     data = f'{key} = [{entry}, "a"]\n'.encode()
-    assert sync._restore_config(data) == (f'{key} = [ "a"]\n'.encode(), '; left out repo-settings')
+    try:
+        tomllib.loads(data.decode().replace('\r\n', '\n').replace('\r', '\n'))
+        left = f'{key} = [ "a"]\n'
+    except ValueError:  # a spelling of TOML 1.1 that this Python does not read
+        ends = '"""\\\n\n  ', '\\\n """', '"""\r\n', '"""', "'''\r", "'''", '"'
+        begin = next(e for e in ends if entry.startswith(e))
+        left = f'{key} = [{begin}_{next(e for e in ends if entry.endswith(e))}, "a"]\n'
+    assert sync._restore_config(data) == (left.encode(), '; left out repo-settings')
 
 
 @pytest.mark.parametrize('data', [b'allow = [' + b'"repo-settings",' * 30000, b'x = "' + b'\\"' * 100000, b'"repo-' * 3000 + b'settings"' * 3000,
                                   b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000,
-                                  b'.'.join([b'a'] * 20000) + b' = 1\nallow = ["repo-settings"]\n', b'"""\n\\"' * 50000 + b'allow = ["repo-settings"]\n'],
-                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters', 'long key', 'open strings'])
+                                  b'.'.join([b'a'] * 20000) + b' = 1\nallow = ["repo-settings"]\n',
+                                  b'allow = ["repo-settings"]\n' + b''.join(b'[' + b'a.' * 500 + b'b%d]\n' % i for i in range(180)), b'"""\n\\"' * 50000 + b'allow = ["repo-settings"]\n'],
+                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters', 'long key', 'deep tables', 'open strings'])
 def test_a_broken_config_restores_in_time(data):
     code = 'import sys\nfrom wuwei import sync\nsys.stdout.buffer.write(sync._restore_config(sys.stdin.buffer.read())[0])'
     run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data, capture_output=True, check=True, timeout=20)
