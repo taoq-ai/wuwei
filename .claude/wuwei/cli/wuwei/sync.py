@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wuwei import guards, plan, ws
 
-LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
+LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary', ws.RESTORE_FAILED)  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
@@ -73,20 +73,20 @@ def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
 def _restore_config(root, data):
     try:
-        text = data.decode()
-        if 'repo-settings' not in (allow := ws.config(root, text=text)['allow']):
-            return data
-    except (ValueError, TypeError):  # leave unreadable configs for the usual diagnostic
-        return data
-    count = allow.count('repo-settings')
-    item = r"""(?=((["']{3}|["'])(?:[\r\n]*repo-settings|[^"'\\]*\\[^"']*)\2))"""
-    for match in reversed(list(re.finditer(item, text))):
-        tail = re.sub(r'^((?:\s++|#[^\r\n]*)*),', r'\1', text[match.end(1):])
-        candidate = text[:match.start()] + tail
-        with contextlib.suppress(ValueError):  # a comment or another string can look like the list
-            if ws.raw_config(root, candidate).get('allow', []).count('repo-settings') == count - 1:
-                text, count = candidate, count - 1
-    return text.encode() if 'repo-settings' not in ws.config(root, text=text)['allow'] else b''
+        wanted = ws.raw_config(root, text := data.decode())
+    except Exception:  # noqa: BLE001 - any parse failure leaves the branch bytes intact
+        return data, ''
+    if not isinstance(allow := wanted.get('allow'), list) or 'repo-settings' not in allow:
+        return data, ''
+    wanted['allow'] = [v for v in allow if v != 'repo-settings']
+    for rewrite in (False, True):
+        with contextlib.suppress(ValueError, TypeError, RecursionError):
+            candidate = (''.join(f'{ws._toml(k)} = {ws._toml(v)}\n' for k, v in wanted.items()) if rewrite else
+                         re.sub(r"""(#[^\r\n]*)|(["'])repo-settings\2\s*+,?""", r'\1', text))
+            if repr(ws.raw_config(root, candidate)) == repr(wanted):  # distinguish true, 1 and 1.0, match NaNs
+                return candidate.encode(), '; left out repo-settings' + (' (rewritten without comments)' if rewrite else '')
+    ws.atomic_write(Path(root) / ws.DIR / ws.RESTORE_FAILED, 'could not restore config.toml', Path(root) / ws.DIR)
+    raise ValueError('cannot restore config.toml without changing other settings')
 def pull(root):
     """Bring the state branch into .wuwei/."""
     state = ws.state_branch()
@@ -96,8 +96,7 @@ def pull(root):
         return f'no {state} branch yet'
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch, skipped = files(root), [], [], {}, set()
-    base = Path(root) / ws.DIR
-    omitted = ''
+    base, omitted = Path(root) / ws.DIR, ''
     for name, blob in _tree(top, commit):
         if not blob or not _plain(name) or name not in here and not name.endswith('.tmp') and os.path.lexists(base / name):
             old = next((n for n in here if n.lower() == name), None) if blob and name in OWNER else None
@@ -117,8 +116,8 @@ def pull(root):
         if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
-        if name == 'config.toml' and (clean := _restore_config(root, data)) != data:
-            data, omitted = clean, '; left out repo-settings'
+        if name == 'config.toml':
+            data, omitted = _restore_config(root, data)
         try:  # no link a seat planted is followed: the pull stops there and names the file
             ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
@@ -127,13 +126,14 @@ def pull(root):
                 skipped.add(name)
                 continue
             raise OSError(exc.errno, f'{_show(exc.strerror or str(exc))} at {ws.DIR}/{_show(name)}; a link there is never followed') from exc
+        if name == 'config.toml':
+            (base / ws.RESTORE_FAILED).unlink(missing_ok=True)
         took += [name] * mine
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
     note = f'; kept local {_names(sorted(kept, key=lambda n: n != "config.toml"))} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {_names(took)} (an owner file changed on the branch wins)' if took else ''
     note += f'; skipped {_names(sorted(skipped))}' if skipped else ''
     return f'pulled {state} at {commit[:7]}{omitted}{note}'
-
 def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
     state = ws.state_branch()
@@ -175,20 +175,18 @@ def push(root):
     skipped &= {*OWNER, 'config.toml'}
     ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {state}{note}' + (f'; skipped {_names(sorted(skipped))}' if skipped else '')
-
 def restore(cwd):
     """At a cloud session's start: the workspace, rebuilt from the state branch when the clone has none."""
     root = ws.find(cwd)
     if not (top := root or _top(cwd or os.getcwd())):
         return None
-    base = Path(top) / ws.DIR
-    stray = base.is_dir()
+    stray = (base := Path(top) / ws.DIR).is_dir()
     base.mkdir(exist_ok=True)
     try:
         if '; ' in (note := pull(top)):
             print(f'wuwei sync: {note}'[:300], file=sys.stderr)
         if root or note.startswith('pulled') and (base / 'config.toml').is_file():
             return Path(top)
-    finally:  # a failed read leaves no folder either
-        if not stray and not (base / 'config.toml').is_file():
+    finally:  # keep a failed config restore visible to the doors
+        if not stray and not any((base / name).is_file() for name in ('config.toml', ws.RESTORE_FAILED)):
             shutil.rmtree(base)

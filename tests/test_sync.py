@@ -2,6 +2,8 @@ import datetime
 import errno
 import json
 import os
+import random
+import tomllib
 import re
 import subprocess
 import sys
@@ -993,14 +995,8 @@ def test_session_start_restores_only_shared_settings(remote, tmp_path, monkeypat
     assert hook_run(monkeypatch, 'SessionStart', b) == 0
     restored = (b / ws.DIR / 'config.toml').read_bytes()
     assert writes == [restored]
-    assert ws.config(b)['allow'] == ws.raw_config(b)['allow'] == expected
-    assert restored.startswith(before) and restored.endswith(after)
-    if '# keep this' in entries:
-        assert b'# keep this\r\n' in restored
-    changed = 'repo-settings' in ws.config(a)['allow']
-    assert capsys.readouterr().err.count('left out repo-settings') == int(changed)
-    if not changed:
-        assert restored == data
+    assert parsed(restored)['allow'] == expected
+    check_restore(data, restored, capsys.readouterr().err)
 
 
 @pytest.mark.parametrize('entry', ['repo-settings', 'auto-approve'])
@@ -1022,7 +1018,7 @@ def test_restored_config_settles_and_local_choice_stays(remote, tmp_path, entry,
         assert ws.config(a)['allow'] == [entry]
 
 
-@pytest.mark.parametrize('data', [b'', b'allow = ["repo-settings"\n', b'allow = []\nallow = ["repo-settings"]\n'])
+@pytest.mark.parametrize('data', [b'', b'\xff', b'x=' + b'[' * 600 + b']' * 600, b'allow = ["repo-settings"\n', b'allow = []\nallow = ["repo-settings"]\n'])
 def test_restore_preserves_empty_or_invalid_config(remote, tmp_path, data):
     a = workspace(clone(remote, tmp_path / 'a'))
     (a / ws.DIR / 'config.toml').write_bytes(data)
@@ -1030,3 +1026,138 @@ def test_restore_preserves_empty_or_invalid_config(remote, tmp_path, data):
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b
     assert (b / ws.DIR / 'config.toml').read_bytes() == data
+
+
+def parsed(data):
+    return tomllib.loads(data.decode().replace('\r\n', '\n').replace('\r', '\n'))
+
+
+def check_restore(data, restored, note):
+    wanted = parsed(data)
+    allow = wanted.get('allow')
+    changed = isinstance(allow, list) and 'repo-settings' in allow
+    if changed:
+        wanted['allow'] = [v for v in allow if v != 'repo-settings']
+    else:
+        assert data == restored
+    assert parsed(restored) == wanted
+    assert note.count('left out repo-settings') == int(changed)
+
+
+@pytest.mark.parametrize('text', [
+    'allow = [\n "a", "repo-settings", "b"\n]',
+    r'allow = ["repo-\u0073ettings"]',
+    '"allow" = ["repo-settings"]',
+    'repos = 5\nallow = ["repo-settings"]',
+    'allow = ["repo-settings"]\n[merge]\nowner_paths = 5',
+    'allow = ["repo-settings"] # was C:\\old\nowner_paths = ["infra/*", "auth/*"]',
+    'allow = ["repo-settings"]\n[merge] # C:\\old\nnever_auto_paths = ["ops/*"]',
+    'allow = ["repo-settings"] # C:\\old\n[old]\nnames = ["x", "auto-approve"]',
+    'allow = "repo-settings"',
+    'allow = ["repo-settings"]\nx = ' + '[' * 3000 + ']' * 3000,
+])
+def test_session_restores_branch_values(remote, tmp_path, monkeypatch, capsys, text):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    data = text.encode()
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    restored = (b / ws.DIR / 'config.toml').read_bytes()
+    try:
+        parsed(data)
+    except RecursionError:
+        assert restored == data
+    else:
+        check_restore(data, restored, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize('data', [
+    b'allow = ["repo-settings"]\ntracker = "a\\\\b"\n' + b'#' * 40 + b'\n# owner settings\n' + b'#' * 40,
+    b'allow = ["repo-settings" ' + b'#' * 40 + b'\n]',
+    b'allow = [' + b'"repo-settings",' * 800 + b']',
+], ids=['banner', 'comment', 'copies'])
+def test_restore_time(data):
+    code = """
+import sys, time
+from wuwei import sync
+data = sys.stdin.buffer.read()
+start = time.monotonic()
+restored, note = sync._restore_config('.', data)
+assert time.monotonic() - start < 1
+sys.stdout.buffer.write(restored)
+print(note, file=sys.stderr)
+"""
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data,
+                         capture_output=True, check=True, timeout=5)
+    check_restore(data, run.stdout, run.stderr.decode())
+
+
+def generated_configs(n):
+    pick = random.Random(1418).choice
+    for _ in range(n):
+        key = pick(['allow', '"allow"', 'other'])
+        comment = pick(['', ' # C:\\old', ' # "repo-settings"', " # 'x' \\"])
+        values = [pick(['"repo-settings"', "'repo-settings'", r'"repo-\u0073ettings"', '"x"', '42'])
+                  for _ in range(pick(range(5)))]
+        entries = pick([', ', ',' + comment + '\n']).join(values)
+        table = pick(['[t]\nallow = ["repo-settings", "b"]', '[merge]\nowner_paths = ["docs/*"]'])
+        text = f'{key} = [\n{entries}]{comment}\n"odd.key" = "𐐀"\n{table}'
+        yield text.replace('\n', pick(['\n', '\r', '\r\n'])).encode()
+
+
+def test_generated_restores(tmp_path):
+    for data in generated_configs(400):
+        check_restore(data, *sync._restore_config(tmp_path, data))
+
+
+def test_restore_keeps_plain_comments(tmp_path):
+    data = b'allow = ["repo-settings", "a"] # keep "repo-settings"\r\n'
+    restored, note = sync._restore_config(tmp_path, data)
+    check_restore(data, restored, note)
+    assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
+    assert 'comment' not in note
+
+
+def test_restore_reports_rewrite(tmp_path):
+    data = b'allow = ["repo-\\u0073ettings"] # comment\n"odd.key" = 1'
+    restored, note = sync._restore_config(tmp_path, data)
+    check_restore(data, restored, note)
+    assert 'comment' in note
+
+
+def test_unrepresentable_config_keeps_doors_active(remote, tmp_path, monkeypatch, capsys):
+    from wuwei import hook
+    a = workspace(clone(remote, tmp_path / 'a'))
+    data = b'allow = ["repo-\\u0073ettings"]\nday = 2026-01-01'
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    assert 'config.toml' in capsys.readouterr().err
+    assert not (b / ws.DIR / 'config.toml').exists()
+    assert ws.find(b) == b
+    call = {'tool_name': 'Bash', 'tool_input': {'command': 'gh api -X PUT repos/o/r/branches/main/protection'}}
+    assert hook.handle(b, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
+    sync.push(b)
+    assert sync._git(remote, 'show', 'wuwei/state:config.toml') == data
+    assert ws.RESTORE_FAILED not in sync.files(b)
+    with pytest.raises(ValueError, match='config.toml'):
+        ws.config(b)
+    (a / ws.DIR / 'config.toml').write_bytes(b'allow = ["repo-settings"]')
+    (a / ws.DIR / 'config.failed').write_text('notes')
+    sync.push(a)
+    assert sync.restore(b) == b and ws.config(b)['allow'] == []
+    assert (b / ws.DIR / 'config.failed').read_text() == 'notes'
+    (b / ws.DIR / 'config.toml').unlink()
+    assert ws.find(b) is None
+
+
+def test_rewrite_requires_exact_values(tmp_path, monkeypatch):
+    (tmp_path / ws.DIR).mkdir()
+    write = ws._toml
+    monkeypatch.setattr(ws, '_toml', lambda v: '1' if v is True else write(v))
+    with pytest.raises(ValueError, match='config.toml'):
+        sync._restore_config(tmp_path, b'allow = ["repo-\\u0073ettings"]\nflag = true')
