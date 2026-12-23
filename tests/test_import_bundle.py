@@ -133,6 +133,8 @@ def test_import(job, case, monkeypatch):
         args[5] = '' if case == 'blank' else 'HEAD'
     before = git(s, 'show-ref', '--head')
     reason = run(args)
-    if case in ('missing', 'fsck', 'unrelated'):
-        assert {'missing': 'bundle', 'fsck': 'fsck', 'unrelated': 'merge-base'}[case] in reason
+    stage = {'missing': 'bundle', 'fsck': 'fsck', 'unrelated': 'merge-base',
+             'oversize': 'invalid bundle file', 'merge': 'linear history'}
+    if case in stage:
+        assert stage[case] in reason
     assert git(s, 'show-ref', '--head') == before
