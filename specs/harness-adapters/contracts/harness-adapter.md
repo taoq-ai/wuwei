@@ -171,9 +171,9 @@ Require `git bundle verify`, exactly one `git bundle list-heads` entry named
 `refs/heads/work`, a no-tags fetch of only that ref into a temporary ref, and
 `git fsck --strict`. Require the advertised OID to equal the fetched commit and
 a strict descendant of the base. Reject missing prerequisites and unrelated
-history. Inspect every imported commit, message, path, rename source and diff for
-scope, protected files and secrets, including changes reverted later. Bound import
-resources. Fail closed without touching live refs. No builder gate credit.
+history. Inspect every imported commit, message, tree entry (empty trees included),
+rename source and diff for scope, protected files and secrets, including changes
+reverted later. Bound import resources. Fail closed without touching live refs. No builder gate credit.
 
 ## Publication
 

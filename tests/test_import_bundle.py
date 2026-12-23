@@ -5,14 +5,13 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-
 from box_rig import EXAMPLE, commit, git, linux, sha
 
 pytestmark = linux
 SECRET = 'ghp_' + 'a' * 36
 
 
-@pytest.fixture
+@pytest.fixture(name='job')
 def job(tmp_path):
     source, out = tmp_path / 'source', tmp_path / 'out'
     source.mkdir()
@@ -37,7 +36,7 @@ def command(j, *extra):
 
 
 def run(args, expected=None):
-    done = subprocess.run(args, capture_output=True, timeout=15, text=True)
+    done = subprocess.run(args, check=False, capture_output=True, timeout=15, text=True)
     if expected:
         assert (done.returncode, done.stdout.strip(), done.stderr) == (0, expected, '')
     else:
@@ -50,7 +49,7 @@ def run(args, expected=None):
 @pytest.mark.parametrize('case', ['scope', 'rename', 'private', 'owned', 'message', 'content', 'filename', 'canary',
                                   'extra', 'wrong ref', 'missing', 'unrelated', 'unchanged', 'corrupt', 'digest',
                                   'symlink', 'hardlink', 'extra file', 'oversize', 'fifo', 'empty', 'merge', 'workspace',
-                                  'duplicate', 'malformed', 'blank', 'fsck', 'large blob', 'nested'])
+                                  'unreachable', 'duplicate', 'malformed', 'blank', 'fsck', 'large blob', 'nested'])
 def test_import(job, case, monkeypatch):
     j, b, s = job, job.bundle, job.source
     monkeypatch.setenv('GIT_DIR', str(s / '.git'))
@@ -105,6 +104,12 @@ def test_import(job, case, monkeypatch):
         commit(s, {'src/file': 'second'})
         commit(s, {'src/file': 'final'})
         git(s, 'bundle', 'create', b, 'work', '^' + j.base)
+    elif case == 'unreachable':
+        git(s, 'branch', 'extra', commit(s, {'src/other': 'extra'}))
+        git(s, 'update-ref', 'refs/heads/work', j.tip)
+        git(s, 'bundle', 'create', b, 'work', 'extra', '^' + j.base)
+        header, pack = b.read_bytes().split(b'\n\n', 1)
+        b.write_bytes(b'\n'.join(row for row in header.splitlines() if not row.endswith(b'/extra')) + b'\n\n' + pack)
     elif case == 'duplicate':
         header, pack = b.read_bytes().split(b'\n\n', 1)
         b.write_bytes(header + b'\n' + header.splitlines()[-1] + b'\n\n' + pack)
@@ -134,7 +139,52 @@ def test_import(job, case, monkeypatch):
     before = git(s, 'show-ref', '--head')
     reason = run(args)
     stage = {'missing': 'bundle', 'fsck': 'fsck', 'unrelated': 'merge-base',
-             'oversize': 'invalid bundle file', 'merge': 'linear history'}
+             'oversize': 'invalid bundle file', 'merge': 'linear history', 'unreachable': 'unreachable objects'}
+    stage.update(dict.fromkeys(('blank', 'malformed'), 'invalid assignment'))
+    stage.update(dict.fromkeys(('extra', 'duplicate', 'wrong ref'), 'expected one work branch'))
     if case in stage:
         assert stage[case] in reason
     assert git(s, 'show-ref', '--head') == before
+
+
+@pytest.mark.parametrize('name', ['allowed', 'owned', 'new/nested', SECRET, 'remove', '.git', 'ordinary'],
+                         ids=['allowed', 'owned', 'nested', 'secret', 'remove', 'dotgit', 'ordinary'])
+def test_tree_entry(job, name):
+    j, s = job, job.source
+    if name == 'ordinary':
+        tip = commit(s, {'src/new/file': 'ok'})
+    else:
+        def tree(rows):
+            return subprocess.check_output(['git', '-C', s, 'mktree'], input=rows + '\n', text=True).strip()
+
+        entry = '040000 tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+        if name == '.git':
+            entry = '100644 blob ' + git(s, 'rev-parse', 'HEAD:src/file')
+        for part in reversed(name.split('/')):
+            entry = '040000 tree ' + tree(entry + '\t' + part)
+        root = tree(git(s, 'ls-tree', j.base) + '\n' + entry + '\tsrc')
+        earlier = git(s, 'commit-tree', root, '-p', j.base, '-m', 'first')
+        if name == 'remove':
+            j.base = earlier
+        # Keep one addition so the removal check cannot mask a missed addition.
+        final = root if name == 'allowed' else 'HEAD^{tree}'
+        tip = git(s, 'commit-tree', final, '-p', earlier, '-m', 'clean')
+        git(s, 'update-ref', 'refs/heads/work', tip)
+    git(s, 'bundle', 'create', j.bundle, 'work', '^' + j.base)
+    before = git(s, 'show-ref', '--head')
+    reason = run(command(j), tip if name == 'ordinary' else None)
+    if name != 'ordinary':
+        assert ('fsck' if name == '.git' else 'empty tree') in reason
+    assert git(s, 'show-ref', '--head') == before
+
+
+@pytest.mark.parametrize('directory', [True, False])
+def test_unreadable_canary(job, directory):
+    path = job.root / '.wuwei/canary'
+    path.unlink()
+    run(command(job), job.tip)
+    if directory:
+        path.mkdir()
+    else:
+        path.write_bytes(b'\xff')
+    run(command(job))

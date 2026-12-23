@@ -105,6 +105,8 @@ advertised old value in the pinned hook. It checks the update status and reads b
 Only open or update the draft after success. On any uncertain result inspect the branch before
 retrying. Never adopt a new old value automatically. Gates, CI and review still apply.
 
+Git treats a mode-only change from 100644 to 100664 as equal. It passes import and leaves the checkout unchanged.
+
 The example accepts linear SHA-1 history. It scans both sides of each change with WUWEI's secret
 patterns and workspace canary. Unknown secret formats can pass. Limits are 45 seconds, 64 MiB per
 bundle or changed blob, 256 MiB per written file and 512 MiB of address space per process.

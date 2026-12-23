@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import Path
@@ -21,6 +22,7 @@ HOOK = '6e50aa570f6738878c0733016f905b17c7538fbd73198a97a9d7433742453616'
 GIT = '/usr/bin/git'
 WORK = 'refs/heads/work'
 ZERO = '0' * 40
+EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 LIMIT = 64 * 1024**2
 
 
@@ -60,25 +62,32 @@ def inspect(git, args, bundle):
     git('merge-base', '--is-ancestor', base, tip)
     commits = git('rev-list', '--parents', base + '..' + tip).decode().splitlines()
     need(commits and all(len(row.split()) == 2 for row in commits), 'expected new linear history')
-    canary = ws.canary(args.workspace)
+    # leak skips non-files. Only an absent canary is optional.
+    with suppress(FileNotFoundError):
+        canary = (args.workspace / ws.DIR / 'canary').lstat()
+        need(stat.S_ISREG(canary.st_mode), 'invalid canary')
 
     def scan(data):
         text = data.decode('utf-8', 'replace')
-        need(not guards.SECRETS.search(text) and not (canary and canary in text), 'secret in work')
+        need(not guards.leak(args.workspace, text), 'secret in work')
 
     for row in commits:
         commit, parent = row.split()
         scan(git('cat-file', 'commit', commit))
-        diff = git('diff-tree', '--no-renames', '--no-ext-diff', '--no-textconv', '-r', '-z', parent, commit)
+        diff = git('diff-tree', '--no-renames', '--no-ext-diff', '--no-textconv', '-r', '-t', '-z', parent, commit)
         fields = diff.split(b'\0')[:-1]
         for meta, raw in zip(fields[::2], fields[1::2], strict=True):
+            old, new, *objects = meta.decode().split()[:4]
+            need(EMPTY_TREE not in objects, 'empty tree entry')
+            if '040000' in (old[1:], new):
+                continue  # The recursive rows cover the children.
             scan(raw)
             path = raw.decode()
             need(any(fnmatchcase(path, p) for p in args.allow), 'outside assignment')
             need(not evidence.owned(args.workspace, [path]) and not any(fnmatchcase(path, p) for p in args.protect),
                  'protected path')
             # Full preimage and postimage include binary content and unchanged context.
-            for blob in meta.decode().split()[2:4]:
+            for blob in objects:
                 if blob != ZERO:
                     need(int(git('cat-file', '-s', blob)) <= LIMIT, 'oversized blob')
                     scan(git('cat-file', 'blob', blob))
@@ -148,7 +157,8 @@ def main():
     def expired(*_):
         raise TimeoutError
 
-    signal.signal(signal.SIGALRM, expired)
+    for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, expired)
     signal.alarm(45)
     scratch = tempfile.gettempdir()
     os.environ.clear()

@@ -50,9 +50,9 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    reads that file and shows the job running, completed with its `HANDOFF.md` path, failed, or
    asked a question, until the PR opens, so a new session starts no duplicate builder. Answer a
    question or read the handoff when the board shows it; `job state unreadable` is never done.
-   For a boxed builder, import only the released bundle with examples/box/import_bundle.py.
-   Recheck the assignment and use --publish with the checked commit and bound old tip only on a
-   qualified receiver. Confirm the remote head before the draft. See examples/box/README.md.
+   In a reviewed wuwei source checkout, use examples/box/import_bundle.py only on released bundles
+   (see examples/box/README.md). Recheck the assignment. Use --publish with the checked commit and
+   bound old tip only on a qualified local bare origin. Confirm the remote head before the draft.
    For an item with host `session`, start its builder with `create_session`: `source_revision` the
    default branch (the item's branch once it exists), `outcome_branch` the item's branch, the
    table's builder `model`, this session's permission mode, and a prompt that opens `You are the
