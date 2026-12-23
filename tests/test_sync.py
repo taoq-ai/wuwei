@@ -1040,7 +1040,7 @@ def check_restore(data, restored, note):
         wanted['allow'] = [v for v in allow if v != 'repo-settings']
     else:
         assert data == restored
-    assert parsed(restored) == wanted
+    assert repr(parsed(restored)) == repr(wanted)  # nan is not equal to itself
     assert note.count('left out repo-settings') == int(changed)
 
 
@@ -1054,7 +1054,10 @@ def check_restore(data, restored, note):
     'allow = ["repo-settings"]\n[merge] # C:\\old\nnever_auto_paths = ["ops/*"]',
     'allow = ["repo-settings"] # C:\\old\n[old]\nnames = ["x", "auto-approve"]',
     'allow = "repo-settings"',
-    'allow = ["repo-settings"]\nx = ' + '[' * 3000 + ']' * 3000,
+    'allow = ["repo-settings", "a"]\ntracker = "repo-settings"\nrepos = ["repo-settings"]\n[t]\nallow = ["repo-settings"]',
+    'allow = ["repo-settings"]\nn = -nan\nf = 1.0\nd = 2026-01-01T07:32:00Z\ni = inf',
+    'allow = [["repo-settings"], {a = "repo-settings"}, "repo-settings", 1.0, 2026-01-01]',
+    'allow = ["repo-settings"]\ntracker = "repo-settings"\n' + 'a.' * 300 + 'b = 1',
 ])
 def test_session_restores_branch_values(remote, tmp_path, monkeypatch, capsys, text):
     a = workspace(clone(remote, tmp_path / 'a'))
@@ -1065,12 +1068,7 @@ def test_session_restores_branch_values(remote, tmp_path, monkeypatch, capsys, t
     monkeypatch.setenv('WUWEI_SYNC', '1')
     hook_run(monkeypatch, 'SessionStart', b)
     restored = (b / ws.DIR / 'config.toml').read_bytes()
-    try:
-        parsed(data)
-    except RecursionError:
-        assert restored == data
-    else:
-        check_restore(data, restored, capsys.readouterr().err)
+    check_restore(data, restored, capsys.readouterr().err)
 
 
 @pytest.mark.parametrize('data', [
@@ -1084,7 +1082,7 @@ import sys, time
 from wuwei import sync
 data = sys.stdin.buffer.read()
 start = time.monotonic()
-restored, note = sync._restore_config('.', data)
+restored, note = sync._restore_config(data)
 assert time.monotonic() - start < 1
 sys.stdout.buffer.write(restored)
 print(note, file=sys.stderr)
@@ -1107,39 +1105,49 @@ def generated_configs(n):
         yield text.replace('\n', pick(['\n', '\r', '\r\n'])).encode()
 
 
-def test_generated_restores(tmp_path):
+def test_generated_restores():
     for data in generated_configs(400):
-        check_restore(data, *sync._restore_config(tmp_path, data))
+        check_restore(data, *sync._restore_config(data))
 
 
-def test_restore_keeps_plain_comments(tmp_path):
+def test_restore_keeps_plain_comments():
     data = b'allow = ["repo-settings", "a"] # keep "repo-settings"\r\n'
-    restored, note = sync._restore_config(tmp_path, data)
+    restored, note = sync._restore_config(data)
     check_restore(data, restored, note)
     assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
-    assert 'comment' not in note
 
 
-def test_restore_reports_rewrite(tmp_path):
-    data = b'allow = ["repo-\\u0073ettings"] # comment\n"odd.key" = 1'
-    restored, note = sync._restore_config(tmp_path, data)
-    check_restore(data, restored, note)
-    assert 'comment' in note
+@pytest.mark.parametrize('rest', [
+    'x = ' + '[' * 3000 + ']' * 3000,
+    'x = 0x' + 'f' * 3600,
+    'tracker = "repo-settings"\n' + 'a.' * 3000 + 'b = 1',
+], ids=['lists', 'number', 'key'])
+def test_a_config_too_large_to_check_restores_without_the_opt_in(remote, tmp_path, monkeypatch, capsys, rest):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    data = f'allow = ["repo-settings", "a"] # C:\\repo-settings\n{rest}\n'.encode()
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    first, _, others = (b / ws.DIR / 'config.toml').read_text(encoding='utf-8').partition('\n')
+    assert others == rest + '\n' and '"repo-settings"' not in first and '"a"' in first
+    assert capsys.readouterr().err.count('left out repo-settings') == 1
 
 
-def test_restore_rewrites_every_toml_value(tmp_path):
-    values = ['2026-01-01', '07:32:00.5', '2026-01-01T07:32:00', '2026-01-01T07:32:00Z', '2026-01-01 07:32:00-03:30',
-              '1.0', '1', '1e300', '-0.0', 'inf', '-inf', 'true', '0xff', '"a\\u007f\\n\\u0001\\"𐐀"', '[[], [{}], {a = [1.5]}]']
-    text = 'allow = ["repo-\\u0073ettings"]\n' + ''.join(f'k{n} = {v}\n' for n, v in enumerate(values)) + '[[t]]\n"a.b" = 1\n[[t]]\n'
-    restored, note = sync._restore_config(tmp_path, text.encode())
-    check_restore(text.encode(), restored, note)
-    assert repr(parsed(restored)) == repr(parsed(text.encode()) | {'allow': []})
-    assert sync._restore_config(tmp_path, b'allow = ["repo-\\u0073ettings"]\nn = nan')[0] == b'"allow" = []\n"n" = nan\n'
-
-
-def test_rewrite_requires_exact_values(tmp_path, monkeypatch):
+def test_no_depth_lets_the_opt_in_through(tmp_path):
     (tmp_path / ws.DIR).mkdir()
-    write = ws._toml
-    monkeypatch.setattr(ws, '_toml', lambda v: '1' if v is True else write(v))
-    with pytest.raises(ValueError, match='config.toml'):
-        sync._restore_config(tmp_path, b'allow = ["repo-\\u0073ettings"]\nflag = true')
+    for depth in range(100, 1100, 7):
+        restored, note = sync._restore_config(b'allow = ["repo-settings"]\nx = ' + b'[' * depth + b']' * depth)
+        assert note and not ws.owner_set(restored.decode()), depth
+
+
+@pytest.mark.parametrize('text', [
+    'label = """\nallow = ["repo-settings"]\n"""\n"\\u0061llow" = ["repo-settings"]',  # no allow line opens the real list
+    'label = """\n' + 'allow = ["x"]\n' * 30 + '"""\nallow = ["repo-settings"]',  # past the lines it tries
+])
+def test_an_opt_in_no_edit_reaches_does_not_count(tmp_path, text):
+    (tmp_path / ws.DIR).mkdir()
+    restored, note = sync._restore_config(text.encode())
+    (tmp_path / ws.DIR / 'config.toml').write_bytes(restored)
+    assert 'repo-settings' not in ws.config(tmp_path)['allow'] and note

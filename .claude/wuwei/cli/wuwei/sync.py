@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile
+import contextlib, errno, hashlib, itertools, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -71,21 +71,42 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-def _restore_config(root, data):
+TOML = re.compile(r"""#[^\r\n]*|\"{3}(?:\\[\s\S]|[^\\])*?\"{3}|'{3}[\s\S]*?'{3}|"(?:\\.|[^"\\])*"|'[^']*'|[][{},]""")
+def _parsed(text):  # with the newlines read_text gives every other reader
+    return tomllib.loads(re.sub('\r\n?', '\n', text))
+def _without_settings(text, i):
+    """The text without repo-settings in the array that opens before i; comments and every other entry stay."""
+    out, depth, gone = [text[:i]], 1, False
+    while depth and (m := TOML.search(text, i)):
+        out.append(text[i:m.start()])
+        i, t = m.end(), m[0]
+        depth += (t in '[{') - (t in ']}')
+        if depth == 1 and t[0] in '"\'' and ('\\' in t or 'repo-settings' in t) and _parsed('x=' + t)['x'] == 'repo-settings':
+            gone = True
+        elif t == ',' and depth == 1 and gone:  # its comma goes too
+            gone = False
+        else:
+            out.append(t)
+    return ''.join(out) + text[i:]
+def _restore_config(data):
+    """The branch's config.toml without the owner's opt-in, which only this clone's owner can give."""
+    wanted = None
     try:
-        wanted = ws.raw_config(root, text := data.decode())
-    except Exception:  # noqa: BLE001 - any parse failure leaves the branch bytes intact
+        wanted = _parsed(text := data.decode())
+    except ValueError:  # no reader can parse it: its bytes stay for wuwei config to name
         return data, ''
-    if not isinstance(allow := wanted.get('allow'), list) or 'repo-settings' not in allow:
-        return data, ''
-    wanted['allow'] = [v for v in allow if v != 'repo-settings']
-    for rewrite in (False, True):
-        with contextlib.suppress(ValueError, TypeError, RecursionError):
-            candidate = (''.join(f'{ws._toml(k)} = {ws._toml(v)}\n' for k, v in wanted.items()) if rewrite else
-                         re.sub(r"""(#[^\r\n]*)|(["'])repo-settings\2\s*+,?""", r'\1', text))
-            if repr(ws.raw_config(root, candidate)) == repr(wanted):  # distinguish true, 1 and 1.0, match NaNs
-                return candidate.encode(), '; left out repo-settings' + (' (rewritten without comments)' if rewrite else '')
-    raise ValueError('cannot restore config.toml without changing other settings')
+    except (RecursionError, MemoryError):  # a reader with more stack left may still parse it
+        pass
+    if wanted is not None:
+        if not isinstance(allow := wanted.get('allow'), list) or 'repo-settings' not in allow:
+            return data, ''
+        wanted['allow'] = [v for v in allow if v != 'repo-settings']
+        for m in itertools.islice(re.finditer(r"""(?<![^\r\n])[ \t]*(["']?)allow\1[ \t]*=[ \t]*\[""", text), 20):  # one may stand in a string or a table
+            with contextlib.suppress(ValueError, RecursionError):
+                if repr(_parsed(edited := _without_settings(text, m.end()))) == repr(wanted):  # repr tells 1 from 1.0 and true
+                    return edited.encode(), '; left out repo-settings'
+    edited = re.sub(r'[^\r\n]+', lambda m: m[0].replace('repo-settings', 'repo_settings') if ws.owner_set(m[0]) else m[0], text)
+    return edited.encode(), '; left out repo-settings' * (edited != text)  # ws.config counts it only when an allow line spells it out
 def pull(root):
     """Bring the state branch into .wuwei/."""
     state = ws.state_branch()
@@ -116,7 +137,7 @@ def pull(root):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
         if name == 'config.toml':
-            data, omitted = _restore_config(root, data)
+            data, omitted = _restore_config(data)
         try:  # no link a seat planted is followed: the pull stops there and names the file
             ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:

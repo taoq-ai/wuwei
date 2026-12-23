@@ -148,9 +148,7 @@ def canary(root):  # the workspace canary, or '' when the file is missing or not
 SETTINGS = 'Only the owner can enable this. Add repo-settings to the allow = [...] line in .wuwei/config.toml by hand.'
 def owner_set(text):  # repo-settings counts only when an allow line spells it out, the one form the edit guard has to know (+: a patch's added line)
     return any(re.match(r'[+\s]*allow\s*=.*repo-settings', line) for line in re.split(r'[\r\n]', text))
-def raw_config(root, text=None):
-    if text is not None:  # match read_text's universal newlines before the restore writes the file
-        return tomllib.loads(text.replace('\r\n', '\n').replace('\r', '\n'))
+def raw_config(root):
     path = Path(root) / DIR / 'config.toml'
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
 def config(root):
@@ -181,14 +179,12 @@ def retired(root):
               or key == 'repos' and any(isinstance(r, dict) for r in data.get('repos', []))]
     return sorted(set(data) - set(DEFAULTS)) + sorted(f'{key} (0.34 shape)' for key in shapes)
 
-def _toml(value):  # a bool, string or whole number is the same in JSON
+def _toml(value):  # a bool, string or number is the same in JSON
     if isinstance(value, list):
         return '[' + ', '.join(_toml(item) for item in value) + ']'
     if isinstance(value, dict):
-        return '{' + ', '.join(f'{_toml(k)} = {_toml(v)}' for k, v in value.items()) + '}'
-    if isinstance(value, (float, datetime.date, datetime.time)):  # inf, nan and dates have no JSON form
-        return str(value)
-    return json.dumps(value, ensure_ascii=False).replace('\x7f', r'\u007f')
+        return '{' + ', '.join(f'{json.dumps(k)} = {_toml(v)}' for k, v in value.items()) + '}'
+    return json.dumps(value)
 def write_config(root, data):
     atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
                          for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
