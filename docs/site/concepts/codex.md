@@ -38,14 +38,15 @@ edits Codex settings.
 - If no WUWEI hook fired here in two minutes, review the five WUWEI hooks in
   `/hooks` and approve those you trust. Review changes again after upgrades.
   A recent hook shows activity, but cannot prove that all five are approved.
-- If project trust is unconfirmed, review the workspace, start Codex in this
-  folder and accept its trust prompt. Trust lets Codex load project settings,
-  agents and rules. Doctor looks for a trusted entry for this folder in
+- If project trust is unconfirmed, review the workspace first. Trust lets Codex
+  load its project settings, agents and rules. If you want that, start Codex in
+  this folder and accept its trust prompt. Doctor looks for a trusted entry for this folder in
   `$CODEX_HOME/config.toml` (normally `~/.codex/config.toml`). A missing,
   unreadable, malformed or oversized file (over 1 MiB) leaves trust unconfirmed.
 - Doctor tries to create and remove one empty temporary file in Git's common
   directory. Use the reported path for a linked worktree. Writing there lets
   commands change Git metadata, including branches shared by other worktrees.
+  Doctor writes nothing through a link, so it does not check a linked `.git`.
 - Doctor reads `CODEX_SANDBOX_NETWORK_DISABLED` without making a connection.
   An absent flag cannot guarantee that a specific host is reachable.
 

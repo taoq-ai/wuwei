@@ -1,6 +1,6 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import contextlib, hashlib, json, os, shlex, shutil, stat, sys, tempfile, tomllib
+import contextlib, errno, hashlib, json, os, shlex, shutil, stat, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import gh, guards, ws
@@ -196,16 +196,17 @@ def _diagnostics(root):
     if not _trusted(Path(root)):
         yield 'codex', 'warn', 'Project trust not confirmed. After review, start Codex in this folder and accept the trust prompt'
     guide = 'See https://taoq-ai.github.io/wuwei/concepts/codex/'
-    if common := guards._git(root, 'rev-parse', '--git-common-dir'):
+    # _git strips its output: a second answer keeps the spaces a folder name ends with
+    if common := guards._git(root, 'rev-parse', '--git-common-dir', '--is-inside-work-tree').rpartition('\n')[0]:
         folder = Path(root) / common
         try:
             info = folder.lstat()
-            if not stat.S_ISDIR(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise PermissionError
-            with tempfile.NamedTemporaryFile(dir=folder):
-                pass
-        except OSError:
-            yield 'codex', 'warn', f'Git write refused. To write Git metadata, add {folder} to sandbox_workspace_write.writable_roots. {guide}'
+            if stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:  # no write through a link
+                with tempfile.NamedTemporaryFile(dir=folder):
+                    pass
+        except OSError as exc:
+            yield 'codex', 'warn', f'Git write check failed in {folder}: {exc.strerror}' if not isinstance(
+                exc, PermissionError) and exc.errno != errno.EROFS else f'Git write refused. To write Git metadata, add {folder} to sandbox_workspace_write.writable_roots. {guide}'
     if os.getenv('CODEX_SANDBOX_NETWORK_DISABLED') == '1':
         yield 'codex', 'warn', f'Network closed. To allow all outbound connections, set sandbox_workspace_write.network_access = true. {guide}'
 

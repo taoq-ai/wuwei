@@ -1,5 +1,6 @@
 """What setup and doctor can observe inside a Codex session."""
 
+import errno
 import os
 import subprocess
 from pathlib import Path
@@ -59,10 +60,10 @@ def check(root, config, missing, folder=None):
                     assert str(folder) in line and 'metadata' in line if key == GIT else 'outbound' in line
 
 
-def refuse_git(monkeypatch, root):
+def refuse_git(monkeypatch, root, error=errno.EACCES):
     def refuse(*, dir):
         assert os.path.samefile(dir, root / '.git')
-        raise PermissionError
+        raise OSError(error, os.strerror(error))
     monkeypatch.setattr(setup.tempfile, 'NamedTemporaryFile', refuse)
 
 
@@ -89,6 +90,16 @@ def test_unconfirmed(workspace, text):
     if text is not None:
         config.write_text(text)
     check(root, config, (HOOK, TRUST))
+
+
+def test_other_projects(workspace, monkeypatch):
+    config, root = workspace
+    monkeypatch.chdir(root)
+    config.write_text("[projects]\nother=1\n'.'={trust_level='trusted'}\n", encoding='utf-8')
+    check(root, config, (HOOK, TRUST))
+    config.write_text(f"[projects]\nother=1\n'{root.as_posix()}'={{trust_level='trusted'}}\n", encoding='utf-8')
+    monkeypatch.setenv(FLAG, '0')
+    check(root, config, (HOOK,))
 
 
 def test_outside(workspace, monkeypatch):
@@ -125,6 +136,34 @@ def test_read_only_git(workspace):
         folder.chmod(mode)
 
 
+def test_read_only_file_system(workspace, monkeypatch):
+    config, root = workspace
+    refuse_git(monkeypatch, root, errno.EROFS)
+    check(root, config, (HOOK, TRUST, GIT))
+
+
+def test_full_disk(workspace, monkeypatch):
+    config, root = workspace
+    refuse_git(monkeypatch, root, errno.ENOSPC)
+    check(root, config, (HOOK, TRUST))
+    line, = [line for _, _, line in setup.doctor(root) if 'Git write' in line]
+    assert 'check failed' in line and os.strerror(errno.ENOSPC) in line
+
+
+@pytest.mark.skipif(os.name == 'nt' or os.getuid() == 0, reason='needs POSIX names and permission enforcement')
+def test_folder_name_ending_in_a_space(workspace):
+    config, root = workspace
+    folder = root.parent / 'meta '
+    subprocess.run(['git', 'init', '-q', '--separate-git-dir', folder, root], check=True)
+    (root.parent / 'meta').mkdir()
+    check(root, config, (HOOK, TRUST), folder)
+    folder.chmod(0o555)
+    try:
+        check(root, config, (HOOK, TRUST, GIT), folder)
+    finally:
+        folder.chmod(0o755)
+
+
 @pytest.mark.parametrize('bad', [b'\xff', b' ' * (1 << 20)], ids=['encoding', 'size'])
 def test_invalid_or_oversized(workspace, bad):
     config, root = workspace
@@ -150,11 +189,12 @@ def test_pipe(workspace, monkeypatch):
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='symlink privilege')
-def test_git_symlink(workspace):
+def test_git_symlink(workspace, monkeypatch):
     config, root = workspace
     target = (root / '.git').rename(root.parent / 'elsewhere')
     (root / '.git').symlink_to(target, target_is_directory=True)
-    check(root, config, (HOOK, TRUST, GIT))
+    refuse_git(monkeypatch, root)  # no write goes through the link
+    check(root, config, (HOOK, TRUST))
 
 
 def test_project_identity(workspace):
