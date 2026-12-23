@@ -343,7 +343,10 @@ pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.w
 `.wuwei/config.toml`, `.wuwei/plan.json`, `.wuwei/goals.md`, or wuwei followed by config, plan or sync, also read with
 its quotes and backslashes removed and its `$'..'` escapes decoded), with a hint to run the door command in its own
 one-line call (#1068). The refusal names the door words it found (`found: gh pr`), says a door name anywhere in the text
-counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117). A
+counts, a heredoc body or quoted prose included, and says to write such text to a file with the Write tool (#1117).
+An assignment the guard cannot place makes the whole command unreadable: an array or an element (`A[0]=x`), an append
+(`A+=x`) with a command right after it, or a value it cannot read to its end. That text is searched with its quotes and
+backslashes removed too, and there git with `include.` or `--config-env` also counts as a door name. A
 readable multi-line command is read command by command, as sh runs it (#1257): a comment (a `#` that starts a word: not
 after an escape, inside `${ }`, or after the `)` of a `(` glued to a word: `$( )`, `<( )`, `x=( )`, `@( )`) is dropped, and a here-document outside
 quotes, `( )` and backticks is its program's stdin, never commands, unless its delimiter is unquoted and its body holds

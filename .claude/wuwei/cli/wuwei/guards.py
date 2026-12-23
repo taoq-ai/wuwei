@@ -200,6 +200,10 @@ DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
 ALONE = re.compile(r'(?:[ \t]|\\\n)*+(?:\n|;|&&|\|\||\))')
 DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
 
+def _joined(text):
+    """text with its continued lines joined, once as sh reads it and once as in `..`, where each level drops a backslash first."""
+    return text.replace('\\\n', '') + '\n' + re.sub(r'(?<!\\)\\++\n', '', text)
+
 def unread_assignment(text):
     """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
     text, stack, docs, i, start, head, quoted, odd, inner = text + '\n', [], [], 0, None, None, False, False, False  # inner: in a $( ) in ".."
@@ -215,6 +219,8 @@ def unread_assignment(text):
         else:
             doc = None
         if not (m := doc or (DOUBLE if quoted else TOKEN).match(text, i)) or (t := '<<' if doc else m[0]) == '(' and not quoted and (start is not None or head is not None):
+            break
+        if start is not None and t in ('<', '>') and text.startswith('\\\n', m.end()):  # it may join to <( ), a part of the word
             break
         if stack and quoted and '\\' in t or inner and t[0] in "'\"" and head not in DATA:  # segments() may cut such a body short
             break
@@ -235,7 +241,8 @@ def unread_assignment(text):
         elif not quoted and t == ')':
             if not stack:
                 break
-            (start, head, quoted, inner), odd = stack.pop(), True
+            start, head, quoted, inner = stack.pop()
+            odd = start is not None  # a subshell's ) ends no word
         elif not quoted and (t in CONTROL or t == '\n' or t in REDIRECTS):
             head = (head or '') if t in REDIRECTS else None
         i = m.end()
@@ -246,7 +253,7 @@ def unread_assignment(text):
             if docs:
                 break
     rest = text[next((s for s, *_ in stack if s is not None), i if start is None else start):]
-    return bool(SHAPE.search(rest) or SHAPE.search(rest.replace('\\\n', '')))
+    return bool(SHAPE.search(rest) or SHAPE.search(_joined(rest)))
 
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
@@ -258,7 +265,7 @@ def segments(command, depth=0, stdout=False):
                          lambda m: '<' if m[2] else m[0], command)
     try:
         lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
+            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else re.sub(r'\\([\s\S])', lambda e: e[0] * (e[1] != '\n'), m[0]) if m[0][0] == '"' else m[0]), command),
             posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
@@ -726,9 +733,11 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    raw = command.replace('\\\n', '') if (assigned := ASSIGNED in (parts or ())) else command
+    if assigned := ASSIGNED in (parts or ()):  # it writes nothing: only the raw text is searched for it
+        parts = [p for p in parts if p != ASSIGNED]
+    raw = _joined(command) if assigned else command
     own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat)
-    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\binclude\w*+\.|--config-env|GIT_CONFIG\w*'),) * assigned
+    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\binclude\w*+\.|--config-env'),) * assigned
     doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
     doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * (opencode := ws.caller()[0] == 'opencode')
     if (parts is None or UNREAD in parts or assigned or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
@@ -736,7 +745,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
-                    'and pass long text by --body-file, -F or a file written with the Write tool.' + ' Put an assignment on its own line or in its own call.' * assigned + OWNER_ONLY * any(
+                    'and pass long text by --body-file, -F or a file written with the Write tool.' + ' Here an assignment made it unreadable: put it in its own call.' * assigned + OWNER_ONLY * any(
                         all(re.search(w, text, re.I) for w in d) for d in SEAT_WORDS * seat))  # #1117
     wd = {*re.findall(r'''(?:-C|--chdir|-D)[=\s]*['"]?([^\s'"]+)''', command)}  # env -C, sudo -D
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)

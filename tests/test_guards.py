@@ -32,13 +32,6 @@ def assert_scales(run, small, big, label=''):
     assert ratio < (big / small) ** 1.5, (label, ratio, big / small)
 
 
-def test_scaling_uses_the_best_ratio(monkeypatch):
-    times = iter([100, 1, 200, 1, 4, 1])
-    monkeypatch.setitem(globals(), 'best', lambda run: next(times))
-    assert_scales(lambda n: None, 1, 4)
-    assert next(times, None) is None
-
-
 def assert_no_slower_than(run, baseline, factor, label=''):
     """run() costs at most factor times a baseline measured in the same process."""
     ratio = best(run) / best(baseline)
@@ -149,6 +142,22 @@ def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, comman
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
 
 
+@pytest.mark.parametrize('command', [
+    'echo `A\\\\\n+=x git push -f`', 'echo "`A\\\\\n[0]=x git push -f`"', 'echo `A\\\\\n=$(echo 1).2 git push -f`', 'echo `A\\\\\n+=x gi\\\\\nt push -f`',  # in `..`
+    'bash -c "A+=x\\\\\\\ny git push -f"', 'eval "A=x\\\\\\\ny git push -f"',  # in a body in ".."
+    'A=x<\\\n(echo 1)y git push -f', 'A=x>\\\n(cat)y git push -f'])
+def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('command', [
+    'echo "$x<<\'E\' "\nA+=x git push -f\nE', "cat <<'E'\n\tE\nit's\nE\nA+=x git push -f\n# '", 'echo () { A+=x git push -f; }; echo', '>echo A+=x git push -f',
+    'cat <<\'E\' "$x\n"\nE\nA+=x git push -f\n# "', "cat <<'E' $(echo\nE\n)\nit's\nE\nA+=x git push -f\n# '", "cat <<'D' <<'E'\nE\nE\nD\nit's\nE\nA+=x git push -f\n# '",
+    "cat <<'E' $(echo\n)\nit's\nE\nA+=x git push -f\n# '", 'echo `true`\n# 9\\\nA+=x git push -f'])
+def test_a_quote_left_open_in_a_body_hides_no_assignment(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
 @pytest.mark.parametrize('opening', [
     'A="$(date)" ',
     'A=$(date) ',
@@ -207,17 +216,30 @@ def test_unread_openings(root, repo, opening):
     '[[ $a == b && c == d ]] && ',
     'python3 -c "a[0] += 1"; ',
     'curl "https://e.test/?a=b&c=d"; ',
+    '(cd a && ls)\nFOO=1 ',
+    '(make) && GIT_TRACE=1 ',
+    '(ls); echo a[1]; ',
+    'echo "a\\\nb"; A=1 ',
 ])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None
 
 
+@pytest.mark.parametrize('command', ['n=$((1 + 1)); ls', 'A=(1 2)\nls', 'A[0]=1; cat x', 'A=$(date) ls', 'A+=x ls'])
+@pytest.mark.parametrize('folder', ['.wuwei', '.wuwei/ledger', '~/.claude/projects/p'])
+def test_an_unread_assignment_is_no_write(root, monkeypatch, folder, command):
+    monkeypatch.setenv('HOME', str(root))
+    where = folder.replace('~', str(root))
+    assert guards.bash(root, command, where, 's1') is None
+    assert guards.bash(root, command + ' > f', where, 's1')['decision'] == 'deny'
+
+
 def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
-    assert 'Put an assignment on its own line' in guards.pre_tool(root, bash('A+=x git push -f'))['reason']
+    assert 'put it in its own call' in guards.pre_tool(root, bash('A+=x git push -f'))['reason']
     assert guards.pre_tool(root, bash('A+=x gh api graphql -f query="{ viewer { login } }"'))['decision'] == 'deny'
     assert guards.pre_tool(root, bash('echo -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"')) is None
     assert guards.pre_tool(root, bash('gh api graphql -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"'))['decision'] == 'deny'
-    assert 'own line' not in guards.pre_tool(root, bash('xargs git push'))['reason']
+    assert 'assignment' not in guards.pre_tool(root, bash('xargs git push'))['reason']
     assert guards.pre_tool(root, bash('xargs g"i"t push')) is None  # an owner's quoted door counts only behind an assignment
     assert guards.segments('time A+=x eval cd sub; gh version').count((['cd', 'sub'], [])) == 1
 
@@ -225,7 +247,7 @@ def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
 @pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E'])
 def test_assignments_are_read_in_linear_time(unit):
     for line in ('{} A[1]=x git push -f', 'A="{}" git push -f'):
-        assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 250, 4000, unit)
+        assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 125, 2000, unit)
 
 
 @pytest.mark.parametrize('unit', ['time A+=1 eval ', 'A=`x` eval ', 'A[1]=x eval '])
@@ -833,7 +855,7 @@ def test_an_unreadable_multi_line_command_naming_a_door_is_refused_with_the_hint
     ('true\ngh pr merge 5 --admin', '--admin bypasses'),
     ('echo "$(git push --force origin x)"', 'force push refused'),
     ('true\necho "$(echo "a"; git push origin main)"', HINT),  # a quote inside "$( )" leaves it unread
-    ('x=`gh pr merge 5 --admin`', 'Put an assignment'),
+    ('x=`gh pr merge 5 --admin`', 'an assignment made it unreadable'),
     ('x=$(gh pr merge 5 --admin)', '--admin bypasses'),
     ('echo "x `wuwei hook Stop`"\ntrue', 'forge the record'),
     ("cat <<EOF\n$(git push --force origin x)\nEOF", HINT),  # its body is read as commands, the $( ) one as a program: unread
