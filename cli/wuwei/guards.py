@@ -728,6 +728,9 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         pass
     return soft
 
+def shell_tool(tool, data):
+    return tool in ('Bash', 'PowerShell', 'bash', 'shell') or (isinstance(data, dict) and 'command' in data
+        and tool not in ('Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input'))
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
     data = payload.get('tool_input') or {}
@@ -801,7 +804,7 @@ def pre_tool(root, payload):
                 data.get('head', '')), str(data.get('base', '')), str(data.get('body', '')))  # a draft opens before its gates
         if tool.endswith(DOORS['ready']) and (data.get('draft', True) is not True or data.get('reviewers') or 'copilot' in tool):
             return ready_door(root, repo, number, body=data.get('body'))
-    if tool == 'Bash':
+    elif shell_tool(tool, data):
         if not isinstance(data, dict) or not isinstance(data.get('command'), str):
             return deny('Bash requires a string command.')
         session = ws.session_key(payload)

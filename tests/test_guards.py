@@ -1288,7 +1288,8 @@ def test_a_wrapper_assignment_naming_a_door_program_hides_neither_infra_nor_a_le
 
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures'
-ROUTES = json.loads((FIXTURES / 'routes.json').read_text(encoding='utf-8'))['routes']
+CORPUS = json.loads((FIXTURES / 'routes.json').read_text(encoding='utf-8'))
+ROUTES = CORPUS['routes']
 PING = 'gh api -X POST repos/o/r/issues/5/comments -F body=@ping.md'
 
 
@@ -1308,10 +1309,38 @@ def door_reached(decision):
     return 'refusal' if decision['decision'] == 'deny' else decision['decision']
 
 
+@pytest.mark.parametrize('tool', [*CORPUS['shell_tools'], 'FutureShell'])
+def test_shell_tools_share_the_bash_doors(root, monkeypatch, tool):
+    def judge(name, command):
+        return hook.handle(root, 'PreToolUse', {**bash(command), 'tool_name': name})
+
+    command = 'gh repo delete'
+    refused = judge('Bash', command)
+    assert refused['hookSpecificOutput']['permissionDecision'] == 'deny'
+    assert judge(tool, command) == refused
+    assert judge(tool, 'echo ok') is None
+    monkeypatch.setattr(guards, 'bash', lambda *args: 1 / 0)
+    assert judge(tool, command) == judge('Bash', command)
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input', 'Edit', 'mcp__test__read'])
+def test_non_shell_tools_keep_their_own_doors(root, tool):
+    assert guards.pre_tool(root, {**bash('gh repo delete'), 'tool_name': tool}) is None
+
+
+@pytest.mark.parametrize('tool, data', [('Monitor', {'ws': {'url': 'wss://example.org/events'}}), ('FutureTool', ['command']),
+                                        ('Bash', {'command': ''})])
+def test_a_call_with_no_shell_command_passes(root, tool, data):
+    assert hook.handle(root, 'PreToolUse', {**bash(''), 'tool_name': tool, 'tool_input': data}) is None
+
+
+@pytest.mark.parametrize('tool', CORPUS['shell_tools'])
 @pytest.mark.parametrize('data', [{}, {'command': None}, {'command': ['private']}, {'command': {'private': 1}}, {'command': False}])
-def test_bad_bash_command_never_dispatches(root, monkeypatch, data):
+def test_bad_bash_command_never_dispatches(root, monkeypatch, data, tool):
+    if tool == 'Monitor' and not data:
+        pytest.skip('Monitor can watch a WebSocket instead of a command')
     monkeypatch.setattr(guards, 'bash', lambda *args: pytest.fail('dispatched'))
-    decision = guards.pre_tool(root, {**bash(''), 'tool_input': data})
+    decision = guards.pre_tool(root, {**bash(''), 'tool_name': tool, 'tool_input': data})
     assert decision['decision'] == 'deny' and 'private' not in decision['reason']
 
 
@@ -1330,7 +1359,9 @@ def test_every_route_reads_as_recorded(root, fake, monkeypatch, memory, repo, ro
     fake.prs['5'] = make_pr(number=5, files=('src/app.py',))  # a safety gap: every merge route meets its door
     fake.prs['7'] = {**make_pr(number=7, files=('src/app.py',)), 'isDraft': True}  # a draft with no gate passed
     branch(fake, ('src/app.py',))
-    assert door_reached(guards.pre_tool(root, {**bash(route['command']), 'agent_type': 'builder' if route.get('seat') else ''})) == route['verdict'], route['command']
+    payload = {**bash(route['command']), 'agent_type': 'builder' if route.get('seat') else ''}
+    for tool in CORPUS['shell_tools']:
+        assert door_reached(guards.pre_tool(root, {**payload, 'tool_name': tool})) == route['verdict'], (tool, route['command'])
 
 
 @pytest.mark.parametrize('command', [r['command'] for r in ROUTES if r['verdict'] == 'merge' and re.search(r'\b5\b', r['command'])])

@@ -391,7 +391,7 @@ and older items without a lane use
 check it again while holding the plan lock. A run with only a reason records evidence in any lane.
 
 A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder or gate launch,
-including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a Bash command that names a door program
+including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
 or a network program in `guards.NETWORK`, or from a seat the config and plan door words, read with
 its quotes and backslashes removed) refuses
 it, names the error and records `hook.error`. Every other hook fails open and records `hook.error`.
