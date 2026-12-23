@@ -38,6 +38,8 @@ def vendor(directory):
     shutil.rmtree(claude / 'wuwei', ignore_errors=True)
     for name in ('bin', 'cli', 'charters', '.claude-plugin'):
         shutil.copytree(ws.PLUGIN / name, claude / 'wuwei' / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    (claude / 'wuwei' / 'agents').mkdir()
+    shutil.copy2(ws.PLUGIN / 'agents' / 'allowlist.json', claude / 'wuwei' / 'agents')
     ws.atomic_write(claude / 'wuwei' / '.gitignore', '__pycache__/\n')
     if (old := claude / 'skills' / 'wuwei' / 'SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
         shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules; a repository's own skills stay
