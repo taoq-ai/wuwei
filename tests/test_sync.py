@@ -1018,7 +1018,7 @@ def test_restored_config_settles_and_local_choice_stays(remote, tmp_path, entry,
         assert ws.config(a)['allow'] == [entry]
 
 
-@pytest.mark.parametrize('data', [b'', b'\xff', b'x=' + b'[' * 600 + b']' * 600, b'allow = ["repo-settings"\n', b'allow = []\nallow = ["repo-settings"]\n'])
+@pytest.mark.parametrize('data', [b'', b'\xff', b'x=' + b'[' * 600 + b']' * 600, b'allow = ["a"\n', b'allow = []\nallow = ["a"]\n'])
 def test_restore_preserves_empty_or_invalid_config(remote, tmp_path, data):
     a = workspace(clone(remote, tmp_path / 'a'))
     (a / ws.DIR / 'config.toml').write_bytes(data)
@@ -1058,6 +1058,11 @@ def check_restore(data, restored, note):
     'allow = ["repo-settings"]\nn = -nan\nf = 1.0\nd = 2026-01-01T07:32:00Z\ni = inf',
     'allow = [["repo-settings"], {a = "repo-settings"}, "repo-settings", 1.0, 2026-01-01]',
     'allow = ["repo-settings"]\ntracker = "repo-settings"\n' + 'a.' * 300 + 'b = 1',
+    'label = """\nallow = ["repo-settings"]\n"""\n"\\u0061llow" = ["repo-settings"]',
+    'label = """\n' + 'allow = ["x"]\n' * 30 + '"""\nallow = ["repo-settings"]',
+    'allow = ["repo-settings", """a"""", \'\'\'repo-settings\'\'\', "repo-settings-extra"] # """',
+    'allow = ["repo-settings"]\nx = {allow = "repo-settings", b = ["repo-settings"]}\ny = ["repo-settings"]',
+    'allow = {allow = "repo-settings"}\n"a=b" = ["repo-settings"]',
 ])
 def test_session_restores_branch_values(remote, tmp_path, monkeypatch, capsys, text):
     a = workspace(clone(remote, tmp_path / 'a'))
@@ -1117,37 +1122,21 @@ def test_restore_keeps_plain_comments():
     assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
 
 
-@pytest.mark.parametrize('rest', [
-    'x = ' + '[' * 3000 + ']' * 3000,
-    'x = 0x' + 'f' * 3600,
-    'tracker = "repo-settings"\n' + 'a.' * 3000 + 'b = 1',
-], ids=['lists', 'number', 'key'])
-def test_a_config_too_large_to_check_restores_without_the_opt_in(remote, tmp_path, monkeypatch, capsys, rest):
+REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'number': 'x = 0x' + 'f' * 3600, 'digits': 'x = ' + '9' * 5000,
+        'key': 'tracker = "repo-settings"\n' + 'a.' * 3000 + 'b = 1', 'broken': 'x = "repo-settings'}
+
+
+@pytest.mark.parametrize('rest', REST.values(), ids=REST)
+@pytest.mark.parametrize('before, after', [
+    ('"repo-settings", "repo-settings-extra"', ' "repo-settings-extra"'), ('"repo-settings-extra"', '"repo-settings-extra"'),
+], ids=['opt-in', 'none'])
+def test_a_config_this_reader_cannot_check_loses_only_the_opt_in(remote, tmp_path, monkeypatch, capsys, rest, before, after):
     a = workspace(clone(remote, tmp_path / 'a'))
-    data = f'allow = ["repo-settings", "a"] # C:\\repo-settings\n{rest}\n'.encode()
-    (a / ws.DIR / 'config.toml').write_bytes(data)
+    whole = 'allow = [{}] # C:\\repo-settings\n' + rest + '\n'
+    (a / ws.DIR / 'config.toml').write_bytes(whole.format(before).encode())
     sync.push(a)
     b = clone(remote, tmp_path / 'b')
     monkeypatch.setenv('WUWEI_SYNC', '1')
     hook_run(monkeypatch, 'SessionStart', b)
-    first, _, others = (b / ws.DIR / 'config.toml').read_text(encoding='utf-8').partition('\n')
-    assert others == rest + '\n' and '"repo-settings"' not in first and '"a"' in first
-    assert capsys.readouterr().err.count('left out repo-settings') == 1
-
-
-def test_no_depth_lets_the_opt_in_through(tmp_path):
-    (tmp_path / ws.DIR).mkdir()
-    for depth in range(100, 1100, 7):
-        restored, note = sync._restore_config(b'allow = ["repo-settings"]\nx = ' + b'[' * depth + b']' * depth)
-        assert note and not ws.owner_set(restored.decode()), depth
-
-
-@pytest.mark.parametrize('text', [
-    'label = """\nallow = ["repo-settings"]\n"""\n"\\u0061llow" = ["repo-settings"]',  # no allow line opens the real list
-    'label = """\n' + 'allow = ["x"]\n' * 30 + '"""\nallow = ["repo-settings"]',  # past the lines it tries
-])
-def test_an_opt_in_no_edit_reaches_does_not_count(tmp_path, text):
-    (tmp_path / ws.DIR).mkdir()
-    restored, note = sync._restore_config(text.encode())
-    (tmp_path / ws.DIR / 'config.toml').write_bytes(restored)
-    assert 'repo-settings' not in ws.config(tmp_path)['allow'] and note
+    assert (b / ws.DIR / 'config.toml').read_bytes() == whole.format(after).encode()
+    assert capsys.readouterr().err.count('left out repo-settings') == (before != after)
