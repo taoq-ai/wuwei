@@ -66,6 +66,52 @@ stopped. In the last case the box can run on until its 1,800 second limit. `box 
 boxes, that nobody holds and nothing has touched for an hour. Run it from an hourly timer and at boot, and such leftovers last
 at most about two hours. `box sweep 0` takes every job that nobody holds, prepared and uncollected ones too.
 
+## Import and publish a builder result
+
+Use the reviewed checkout on a trusted Linux planner host. Only run this after verified shutdown,
+sealing and release of the immutable output. Take the SHA-256 from the release receipt. Take the
+source, full base OID, workspace with its config, allowed and protected globs, destination and
+expected old OID from the assignment made before launch. Never read them from the job.
+
+Run from the checkout in Bash. Quote each path pattern. Repeat `--allow` and `--protect` as needed.
+Patterns match the whole repository-relative path and `*` includes slashes. The workspace's
+`owner_paths` also apply. The private output folder must contain only `work.bundle`.
+
+```bash
+check=(python3 -I examples/box/import_bundle.py "$released/work.bundle" "$source" "$base" "$digest"
+       --workspace "$workspace" --allow 'src/*' --protect 'src/private/*')
+checked=$("${check[@]}") || exit 1
+```
+
+Recheck the assignment and release before proceeding. This reference supports only a trusted local
+bare receiver using the system Git installation. Run the following replay on that host first.
+Keep the canonical path of the approved receiver and the reviewed SHA-256 of `/usr/bin/git` in the
+host qualification, separately from the assignment. Withhold publication if the binary, receiver
+settings, transport or hook installation changes. Use a private, executable temporary filesystem
+with a disk quota. Only direct branch refs and a fixed default branch are supported.
+
+```bash
+python3 -m pytest -q tests/test_import_bundle.py tests/test_publication.py
+```
+
+Use a full destination such as `refs/heads/feat/note`. Use forty zeros only for expected absence.
+The second invocation repeats import, checks the OID, runs WUWEI's push door and compares the
+advertised old value in the pinned hook. It checks the update status and reads back the head.
+
+```bash
+"${check[@]}" --qualified-local "$approved_path" "$git_sha256" --publish "$checked" "$url" "$dest" "$old"
+```
+
+Only open or update the draft after success. On any uncertain result inspect the branch before
+retrying. Never adopt a new old value automatically. Gates, CI and review still apply.
+
+The example accepts linear SHA-1 history. It scans both sides of each change with WUWEI's secret
+patterns and workspace canary. Unknown secret formats can pass. Limits are 45 seconds, 64 MiB per
+bundle or changed blob, 256 MiB per written file and 512 MiB of address space per process.
+
+The local tests pause before push and inside the hook. They cannot detect a change away and back.
+They do not qualify GitHub, any network transport, the host's release decision or a live box.
+
 ## The provider policy
 
 `box` refuses a profile unless its policy has one provider in `only`, `allow_fallbacks: false`, `zdr: true` and

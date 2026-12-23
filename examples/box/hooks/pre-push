@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+"""Compare the sole update proposed by this push with the planner's binding."""
+import os
+import sys
+
+new, dest, old, url = (os.environ[key] for key in ('NEW', 'DEST', 'OLD', 'URL'))
+row = f'{new} {new} {dest} {old}\n'.encode()
+if sys.argv[1:] != ['origin', url] or sys.stdin.buffer.read(len(row) + 1) != row:
+    sys.exit(1)
