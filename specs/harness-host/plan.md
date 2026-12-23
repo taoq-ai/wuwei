@@ -48,7 +48,7 @@ logins, owner instructions and OpenCode configuration files untouched.
 
 | File | Content |
 |---|---|
-| `~/.config/opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
+| `~/.config/opencode/plugins/wuwei.js` | `hooks/wuwei.js` with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
 | `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
 | `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
 
@@ -58,7 +58,11 @@ call, and the forwarder refuses it for a session or folder judged before. Write 
 the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
 else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
 both that folder and the installed file, or when the file resolves inside the
-workspace. Rerun init after an upgrade: a forwarder that names a missing executable
+workspace. On upgrade, accept the same templates with a previous absolute executable
+if it still exists or both templates name it.
+Compare changed skills with that installation, preferring the workspace command over
+the shared plugin. If the bytes cannot be verified, stop for the owner to move the
+conflicting file aside. Rerun init after an upgrade: a forwarder that names a missing executable
 refuses every OpenCode call of that user, in any folder.
 
 ```text
@@ -127,49 +131,9 @@ check the doctor's hooks line after each start.
 
 ### Forwarder
 
-Proposed complete template. `hooks/wuwei.js` is the source once it exists: render
-that file. Register before any executable lookup. Only the before callback can veto.
+Render [hooks/wuwei.js](../../hooks/wuwei.js) directly. Register before any executable lookup. Only the before callback can veto.
 A callback error after execution emits a fixed diagnostic and returns normally. The
 CLI gets JSON on stdin without shell interpolation.
-
-```js
-import { execFile } from "node:child_process"
-export default { id: "wuwei", async setup(ctx) {
-  async function send(kind, e) {
-    const {sessionID, id, agent, tool, input, codemode, status, result} = e
-    const reply = await ctx.session.get({sessionID})
-    const s = reply?.data ?? reply
-    if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
-    const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status,
-      result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
-    const out = await new Promise((resolve, reject) => {
-      const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
-        {timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
-        (err, stdout) => err ? reject(err) : resolve(stdout))
-      child.stdin.on("error", reject).end(body)
-    })
-    const r = JSON.parse(out)
-    if (r?.kind !== kind || r.ok !== true || typeof r.text !== "string") throw Error()
-    if (r.token !== undefined && (kind !== "before" || tool !== "shell" || r.text ||
-        typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token))) throw Error()
-    if (r.token) input.command = `WUWEI_CALL=${r.token} ${input.command}`
-    return r.text
-  }
-  await ctx.tool.hook("execute.before", async e => {
-    const reason = await send("before", e).catch(() => "WUWEI doors are OFF. Hook failed.")
-    if (reason) throw Error(reason)
-  })
-  const audit = fn => e => fn(e).catch(() => { try { console.warn("WUWEI audit unavailable") } catch {} })
-  await ctx.tool.hook("execute.after", audit(e => send("after", e)))
-  for (const kind of ["context", "compaction"]) await ctx.session.hook(kind, audit(async e => {
-    e.system.push({type: "text", text: await send(kind, e)})
-  }))
-  await ctx.session.hook("experimental.idle", audit(async e => {
-    const text = await send("idle", e)
-    if (text) await ctx.session.synthetic({sessionID: e.sessionID, text})
-  }))
-}}
-```
 
 Dispatch `hook OpenCode` before the native malformed-input and no-root exits.
 Validate [the envelope](contracts/planner-host.md#calls-and-doors) in Python.

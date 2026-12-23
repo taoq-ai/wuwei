@@ -1,6 +1,6 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import json, os, shutil, sys
+import json, os, shlex, shutil, stat, sys
 from pathlib import Path
 
 from wuwei import gh, guards, ws
@@ -15,7 +15,8 @@ ASK = [f'Bash({tool} {verb}:*)' for tool, verbs in (('terraform', ('apply', 'des
 def merge_settings(directory, cloud=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
     path = Path(directory) / '.claude' / 'settings.json'
-    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    prior = path.read_bytes() if path.is_file() else None
+    data = json.loads(prior.decode('utf-8')) if prior is not None else {}
     permissions = data.setdefault('permissions', {})
     for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
         current = permissions.setdefault(key, [])
@@ -25,7 +26,9 @@ def merge_settings(directory, cloud=False):
         entries = data.setdefault('hooks', {}).setdefault(event, [])
         if not any(h.get('command') == command for entry in entries for h in entry.get('hooks', [])):
             entries.append({'hooks': [{'type': 'command', 'command': command}]})
-    ws.atomic_write(path, json.dumps(data, indent=2) + '\n')
+    content = json.dumps(data, indent=2) + '\n'
+    if prior != content.encode():
+        ws.atomic_write(path, content)
     return path
 
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
@@ -85,12 +88,93 @@ def apply_ruleset(root, repo):
         return f'{repo}: could not write ruleset with this token'
     return f'{repo}: default-branch ruleset created' + ('' if guards._delegated(root, repo) else GUARDED)
 
-def init(directory, cloud=False, codex=False, rulesets=False):
+MANAGED = Path('/etc/opencode/opencode.json')
+
+def _install():
+    try:
+        try:
+            MANAGED.lstat()
+        except FileNotFoundError:
+            return 'OpenCode: user folder only.'
+        if not MANAGED.is_file():
+            raise ValueError
+        match json.loads(MANAGED.read_text(encoding='utf-8'), object_pairs_hook=guards._unique):
+            case {'plugins': [str(folder)]} if (path := Path(folder)).is_absolute() and path.is_dir():
+                if path.stat().st_uid == 0:
+                    return 'OpenCode: root-owned plugin folder configured. Verify all four parts.'
+                return 'OpenCode: user folder only.'
+    except (OSError, ValueError, RecursionError):
+        pass
+    return f'OpenCode: cannot tell which install. Check {MANAGED} and its plugin folder.'
+
+def _existing(root, path):
+    try:
+        for parent in reversed(path.parents[:path.parents.index(root)]):
+            if not stat.S_ISDIR(parent.lstat().st_mode):
+                raise ValueError
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+def _opencode(directory):
+    if sys.platform != 'linux':
+        raise ValueError('OpenCode requires Linux')
+    xdg = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
+    config = Path(os.getenv('OPENCODE_CONFIG_DIR') or xdg / 'opencode').absolute()
+    js, command = config / 'plugins/wuwei.js', directory / '.opencode/commands/wuwei-run.md'
+    path = js
+    try:
+        if '..' in config.parts or js.resolve().is_relative_to(directory) or not all(guards.opencode_path(str(p)) for p in (config, js)):
+            raise ValueError
+        prompt, advice = Path(__file__).with_name('opencode.md').read_text(encoding='utf-8').split('\n\n', 1)
+        left, right = (ws.PLUGIN / 'hooks/wuwei.js').read_bytes().split(b'"WUWEI_BIN"')
+        def render(target, exe):
+            if target == js:
+                return left + json.dumps(exe).encode() + right
+            return (prompt.replace('<executable>', shlex.quote(exe)) + '\n').encode()
+        targets = {p: render(p, str(ws.PLUGIN / 'bin/wuwei')) for p in (command, js)}
+        targets.update((directory / '.agents' / p.relative_to(ws.PLUGIN), p.read_bytes())
+                       for p in (ws.PLUGIN / 'skills').glob('*/SKILL.md'))
+        pending = {}
+        previous = {}
+        for path, data in targets.items():
+            root = directory if path != js else Path(config.anchor)
+            current = _existing(root, path)
+            if current == data:
+                continue
+            if current is not None:
+                if path in (command, js):
+                    exe = json.loads(current[len(left):-len(right)]) if path == js else shlex.split(current.decode().splitlines()[0])[1]
+                    if not isinstance(exe, str) or not exe.startswith('/') or not exe.endswith('/bin/wuwei') or current != render(path, exe):
+                        raise ValueError
+                    previous[path] = Path(exe).parents[1]
+                # The command is local. Another workspace may have updated the shared plugin.
+                elif not (old := previous.get(command, previous.get(js))) or not (old / 'bin/wuwei').is_file():
+                    raise ValueError
+                elif _existing(old, old / path.relative_to(directory / '.agents')) != current:
+                    raise ValueError
+            pending[path] = (root, current)
+        for path, old in previous.items():
+            if previous.get(command) != previous.get(js) and not (old / 'bin/wuwei').is_file():
+                raise ValueError
+        for path in sorted(pending, key=lambda p: p == command):  # keep the old skill source until the last write
+            root, prior = pending[path]
+            if _existing(root, path) != prior:
+                raise ValueError
+            ws.atomic_write(path, targets[path], root)
+    except (OSError, RuntimeError, IndexError, ValueError) as exc:
+        raise ValueError(f'Cannot install {str(path).splitlines()[0]}. Check the path and move conflicting files aside before retrying.') from exc
+    return advice.replace('<install>', _install()).rstrip()
+
+def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
+    advice = _opencode(directory) if opencode else None
     (base := directory / ws.DIR).mkdir(exist_ok=True)
     from wuwei import upgrade
     done = list(upgrade.run(directory))
-    if not (base / 'config.toml').is_file():
+    if fresh := not (base / 'config.toml').is_file():
         repo = guards.origin(str(directory))
         ws.write_config(directory, {**ws.DEFAULTS, 'repos': [repo] if repo else []})
         done.append(f'config: {base / "config.toml"} (repos: {repo or "none found; wuwei config repos owner/name"})')
@@ -107,7 +191,10 @@ def init(directory, cloud=False, codex=False, rulesets=False):
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
     if rulesets:
         done.extend(apply_ruleset(directory, repo) for repo in ws.config(directory)['repos'])
-    ws.record(directory, 'workspace.init', {'version': ws.version()})
+    if fresh or not opencode:
+        ws.record(directory, 'workspace.init', {'version': ws.version()})
+    if advice:
+        done.append(advice)
     return done
 
 def doctor(root):

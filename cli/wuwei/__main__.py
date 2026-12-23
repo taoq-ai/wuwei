@@ -463,9 +463,10 @@ def main(argv=None):
                                      'launch the steward for the retro; plan again any time to reopen the day'),
             help='checkpoint the day: write the report')
     p = command('init', lambda args: print('\n'.join(setup.init(
-        args.directory, cloud=args.cloud, codex=args.codex, rulesets=args.rulesets))), help='create the workspace and merge the harness rules')
+        args.directory, cloud=args.cloud, codex=args.codex, opencode=args.opencode, rulesets=args.rulesets))), help='create the workspace and merge the harness rules')
     p.add_argument('directory', nargs='?', default='.')
     p.add_argument('--cloud', action='store_true', help='also copy the plugin into .claude/ for cloud sessions')
+    p.add_argument('--opencode', action='store_true', help='install the OpenCode plugin, command and skills on Linux')
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
     p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
     command('sync', cmd_sync, help='pull, then push .wuwei/ on the wuwei/state branch')
