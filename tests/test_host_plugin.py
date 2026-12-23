@@ -61,6 +61,23 @@ await before()
 assert.deepEqual(JSON.parse(readFileSync('workspace/request')),{...event,kind:'before',directory,parentID:null})
 await after()
 assert.equal(JSON.parse(readFileSync('workspace/request')).kind,'after')
+// no workspace: a session or folder never judged passes, one judged before is refused, a second plugin instance included
+const none = answer({...good,workspace:false})
+stub(none)
+await assert.rejects(before,/workspace is gone/)
+const fresh = {sessionID:'fresh',directory:process.cwd()}
+async function second(id, dir) {
+  const again = {}
+  const {default: copy} = await import('./plugin.mjs?again')
+  await copy.setup({tool:{hook:(k,f)=>again[k]=f}, session:{get:async()=>({data:{id,location:{directory:dir}}})}})
+  return again['execute.before']({...event,sessionID:id})
+}
+await second(fresh.sessionID,fresh.directory)
+await second(fresh.sessionID,fresh.directory)
+await assert.rejects(second('root',fresh.directory),/workspace is gone/)
+await assert.rejects(second('later',directory),/workspace is gone/)
+stub(answer(good))
+await before()
 session.id='other'
 await blocked()
 session.id='root'

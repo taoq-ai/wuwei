@@ -52,12 +52,13 @@ logins, owner instructions and OpenCode configuration files untouched.
 | `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
 | `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
 
-The forwarder stays outside every working tree ([B7](research.md#b7)): no Git command
-in a workspace can stash, clean or replace it, and one file serves every workspace
-of that user. Where no workspace is found the hook passes the call. Write it to the
-folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`, else
-`~/.config/opencode`) and refuse when `guards.opencode_path` does not protect that
-folder. Rerun init after an upgrade: a forwarder that names a missing executable
+The forwarder stays outside every working tree ([B7](research.md#b7)), and one file
+serves every workspace of that user. Where no workspace is found the hook passes the
+call, and the forwarder refuses it for a session or folder judged before. Write it to
+the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
+else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
+both that folder and the installed file, or when the file resolves inside the
+workspace. Rerun init after an upgrade: a forwarder that names a missing executable
 refuses every OpenCode call of that user, in any folder.
 
 ```text
@@ -89,9 +90,10 @@ A folder alone is insufficient and load errors remain possible ([B2](research.md
 
 ### Forwarder
 
-Proposed complete template. Register before any executable lookup. Only the before
-callback can veto. A callback error after execution emits a fixed diagnostic and
-returns normally. The CLI gets JSON on stdin without shell interpolation.
+Proposed complete template. `hooks/wuwei.js` is the source once it exists: render
+that file. Register before any executable lookup. Only the before callback can veto.
+A callback error after execution emits a fixed diagnostic and returns normally. The
+CLI gets JSON on stdin without shell interpolation.
 
 ```js
 import { execFile } from "node:child_process"

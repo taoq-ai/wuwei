@@ -503,14 +503,16 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 (`apply_patch`, `spawn_agent`, `request_user_input`) onto the ones the guards read; `wuwei init
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
-OpenCode: the forwarder is one file in the user's own OpenCode folder (`~/.config/opencode/plugins/wuwei.js`),
-outside every working tree. No Git command in a workspace can stash, clean or replace it, so WUWEI reads
-no Git verb to protect it. The hook passes a call made where no workspace is found and judges the rest.
-Under OpenCode the write tools and the shell writers refuse `.config/opencode` and the `.config` above it,
-a project's `.opencode`, and any `opencode.json` or `opencode.jsonc`. Git is refused when it runs in one of
-those folders or is told to use one. A project configuration can still switch a plugin off: a session
-cannot write one, but a branch that already carries one applies when it is checked out at the workspace
-root. `OPENCODE_DISABLE_PROJECT_CONFIG=1` closes that and also drops the project's skills and `AGENTS.md`.
+OpenCode: the forwarder is one file in the user's own OpenCode folder
+(`~/.config/opencode/plugins/wuwei.js`), outside every working tree, so Git reaches it only when it is told
+to. The hook passes a call made where no workspace is found and judges the rest. The forwarder remembers
+each session and folder it saw judged and refuses their calls once the workspace is gone, until it is
+restored or OpenCode restarts. Under OpenCode the write tools and the shell writers refuse
+`.config/opencode` and the `.config` above it, a project's `.opencode`, and any `opencode.json` or
+`opencode.jsonc`. Git is refused when it runs in one of those folders, is told to use one, or names one to
+a verb that writes files or to `--output`. A project configuration can still switch a plugin off: a branch,
+stash or patch that carries one applies it at the workspace root without naming it.
+`OPENCODE_DISABLE_PROJECT_CONFIG=1` closes that and also drops the project's skills and `AGENTS.md`.
 Programs outside the writer list, a name held in a variable and a change made outside the session stay
 outside this protection, as they do for `.wuwei` records.
 

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+const judged = globalThis[Symbol.for("wuwei.judged")] ??= new Set() // outlives a plugin reload: a moved session loads the plugin again
 export default { id: "wuwei", async setup(ctx) {
   async function send(kind, e) {
     const {sessionID, id, agent, tool, input, codemode, status, result} = e
@@ -18,6 +19,9 @@ export default { id: "wuwei", async setup(ctx) {
     const r = JSON.parse(out)
     if (r?.kind !== kind || typeof r.text !== "string" || "token" in r) throw Error()
     if (r.ok !== true && !(kind === "before" && r.ok === false && r.text)) throw Error()
+    const known = [sessionID, s.location.directory]
+    if (r.workspace !== false) known.forEach(k => judged.add(k))
+    else if (known.some(k => judged.has(k))) return "WUWEI doors are OFF. This session's workspace is gone. Restore .wuwei/config.toml or restart OpenCode."
     return r.text
   }
   await ctx.tool.hook("execute.before", async e => {

@@ -829,8 +829,8 @@ def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
-    if root is None:  # no workspace above the session: the user's forwarder runs everywhere, WUWEI judges only its workspaces
-        return {'kind': kind, 'ok': True, 'text': ''}
+    if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
+        return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
             or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))

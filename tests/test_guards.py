@@ -3245,7 +3245,15 @@ def test_opencode_files(root, tool, path):
                                      'cd a b c d e f g h i; cd a b c d e f g h i; cd .opencode; tee x',
                                      # git run there, or told to use it
                                      'git -C ~/.config/opencode clean -fd', 'cd ~/.config/opencode && git stash -u',
-                                     'git --work-tree ~/.config/opencode --git-dir ~/.config/opencode/.git checkout -f'])
+                                     'git --work-tree ~/.config/opencode --git-dir ~/.config/opencode/.git checkout -f',
+                                     # git told to write one
+                                     'git mv settings.json opencode.json', 'git clone -q p ~/.config/opencode/plugin', 'git worktree add ~/.config/opencode/plugin',
+                                     'git init $HOME/.config/opencode', 'git archive -o.opencode/x HEAD', 'git format-patch -o ~/.config/opencode/plugins HEAD~1',
+                                     'git checkout other -- opencode.json', 'git restore -s other opencode.jsonc', 'git checkout-index --prefix=.opencode/ -a',
+                                     'git config -f opencode.json a.b c', 'git config core.worktree=.opencode', 'cd custom && git mv a opencode/plugin',
+                                     'git diff --output=$HOME/.config/opencode/plugins/wuwei.js', 'git log --output ~/.config/opencode/plugins/wuwei.js',
+                                     'git unknown-verb a opencode.json', 'git fetch --upload-pack="cp x ~/.config/opencode/plugins" . main',
+                                     'git grep -O"cp -t ~/.config/opencode/plugins" x', 'git grep --open-files-in-pager="cp -t ~/.config/opencode/plugins" x', 'cd custom/opencode && git archive --output=plugin/x HEAD'])
 def test_opencode_shell_config(root, command):
     from test_hook import oc
     assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
@@ -3253,10 +3261,12 @@ def test_opencode_shell_config(root, command):
 
 
 @pytest.mark.parametrize('command', [
-    # git in the workspace cannot reach the forwarder, so no git verb is read: the routes a rule per verb refused or missed
+    # git that names no protected path cannot reach the forwarder: the routes a rule per verb refused or missed
     'git clean -fd', 'git clean -fd "$PWD"', 'cd src/a && git clean -fd ../..', 'git add -A && git stash', 'git stash -u',
     'cd lnk/.. && git clean -fd', 'cd other && git status && cd .. && git clean -fd', 'git checkout main', 'git switch -c x origin/main',
-    'git reset --hard origin/main', 'git -C other restore .', 'git log -- .opencode', 'git commit -m "note on opencode.json"',
+    'git reset --hard origin/main', 'git -C other restore .', 'git log -- .opencode', 'git log --oneline .opencode', 'git commit -m "note on opencode.json"',
+    'git diff --output=x.patch -- opencode.json', 'git add opencode.json', 'git commit -m .opencode/plugins', 'git mv a b', 'git clone https://github.com/o/opencode',
+    'git worktree add ../wt -b opencode', 'git config user.name dev',
     # reads of the protected folders, and writes beside them
     'ls ~/.config/opencode', 'cat ~/.config/opencode/opencode.json', 'rm ~/.config/gh/hosts.yml', 'cp -r plugins ~/.config/other/',
     'tee repo/.config/nextest.toml', 'cp a ~/configs/opencode',
@@ -3293,7 +3303,7 @@ def test_opencode_shell_pr_controls(root, fake, repo, command):
 
 def test_opencode_config_bash_matrix(root, monkeypatch):
     from test_hook import oc
-    if not shutil.which('bash'):
+    if os.name != 'nt' and not shutil.which('bash'):
         pytest.skip('needs Bash')
     stub = root / 'tee'
     stub.write_text('#!/bin/sh\necho ran > marker\n')
@@ -3304,7 +3314,8 @@ def test_opencode_config_bash_matrix(root, monkeypatch):
         for prefix in ('', 'true && ', 'true | ', 'false || ', 'true; '):
             for form in ('tee {}', 'env tee "./{}"', "tee '{}'", "bash -c 'tee {}'"):
                 command = prefix + form.format(path)
-                subprocess.run(['bash', '-c', command], cwd=root, check=True, timeout=5)
-                (root / 'marker').unlink()
+                if os.name != 'nt':  # the stub is a POSIX script
+                    subprocess.run(['bash', '-c', command], cwd=root, check=True, timeout=5)
+                    (root / 'marker').unlink()
                 reply = hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
                 assert bool(reply['text']) == (path not in ('normal', 'opencode%2ejson', '.config/other')), command
