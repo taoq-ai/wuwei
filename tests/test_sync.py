@@ -1169,6 +1169,14 @@ def test_another_word_stays(data):
     assert sync._restore_config(data) == (data, '')
 
 
+@pytest.mark.parametrize('data, left', [
+    (b'allow = ["a", "repo-\xffsettings"]', b'allow = ["a", "_"]'), (b'allow = ["repo-settings\xff"]', b'allow = ["_\xff"]'), (b'allow = ["r\0epo-settings"]', b'allow = ["_"]'),
+    *[('allow = ["repo-settings"]'.encode(code), 'allow = ["'.encode(code) + tail + '"]'.encode(code[:6] + '-le' if code == 'utf-16' else code))
+      for code, tail in (('utf-16', b'_\0'), ('utf-16-be', b'\0_'))]])
+def test_no_repair_of_unreadable_bytes_brings_the_opt_in_back(data, left):
+    assert sync._restore_config(data) == (left, '; left out repo-settings')
+
+
 @pytest.mark.parametrize('error', [ValueError, RecursionError, MemoryError])
 def test_a_config_the_parser_gives_up_on_loses_the_word_everywhere(monkeypatch, error):
     monkeypatch.setattr(sync.tomllib, 'loads', lambda text: (_ for _ in ()).throw(error))

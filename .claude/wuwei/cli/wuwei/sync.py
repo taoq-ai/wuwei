@@ -73,7 +73,7 @@ def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
 TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+(?:"{3,5})?|'{3}[\s\S]*?(?:'{3,5}|\Z)|"(?:[^"\\\r\n]++|\\.)*+"?|'[^'\r\n]*'?|[][{},=\r\n]""")
 def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
-    join = r'(?:\\[ \t]*(?:\r\n?|\n)[ \t\r\n]*+)*+'  # a line that ends in a backslash goes on
+    join = r'(?:\\[ \t]*(?:\r\n?|\n)[ \t\r\n]*+|[\0\udc80-\udcff])*+'  # a line that ends in a backslash goes on; a repair drops a stray byte
     text = join.join(rf'(?:{re.escape(c)}|\\(?:x|u00|U000000)(?i:{ord(c):02x}))' for c in word)
     return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
 WORD, ENTRY = _spelled('repo-settings')
