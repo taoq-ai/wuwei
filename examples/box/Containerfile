@@ -1,0 +1,19 @@
+# The seat image: OpenCode, Git, rg, socat, a shell and the project's offline build and test dependencies.
+# Add those dependencies to the second stage. No secrets, volumes, hooks, project code or service integrations.
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS fetch
+ARG TARGETARCH
+ARG OPENCODE=v2.6.6
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
+RUN set -eu; case "$TARGETARCH" in \
+      arm64) file=opencode-linux-arm64 sum=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2 ;; \
+      amd64) file=opencode-linux-x64-baseline sum=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e ;; \
+      *) echo "no pinned OpenCode for $TARGETARCH" >&2; exit 1 ;; esac; \
+    curl -fsSL -o /opencode.tar.gz "https://github.com/anomalyco/opencode/releases/download/$OPENCODE/$file.tar.gz"; \
+    echo "$sum  /opencode.tar.gz" | sha256sum -c -; \
+    tar -xzf /opencode.tar.gz -C /usr/local/bin opencode
+
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates git python3 python3-pytest ripgrep socat \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=fetch /usr/local/bin/opencode /usr/local/bin/opencode

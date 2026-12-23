@@ -1733,6 +1733,29 @@ def test_a_draft_whose_gates_passed_stays_draft_until_ci_is_green_and_names_what
     assert guards.bash(root, command, str(root), 's1') is None, command
 
 
+@pytest.mark.parametrize('body', ['WUWEI-Item: I-1\n' + footer(), footer() + '\nWUWEI-Item: I-1'])
+def test_duplicate_item_holds_ready_until_the_body_is_fixed(root, drafts, body):
+    gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
+    drafts.prs['7']['body'] = body
+    decision = guards.bash(root, 'gh pr ready 7', str(root), 's1')
+    assert door_reached(decision) == 'ready' and 'remove WUWEI-Item: I-1' in decision['reason']
+    edit = {'pullNumber': 7, 'draft': False}  # a body sent with the flip is the one that counts
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=footer())) is None
+    drafts.prs['7']['body'] = footer()
+    assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None
+    assert 'remove WUWEI-Item: I-1' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=body))['reason']
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit)) is None
+    for flag in ('--body-file b.md', '-F b.md', '--body x', '-b x'):  # a shell body is not read: it goes in its own call
+        assert 'edit the body in its own call' in guards.bash(root, f'gh pr edit 7 --add-reviewer bob {flag}', str(root), 's1')['reason'], flag
+    assert guards.bash(root, 'gh pr edit 7 --add-reviewer bob', str(root), 's1') is None
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=None)) is None
+    assert 'gates missing' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=''))['reason']  # names no item
+    assert 'gates missing' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=footer('I-2')))['reason']
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=[body]))
+    except_gap(root, 'duplicate plan item: remove WUWEI-Item: I-1', head='ccccccc')
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=body)) is None
+
+
 def test_an_accepted_running_gap_opens_the_ready_door_at_its_head(root, drafts):
     gated_draft(root, drafts, [{'name': 'test', 'conclusion': '', 'status': 'IN_PROGRESS'}])
     assert door_reached(guards.bash(root, 'gh pr ready 7', str(root), 's1')) == 'ready'
@@ -1887,6 +1910,7 @@ def test_a_body_file_wuwei_cannot_read_is_named_as_the_cause_not_only_missing_ga
     (root / 'pr.md').write_text('WUWEI-Item: TIN-985\n')
     reason = guards.bash(root, 'S=.; gh pr create --title x --body-file "$S/pr.md"', str(root), 's1')['reason']
     assert 'no plan item is named' in reason and 'literal path' in reason  # #1098: the gates passed; the trailer was unread
+    assert 'WUWEI footer' in reason and 'WUWEI-Item' not in reason
     assert guards.bash(root, 'gh pr create --title x --body-file pr.md', str(root), 's1')['decision'] == 'note'
 
 

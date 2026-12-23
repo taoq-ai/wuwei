@@ -198,7 +198,7 @@ def segments(command, depth=0, stdout=False):
 
 def _assigned(argv):  # how many words the assignment or shell keyword in front takes: an index such as a[ 1 ]=x may hold spaces and operators
     head, end = ''.join(argv[:1]), next((i for i, a in enumerate(argv) if re.search(r'\]\+?=', a)), -1)
-    if re.fullmatch(r'[A-Za-z_]\w*(\[.*\])?\+?=.*|do|then|else|elif|if|while|until|!|\{', head, re.DOTALL):
+    if re.fullmatch(r'[A-Za-z_]\w*\+?=.*|do|then|else|elif|if|while|until|!|\{', head, re.DOTALL):
         return 1
     return end + 1 if not end or re.match(r'[A-Za-z_]\w*\[', head) else 0
 
@@ -410,7 +410,8 @@ def gh_command(root, args, cwd, session, command=''):
         '--base', '-B'), _read(cwd, flag('--body-file', '-F')), _draft(args[2:]))
     undo = ([a[6:] for a in args if a == '--undo' or a.startswith('--undo=')] or ['no'])[-1] in ('', *('=' + t for t in TRUE))
     if args[:2] == ['pr', 'ready'] and not undo or args[:2] == ['pr', 'edit'] and any(a.startswith('--add-reviewer') for a in args):
-        return ready_door(root, *_repo_number(_flags(args[2:], VALUED | PR_VALUED), cwd))
+        flags = _flags(args[2:], VALUED | PR_VALUED)
+        return ready_door(root, *_repo_number(flags, cwd), rewrites=any(n in ('b', 'body', 'F', 'body-file') for n, _ in flags))
     if args[:1] == ['api'] and len(args) > 1:
         method, endpoint, fields, draft, unread, write = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
             re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
@@ -469,11 +470,11 @@ def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
     item_id, tier, gates, why = evidence.gates_for(root, repo, pr, diff['files'], evidence.item_for(root, pr, repo))
     found = evidence.gate_gaps(root, repo, item_id, gates, head, why, '', tier, pr['baseRefOid'])
     found = evidence.excepted(root, ref, head, found) if ref else found  # the owner's exception for this PR at this head (#1168)
-    found += [{'text': 'no plan item is named, so no gate verdict can count: end the PR body with the WUWEI footer or a '
-               'WUWEI-Item line, passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
+    found += [{'text': 'no plan item is named, so no gate verdict can count: end the PR body with the WUWEI footer, '
+               'passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
     return deny(f'{repo} {branch} {act}:\n' + '\n'.join('- ' + g['text'] for g in found)) if found else None
 
-def ready_door(root, repo, number):
+def ready_door(root, repo, number, body=None, rewrites=False):  # body: the one this call submits; rewrites: a shell call replaces it
     """The flip to ready and a reviewer request on a draft wait for the gates at the PR head: the create door on its head."""
     if not repo or number is None:
         return deny(f'name the PR by number or URL (and --repo when outside its checkout): a draft {READY}.')
@@ -483,9 +484,12 @@ def ready_door(root, repo, number):
         return deny(f'cannot read {repo}#{number} ({exc}): a draft {READY}.')
     if not pr['isDraft']:
         return None
-    ci = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
-    return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in ci)) if ci \
-        else create_door(root, repo, pr['headRefName'], pr['baseRefName'], pr['body'], READY, f'{repo}#{number}')
+    ref, body = f'{repo}#{number}', str((pr['body'] if body is None else body) or '')
+    holds = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
+    holds += [{'text': 'this call also replaces the PR body: edit the body in its own call first'}] if rewrites else []
+    holds += evidence.excepted(root, ref, pr['headRefOid'], evidence.duplicates(body))
+    return deny(f'{ref} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in holds)) if holds \
+        else create_door(root, repo, pr['headRefName'], pr['baseRefName'], body, READY, ref)
 
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
@@ -679,7 +683,7 @@ def pre_tool(root, payload):
             return create_door(root, f'{data.get("owner")}/{data.get("repo")}', str(
                 data.get('head', '')), str(data.get('base', '')), str(data.get('body', '')))  # a draft opens before its gates
         if tool.endswith(DOORS['ready']) and (data.get('draft', True) is not True or data.get('reviewers') or 'copilot' in tool):
-            return ready_door(root, repo, number)
+            return ready_door(root, repo, number, body=data.get('body'))
     if tool == 'Bash':
         if not isinstance(data, dict) or not isinstance(data.get('command'), str):
             return deny('Bash requires a string command.')
