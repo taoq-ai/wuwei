@@ -6,4 +6,5 @@ Limit GitHub fallback to ask and watch in Codex. Keep the login and reply checks
 
 ## Assumptions:
 
-Use the existing comma-separated labels until a recording shows a different format.
+Keep the selected label and typed note on separate lines as Codex records them.
+Only a unique question ID and an unambiguous single-line option can confirm a pick.

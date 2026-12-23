@@ -3734,12 +3734,29 @@ def test_ambiguous_upgrade(root, upgraded, fake):
     assert 'ambiguous' in str(board.compute(root))
 
 
+def codex_answer(payload, recorded=None):
+    """The same batch and tool ID on a second host."""
+    session, tid, answers = payload['session_id'], payload['tool_use_id'], payload['tool_response']['answers']
+    path = ws.SESSIONS / 'answers.jsonl'
+    rows = [dict(type='session_meta', ordinal=0, payload=dict(id=session)),
+            dict(type='retained_context', ordinal=1, payload=dict(type='verified_answer', turn_id='t', call_id=tid,
+                 questions=[dict(question=q, answer=a) for q, a in (recorded or answers).items()]))]
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+    return dict(payload, tool_name='request_user_input', turn_id='t', transcript_path=str(path),
+                tool_input=dict(questions=[dict(id=q, question=q) for q in answers]),
+                tool_response=dict(answers={q: dict(answers=[a]) for q, a in answers.items()}))
+
+
 def test_answers_by_host(root):
     hosts = ('claude', 'codex', 'opencode')
     for host in hosts:
         with ws.calling((host, ASK['session_id'])):
             payload = installed(ASK, ASK_FLOW[:1])
-            hook._handle(root, 'PostToolUse', dict(payload, tool_response={'answers': {REAL_Q: host}}))
+            payload = dict(payload, tool_response={'answers': {REAL_Q: host}})
+            if host == 'codex':
+                hook.post_tool(root, hook.codex(codex_answer(payload)))
+            else:
+                hook._handle(root, 'PostToolUse', payload)
     assert len(ws.answers(root)[1]) == 3
     for host in hosts:
         installed(ASK, [ASK_FLOW[0], json.dumps(dict(json.loads(ASK_FLOW[1]), toolUseResult={'answers': {REAL_Q: host}}))])
@@ -3812,8 +3829,8 @@ def test_codex_upgrade_answer(root, upgraded, monkeypatch):
     monkeypatch.setattr(ws, 'SESSIONS', ws.PROJECTS)
     monkeypatch.setattr(ws, 'PROJECTS', root / 'projects')
     hook.handle(root, 'PreToolUse', {'session_id': upgraded, 'turn_id': 't', 'tool_name': 'Read'})
-    assert ws.rows(root, 'prompt')[0]['host'] == 'codex'
-    assert all('unrecorded' not in line for line in ws.answers(root)[1])
+    assert not ws.rows(root, 'prompt')
+    assert ws.rows(root, 'answer.unconfirmed')[0]['host'] == 'codex'
 
 
 def test_old_prompt_does_not_settle_another_hosts_answer(root, upgraded):
@@ -3951,7 +3968,9 @@ def test_answer_replay_batch(root, upgraded, old, said, change):
     both = {REAL_Q: 'Yes', 'Next?': 'No'}
     with ws.calling(('claude', upgraded)):
         (old_row if old else ws.record)(root, 'prompt', {'id': REAL_ID, 'questions': list(both), 'answers': both})
-    hook.handle(root, 'PostToolUse', dict(shows({**both, 'New?': 'Go'}), **change, tool_response={'answers': said}))
+    recorded = {**both, 'New?': 'Go'}
+    payload = dict(shows(recorded), tool_response={'answers': said})
+    hook.handle(root, 'PostToolUse', codex_answer(payload, recorded) if change else payload)
     new = [{'New?': 'Go'}] * ('New?' in said and bool(old or change))
     assert sorted((r['data']['answers'] for r in ws.rows(root, 'prompt')), key=len) == [*new, both] and not ws.rows(root, 'ruling')
 
@@ -3965,7 +3984,7 @@ def test_answer_order(root, change, second):
     assert ws.rows(root, 'answer.unconfirmed')
     question = REAL_Q.replace('Merge it', 'MERGE   IT')
     hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'No'}, session='later'))
-    hook.handle(root, 'PostToolUse', dict(first, **change))
+    hook.handle(root, 'PostToolUse', codex_answer(first) if 'turn_id' in change else dict(first, **change))
     assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'No'}] + [{second: 'Blue'}] * bool(second)
     assert not pending(root)
@@ -4196,8 +4215,9 @@ def test_concurrent_answer_replay(root, monkeypatch):
     from threading import Event
 
     payload = installed(ASK, ASK_FLOW[:1])
-    for change in ({}, {'turn_id': 't'}):
-        hook.handle(root, 'PostToolUse', dict(payload, **change))
+    hook.handle(root, 'PostToolUse', payload)
+    with ws.calling(('codex', ASK['session_id'])):
+        hook.post_tool(root, hook.codex(codex_answer(payload)))
     installed(ASK, ASK_FLOW)
     paused, resume = Event(), Event()
     record = hook._answers

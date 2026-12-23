@@ -71,7 +71,7 @@ def test_a_codex_spawn_without_a_string_id_records_no_seat(root, response):
 
 
 def test_a_codex_question_without_a_class_is_sent_back_and_an_answer_is_recorded_unconfirmed(root):
-    """No reader for Codex's own transcript yet: its answers count for nothing and say why (hook-transcript)."""
+    """An answer outside the session record stays unconfirmed."""
     asked = {'questions': [{'id': 'q1', 'header': 'Go?', 'question': 'Should I continue with the next item?'}]}
     assert pre(root, 'request_user_input', asked)['hookSpecificOutput']['permissionDecision'] == 'deny'
     question = 'one-way: drop the legacy table? Recommended: yes, it has had no reads for 90 days.'

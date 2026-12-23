@@ -192,8 +192,13 @@ asking, and a seat treats any denied call as a blocker, so one denial can stop a
 
 In Plan mode, use `request_user_input`. WUWEI checks each answer against the session,
 turn, call and question in Codex's own record. Messages and script output never count.
+Codex writes no `verified_answer` row when `guardian_approval` is off. WUWEI also
+cannot confirm answers from a fork or a record that starts after ordinal zero.
+Give each question its own ID. A pick with a note records the full answer and
+approves nothing.
 If only `request_user_input_async` is available, set `WUWEI_OWNER` to the owner's GitHub
-login, post with `wuwei ask` and continue approved work. `wuwei watch` reads the reply.
+login. Sign `gh` in under a different login because WUWEI ignores the writer's own
+replies. Post with `wuwei ask` and continue approved work. `wuwei watch` reads the reply.
 Codex can do this without adding `owner-on-github` to `allow`.
 
 **Why:** the process is the product, not the harness. The same evidence, doors and questions hold

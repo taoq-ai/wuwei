@@ -337,7 +337,9 @@ short option's glued value such as `-o.wuwei/plan.json`), or run in `.wuwei` or 
 `shasum`, `sha256sum`, `cd`, `pushd`), the words a wrapper's cut drops included, so a seat's
 `sed -n`, `git log`, `git ls-files`, a reader behind a wrapper (`sudo cat`) and a title or `-m`
 message naming a record are refused too; a command whose `eval` or `sh -c`
-bodies nest more than 64 deep; an owner question without a class.
+bodies nest more than 64 deep; an owner question without a class. WUWEI also refuses
+a Codex batch with repeated question IDs and an owner question sent through
+`request_user_input_async`. Use `wuwei ask` for the latter.
 An unreadable Bash command whose raw text names a door program (git and push; gh with
 pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.wuwei` itself; and from a seat,
 `.wuwei/config.toml`, `.wuwei/plan.json`, `.wuwei/goals.md`, or wuwei followed by config, plan or sync, also read with
@@ -391,7 +393,7 @@ and older items without a lane use
 check it again while holding the plan lock. A run with only a reason records evidence in any lane.
 
 A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder or gate launch,
-including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
+including an unreadable plan, an async owner question, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
 or a network program in `guards.NETWORK`, or from a seat the config and plan door words, read with
 its quotes and backslashes removed) refuses
 it, names the error and records `hook.error`. Every other hook fails open and records `hook.error`.
@@ -474,7 +476,8 @@ and returns the same masked note on failed proof.
 For `request_user_input`, Codex must record one `retained_context` row of type `verified_answer`
 for the call in the same root session and turn under the account's `.codex/sessions`.
 Each answer must match its question exactly, allowing the selected label and description
-on the next line. Async owner questions go through `wuwei ask`.
+on the next line. The question ID and selected label must each be unique in their
+respective batch and option list. A note stays with the pick and grants no approval.
 
 Moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).

@@ -357,9 +357,21 @@ def test_codex_fallback_keeps_approved_work_moving(root, fake, monkeypatch, watc
 
 @pytest.mark.parametrize('watch', [[], ['--due']])
 def test_codex_watch_names_missing_login_for_pending_questions(root, parked, monkeypatch, capsys, watch):
-    ask(root, parked, 'scope: also cover B?')
     ws.set_config(root, 'allow', '')
     monkeypatch.setenv('CODEX_THREAD_ID', 'thread')
-    monkeypatch.delenv('WUWEI_OWNER')
-    assert cli.main(['watch', *watch]) == 0
-    assert 'WUWEI_OWNER' in capsys.readouterr().out and not ws.rows(root, 'prompt')
+
+    def check(count):
+        monkeypatch.delenv('WUWEI_OWNER', raising=False)
+        assert cli.main(['watch', *watch]) == 0
+        assert capsys.readouterr().out.count('WUWEI_OWNER') == count
+
+    check(0)
+    for i in (1, 2):
+        ask(root, parked, f'scope: include {i}?', qid=f'q{i}', item=None)
+        parked.issue_comments['42'].append(comment(100 + i, 'the-owner', f'Approve q{i}'))
+    check(1)
+    assert not ws.rows(root, 'prompt')
+    monkeypatch.setenv('WUWEI_OWNER', 'the-owner')
+    assert cli.main(['watch', *watch]) == 0 and len(ws.rows(root, 'prompt')) == 2
+    capsys.readouterr()
+    check(0)

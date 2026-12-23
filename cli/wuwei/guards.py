@@ -762,6 +762,9 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
 def shell_tool(tool, data):
     return tool in ('Bash', 'PowerShell', 'bash', 'shell') or (isinstance(data, dict) and 'command' in data
         and tool not in ('Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input'))
+def async_owner(data):
+    return isinstance(data, dict) and isinstance(questions := data.get('questions'), list) and any(
+        re.sub(r'^[\W_0-9]+', '', str(q.get('title', ''))).lower().startswith(OWNER_CLASSES) for q in questions if isinstance(q, dict))
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
     data = payload.get('tool_input') or {}
@@ -786,10 +789,11 @@ def pre_tool(root, payload):
             if (why or ws.owner_set(content)) and 'repo-settings' not in ws.config(root)['allow']:
                 return deny(why or ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
-    if tool == 'request_user_input_async' and any(isinstance(q, dict) and str(q.get('title', '')).strip().lower().startswith(OWNER_CLASSES)
-                                                  for q in data.get('questions') or ()):
+    if tool == 'request_user_input_async' and async_owner(data):
         return deny('WUWEI cannot confirm async owner answers. Use wuwei ask and continue approved work.')
     if tool == 'AskUserQuestion':
+        if payload.get('codex_repeated'):
+            return deny('Use distinct question ids. A repeated id cannot confirm an answer.')
         try:
             questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
             process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(

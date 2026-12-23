@@ -31,7 +31,9 @@ def post(root, payload, rows):
 
 
 @pytest.mark.parametrize('case, reason', [
-    ('valid', ''), ('object', ''), ('exact', ''), ('outside', 'sessions'), ('link', 'sessions'),
+    ('role', 'agent'), ('label type', 'payload'), ('list type', 'payload'), ('id type', 'payload'),
+    ('absent', 'missing call'), ('agent', 'agent'), ('child', 'agent'), ('long missing', 'session'),
+    ('duplicate label', 'question'), ('multiline', 'question'), ('valid', ''), ('object', ''), ('exact', ''), ('outside', 'sessions'), ('link', 'sessions'),
     ('directory', 'sessions'), ('special', 'sessions'), ('long', 'answer'), ('no session', 'session'), ('number', 'call'), ('payload kind', 'verified_answer'),
     ('session', 'session'), ('fork', 'session'), ('ordinal', 'session'), ('missing', 'verified_answer'),
     ('message', 'verified_answer'), ('script', 'verified_answer'), ('output', 'verified_answer'),
@@ -44,7 +46,29 @@ def test_record_binding(root, recorded, case, reason, monkeypatch):
     meta, row = rows[0]['payload'], rows[1]
     result = row['payload']
     pair = result['questions'][0]
-    if case == 'object':
+    question = payload['tool_input']['questions'][0]
+    if case == 'role':
+        payload['agent_type'] = 'builder'
+    elif case == 'id type':
+        question['id'] = 1
+        payload['tool_response'] = {'answers': {1: {'answers': ['Approve']}}}
+    elif case in ('label type', 'list type'):
+        payload['tool_response'] = {'answers': {'review': {'answers': [1] if case == 'label type' else 'Approve'}}}
+    elif case == 'absent':
+        del result['call_id'], payload['tool_use_id']
+    elif case in ('agent', 'child'):
+        payload['agent_id'] = '/root/worker'
+        if case == 'child':
+            meta.update(parent_thread_id='parent', subagent_history_start_ordinal=677)
+    elif case == 'long missing':
+        del payload['session_id']
+        question['question'] += ' detail' * 200
+    elif case == 'duplicate label':
+        question['options'].append(dict(OPTION, description='Another choice.'))
+    elif case == 'multiline':
+        question['options'] = [dict(OPTION, description='Details.\nMore.')]
+        pair['question'] = QUESTION + '\nApprove: Details.\nMore.'
+    elif case == 'object':
         payload['tool_response'] = json.loads(payload['tool_response'])
     elif case == 'exact':
         pair['question'] = QUESTION
@@ -115,10 +139,12 @@ def test_record_binding(root, recorded, case, reason, monkeypatch):
     out = hook.handle(root, 'PostToolUse', payload) if case == 'directory' else post(root, payload, rows)
     if reason:
         assert not ws.rows(root, 'ruling') and not ws.rows(root, 'prompt')
+        if reason == 'agent':
+            assert not ws.rows(root, 'answer.pending')
         [refusal] = ws.rows(root, 'answer.unconfirmed')
         assert reason in refusal['data']['reason']
         [line] = out['hookSpecificOutput']['additionalContext'].splitlines()
-        assert reason in line.split('not recorded: ')[-1] and 'not recorded:' in line
+        assert len(line) <= 1000 and reason in line.split('not recorded: ')[-1] and 'not recorded:' in line
     else:
         assert ws.rows(root, 'ruling')[0]['data']['approved']
         post(root, payload, rows)
@@ -126,16 +152,53 @@ def test_record_binding(root, recorded, case, reason, monkeypatch):
         assert 'already' in ws.rows(root, 'answer.unconfirmed')[-1]['data']['reason']
 
 
-@pytest.mark.parametrize('labels', [['Only after review'], ['Approve', 'Change']])
-def test_free_or_multiple_answers_and_a_different_sibling(root, recorded, labels):
+@pytest.mark.parametrize('pick', ['Approve', 'Change', 'None of the above'])
+def test_pick_with_note_and_a_different_sibling(root, recorded, pick):
     payload, rows = recorded
-    payload['tool_input']['questions'].append(dict(id='other', question='goal: G-1 met?'))
-    payload['tool_response'] = json.dumps({'answers': {'review': {'answers': labels}, 'other': {'answers': ['Yes']}}})
-    rows[1]['payload']['questions'] = [dict(question=QUESTION, answer=', '.join(labels)), dict(question='goal: G-1 met?', answer='No')]
+    questions = payload['tool_input']['questions']
+    questions[0]['options'].append(dict(label='Change', description='Send it back.'))
+    questions.append(dict(id='other', question='goal: G-1 met?'))
+    note = 'user_note: drop item A'
+    payload['tool_response'] = json.dumps({'answers': {'review': {'answers': [pick, note]}, 'other': {'answers': ['Yes']}}})
+    suffix = next(('\n' + pick + ': ' + o['description'] for o in questions[0]['options'] if o['label'] == pick), '')
+    answer = pick + '\n' + note
+    rows[1]['payload']['questions'] = [dict(question=QUESTION + suffix, answer=answer), dict(question='goal: G-1 met?', answer='No')]
     post(root, payload, rows)
     [ruling] = ws.rows(root, 'ruling')
-    assert ruling['data']['answer'] == ', '.join(labels) and not ruling['data']['approved']
+    assert ruling['data']['answer'] == answer and not ruling['data']['approved']
     assert ws.rows(root, 'answer.unconfirmed')[0]['data']['questions'] == ['goal: G-1 met?']
+
+
+@pytest.mark.parametrize('event', ['PreToolUse', 'PostToolUse'])
+def test_batch_requires_distinct_question_ids(root, recorded, event):
+    payload, rows = recorded
+    payload['tool_input']['questions'].append(dict(id='review', question='scope: Include docs?'))
+    rows[1]['payload']['questions'].append(dict(question='scope: Include docs?', answer='Approve'))
+    if event == 'PreToolUse':
+        decision = hook.handle(root, event, payload)['hookSpecificOutput']
+        assert decision['permissionDecision'] == 'deny' and 'repeated' in decision['permissionDecisionReason']
+    else:
+        [line] = post(root, payload, rows)['hookSpecificOutput']['additionalContext'].splitlines()
+        assert 'repeated' in line and not ws.rows(root, 'prompt')
+
+
+@pytest.mark.parametrize('prefix', ['', '\u200b', '“', '"', '**', '1. '])
+@pytest.mark.parametrize('failure', [False, True])
+def test_async_owner_door(root, monkeypatch, prefix, failure):
+    def failed(*args):
+        raise OSError()
+    if failure:
+        monkeypatch.setattr(hook.guards, 'pre_tool', failed)
+    payload = dict(tool_name='request_user_input_async', tool_input=dict(questions=[dict(title='  ' + prefix + 'Plan: Go?')]))
+    assert hook.handle(root, 'PreToolUse', payload)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
+def test_codex_pending_needs_a_turn(root, recorded):
+    payload, rows = recorded
+    with ws.calling(('codex', 'thread')):
+        ws.cache_put(root, 'answer-' + ws.delivery_key() + '--old', dict(path=payload['transcript_path'], id='exec-1234'))
+    post(root, payload, rows)
+    assert 'turn' in ws.rows(root, 'answer.unconfirmed')[0]['data']['reason']
 
 
 @pytest.mark.parametrize('stale', [True, False])
