@@ -461,8 +461,8 @@ def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
     item_id, tier, gates, why = evidence.gates_for(root, repo, pr, diff['files'], evidence.item_for(root, pr, repo))
     found = evidence.gate_gaps(root, repo, item_id, gates, head, why, '', tier, pr['baseRefOid'])
     found = evidence.excepted(root, ref, head, found) if ref else found  # the owner's exception for this PR at this head (#1168)
-    found += [{'text': 'no plan item is named, so no gate verdict can count: end the PR body with the WUWEI footer or a '
-               'WUWEI-Item line, passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
+    found += [{'text': 'no plan item is named, so no gate verdict can count: end the PR body with the WUWEI footer, '
+               'passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
     return deny(f'{repo} {branch} {act}:\n' + '\n'.join('- ' + g['text'] for g in found)) if found else None
 
 def ready_door(root, repo, number):
@@ -475,8 +475,8 @@ def ready_door(root, repo, number):
         return deny(f'cannot read {repo}#{number} ({exc}): a draft {READY}.')
     if not pr['isDraft']:
         return None
-    ci = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
-    return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in ci)) if ci \
+    holds = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable', 'duplicate plan item:'))]
+    return deny(f'{repo}#{number} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in holds)) if holds \
         else create_door(root, repo, pr['headRefName'], pr['baseRefName'], pr['body'], READY, f'{repo}#{number}')
 
 def merge_door(root, repo, number, auto=False, delegate=True):

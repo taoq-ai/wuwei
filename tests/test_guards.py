@@ -1713,6 +1713,16 @@ def test_a_draft_whose_gates_passed_stays_draft_until_ci_is_green_and_names_what
     assert guards.bash(root, command, str(root), 's1') is None, command
 
 
+@pytest.mark.parametrize('body', ['WUWEI-Item: I-1\n' + footer(), footer() + '\nWUWEI-Item: I-1'])
+def test_duplicate_item_holds_ready_until_the_body_is_fixed(root, drafts, body):
+    gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
+    drafts.prs['7']['body'] = body
+    decision = guards.bash(root, 'gh pr ready 7', str(root), 's1')
+    assert door_reached(decision) == 'ready' and 'remove WUWEI-Item: I-1' in decision['reason']
+    drafts.prs['7']['body'] = footer()
+    assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None
+
+
 def test_an_accepted_running_gap_opens_the_ready_door_at_its_head(root, drafts):
     gated_draft(root, drafts, [{'name': 'test', 'conclusion': '', 'status': 'IN_PROGRESS'}])
     assert door_reached(guards.bash(root, 'gh pr ready 7', str(root), 's1')) == 'ready'
@@ -1867,6 +1877,7 @@ def test_a_body_file_wuwei_cannot_read_is_named_as_the_cause_not_only_missing_ga
     (root / 'pr.md').write_text('WUWEI-Item: TIN-985\n')
     reason = guards.bash(root, 'S=.; gh pr create --title x --body-file "$S/pr.md"', str(root), 's1')['reason']
     assert 'no plan item is named' in reason and 'literal path' in reason  # #1098: the gates passed; the trailer was unread
+    assert 'WUWEI footer' in reason and 'WUWEI-Item' not in reason
     assert guards.bash(root, 'gh pr create --title x --body-file pr.md', str(root), 's1')['decision'] == 'note'
 
 
