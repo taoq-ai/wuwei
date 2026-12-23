@@ -125,6 +125,9 @@ def canary(root):  # the workspace canary, or '' when the file is missing or not
     with contextlib.suppress(OSError, UnicodeError):
         return path.read_text(encoding='utf-8').strip() if (path := Path(root) / DIR / 'canary').is_file() else ''
     return ''
+SETTINGS = 'Only the owner can enable this. Add repo-settings to the allow = [...] line in .wuwei/config.toml by hand.'
+def owner_set(text):  # repo-settings counts only when an allow line spells it out, the one form the edit guard has to know (+: a patch's added line)
+    return any(re.match(r'[+\s]*allow\s*=.*repo-settings', line) for line in re.split(r'[\r\n]', text))
 def raw_config(root):
     path = Path(root) / DIR / 'config.toml'
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -142,6 +145,8 @@ def config(root):
         out['telemetry'] = out['telemetry'].get('mode', 'on') not in ('off', 'false')
     out['models'] = {k: v for k, v in out['models'].items() if isinstance(v, str) and len(v.split()) > 1} if isinstance(out['models'], dict) else {}
     out['allow'] = [name for name in out['allow'] if isinstance(name, str)] if isinstance(out['allow'], list) else []
+    if 'repo-settings' in out['allow'] and not owner_set((Path(root) / DIR / 'config.toml').read_text(encoding='utf-8')):
+        out['allow'] = [name for name in out['allow'] if name != 'repo-settings']
     merge = data.get('merge') if isinstance(data.get('merge'), dict) else {}
     if not data.get('owner_paths'):
         out['owner_paths'] = [p for key in ('owner_paths', 'never_auto_paths') for p in merge.get(key, []) if isinstance(p, str)]
@@ -173,6 +178,8 @@ def set_config(root, key, value):
         value = value.lower() in ('1', 'true', 'on', 'yes')
     elif isinstance(DEFAULTS[key], dict):  # models: "<role>[ <tier>]=<model> <effort>, ..."
         value = {k.strip(): v.strip() for k, _, v in (part.partition('=') for part in value.split(',')) if k.strip() and len(v.split()) > 1}
+    if key == 'allow' and 'repo-settings' in value and 'repo-settings' not in data[key]:
+        raise ValueError(SETTINGS)
     data[key] = value
     write_config(root, data)
     return data

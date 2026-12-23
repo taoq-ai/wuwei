@@ -22,13 +22,13 @@ alone what the charters, standards and goals answer.
 
 A vendor, protocol, trust boundary, data format or public interface is hard to undo if switching
 requires migration, renegotiating trust or changing clients. Cheap reversals and choices an ADR
-already compares need no spike or ADR.
+compares need no spike or ADR.
 
-1. Under `Assumptions:` in the spec or PR, record each assumption, why and what would overturn it.
+1. Under `Assumptions:` in the spec or PR, record each, why and what would overturn it.
 2. Ask the owner only in the bottom-right cell or for scope, goals, a trust boundary, owner review
    or an exception. Start with the class (`one-way:`, `scope:`, `goal:`, `trust:`, `infra:`,
    `owner review:`, `exception:`, `plan:`, `breaking:`) and your recommendation; WUWEI sends any
-   other question back. Never re-ask an owner instruction or ask whether to continue planned work.
+   other question back. Never re-ask an owner instruction or whether to continue planned work.
 3. Fix mechanical failures or record the wait. Never ask the owner.
 4. If in doubt, assume one-way.
 
@@ -74,8 +74,8 @@ gap the owner should carry.
 
 ## Boundaries
 
-1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass branch
-   protection, force push, or write the ledger (`.wuwei/ledger/`).
+1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass or change
+   branch protection, rulesets or environments, force push, or write `.wuwei/ledger/`.
 2. Keep scratch files, copies, archives and probe output only in the session scratchpad
    (the harness's scratch directory), never in `~/.cache`, the workspace or on a data disk.
    Reserve `<scratchpad>/<role>-<item>/` for yourself.
