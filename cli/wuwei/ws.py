@@ -340,30 +340,33 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
-def settled(book, who, tid, question, answer):
-    """Date each batch by its first receipt. A GitHub answer arrives with its prompt."""
-    first = {}
+def settler(book):
+    """Read the ledger once; the result says whether an answer is recorded, or a newer one is. A batch dates from its first
+    receipt, or from its prompt. Rows without a tool ID have no date, and an empty answer replaces none."""
+    first, newest, told = {}, {}, {}
     for i, row in enumerate(book):
         kind, d = row.get('kind'), row.get('data') or {}
-        if kind in ('answer.pending', 'answer.unconfirmed'):
-            first.setdefault(d.get('id'), i)
-        if kind == 'prompt':
-            key, given = d.get('url') or d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
-            if key == tid:
-                if identity(row) == who or question in given and given[question] == answer:
-                    return True
-            elif first.get(tid, i) < first.get(key, i) and any(q.casefold().split() == question.casefold().split() for q in given):
-                return True
-    return False
+        tid = kind == 'prompt' and d.get('url') or d.get('id')
+        if not isinstance(tid, str) or not tid:
+            tid = None
+        if kind in ('answer.pending', 'answer.unconfirmed') and tid:
+            first.setdefault(tid, i)
+        elif kind == 'prompt':
+            given = d['answers'] if isinstance(d.get('answers'), dict) else {}
+            told.setdefault(tid, []).append((identity(row), given))
+            newest |= {q: max(newest.get(q, 0), first.get(tid, i)) for q in (tuple(q.casefold().split()) for q, a in given.items() if a)}
+    return lambda who, tid, q, a: first.get(tid, len(book)) < newest.get(tuple(q.casefold().split()), 0) or any(
+        by == who or q in given and given[q] == a for by, given in told.get(tid, ()))
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
+    settled = settler(book)
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
         if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
             continue
-        who, tid, given = identity(row), d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
+        who, tid, given = identity(row), d['id'] if isinstance(d.get('id'), str) else None, d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
         questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
         if kind == 'answer.unconfirmed':
@@ -377,10 +380,12 @@ def answers(root, days=7):
                 continue
             asked = ([q for q, a in given.items() if (tid, q, a) not in refused] if given else
                      [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
-        asked = [q for q in asked if not settled(book, who, tid, q, given.get(q))]
-        if not asked and (given or questions):
+            if not asked and (given or questions):
+                continue
+        still = [q for q in asked if not settled(who, tid, q, given.get(q))]
+        if asked and not still:
             continue
-        left.append(f'{ts[:10]} unrecorded, ask again: {asked!s:.100} ({d.get("reason", "pending")!s:.100})')
+        left.append(f'{ts[:10]} unrecorded, ask again: {still or d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

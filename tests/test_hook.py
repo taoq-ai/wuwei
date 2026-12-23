@@ -3840,8 +3840,7 @@ def test_only_native_evidence_for_this_session_counts(root, upgraded, fake):
         assert 'ambiguous pending' not in str(board.compute(root))
 
 
-def test_a_session_with_glob_characters_cannot_collect_an_old_answer(root, upgraded, monkeypatch, tmp_path):
-    monkeypatch.setattr(ws, 'SESSIONS', tmp_path / 'sessions')
+def test_a_session_with_glob_characters_cannot_collect_an_old_answer(root, upgraded):
     with ws.calling(('claude', '*')):
         assert not list(hook._files(root, root / ws.DIR / 'cache', 'answer-{}--*.json'))
 
@@ -3990,6 +3989,46 @@ def test_answer_order_uses_the_first_receipt_of_each_batch(root):
     for payload in (first, second):
         hook.handle(root, 'PostToolUse', payload)
     assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True, False]
+
+
+def test_an_empty_answer_replaces_none(root):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': {REAL_Q: 'No'}}))
+    ws.record(root, 'prompt', {'id': 'later', 'questions': [REAL_Q], 'answers': {REAL_Q: ''}})
+    assert any('ask again' in line for line in ws.answers(root)[1])
+    hook.handle(root, 'PostToolUse', dict(first, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True]
+
+
+@pytest.mark.parametrize('kind', ['answer.pending', 'answer.unconfirmed', 'prompt'])
+@pytest.mark.parametrize('tid', [[], {}, 1, None])
+def test_a_row_with_an_odd_tool_id_loses_no_answer(root, kind, tid):
+    ws.record(root, kind, {'id': tid, 'questions': ['X?'], 'answers': {'X?': 'Yes'}, 'reason': 'odd'})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True]
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
+@pytest.mark.parametrize('tid', [None, '', 'absent'])
+def test_refusals_without_a_tool_id_are_not_one_batch(root, tid):
+    odd = {} if tid == 'absent' else {'id': tid}
+    ws.record(root, 'answer.unconfirmed', {**odd, 'questions': ['X?'], 'reason': 'first'})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    ws.record(root, 'answer.unconfirmed', {**odd, 'questions': [REAL_Q], 'reason': 'second'})
+    assert any('(second)' in line for line in ws.answers(root)[1])
+
+
+def test_a_refusal_without_a_readable_question_keeps_its_reason(root):
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': [42], 'answers': {'X?': 'Yes'}, 'reason': 'invalid'})
+    assert any('[42]' in line and 'invalid' in line for line in ws.answers(root)[1])
+
+
+def test_the_order_check_reads_the_ledger_once(root, monkeypatch):
+    for n in range(40):
+        ws.record(root, 'answer.unconfirmed', {'id': f't{n}', 'questions': [f'Q{n}?'], 'reason': 'r'})
+    calls, real = [], ws.identity
+    monkeypatch.setattr(ws, 'identity', lambda row: calls.append(row) or real(row))
+    assert len([line for line in ws.answers(root)[1] if 'ask again' in line]) == 40 and len(calls) <= 80
 
 
 def test_answer_order_without_a_ledger_receipt(root):
