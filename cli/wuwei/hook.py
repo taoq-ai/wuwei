@@ -696,9 +696,10 @@ def _answers(root, kept):
             name, outcome = goal[1].upper(), {k.upper(): v[0] for k, v in view.goals(root).items()}.get(goal[1].upper(), '')  # the goal answered
             ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := bool(word)), 'question': question, 'answer': answer})
             notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if met else 'open; the plan pass offers it again once its date moves.'))
-        if question.lower().startswith('one-way:') and answer:
-            notes.append("WUWEI: record this one-way decision as an ADR (context, decision, consequences, the owner's answer) through the item's PR, "
-                         "where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
+        if question.strip().lower().startswith(('one-way:', 'trust:', 'infra:')) and answer:
+            notes.append("WUWEI: unless this is cheap to undo or an ADR already compares its options, record the decision as an ADR (context, decision, "
+                         "consequences, the owner's answer) through the item's PR. Name the options compared and keep what was measured apart from what was read. "
+                         "It goes where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
                          'When the answer re-confirms an existing ADR, amend that ADR instead of adding a file.')
     return notes
 REF = re.compile(r'(?:([\w.-]+/[\w.-]+))?#([0-9]+) at ([0-9a-f]{7,40})\b')
