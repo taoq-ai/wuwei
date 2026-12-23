@@ -78,7 +78,9 @@ def test_irreversible_edges_are_denied(root, fake, repo, command):
     assert decision['reason']
 
 
-@pytest.mark.parametrize('prefix', ['A+=', 'A[0]=x', 'A[1]+="x y"', "A='x\ny'", 'A=1 B+="$(echo x)"'])
+@pytest.mark.parametrize('prefix', ['A+=', 'A[0]=x', 'A[1]+="x y"', "A='x\ny'", 'A=1 B+="$(echo x)"', 'A[ 1 ]=x', 'A[1+ 2]+=x', 'A[1;2]=x', 'A[1|2]=x',
+                                    'A[(1)]=x', 'A[1<2]=x', 'A[1 > 2]=x', 'A[1\n]=x', 'A[1 #2]=x', 'A[$(echo 1)]=x', 'A[B[ 1 ]]=x', 'A[ B[1] #2]=x',
+                                    'A=1 B[ 2 ]=x C=3', '! A[ 1 ]=x'])
 @pytest.mark.parametrize('form', ['{}', 'sh -c {}', 'eval {}', 'echo $({})'])
 def test_assignment_prefix_preserves_the_command(root, fake, repo, prefix, form):
     fake.prs['42'] = make_pr()
@@ -86,6 +88,14 @@ def test_assignment_prefix_preserves_the_command(root, fake, repo, prefix, form)
         body = f'{prefix} {command}'
         wrapped = form.format(shlex.quote(body) if form in ('sh -c {}', 'eval {}') else body)
         assert guards.pre_tool(root, bash(wrapped)) == guards.pre_tool(root, bash(command))
+
+
+def test_index_of_an_assignment_hides_no_command_or_target(root):
+    assert guards.pre_tool(root, bash('A[$(git push -f)]=x true'))
+    assert guards.pre_tool(root, bash('tee a[ .wuwei/ledger ]=x'))
+    assert guards.pre_tool(root, bash('echo x > .wuwei/ledger'))
+    assert not guards.pre_tool(root, bash("echo a[1] # don't git push -f"))
+    assert not guards.pre_tool(root, bash('[ -f a ] && git status # git push -f'))
 
 
 @pytest.mark.parametrize('command, decision', [
