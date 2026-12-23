@@ -143,6 +143,10 @@ waived, since the hook ends its gap there.
 
 ## 6. The evidence contract
 
+`wuwei review --shadow` gives an offline opinion on one supplied PR head so
+owners can compare it with their own judgment. It shows every evidence gap
+even on approval. It can neither vote nor merge and changes no gate.
+
 | Evidence | Applies |
 |---|---|
 | One WUWEI footer per item, without a separate item line. The old line alone still links. | every PR |
