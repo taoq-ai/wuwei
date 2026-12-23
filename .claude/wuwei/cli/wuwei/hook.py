@@ -638,7 +638,7 @@ def _verified(kept):
     for q in kept['questions']:
         matches = [p for p in pairs if isinstance(p, dict) and isinstance(t := p.get('question'), str) and texts.get(t) == [q]] if isinstance(pairs, list) else []
         if q in kept.get('repeated', ()):
-            why.append('repeated question id')
+            why.append('repeated question id or unreadable payload')
         elif not (answer := kept['answers'].get(q)):
             why.append('no valid payload answer')
         elif len(matches) != 1:
@@ -650,7 +650,10 @@ def _verified(kept):
     return same, '; '.join(dict.fromkeys(why)) if kept['questions'] else 'no payload question'
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
     if ws.caller()[0] == 'codex':
-        return _verified(kept)
+        try:
+            return _verified(kept)
+        except (KeyError, TypeError, AttributeError):  # an expired or planted entry: claimed and named, so later answers go on
+            return {}, 'unreadable pending answer'
     if (rows := transcript_rows(kept.get('path'), tid := str(kept.get('id') or '\0'))) is None:
         return {}, f'{kept.get("path")} is not a transcript under {ws.PROJECTS}'
     if not any(p.get('id') == tid and p.get('name') == 'AskUserQuestion' for p in parts(rows, 'tool_use')):
@@ -818,19 +821,21 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
                 'description': data.get('task_name') or '', 'prompt': data.get('message') or '', 'effort': data.get('reasoning_effort')}}
     if tool == 'request_user_input':
-        questions = [q for q in data.get('questions') or () if isinstance(q, dict) and isinstance(q.get('question'), str)]
+        given = data.get('questions') if isinstance(data, dict) else None
+        questions = [q for q in given if isinstance(q, dict) and isinstance(q.get('question'), str)] if isinstance(given, list) else []
+        unread = not questions or len(questions) < len(given) or not all(isinstance(q.get('id'), str) for q in questions)  # Codex also reads arrays
         response = payload.get('tool_response')
         if isinstance(response, str):
             with contextlib.suppress(ValueError, RecursionError):
                 response = json.loads(response)
         raw = response.get('answers') if isinstance(response, dict) else None
         ids = [q.get('id') for q in questions]
-        repeated = [q['question'] for q in questions if ids.count(q.get('id')) > 1]
+        repeated = [q['question'] for q in questions if unread or ids.count(q.get('id')) > 1]
         answers = {q['question']: '\n'.join(labels) for q in questions if isinstance(raw, dict) and isinstance(q.get('id'), str)
                    and isinstance(a := raw.get(q['id']), dict) and isinstance(labels := a.get('answers'), list)
                    and all(isinstance(label, str) for label in labels)}
-        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_response': {'answers': answers},
-                'codex_repeated': repeated, 'codex_options': {q['question']: q['options'] for q in questions if isinstance(q.get('options'), list)}}
+        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_input': {'questions': questions}, 'tool_response': {'answers': answers},
+                'codex_unread': unread, 'codex_repeated': repeated, 'codex_options': {q['question']: q['options'] for q in questions if isinstance(q.get('options'), list)}}
     return payload
 def _native_told(path, agent, text, at, canary=''):
     try:
@@ -970,6 +975,8 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
         return role == 'builder' or role.startswith('sentinel-')
     if tool == 'request_user_input_async':
         return guards.async_owner(data)
+    if tool == 'request_user_input':
+        return True
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or guards.shell_tool(tool, data) and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(

@@ -1,5 +1,7 @@
 """Synthetic rollout and PostToolUse shapes from codex-cli 0.179.0."""
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -180,6 +182,47 @@ def test_batch_requires_distinct_question_ids(root, recorded, event):
     else:
         [line] = post(root, payload, rows)['hookSpecificOutput']['additionalContext'].splitlines()
         assert 'repeated' in line and not ws.rows(root, 'prompt')
+
+
+def as_array(q):
+    return [q['id'], q.get('header', ''), q['question'], False, False, []]
+
+
+@pytest.mark.parametrize('event', ['PreToolUse', 'PostToolUse'])
+@pytest.mark.parametrize('spell', [
+    lambda qs: {'questions': [qs[0], as_array(qs[1])]}, lambda qs: {'questions': [as_array(qs[0]), qs[1]]}, lambda qs: [qs], lambda qs: json.dumps({'questions': qs}),
+    lambda qs: {'questions': [qs[0], {**qs[1], 'id': 7}]}, lambda qs: {'questions': [qs[0], {'id': 'b'}]}, lambda qs: {'questions': {'0': qs[0]}}, lambda qs: {'questions': []}, lambda qs: {},
+], ids=['second array', 'first array', 'all array', 'text', 'number id', 'no question', 'object', 'empty', 'nothing'])
+def test_a_batch_wuwei_cannot_read_in_full_is_refused_and_never_recorded(root, recorded, event, spell):
+    payload, rows = recorded
+    first = payload['tool_input']['questions'][0]
+    payload['tool_input'] = spell([first, dict(id=first['id'], header='Docs', question='scope: Include docs?')])
+    if event == 'PreToolUse':
+        decision = hook.handle(root, event, payload)['hookSpecificOutput']
+        assert decision['permissionDecision'] == 'deny' and 'read' in decision['permissionDecisionReason']
+    else:
+        [line] = post(root, payload, rows)['hookSpecificOutput']['additionalContext'].splitlines()
+        assert 'not recorded' in line and not ws.rows(root, 'prompt') and not ws.rows(root, 'hook.error')
+
+
+def test_an_owner_question_stays_shut_when_the_hook_fails(root, recorded, monkeypatch):
+    monkeypatch.setattr(hook, 'codex', lambda *a: 1 / 0)
+    decision = hook.handle(root, 'PreToolUse', recorded[0])['hookSpecificOutput']
+    assert decision['permissionDecision'] == 'deny'
+
+
+@pytest.mark.parametrize('left', ['expired', [1], {}, {'path': 'x', 'id': 'exec-1234', 'questions': ['q'], 'answers': {'q': 5}, 'options': {}}], ids=['expired', 'list', 'empty', 'number'])
+def test_an_unreadable_pending_answer_never_stops_the_next(root, recorded, left):
+    payload, rows = recorded
+    with ws.calling(('codex', 'thread')):
+        name = 'answer-' + ws.delivery_key() + '--old'
+        ws.cache_put(root, name, {**left, 'path': payload['transcript_path'], 'turn': payload['turn_id']} if isinstance(left, dict) and left else left)
+        if left == 'expired':
+            os.utime(ws._cached(root, name), (time.time() - 8 * 86400,) * 2)
+    out = post(root, payload, rows)['hookSpecificOutput']['additionalContext']
+    assert len(ws.rows(root, 'prompt')) == 1 and out.count('not recorded') == 1 and not ws.rows(root, 'hook.error')
+    with ws.calling(('codex', 'thread')):
+        assert not ws._cached(root, name).exists()
 
 
 @pytest.mark.parametrize('prefix', ['', '\u200b', '“', '"', '**', '1. '])

@@ -261,7 +261,7 @@ command is refused when its text names a door program; the fed text still meets 
 infrastructure check.
 
 When a guard raises on a call, the hook refuses the call if it could pass a door: an edit (the tools
-in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command naming a door program
+in `guards.DOORS`, or a Codex `apply_patch`), a Codex question to the owner, any MCP tool, or a Bash command naming a door program
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 

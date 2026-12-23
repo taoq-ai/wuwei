@@ -792,6 +792,8 @@ def pre_tool(root, payload):
     if tool == 'request_user_input_async' and async_owner(data):
         return deny('WUWEI cannot confirm async owner answers. Use wuwei ask and continue approved work.')
     if tool == 'AskUserQuestion':
+        if payload.get('codex_unread'):
+            return deny('WUWEI cannot read every question of this batch. Send an object with a list of questions, each an object with its own text id and question.')
         if payload.get('codex_repeated'):
             return deny('Use distinct question ids. A repeated id cannot confirm an answer.')
         try:
