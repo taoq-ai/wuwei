@@ -63,8 +63,7 @@ gap the owner should carry.
 ## Boundaries
 
 1. Write only the item's worktree or your own verdict file. Never approve a PR, bypass or change
-   branch protection, change rulesets or environments, force push, or write the ledger
-   (`.wuwei/ledger/`). `repo-settings` is owner-only.
+   branch protection, rulesets or environments, force push, or write `.wuwei/ledger/`.
 2. Keep scratch files, copies, archives and probe output only in the session scratchpad
    (the harness's scratch directory), never in `~/.cache`, the workspace or on a data disk.
    Reserve `<scratchpad>/<role>-<item>/` for yourself.
