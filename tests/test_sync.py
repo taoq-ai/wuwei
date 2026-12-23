@@ -1127,32 +1127,14 @@ def test_restore_reports_rewrite(tmp_path):
     assert 'comment' in note
 
 
-def test_unrepresentable_config_keeps_doors_active(remote, tmp_path, monkeypatch, capsys):
-    from wuwei import hook
-    a = workspace(clone(remote, tmp_path / 'a'))
-    data = b'allow = ["repo-\\u0073ettings"]\nday = 2026-01-01'
-    (a / ws.DIR / 'config.toml').write_bytes(data)
-    sync.push(a)
-    b = clone(remote, tmp_path / 'b')
-    monkeypatch.setenv('WUWEI_SYNC', '1')
-    hook_run(monkeypatch, 'SessionStart', b)
-    assert 'config.toml' in capsys.readouterr().err
-    assert not (b / ws.DIR / 'config.toml').exists()
-    assert ws.find(b) == b
-    call = {'tool_name': 'Bash', 'tool_input': {'command': 'gh api -X PUT repos/o/r/branches/main/protection'}}
-    assert hook.handle(b, 'PreToolUse', call)['hookSpecificOutput']['permissionDecision'] == 'deny'
-    sync.push(b)
-    assert sync._git(remote, 'show', 'wuwei/state:config.toml') == data
-    assert ws.RESTORE_FAILED not in sync.files(b)
-    with pytest.raises(ValueError, match='config.toml'):
-        ws.config(b)
-    (a / ws.DIR / 'config.toml').write_bytes(b'allow = ["repo-settings"]')
-    (a / ws.DIR / 'config.failed').write_text('notes')
-    sync.push(a)
-    assert sync.restore(b) == b and ws.config(b)['allow'] == []
-    assert (b / ws.DIR / 'config.failed').read_text() == 'notes'
-    (b / ws.DIR / 'config.toml').unlink()
-    assert ws.find(b) is None
+def test_restore_rewrites_every_toml_value(tmp_path):
+    values = ['2026-01-01', '07:32:00.5', '2026-01-01T07:32:00', '2026-01-01T07:32:00Z', '2026-01-01 07:32:00-03:30',
+              '1.0', '1', '1e300', '-0.0', 'inf', '-inf', 'true', '0xff', '"a\\u007f\\n\\u0001\\"𐐀"', '[[], [{}], {a = [1.5]}]']
+    text = 'allow = ["repo-\\u0073ettings"]\n' + ''.join(f'k{n} = {v}\n' for n, v in enumerate(values)) + '[[t]]\n"a.b" = 1\n[[t]]\n'
+    restored, note = sync._restore_config(tmp_path, text.encode())
+    check_restore(text.encode(), restored, note)
+    assert repr(parsed(restored)) == repr(parsed(text.encode()) | {'allow': []})
+    assert sync._restore_config(tmp_path, b'allow = ["repo-\\u0073ettings"]\nn = nan')[0] == b'"allow" = []\n"n" = nan\n'
 
 
 def test_rewrite_requires_exact_values(tmp_path, monkeypatch):

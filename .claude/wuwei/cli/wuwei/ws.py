@@ -12,7 +12,7 @@ else:
     import fcntl
     import pwd
 
-DIR, RESTORE_FAILED = '.wuwei', '.config.restore.tmp'
+DIR = '.wuwei'
 DEFAULTS = {'repos': [], 'owner_paths': [], 'prioritisation': 'wsjf', 'tracker': 'github', 'telemetry': True, 'models': {}, 'allow': []}
 GENESIS = '0' * 64
 FORMAT = 1  # the ledger and verdict format; a later version still reads rows without 'v'
@@ -31,7 +31,7 @@ def find(start=None):
     """Find the enclosing workspace by config.toml. Linked worktrees defer to the main checkout."""
     path, read = Path(start or os.getcwd()).resolve(), lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''  # never a FIFO
     # a .wuwei/ it cannot search (mode 000) still counts, so the hooks fail closed there
-    real = lambda c: any(os.path.isfile(c / DIR / name) for name in ('config.toml', RESTORE_FAILED)) or os.path.isdir(c / DIR) and not os.access(c / DIR, os.X_OK)  # noqa: E731
+    real = lambda c: os.path.isfile(c / DIR / 'config.toml') or os.path.isdir(c / DIR) and not os.access(c / DIR, os.X_OK)  # noqa: E731
     for candidate in (path, *path.parents):  # one pass, no recursion; with no workspace above the main checkout, the search goes on above the worktree
         with contextlib.suppress(OSError, ValueError):  # only a .git file names a worktree's gitdir; its commondir is the main .git
             gitdir = candidate / (text := read(candidate / '.git')).removeprefix('gitdir:').strip()
@@ -152,8 +152,6 @@ def raw_config(root, text=None):
     if text is not None:  # match read_text's universal newlines before the restore writes the file
         return tomllib.loads(text.replace('\r\n', '\n').replace('\r', '\n'))
     path = Path(root) / DIR / 'config.toml'
-    if not path.is_file() and (path.parent / RESTORE_FAILED).is_file():
-        raise ValueError('restore config.toml before continuing')
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
 def config(root):
     """Read the seven keys from current or 0.34 config tables."""
@@ -183,11 +181,13 @@ def retired(root):
               or key == 'repos' and any(isinstance(r, dict) for r in data.get('repos', []))]
     return sorted(set(data) - set(DEFAULTS)) + sorted(f'{key} (0.34 shape)' for key in shapes)
 
-def _toml(value):  # a bool, string or number is the same in JSON
+def _toml(value):  # a bool, string or whole number is the same in JSON
     if isinstance(value, list):
         return '[' + ', '.join(_toml(item) for item in value) + ']'
     if isinstance(value, dict):
         return '{' + ', '.join(f'{_toml(k)} = {_toml(v)}' for k, v in value.items()) + '}'
+    if isinstance(value, (float, datetime.date, datetime.time)):  # inf, nan and dates have no JSON form
+        return str(value)
     return json.dumps(value, ensure_ascii=False).replace('\x7f', r'\u007f')
 def write_config(root, data):
     atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wuwei import guards, plan, ws
 
-LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary', ws.RESTORE_FAILED)  # per machine, never synced
+LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
@@ -85,7 +85,6 @@ def _restore_config(root, data):
                          re.sub(r"""(#[^\r\n]*)|(["'])repo-settings\2\s*+,?""", r'\1', text))
             if repr(ws.raw_config(root, candidate)) == repr(wanted):  # distinguish true, 1 and 1.0, match NaNs
                 return candidate.encode(), '; left out repo-settings' + (' (rewritten without comments)' if rewrite else '')
-    ws.atomic_write(Path(root) / ws.DIR / ws.RESTORE_FAILED, 'could not restore config.toml', Path(root) / ws.DIR)
     raise ValueError('cannot restore config.toml without changing other settings')
 def pull(root):
     """Bring the state branch into .wuwei/."""
@@ -126,8 +125,6 @@ def pull(root):
                 skipped.add(name)
                 continue
             raise OSError(exc.errno, f'{_show(exc.strerror or str(exc))} at {ws.DIR}/{_show(name)}; a link there is never followed') from exc
-        if name == 'config.toml':
-            (base / ws.RESTORE_FAILED).unlink(missing_ok=True)
         took += [name] * mine
     ws.cache_put(root, 'sync', {**branch, **{name: synced.get(name) for name in kept if name == 'config.toml'}})  # what the branch holds (a kept config: what it held), so push sends what was kept or is new here (#1060)
     note = f'; kept local {_names(sorted(kept, key=lambda n: n != "config.toml"))} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
@@ -187,6 +184,6 @@ def restore(cwd):
             print(f'wuwei sync: {note}'[:300], file=sys.stderr)
         if root or note.startswith('pulled') and (base / 'config.toml').is_file():
             return Path(top)
-    finally:  # keep a failed config restore visible to the doors
-        if not stray and not any((base / name).is_file() for name in ('config.toml', ws.RESTORE_FAILED)):
+    finally:  # a failed read leaves no folder either
+        if not stray and not (base / 'config.toml').is_file():
             shutil.rmtree(base)
