@@ -95,7 +95,7 @@ def test_a_codex_gate_verdict_is_unconfirmed_until_a_codex_transcript_reader_exi
 
 
 def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch):
-    root = tmp_path / "team's workspace"
+    root = tmp_path / ('team workspace' if os.name == 'nt' else "team's workspace")  # Git Bash hands Python a path with a quote untranslated
     root.mkdir()
     plugin = setup.vendor(root) / 'wuwei'
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
