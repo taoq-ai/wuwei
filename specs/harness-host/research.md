@@ -99,12 +99,22 @@ project and in the user's folder, before the start and again during the session.
 | The entry and a `plugin.use` allow for its path | survives both. Another plugin with the same ID replaces it, and other plugins still load |
 | The entry, a deny of every other plugin and the allow | holds against every plugin planted. Other settings and files read at start can still load a project's code |
 | The same, with providers limited and their packages pinned | holds against the settings tried, except a package named on a model. Files read from the start folder still can |
-| The same, with models pinned too, project configuration off, a read-only user configuration folder and a service started from root's own folder | held with everything planted at once, before the start and during the session |
+| The same, with models pinned too, project configuration off, a read-only user configuration folder and a service started from root's own folder | held with that set planted at once, before the start and during the session. A review then found more ways in, below |
 | The last row started from the project folder | off |
+| The four parts of [the plan](plan.md#installation) | held against that set and against each way below that settings or files allow |
 
-Ordinary shell calls worked in the last setup. Not measured: configuration held in
-OpenCode's own database, planted package caches, another `python3` earlier on the
-service's `PATH`, and a managed plugin that fails to load.
+Each of these moved the origin before the plan covered it: a configuration source added
+from inside the session, a model row in OpenCode's own database after a restart, a Python
+anywhere on the service's `PATH` that the user can write, a WUWEI CLI or a service account
+that lets a session rewrite the install, and a package kept in the user's cache.
+
+Ordinary shell calls work with the four parts. They do not stop a session that acts
+against its own account: it moved the origin by taking over the service's address,
+restarting the service without its memory, changing the libraries OpenCode unpacks in its
+temporary folder, and starting a second OpenCode. No OpenCode setting closes these.
+
+Not measured: the service's memory, a managed file its account cannot read, and other
+versions or platforms.
 
 ## A and C
 

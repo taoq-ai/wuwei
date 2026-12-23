@@ -38,7 +38,7 @@ function stub(body) {
   writeFileSync('stub', '#!/bin/sh\ntest "$*" = "hook OpenCode" || exit 1\ncat > request\n'+body,{mode:0o755})
 }
 const answer = r => "echo '"+JSON.stringify(r)+"'"
-for (const body of ['exit 1', 'exit 0', 'sleep 1; '+answer(good), 'echo bad', 'echo "{\"ok\":"',
+for (const body of ['exit 1', 'exit 0', 'trap "" TERM\nwhile :; do :; done', 'sleep 1; '+answer(good), 'echo bad', 'echo "{\"ok\":"',
   answer(good)+'; exit 1', answer(good)+'; head -c 1048577 /dev/zero | tr "\\000" " "',
   ...[{kind:'after'},{ok:false},{ok:1},{text:0},{token:'bad'}].map(x=>answer({...good,...x}))]) {
   stub(body)
@@ -54,6 +54,9 @@ stub(answer({kind:'after',ok:false,text:'unsupported'}))
 await after()
 stub(answer({kind:'after',ok:true,text:''}))
 await after()
+console.warn = () => { throw Error() }
+stub('exit 1')
+await after()  // a console that fails raises nothing either
 console.warn = warn
 assert.deepEqual(warned,['WUWEI audit unavailable'])
 stub('echo diagnostic >&2\n'+answer(good))

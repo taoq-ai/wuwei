@@ -83,26 +83,35 @@ two installs the user has, and the managed file below as static text. Never writ
 | Install | What holds |
 |---|---|
 | The user's folder alone | WUWEI refuses a direct edit of OpenCode's settings and plugins. Git, a script or code that a project loads at start can still switch the forwarder off ([B7](research.md#b7)) |
-| Installed by root, as below | A session could not switch the forwarder off in any case tried ([B8](research.md#b8)) |
+| Installed by root, as below | No settings or files that a session can write switched the forwarder off in any case tried ([B8](research.md#b8)). A session that works against the doors can still replace, restart or bypass the service, because its shell runs as the same account |
 
-The second install needs all four parts. Root owns every file and folder named here.
+The second install needs all four parts. Only root can write any file or folder named here.
 
-1. `/etc/opencode/opencode.json` as below, with the same absolute plugin path twice. The path
-   is a folder that holds the forwarder as `index.js`. Name each provider in use with its
-   settings, and pin its `package` and the `package` of each of its models.
-2. `opencode serve` started by root's service manager from a folder that root owns, never
-   from the project. Clients connect with `--server` and a password.
-3. `OPENCODE_DISABLE_PROJECT_CONFIG=1` in that service. The project's OpenCode skills and
-   `AGENTS.md` then stop loading, so the managed file names the instructions to read.
-4. `XDG_CONFIG_HOME` in that service set to a read-only folder that already holds an
-   empty `opencode` folder.
+1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
+   same absolute plugin path twice. The path is a folder that holds the forwarder as
+   `index.js`. Name each provider in use with its settings, and pin its `package` and
+   the `package` of each of its models. Use only packages built into OpenCode: it loads
+   any other from the user's cache without a check.
+2. `opencode serve` started by root's service manager as an ordinary account, never as
+   root, from a folder that root owns, never from the project. Clients connect with
+   `--server` and a password.
+3. The `opencode` program, the WUWEI CLI that the forwarder names and its Python belong
+   to root. The service's `PATH` holds only folders that root alone can write, because
+   the CLI takes the first `python3.x` it finds in any of them.
+4. In that service, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `XDG_CONFIG_HOME` set to a
+   read-only folder that already holds an empty `opencode` folder, and
+   `OPENCODE_MODELS_PATH` set to a model file that root owns (`{}` when the managed file
+   names every model). The project's OpenCode skills and `AGENTS.md` then stop loading,
+   so the managed file names the instructions to read.
 
 ```json
 {"plugins": ["<managed-plugin-path>"],
  "policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"},
               {"action": "plugin.use", "resource": "<managed-plugin-path>", "effect": "allow"},
               {"action": "provider.use", "resource": "*", "effect": "deny"},
-              {"action": "provider.use", "resource": "<provider>", "effect": "allow"}],
+              {"action": "provider.use", "resource": "<provider>", "effect": "allow"},
+              {"action": "integration.use", "resource": "*", "effect": "deny"},
+              {"action": "integration.use", "resource": "<provider>", "effect": "allow"}],
  "providers": {"<provider>": {"package": "<package>", "models": {"<model>": {"package": "<package>"}}}}}
 ```
 

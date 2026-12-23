@@ -3266,6 +3266,7 @@ def test_opencode_files(root, tool, path):
                                      'cp -r dot/.config ~/', 'mv ~/.config ~/old', 'rm -rf ~/.config/opencode', 'mkdir -p ~/.config/opencode/x',
                                      'cp -r plugins ~/.config/opencode "', 'cd $HOME/.config/opencode && cp -r "$OLDPWD/plugins" .',
                                      'cd ~/.config/opencode/plugins && rm -rf /proc/self/cwd/wuwei.js', 'cd custom/opencode && tee plugins/x.js',
+                                     'cd .opencode/plugins && tee /proc/self/cwd/x.js', 'rm -rf .opencode "', 'rm -rf ~/.conf*',
                                      'cd a b c d e f g h i; cd a b c d e f g h i; cd .opencode; tee x'])
 def test_opencode_shell_config(root, command):
     from test_hook import oc

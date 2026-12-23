@@ -4238,7 +4238,7 @@ def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
         assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)
 
 
-@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item',
+@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item', 'wuwei plan view',
                                      'wuwei watch --shepherd', 'env X=yes wuwei doctor'])
 def test_unavailable_opencode_admission(root, command):
     assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
