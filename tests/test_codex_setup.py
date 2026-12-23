@@ -55,7 +55,7 @@ def check(root, config, missing, folder=None):
                     assert 'not confirmed' in line and 'start Codex' in line and 'review' in line
                     assert '[projects' not in line
                 else:
-                    assert 'docs/site/concepts/codex.md' in line
+                    assert 'https://taoq-ai.github.io/wuwei/concepts/codex/' in line
                     assert str(folder) in line and 'metadata' in line if key == GIT else 'outbound' in line
 
 

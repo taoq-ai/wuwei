@@ -195,7 +195,7 @@ def _diagnostics(root):
         return
     if not _trusted(Path(root)):
         yield 'codex', 'warn', 'Project trust not confirmed. After review, start Codex in this folder and accept the trust prompt'
-    guide = 'See docs/site/concepts/codex.md'
+    guide = 'See https://taoq-ai.github.io/wuwei/concepts/codex/'
     if common := guards._git(root, 'rev-parse', '--git-common-dir'):
         folder = Path(root) / common
         try:
