@@ -403,8 +403,7 @@ def gh_command(root, args, cwd, session, command=''):
     undo = ([a[6:] for a in args if a == '--undo' or a.startswith('--undo=')] or ['no'])[-1] in ('', *('=' + t for t in TRUE))
     if args[:2] == ['pr', 'ready'] and not undo or args[:2] == ['pr', 'edit'] and any(a.startswith('--add-reviewer') for a in args):
         flags = _flags(args[2:], VALUED | PR_VALUED)
-        body = next((v if n in ('b', 'body') else _read(cwd, v) for n, v in reversed(flags) if n in ('b', 'body', 'F', 'body-file')), None)
-        return ready_door(root, *_repo_number(flags, cwd), body=body or None)
+        return ready_door(root, *_repo_number(flags, cwd), rewrites=any(n in ('b', 'body', 'F', 'body-file') for n, _ in flags))
     if args[:1] == ['api'] and len(args) > 1:
         method, endpoint, fields, draft, unread, write = _api(args[1:], cwd, (words := shlex.split(command))[:1] == ['gh'] and all(
             re.fullmatch(r'[\w./=@:-]+', w) for w in words))  # an --input or -F query=@ file is the one gh reads: alone, unwrapped, plain words
@@ -467,7 +466,7 @@ def create_door(root, repo, branch, base, text, act=OPEN, ref=''):
                'passed by --body or a --body-file path WUWEI can read (a literal path, not $VAR)'}] if found and not item_id else []
     return deny(f'{repo} {branch} {act}:\n' + '\n'.join('- ' + g['text'] for g in found)) if found else None
 
-def ready_door(root, repo, number, body=None):  # body: the one this same call submits
+def ready_door(root, repo, number, body=None, rewrites=False):  # body: the one this call submits; rewrites: a shell call replaces it
     """The flip to ready and a reviewer request on a draft wait for the gates at the PR head: the create door on its head."""
     if not repo or number is None:
         return deny(f'name the PR by number or URL (and --repo when outside its checkout): a draft {READY}.')
@@ -479,6 +478,7 @@ def ready_door(root, repo, number, body=None):  # body: the one this same call s
         return None
     ref, body = f'{repo}#{number}', str((pr['body'] if body is None else body) or '')
     holds = [g for g in evidence.gaps(root, repo, number) if g['text'].startswith(('CI ', 'required check', 'evidence unreadable'))]
+    holds += [{'text': 'this call also replaces the PR body: edit the body in its own call first'}] if rewrites else []
     holds += evidence.excepted(root, ref, pr['headRefOid'], evidence.duplicates(body))
     return deny(f'{ref} {READY}, and with green CI at its head (#1221):\n' + '\n'.join('- ' + g['text'] for g in holds)) if holds \
         else create_door(root, repo, pr['headRefName'], pr['baseRefName'], body, READY, ref)

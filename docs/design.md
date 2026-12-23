@@ -282,7 +282,8 @@ CI runs; the flip to ready (`gh pr ready`, a REST POST on `pulls/<n>/ccr/ready_f
 --add-reviewer`, a REST POST on `pulls/<n>/requested_reviewers`, MCP `reviewers` or
 `request_copilot_review`) before the gates pass at the PR head, so review starts at a gated head
 (#1050, #1074), unless the owner accepted the gate gap for that PR at that head (#1168); the same
-flip and reviewer request on a draft until each item appears at most once and CI is green at the PR head, naming each CI gap (`CI
+flip and reviewer request on a draft until each item appears at most once in the body (the one an MCP update
+submits; `gh pr edit` changes the body in its own call first) and CI is green at the PR head, naming each CI gap (`CI
 failing`, `CI running`, `CI not started`, a required check not run) unless the owner accepted that
 exact gap there; a review-triggered status is review evidence, never CI, and a ready PR's reviewer
 request is not read: gates start at push, in parallel with CI, and a red check found after they

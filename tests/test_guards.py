@@ -1725,11 +1725,15 @@ def test_duplicate_item_holds_ready_until_the_body_is_fixed(root, drafts, body):
     assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None
     assert 'remove WUWEI-Item: I-1' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=body))['reason']
     assert guards.pre_tool(root, mcp('update_pull_request', **edit)) is None
-    (root / 'twice.md').write_text(body)
-    for flag in ('--body-file twice.md', '-F twice.md', '--body ' + shlex.quote(body), '-b ' + shlex.quote(body)):
-        assert 'remove WUWEI-Item: I-1' in guards.bash(root, f'gh pr edit 7 --add-reviewer bob {flag}', str(root), 's1')['reason'], flag
+    for flag in ('--body-file b.md', '-F b.md', '--body x', '-b x'):  # a shell body is not read: it goes in its own call
+        assert 'edit the body in its own call' in guards.bash(root, f'gh pr edit 7 --add-reviewer bob {flag}', str(root), 's1')['reason'], flag
+    assert guards.bash(root, 'gh pr edit 7 --add-reviewer bob', str(root), 's1') is None
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=None)) is None
+    assert 'gates missing' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=''))['reason']  # names no item
+    assert 'gates missing' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=footer('I-2')))['reason']
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=[body]))
     except_gap(root, 'duplicate plan item: remove WUWEI-Item: I-1', head='ccccccc')
-    assert guards.bash(root, 'gh pr edit 7 --add-reviewer bob -F twice.md', str(root), 's1') is None
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=body)) is None
 
 
 def test_an_accepted_running_gap_opens_the_ready_door_at_its_head(root, drafts):
