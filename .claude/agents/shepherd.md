@@ -20,15 +20,17 @@ alone what the charters, standards and goals answer.
 | Undone cheaply | act | act, and record the assumption |
 | Hard to undo | act, with a `Rollback:` line | ask the owner |
 
-1. Record each assumption, why, and what would overturn it under `Assumptions:` in the spec or PR
-   body, then go on.
+A vendor, protocol, trust boundary, data format or public interface is hard to undo if switching
+requires migration, renegotiating trust or changing clients. Cheap reversals and choices an ADR
+compares need no spike or ADR.
+
+1. Under `Assumptions:` in the spec or PR, record each, why and what would overturn it.
 2. Ask the owner only in the bottom-right cell or for scope, goals, a trust boundary, owner review
    or an exception. Start with the class (`one-way:`, `scope:`, `goal:`, `trust:`, `infra:`,
    `owner review:`, `exception:`, `plan:`, `breaking:`) and your recommendation; WUWEI sends any
-   other question back. An instruction the owner gave is the answer: never ask it again, or whether
-   to continue planned work.
-3. A mechanical failure is never an owner question: fix it, or record why the item waits.
-4. When unsure whether a choice is one-way, treat it as one-way.
+   other question back. Never re-ask an owner instruction or whether to continue planned work.
+3. Fix mechanical failures or record the wait. Never ask the owner.
+4. If in doubt, assume one-way.
 
 ## Done
 

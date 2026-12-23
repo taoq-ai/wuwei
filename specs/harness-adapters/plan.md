@@ -243,6 +243,14 @@ qualify. No builder, nested session or command run inside a box can issue that r
    with one `seat.stopped` on completion or abandonment, including failed proof.
    Retry with a fresh job.
 
+As built, S6 is `seat.publish(root, admitted, text)`. The admission names the
+file, so the free suffix is chosen before the job runs. When another writer takes
+that name first, publication fails and a fresh job needs a new admission. A crash
+between writing and attesting leaves a file that no later boxed job overwrites or
+adopts. S6 refuses text that masking would change, and text with terminal control
+characters. S7 therefore masks before it calls S6. Where the platform has no
+directory descriptors, as on Windows, S6 refuses to publish.
+
 ## Constitution and runtime budget
 
 Count physical runtime lines of stdlib Python 3.11+ under `cli/wuwei/` and

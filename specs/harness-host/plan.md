@@ -76,17 +76,39 @@ pass, read the charter, goals, standards, plan and board. Use the installed
 charter path from SessionStart. Preserve `AGENTS.md`. The plugin supplies context
 again after compaction, including directions to reread the active skill.
 
-Print that project configuration must be enabled and can switch a plugin off
-([B7](research.md#b7)), how to check for OFF and the
-[GitHub prerequisites](contracts/planner-host.md#decisions). Also print this
-optional administrator advice for `/etc/opencode/opencode.json` as static text.
-Replace both placeholders with the same managed plugin path. Never write there.
-A folder alone is insufficient and load errors remain possible ([B2](research.md#b2)).
+Print how to check for OFF and the
+[GitHub prerequisites](contracts/planner-host.md#decisions). Then print which of these
+two installs the user has, and the managed file below as static text. Never write it.
+
+| Install | What holds |
+|---|---|
+| The user's folder alone | WUWEI refuses a direct edit of OpenCode's settings and plugins. Git, a script or code that a project loads at start can still switch the forwarder off ([B7](research.md#b7)) |
+| Installed by root, as below | A session could not switch the forwarder off in any case tried ([B8](research.md#b8)) |
+
+The second install needs all four parts. Root owns every file and folder named here.
+
+1. `/etc/opencode/opencode.json` as below, with the same absolute plugin path twice. The path
+   is a folder that holds the forwarder as `index.js`. Name each provider in use with its
+   settings, and pin its `package` and the `package` of each of its models.
+2. `opencode serve` started by root's service manager from a folder that root owns, never
+   from the project. Clients connect with `--server` and a password.
+3. `OPENCODE_DISABLE_PROJECT_CONFIG=1` in that service. The project's OpenCode skills and
+   `AGENTS.md` then stop loading, so the managed file names the instructions to read.
+4. `XDG_CONFIG_HOME` in that service set to a read-only folder that already holds an
+   empty `opencode` folder.
 
 ```json
-{"plugins":["<managed-plugin-path>"],
- "policies":[{"action":"plugin.use","resource":"<managed-plugin-path>","effect":"allow"}]}
+{"plugins": ["<managed-plugin-path>"],
+ "policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"},
+              {"action": "plugin.use", "resource": "<managed-plugin-path>", "effect": "allow"},
+              {"action": "provider.use", "resource": "*", "effect": "deny"},
+              {"action": "provider.use", "resource": "<provider>", "effect": "allow"}],
+ "providers": {"<provider>": {"package": "<package>", "models": {"<model>": {"package": "<package>"}}}}}
 ```
+
+The managed file without the other three parts still loads code from some project
+settings. A plugin that fails to load leaves the doors open ([B2](research.md#b2)), so
+check the doctor's hooks line after each start.
 
 ### Forwarder
 

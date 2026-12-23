@@ -519,20 +519,18 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
 OpenCode: the forwarder is one file in the user's own OpenCode folder
-(`~/.config/opencode/plugins/wuwei.js`), outside every working tree, so Git reaches it only when it is told
-to. The hook passes a call made where no workspace is found and judges the rest. The forwarder remembers
-each session and folder it saw judged and refuses their calls once the workspace is gone, until it is
-restored or OpenCode restarts. Under OpenCode the write tools and the shell writers refuse
-`.config/opencode` and the `.config` above it, a project's `.opencode`, and any `opencode.json` or
-`opencode.jsonc`. A call that runs Git is refused when it runs in one of those folders or its text names
-one anywhere once quotes are removed: in an option, a message, a command handed to Git, a variable, a
-command beside it or a wildcard that can match `opencode.json`. A mark inside a bracket or a brace counts as
-any text. Here-documents on standard input are left out. There is no list of verbs, so `git log -- .opencode`,
-`git add opencode.json` and `cat opencode.json && git status` are refused too. A project configuration can still switch a plugin off: a branch,
-stash or patch that carries one applies it at the workspace root without naming it.
-`OPENCODE_DISABLE_PROJECT_CONFIG=1` closes that and also drops the project's skills and `AGENTS.md`.
-Programs outside the writer list, a name held in a variable and a change made outside the session stay
-outside this protection, as they do for `.wuwei` records.
+(`~/.config/opencode/plugins/wuwei.js`), outside every working tree. The hook passes a call made where no
+workspace is found and judges the rest. The forwarder remembers each session and folder it saw judged and
+refuses their calls once the workspace is gone, until it is restored or OpenCode restarts. Under OpenCode the
+write tools and the shell writers refuse `.config/opencode` and the `.config` above it, a project's
+`.opencode`, and any `opencode.json` or `opencode.jsonc`.
+
+That refusal catches a direct edit. Git, a script, or code that a project loads at start can still switch the
+forwarder off, and WUWEI does not search commands for ways to do it. Where that matters, root installs the
+forwarder: a managed `/etc/opencode/opencode.json` that allows this plugin and the named model provider and
+nothing else, and a service that root starts from a folder root owns, with project configuration off and a
+read-only user configuration folder. In that setup a session could not switch it off in any case tried
+([measurements](../specs/harness-host/research.md#b8)). It also drops the project's OpenCode skills and `AGENTS.md`.
 
 ## 12. Deferred
 

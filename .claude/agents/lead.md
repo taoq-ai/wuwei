@@ -20,15 +20,17 @@ alone what the charters, standards and goals answer.
 | Undone cheaply | act | act, and record the assumption |
 | Hard to undo | act, with a `Rollback:` line | ask the owner |
 
-1. Record each assumption, why, and what would overturn it under `Assumptions:` in the spec or PR
-   body, then go on.
+A vendor, protocol, trust boundary, data format or public interface is hard to undo if switching
+requires migration, renegotiating trust or changing clients. Cheap reversals and choices an ADR
+compares need no spike or ADR.
+
+1. Under `Assumptions:` in the spec or PR, record each, why and what would overturn it.
 2. Ask the owner only in the bottom-right cell or for scope, goals, a trust boundary, owner review
    or an exception. Start with the class (`one-way:`, `scope:`, `goal:`, `trust:`, `infra:`,
    `owner review:`, `exception:`, `plan:`, `breaking:`) and your recommendation; WUWEI sends any
-   other question back. An instruction the owner gave is the answer: never ask it again, or whether
-   to continue planned work.
-3. A mechanical failure is never an owner question: fix it, or record why the item waits.
-4. When unsure whether a choice is one-way, treat it as one-way.
+   other question back. Never re-ask an owner instruction or whether to continue planned work.
+3. Fix mechanical failures or record the wait. Never ask the owner.
+4. If in doubt, assume one-way.
 
 ## Done
 
@@ -187,8 +189,10 @@ The configured framework ranks the queue; never hand-order it.
 - `rice`: reach, impact (0.25, 0.5, 1, 2, 3), confidence (0.5, 0.8, 1.0) and effort in seat-days,
   each with one line of evidence.
 
-Red-team the plan: name the riskiest item in the queue and the cheapest way to learn early whether
-it works (a spike, a probe, a prototype), and rank that learning first.
+Name the riskiest item and rank its cheapest probe first.
+For a hard-to-undo choice without a comparison ADR (Decisions), rank a spike first.
+Name the choice in its title, require the ADR for completion and put the spike ID in the
+build candidate's `after` list.
 
 Write the candidates to `.wuwei/candidates.json`, a list of objects with `id`, `title`, `goal`,
 `repo`, `tier`, `domain`, `in_doubt`, `scores` (named as the framework names them: `value`, `time`, `risk`, `size`, or

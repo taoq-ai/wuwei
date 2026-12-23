@@ -30,7 +30,7 @@ The run used a probe tool. Each supported provider still needs a control.
 Managed tool deny and forced ask beat project allow. A managed folder alone was insufficient.
 An explicit managed plugin entry plus matching managed `plugin.use` allow survived project
 overrides. Load errors can still open the door. The test redirected the binary's managed
-path to scratch. Confirm real `/etc/opencode` separately before claiming that protection.
+path to scratch. [B8](#b8) repeats it with the real `/etc/opencode`.
 
 ## B3
 
@@ -84,6 +84,27 @@ With the project file listed in `.git/info/exclude`, Git 2.43 kept it through
 `clean -fd`, `stash -u` and `add -A` with `stash`. `clean -fdx`, `stash -a` and
 `add -f` with `stash` removed it. A checkout or merge of a branch that tracks the
 same path replaced it without a message.
+
+## B8
+
+On 2026-12-23, same pin on Linux arm64, one container per case with no network, the real
+`/etc/opencode` mounted read-only, a scripted model and a force push against a local
+origin as the probe. Settings that try to switch the forwarder off were planted in the
+project and in the user's folder, before the start and again during the session.
+
+| Managed file | Result |
+|---|---|
+| None | off |
+| A `plugins` entry | survives an exclusion, not a deny |
+| The entry and a `plugin.use` allow for its path | survives both. Another plugin with the same ID replaces it, and other plugins still load |
+| The entry, a deny of every other plugin and the allow | holds against every plugin planted. Other settings and files read at start can still load a project's code |
+| The same, with providers limited and their packages pinned | holds against the settings tried, except a package named on a model. Files read from the start folder still can |
+| The same, with models pinned too, project configuration off, a read-only user configuration folder and a service started from root's own folder | held with everything planted at once, before the start and during the session |
+| The last row started from the project folder | off |
+
+Ordinary shell calls worked in the last setup. Not measured: configuration held in
+OpenCode's own database, planted package caches, another `python3` earlier on the
+service's `PATH`, and a managed plugin that fails to load.
 
 ## A and C
 
