@@ -100,6 +100,10 @@ def test_irreversible_edges_are_denied(root, fake, repo, command):
     'A+=[ @; echo ]', 'A[1 #2]=x @\necho ]', '(A[(1]=x @); echo ]', 'echo [; ! A+=x] @',
     'echo [; if A=$(echo 1).2] @; then :; fi', '{ (A=${x:-(} @); }', '{ (A+=${x:-(} @); }', '{ (A[1]=${x:-(} @); }',
     'cat <<E\n$(A+=x @)\nE', "cat <<E\n$(A='x\ny' @)\nE", 'cat <<E\n$(A=$(echo 1).2 @)\nE',
+    '# c \\\nA+=x @', 'echo a # c \\\nA[0]=x @', '# 9\\\nA+=x @', 'echo x \\\\\nA+=x @', "eval '# c \\\nA+=x @'",  # no continued line
+    "cat <<'E'\nfoo \\\nE\nA+=x @", "cat <<'E'\nfoo \\\nE\nA+=x @\nE", "cat <<'B' <<'E'\nx\nE\nB\ny\nE\nA+=x @", "cat <<-'E'\nx\n\tE\nA+=x @", "cat <<'E' \"a\nE\n\"\nx\nE\nA+=x @",
+    "bash <<'E'\nA+=x @\nE", "cat <<'E' | sh\nA+=x @\nE", "cat <<'E' $(echo\nE\n)\nx\nE\nA+=x @", "cat <<<'E'\nA+=x @\nE", "((1 <<'E'))\nA+=x @\nE", 'echo "a \\" b"; A+=x @', 'echo $(true)#b; A+=x @',
+    'A="a\\\nb" @',
     'shopt -s extglob\nA+=x+(a|b)y @', 'shopt -s extglob\nA=@(a|b)x @', 'A+=x @', "A='x\ny' @", 'A[0]=x @',
 ])
 def test_assignment_contexts(root, repo, form):
@@ -139,6 +143,7 @@ def test_an_assignment_in_front_of_a_refused_command_hides_nothing(root, fake, r
     'A="$(echo "\'" x)" g"i"t push -f', "A=$(cat <<'E'\n'\nE\n).2 git push -f\n# don't", 'A=' + '$(echo ' * 70 + ')' * 70 + '.2 git push -f', 'x\0y; A+=x git push -f', 'A+=x\x01 git push -f', 'A=$(echo 1)\\a git push -f',
     "A=$(cat <<'E'\n) don't\nE\n) git push -f\n# don't", "A=$'it\\'s' g\\it push -f\n# don't", 'A["$(echo 1 # c\n)" + 1]=x tee .wuwei/ledger/f', 'bash -c "A=\\`echo 1\\` git push -f"', 'echo "`sh -c \\"A+= git push -f\\"`"',
     'A="$(cat <<E\n)\nE\necho "a;b")" git push -f', 'A="$(echo 1 # )\necho "a;b")" git push -f', 'echo "$(eval "sh -c \\"A+=x g\\\\\\"i\\\\\\"t push -f\\"")"',
+    'echo "$(A=1 eval \'while true; do A+="$(echo 1)" git pu"s"h -f; break; done\'\n)"', 'echo "$(bash -c "{ cat <<<\'E\'\nB[ !a ]+=x gh p\'r\' merge 42 --admin\n}"\n)"',
     'eval "echo \\`A[\\\\\\\\]]+=x g\'i\'t push -f\\`"', 'A+=/git push -f', 'A[1]=/tee .wuwei/ledger/f'])
 def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
@@ -162,7 +167,6 @@ def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, comman
     'A="\\`x=1\\` isn\'t \\"y\\""\n',
     'for i in 1; do A[$i]=x; done; ',
     'A=$(case $x in (a) echo 1;; esac)\n',
-    "python3 - <<'E'\na[0] += 1\nE\n",
 ])
 def test_unread_openings(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git status')) is None
@@ -195,6 +199,11 @@ def test_unread_openings(root, repo, opening):
     'echo $(date)/x a=$(date)/y; ',
     'echo a[1] b+=2; ',
     "# A+=x don't\n",
+    "python3 - <<'E'\na[0] += 1  # it's\nE\n",
+    "cat > f <<-'E' && \\\n  echo ok\nA+=x B\n\tE\n",
+    'wuwei evidence o/r#1; A=1; ',
+    'grep "a\\|b=1" f; A=1; ',
+    'A+=x \\\n  && ',
     '[[ $a == b && c == d ]] && ',
     'python3 -c "a[0] += 1"; ',
     'curl "https://e.test/?a=b&c=d"; ',
@@ -213,7 +222,7 @@ def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
     assert guards.segments('time A+=x eval cd sub; gh version').count((['cd', 'sub'], [])) == 1
 
 
-@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', 'E'])
+@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E'])
 def test_assignments_are_read_in_linear_time(unit):
     for line in ('{} A[1]=x git push -f', 'A="{}" git push -f'):
         assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 250, 4000, unit)
@@ -847,22 +856,11 @@ def test_an_infrastructure_command_in_a_substitution_or_after_a_note_is_asked(ro
 
 
 @pytest.mark.parametrize('command', [
-    "cat <<'EOF' > /tmp/s/brief.md\nPush: `git push origin HEAD`, then gh api repos/o/r/pulls -F draft=true\nEOF",
-    "python3 - <<'EOF'\nimport subprocess\n# gh api is not needed: the issue body names gh api in prose\n"
-    "subprocess.run(['gh', 'issue', 'create', '--body-file', 'b.md'], check=True)\nEOF",
-])
-def test_assignment_text_after_unread_syntax(root, repo, command):
-    control = command.replace('Push:', 'Status:').replace('git push', 'git status').replace('gh api', 'gh version')
-    assert guards.pre_tool(root, bash(control)) is None
-    assert 'Put an assignment' in guards.pre_tool(root, bash(command))['reason']
-
-
-@pytest.mark.parametrize('command', [
     "cat > brief.md <<'EOF'\nrun gh pr view 5 first, then git push origin HEAD\nit's in .wuwei/verdicts/x.md\nEOF",
-    "cat <<'EOF' > /tmp/s/brief.md\nPush: `git push origin HEAD`, then gh api repos/o/r/pulls\nEOF",
+    "cat <<'EOF' > /tmp/s/brief.md\nPush: `git push origin HEAD`, then gh api repos/o/r/pulls -F draft=true\nEOF",
     "mkdir -p /tmp/s\ncat > /tmp/s/b.md <<-EOF\n\tverdicts land in $D/.wuwei/verdicts/\n\tEOF\nls /tmp/s",
     "python3 - <<'EOF'\nimport subprocess\n# gh api is not needed: the issue body names gh api in prose\n"
-    "subprocess.run(['gh', 'issue', 'create', '--body-file', 'b.md'])\nEOF",
+    "subprocess.run(['gh', 'issue', 'create', '--body-file', 'b.md'], check=True)\nEOF",
     "gh issue create --title 'the .wuwei folder note' --body-file a.md\ngh issue create --title 'gh api reads' --body-file b.md",
     'git commit -m "a\nb" && git push origin feature',
     'git add -A\ngit commit -m "fix: x"\ngit push origin i-1-change',

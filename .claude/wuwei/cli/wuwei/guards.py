@@ -160,6 +160,9 @@ EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executa
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
 SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
+def _body_end(dash, delim, text, i):
+    return re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(text, i)
+
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
@@ -181,7 +184,7 @@ def heredocs(command):
         i = m.end()
         if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
             for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
-                end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
+                end = _body_end(dash, delim, command, i)
                 if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
                     lost = True  # WUWEI reads the rest as commands
                     break
@@ -192,22 +195,32 @@ def heredocs(command):
 OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
 SHAPE = re.compile(r'(?<!\w)[A-Za-z_]\w*+(?:\[|\+?=)')
 VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
-TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}-]++|\\[^\n]""")
-DOUBLE = re.compile(rf'[^"\\`$]++|{VAR}|\$\((?!\()|"')
-ALONE = re.compile(r'[ \t]*+(?:\n|;|&&|\|\||\))')
+TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\[^\n]""")
+DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
+ALONE = re.compile(r'(?:[ \t]|\\\n)*+(?:\n|;|&&|\|\||\))')
 DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
 
 def unread_assignment(text):
     """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
-    text, stack, i, start, head, quoted, odd = text.replace('\\\n', '') + '\n', [], 0, None, None, False, False
+    text, stack, docs, i, start, head, quoted, odd, inner = text + '\n', [], [], 0, None, None, False, False, False  # inner: in a $( ) in ".."
     while i < len(text):
         if start is None and text[i] == '#':
             i = text.index('\n', i)
-        if not (m := (DOUBLE if quoted else TOKEN).match(text, i)) or (t := m[0]) == '(' and not quoted and (start is not None or head is not None):
+        if start is None and text.startswith('\\\n', i) and text[i - 1:i] in ' \t\n':  # inside a word or an operator it stops the reader
+            i += 2
+            continue
+        doc = None if quoted or stack else HEREDOC.match(text, i)
+        if doc and (doc[2] or doc[3]):  # a quoted delimiter: its body is plain text
+            docs.append((doc[1], doc[2] or doc[3]))
+        else:
+            doc = None
+        if not (m := doc or (DOUBLE if quoted else TOKEN).match(text, i)) or (t := '<<' if doc else m[0]) == '(' and not quoted and (start is not None or head is not None):
+            break
+        if stack and quoted and '\\' in t or inner and t[0] in "'\"" and head not in DATA:  # segments() may cut such a body short
             break
         if quoted or t[0] not in ' \t\n;&|()<>':
             start, quoted = i if start is None else start, quoted ^ (t == '"')
-            odd |= '\n' in t or t.startswith('\\') or t.startswith('${') and ' ' in t or bool(stack and t[0] in "'\"")
+            odd |= '\n' in t or '\\' in t and (quoted or t[0] == '\\') or t.startswith('${') and ' ' in t or bool(stack and t[0] in "'\"")
         elif start is not None:
             if head not in DATA and (a := SHAPE.match(text, start)):
                 if a[0].endswith('[') or (odd or a[0].endswith('+=')) and not ALONE.match(text, i):
@@ -217,16 +230,23 @@ def unread_assignment(text):
                     break
             start, odd = None, False
         if t == '$(' or not quoted and t == '(':
-            stack.append((start, head, quoted))
-            start, head, quoted, odd = None, None, False, False
+            stack.append((start, head, quoted, inner))
+            start, head, quoted, odd, inner = None, None, False, False, inner or quoted
         elif not quoted and t == ')':
             if not stack:
                 break
-            (start, head, quoted), odd = stack.pop(), True
+            (start, head, quoted, inner), odd = stack.pop(), True
         elif not quoted and (t in CONTROL or t == '\n' or t in REDIRECTS):
             head = (head or '') if t in REDIRECTS else None
         i = m.end()
-    return bool(SHAPE.search(text, next((s for s, *_ in stack if s is not None), i if start is None else start)))
+        if t == '\n' and not quoted:
+            while docs and not stack and (end := _body_end(*docs[0], text, i)):
+                i = end.end()
+                docs.pop(0)
+            if docs:
+                break
+    rest = text[next((s for s, *_ in stack if s is not None), i if start is None else start):]
+    return bool(SHAPE.search(rest) or SHAPE.search(rest.replace('\\\n', '')))
 
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
