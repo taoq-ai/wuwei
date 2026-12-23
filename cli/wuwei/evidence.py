@@ -53,6 +53,28 @@ WAIVE = re.compile(r'\b((?i:deny|denied|refuse[ds]?|ask|allow(ed|s)?|waive[ds]?|
 DECIDE, MCCABE = (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.Assert, ast.BoolOp, ast.comprehension, ast.match_case), 10
 PR_TTL = 900  # ponytail: a CI re-run or a thread resolved without a reply moves no update time; it shows within this window
 
+# Open to additions as new tool, model and vendor names appear.
+CREDIT_NAME = (r'(?:claude|codex|chatgpt|gpt[0-9]*o?|gemini|(?:github )?copilot|copilot-swe-agent|devin-ai-integration|cursor|opencode|aider|windsurf|codeium|'
+               r'deepseek|grok|mistral|qwen|llama|sonnet|opus|haiku|devin|amazon q|kiro|cline|ai|anthropic|openai(?: codex)?|google|microsoft|meta|xai)'
+               r'(?:[ -](?:v?[0-9][0-9.]*[a-z]?|opus|sonnet|haiku|pro|max|mini|flash|code|codex|cli|assist|agent|bot))*(?:\[bot\])?')
+
+def credit(text, signing=False):
+    text = re.sub(r'(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[ \t]*\r?$', '', text)
+    for line in re.finditer(r'(?im)^[ \t]*(?:\U0001f916\ufe0f?[ \t]*)?([\w-]+-by(?=[ \t]*[:=])|(?:generated|created|written|authored) +(?:with|by)\b)[ \t]*[:=]?[ \t]*(.*)', text):
+        if line[1].lower() == 'signed-off-by':
+            if signing:
+                return f'remove the {line[1]} line because only a person signs off.'
+            continue
+        if '-' in line[1]:
+            folded = re.compile(r'(?:\n[ \t]++(?![\w-]+-by[ \t]*[:=]).*)*').match(text, line.end())[0]
+            name, _, address = ' '.join((line[2] + folded).lower().split()).partition('<')
+            tool = re.fullmatch(r'(?:(?:no-?reply|claude)@anthropic|(?:no-?reply|codex|chatgpt)@openai|gemini@google|copilot@github)\.com>?', address or name)
+            if not tool and (address and name.strip() in ('ai', 'claude', 'cline', 'devin', 'gemini', 'kiro', 'opus') or not re.fullmatch(CREDIT_NAME, name.strip())):
+                continue
+        elif not re.match(r'(?i)(?:(?:the|an?)\s+|\U0001f916\ufe0f?\s*)*\[?' + CREDIT_NAME + r'(?=$|[.,!?:;)\]]|\s+(?:https?://|\[|\(|$))', line[2]):
+            continue
+        return f'remove the {line[1]} line that credits AI.'
+
 def gap(text, actionable=True, owner=False):
     kind = 'process' if PROCESS.search(text) else 'duty' if DUTY.search(text) else 'safety'
     return {'text': text, 'actionable': actionable, 'owner': owner, 'kind': kind}
@@ -433,6 +455,17 @@ def check(root, repo, number, listed=None):
         return [gap(f'evidence unreadable: {exc}', False)], None
     return (found if listed else blocking(found)), audit
 
+def duplicates(body):  # each item a PR body names twice, with the line to remove: an old line before a footer
+    links, found = {}, []
+    for m in ITEM.finditer(body):
+        links.setdefault(m[1].lower(), []).append(m)
+    for group in links.values():
+        old = [m for m in group if m[0].startswith('WUWEI-Item')]
+        if len(group) > 1:
+            found.append(gap('duplicate plan item: remove ' + (
+                f'WUWEI-Item: {old[0][1]}' if 0 < len(old) < len(group) else f'all but one link to {group[0][1]}')))
+    return found
+
 def gaps(root, repo, number, listed=None, audit=None):
     """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
     try:
@@ -447,6 +480,9 @@ def gaps(root, repo, number, listed=None, audit=None):
         spent = budget(root, repo, fresh=True) if audit is not None else None
         item_id, raised, gates, why = gates_for(root, repo, pr, () if generated else pr.get('files') or (), item, spent)
         files, body, head = [f['path'] for f in pr.get('files') or ()], pr.get('body') or '', pr['headRefOid']
+        if reason := credit(pr.get('title') or '') or credit(body):
+            found.append(gap('PR credit: ' + reason))
+        found += duplicates(body)
         if (links := [m[0] for m in ITEM.finditer(body)]) and all(m.startswith('WUWEI-Item') for m in links):  # pre-4.x (#1178)
             found.append(gap('PR names its item by the old WUWEI-Item line: end the body with the WUWEI footer'))
         if missing := [s for s in template_sections(root, repo) if s.lower() not in body.lower()]:
