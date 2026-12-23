@@ -72,7 +72,7 @@ def refused(root, record, text):
     (admitted(), candidate() + 'Verdict file: elsewhere\n', 'file directive'),
     (admitted(path='other.md'), candidate(), 'unexpected verdict path'),
     (admitted(suffix='-999'), candidate(), 'unexpected verdict path'),
-    (admitted(suffix='-2'), candidate(), 'path differs'),
+    pytest.param(admitted(suffix='-2'), candidate(), 'path differs', marks=requires_descriptors),
     (admitted(item='..', path=admitted()['path'].replace('I-1', '..')), candidate(item='..'), 'invalid item'),
     (admitted(item='.', path=admitted()['path'].replace('I-1', '.')), candidate(item='.'), 'invalid item'),
     (admitted(), candidate() + 'private', 'unmasked'),
