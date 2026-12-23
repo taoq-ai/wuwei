@@ -148,12 +148,14 @@ def canary(root):  # the workspace canary, or '' when the file is missing or not
 SETTINGS = 'Only the owner can enable this. Add repo-settings to the allow = [...] line in .wuwei/config.toml by hand.'
 def owner_set(text):  # repo-settings counts only when an allow line spells it out, the one form the edit guard has to know (+: a patch's added line)
     return any(re.match(r'[+\s]*allow\s*=.*repo-settings', line) for line in re.split(r'[\r\n]', text))
-def raw_config(root):
+def raw_config(root, text=None):
+    if text is not None:  # match read_text's universal newlines before the restore writes the file
+        return tomllib.loads(text.replace('\r\n', '\n').replace('\r', '\n'))
     path = Path(root) / DIR / 'config.toml'
     return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-def config(root):
+def config(root, *, text=None):
     """Read the seven keys from current or 0.34 config tables."""
-    data = raw_config(root)
+    data = raw_config(root, text)
     out = {**DEFAULTS, **{key: value for key, value in data.items() if key in DEFAULTS}}
     out['repos'] = [r['name'] if isinstance(r, dict) else r for r in out['repos'] if isinstance(r, (str, dict))
                     and (isinstance(r, str) or isinstance(r.get('name'), str))]
@@ -165,7 +167,7 @@ def config(root):
         out['telemetry'] = out['telemetry'].get('mode', 'on') not in ('off', 'false')
     out['models'] = {k: v for k, v in out['models'].items() if isinstance(v, str) and len(v.split()) > 1} if isinstance(out['models'], dict) else {}
     out['allow'] = [name for name in out['allow'] if isinstance(name, str)] if isinstance(out['allow'], list) else []
-    if 'repo-settings' in out['allow'] and not owner_set((Path(root) / DIR / 'config.toml').read_text(encoding='utf-8')):
+    if 'repo-settings' in out['allow'] and not owner_set(text if text is not None else (Path(root) / DIR / 'config.toml').read_text(encoding='utf-8')):
         out['allow'] = [name for name in out['allow'] if name != 'repo-settings']
     merge = data.get('merge') if isinstance(data.get('merge'), dict) else {}
     if not data.get('owner_paths'):

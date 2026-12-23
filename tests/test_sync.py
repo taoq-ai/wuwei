@@ -960,11 +960,73 @@ def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
     assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
 
 
-def test_settings_sync_preserves_config(remote, tmp_path):
+@pytest.mark.parametrize('mode', ['WUWEI_SYNC', 'CLAUDE_CODE_REMOTE'])
+@pytest.mark.parametrize('entries, expected', [
+    ('"repo-settings"', []),
+    ("'repo-settings', 'auto-approve'", ['auto-approve']),
+    ('"a", "repo-settings", "b"', ['a', 'b']),
+    ('"a", "repo-settings"', ['a']),
+    ('"""repo-settings""", "a", "repo-settings",', ['a']),
+    ('"""\r\nrepo-settings""", "a"', ['a']),
+    ('"repo-settings" # keep this\r\n, "a"', ['a']),
+    (r'"repo-\u0073ettings", "a"', ['a']),
+    ('"repo-settings-extra", "a"', ['repo-settings-extra', 'a']),
+])
+def test_session_start_restores_only_shared_settings(remote, tmp_path, monkeypatch, capsys, mode, entries, expected):
     a = workspace(clone(remote, tmp_path / 'a'))
-    config = 'allow = ["repo-settings"]\n[merge]\nowner_paths = ["docs/𐐀/*"]\nnever_auto_paths = ["ops/*"]\n'
-    (a / ws.DIR / 'config.toml').write_text(config, encoding='utf-8')
-    assert sync.push(a).startswith('pushed')
+    before = b'# allow = ["repo-settings"]\r\nlabel = \'\'\'\r\nallow = ["repo-settings"]\r\n\'\'\'\r\n'
+    after = '] # keep "repo-settings"\r\n[merge]\r\nowner_paths = ["docs/𐐀/*"]\r\nnever_auto_paths = ["ops/*"]\r\n'.encode()
+    data = before + f'allow = [{entries}'.encode() + after
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1' if mode == 'WUWEI_SYNC' else '0')
+    monkeypatch.setenv('CLAUDE_CODE_REMOTE', 'true' if mode == 'CLAUDE_CODE_REMOTE' else 'false')
+    writes, write = [], ws.atomic_write
+
+    def record(path, data, *args):
+        if path == b / ws.DIR / 'config.toml':
+            writes.append(data)
+        return write(path, data, *args)
+
+    monkeypatch.setattr(ws, 'atomic_write', record)
+    assert hook_run(monkeypatch, 'SessionStart', b) == 0
+    restored = (b / ws.DIR / 'config.toml').read_bytes()
+    assert writes == [restored]
+    assert ws.config(b)['allow'] == ws.raw_config(b)['allow'] == expected
+    assert restored.startswith(before) and restored.endswith(after)
+    if '# keep this' in entries:
+        assert b'# keep this\r\n' in restored
+    changed = 'repo-settings' in ws.config(a)['allow']
+    assert capsys.readouterr().err.count('left out repo-settings') == int(changed)
+    if not changed:
+        assert restored == data
+
+
+@pytest.mark.parametrize('entry', ['repo-settings', 'auto-approve'])
+@pytest.mark.parametrize('newline', [b'\n', b'\r'])
+def test_restored_config_settles_and_local_choice_stays(remote, tmp_path, entry, newline):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'config.toml').write_bytes(b'telemetry = false' + newline + f'allow = ["{entry}"]'.encode() + newline)
+    sync.push(a)
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b
-    assert (b / ws.DIR / 'config.toml').read_text(encoding='utf-8') == config
+    sync.push(b)
+    expected = b'telemetry = false' + newline + (b'allow = []' if entry == 'repo-settings' else b'allow = ["auto-approve"]') + newline
+    assert sync._git(remote, 'show', 'wuwei/state:config.toml') == (b / ws.DIR / 'config.toml').read_bytes() == expected
+    for _ in range(2):
+        assert ';' not in sync.pull(b)
+        assert sync.push(b) == 'state already pushed'
+        sync.pull(a)
+        sync.push(a)
+        assert ws.config(a)['allow'] == [entry]
+
+
+@pytest.mark.parametrize('data', [b'', b'allow = ["repo-settings"\n', b'allow = []\nallow = ["repo-settings"]\n'])
+def test_restore_preserves_empty_or_invalid_config(remote, tmp_path, data):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b
+    assert (b / ws.DIR / 'config.toml').read_bytes() == data

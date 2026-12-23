@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile
+import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -71,6 +71,22 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
+def _restore_config(root, data):
+    try:
+        text = data.decode()
+        if 'repo-settings' not in (allow := ws.config(root, text=text)['allow']):
+            return data
+    except (ValueError, TypeError):  # leave unreadable configs for the usual diagnostic
+        return data
+    count = allow.count('repo-settings')
+    item = r"""(?=((["']{3}|["'])(?:[\r\n]*repo-settings|[^"'\\]*\\[^"']*)\2))"""
+    for match in reversed(list(re.finditer(item, text))):
+        tail = re.sub(r'^((?:\s++|#[^\r\n]*)*),', r'\1', text[match.end(1):])
+        candidate = text[:match.start()] + tail
+        with contextlib.suppress(ValueError):  # a comment or another string can look like the list
+            if ws.raw_config(root, candidate).get('allow', []).count('repo-settings') == count - 1:
+                text, count = candidate, count - 1
+    return text.encode() if 'repo-settings' not in ws.config(root, text=text)['allow'] else b''
 def pull(root):
     """Bring the state branch into .wuwei/."""
     state = ws.state_branch()
@@ -81,6 +97,7 @@ def pull(root):
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch, skipped = files(root), [], [], {}, set()
     base = Path(root) / ws.DIR
+    omitted = ''
     for name, blob in _tree(top, commit):
         if not blob or not _plain(name) or name not in here and not name.endswith('.tmp') and os.path.lexists(base / name):
             old = next((n for n in here if n.lower() == name), None) if blob and name in OWNER else None
@@ -100,6 +117,8 @@ def pull(root):
         if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
+        if name == 'config.toml' and (clean := _restore_config(root, data)) != data:
+            data, omitted = clean, '; left out repo-settings'
         try:  # no link a seat planted is followed: the pull stops there and names the file
             ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
@@ -113,7 +132,7 @@ def pull(root):
     note = f'; kept local {_names(sorted(kept, key=lambda n: n != "config.toml"))} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {_names(took)} (an owner file changed on the branch wins)' if took else ''
     note += f'; skipped {_names(sorted(skipped))}' if skipped else ''
-    return f'pulled {state} at {commit[:7]}{note}'
+    return f'pulled {state} at {commit[:7]}{omitted}{note}'
 
 def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
