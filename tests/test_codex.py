@@ -99,7 +99,7 @@ def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch)
     root.mkdir()
     plugin = setup.vendor(root) / 'wuwei'
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
-    for release in ('old', 'new' if os.name == 'nt' else 'new "build"\\𐐀'):
+    for release in ('old', 'new' if os.name == 'nt' else 'new\u3000\xa0\u200c\x01 "build"\\𐐀'):
         plugin = plugin.rename(root / release)
         monkeypatch.setattr(ws, 'PLUGIN', plugin)
         setup.init(root, codex=True)
@@ -114,7 +114,7 @@ def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch)
             assert 'apply_patch' in instructions
 
 
-@pytest.mark.parametrize('folder', ['a\x7fb', 'a\x01b', 'a\nb', 'a\udcffb'])
+@pytest.mark.parametrize('folder', ['a\x7fb', 'a\udcffb'])
 def test_codex_roles_stay_readable_for_a_folder_name_toml_cannot_hold(monkeypatch, folder):
     monkeypatch.setattr(agents, 'charter', lambda plugin, role: 'the charter\n')
     role = agents.render_codex(Path('/opt') / folder, 'builder').encode().decode()

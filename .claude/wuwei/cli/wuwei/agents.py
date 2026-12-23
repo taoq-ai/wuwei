@@ -1,6 +1,7 @@
 """The role agents, generated from the charters: the charters are the one source."""
 
 import json
+import re
 import shlex
 from pathlib import Path
 
@@ -38,8 +39,10 @@ def codex_setting(role, models=None, tier='standard'):
 
 def render_codex(plugin, role, models=None, tier='standard'):
     """Native defaults at standard unless a caller knows the item's tier."""
-    path = (Path(plugin) / 'bin' / 'wuwei').as_posix()  # TOML cannot hold every byte of a folder name
-    body = (f"WUWEI command: {shlex.quote(path if path.isprintable() else 'wuwei')}\n"
+    path = (Path(plugin) / 'bin' / 'wuwei').as_posix()
+    if re.search('[\x7f\ud800-\udfff]', path):  # json leaves these as they are, and TOML cannot hold them
+        path = 'wuwei'
+    body = (f"WUWEI command: {shlex.quote(path)}\n"
             "Use that command for wuwei in sh. If it moves, rerun wuwei init --codex from the new release.\n"
             "On Codex use exec_command for Bash, apply_patch for Write and Edit, spawn_agent for Agent, "
             "request_user_input for AskUserQuestion and send_message for SendMessage.\n\n" + charter(plugin, role))
