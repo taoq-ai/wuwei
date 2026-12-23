@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -586,5 +587,5 @@ def test_native_charter_bytes():
         native = (ws.PLUGIN / 'agents' / f'{role}.md').read_bytes()
         assert agents.render(ws.PLUGIN, role, tools).encode() == native
         body = native.split(b'-->\n\n', 1)[1]
-        assert agents.render_codex(ws.PLUGIN, role).encode().endswith(b"developer_instructions = '''\n" + body + b"'''\n")
+        assert tomllib.loads(agents.render_codex(ws.PLUGIN, role))['developer_instructions'].encode().endswith(body)
         assert agents.charter(ws.PLUGIN, role).encode() == body
