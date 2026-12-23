@@ -83,15 +83,17 @@ two installs the user has, and the managed file below as static text. Never writ
 | Install | What holds |
 |---|---|
 | The user's folder alone | WUWEI refuses a direct edit of OpenCode's settings and plugins. Git, a script or code that a project loads at start can still switch the forwarder off ([B7](research.md#b7)) |
-| Installed by root, as below | No settings or files that a session can write switched the forwarder off in any case tried ([B8](research.md#b8)). A session that works against the doors can still replace, restart or bypass the service, because its shell runs as the same account |
+| Installed by root, as below | The settings and files planted in the project and the user's folder did not switch the forwarder off ([B8](research.md#b8)). A session that works against the doors still can: it can write OpenCode's own database, or replace, restart or bypass the service, because its shell runs as the same account |
 
 The second install needs all four parts. Only root can write any file or folder named here.
 
 1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
    same absolute plugin path twice. The path is a folder that holds the forwarder as
    `index.js`. Name each provider in use with its settings, and pin its `package` and
-   the `package` of each of its models. Use only packages built into OpenCode: it loads
-   any other from the user's cache without a check.
+   the `package` of each of its models. Use only packages built into OpenCode, such as
+   `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache
+   without a check. OpenCode's own provider (`opencode`) cannot be used here, because
+   its account names the server it takes settings from.
 2. `opencode serve` started by root's service manager as an ordinary account, never as
    root, from a folder that root owns, never from the project. Clients connect with
    `--server` and a password.
@@ -103,6 +105,10 @@ The second install needs all four parts. Only root can write any file or folder 
    `OPENCODE_MODELS_PATH` set to a model file that root owns (`{}` when the managed file
    names every model). The project's OpenCode skills and `AGENTS.md` then stop loading,
    so the managed file names the instructions to read.
+
+`OPENCODE_DB=:memory:` in the service also closes the database, and OpenCode then loses
+its session history at each restart. It is left out for that reason
+([ADR 0003](../../docs/adr/0003-opencode-guards-against-mistakes.md)).
 
 ```json
 {"plugins": ["<managed-plugin-path>"],

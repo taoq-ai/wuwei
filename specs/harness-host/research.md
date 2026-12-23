@@ -101,17 +101,28 @@ project and in the user's folder, before the start and again during the session.
 | The same, with providers limited and their packages pinned | holds against the settings tried, except a package named on a model. Files read from the start folder still can |
 | The same, with models pinned too, project configuration off, a read-only user configuration folder and a service started from root's own folder | held with that set planted at once, before the start and during the session. A review then found more ways in, below |
 | The last row started from the project folder | off |
-| The four parts of [the plan](plan.md#installation) | held against that set and against each way below that settings or files allow |
+| The four parts of [the plan](plan.md#installation) | held against that set and the five ways named next, planted together. Not against OpenCode's own database and provider account, below |
 
 Each of these moved the origin before the plan covered it: a configuration source added
-from inside the session, a model row in OpenCode's own database after a restart, a Python
+from inside the session, a model catalogue row in OpenCode's own database after a restart, a Python
 anywhere on the service's `PATH` that the user can write, a WUWEI CLI or a service account
 that lets a session rewrite the install, and a package kept in the user's cache.
 
+Two more moved it with the four parts in place, with and without a restart. A script wrote
+other rows into OpenCode's own database, so that the allowed provider took a cached remote
+configuration. With `OPENCODE_DB=:memory:` those rows and every way above, planted
+together, were refused through four pushes and a restart. The other needs OpenCode's own
+provider (`opencode`): its account names the server it takes settings from, also with the
+database in memory. The plan rules that provider out.
+
 Ordinary shell calls work with the four parts. They do not stop a session that acts
 against its own account: it moved the origin by taking over the service's address,
-restarting the service without its memory, changing the libraries OpenCode unpacks in its
-temporary folder, and starting a second OpenCode. No OpenCode setting closes these.
+removing the workspace marker and restarting the service, changing the libraries OpenCode
+unpacks in its temporary folder, and starting a second OpenCode. No OpenCode setting
+closes these.
+
+A provider that is signed in by account is locked out by the allow line, because its
+policy name then carries the account's ID. OpenCode answers that no model is available.
 
 Not measured: the service's memory, a managed file its account cannot read, and other
 versions or platforms.

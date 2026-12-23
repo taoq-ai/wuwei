@@ -528,11 +528,12 @@ write tools and the shell writers refuse `.config/opencode` and the `.config` ab
 That refusal catches a direct edit. Git, a script, or code that a project loads at start can still switch the
 forwarder off, and WUWEI does not search commands for ways to do it. Where that matters, root installs the
 forwarder, with a managed settings file and a service whose programs, start folder and settings only root can
-change ([the four parts](../specs/harness-host/plan.md#installation)). There, no settings or files that a session
-can write switched the forwarder off in any case tried ([measurements](../specs/harness-host/research.md#b8)).
+change ([the four parts](../specs/harness-host/plan.md#installation)). There, the settings and files planted in the
+project and the user's folder did not switch it off ([measurements](../specs/harness-host/research.md#b8)).
 The root install does not contain a hostile session. The session's shell runs as the service's own account, so it
-can still replace, restart or bypass that service, for example by starting a second OpenCode. Containing that
-needs a separate account or machine. The root install also drops the project's OpenCode skills and `AGENTS.md`.
+can still write OpenCode's own database, or replace, restart or bypass that service, for example by starting a
+second OpenCode. Containing that needs a separate account or machine
+([ADR 0003](adr/0003-opencode-guards-against-mistakes.md)). The root install also drops the project's OpenCode skills and `AGENTS.md`.
 
 ## 12. Deferred
 
