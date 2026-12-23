@@ -363,19 +363,27 @@ def rows(root, kind, day=None):
 def _batch(tid):  # rows whose tool ID is missing, blank or not text belong to no batch
     return tid if isinstance(tid, str) and tid.strip() else None
 def settler(book):
-    """Read the ledger once; the result says whether an answer is recorded, or a newer one is. A batch dates from its first
-    receipt, or from its prompt. Rows without a tool ID have no date, and an empty answer replaces none."""
+    """Read the ledger once; the result says whether an answer is recorded, or a newer one is. A question of a batch dates from the
+    batch's first receipt that holds it or holds none, or from its prompt: two hosts may give unrelated questions one tool ID. Rows
+    without a tool ID have no date, and an empty answer replaces none."""
     first, newest, told = {}, {}, {}
+    def key(q):
+        return tuple(q.casefold().split())
+    def date(tid, q, other):
+        return min(first.get((tid, q), other), first.get((tid, None), other))
     for i, row in enumerate(book):
         kind, d = row.get('kind'), row.get('data') or {}
         tid = _batch(kind == 'prompt' and d.get('url') or d.get('id'))
+        said = d['answers'] if isinstance(d.get('answers'), dict) else {}
         if kind in ('answer.pending', 'answer.unconfirmed') and tid:
-            first.setdefault(tid, i)
+            asked = d['questions'] if isinstance(d.get('questions'), list) else []
+            for q in {key(q) for q in (*asked, *said) if isinstance(q, str)} or {None}:
+                first.setdefault((tid, q), i)
         elif kind == 'prompt':
-            given = {q: a for q, a in (d['answers'] if isinstance(d.get('answers'), dict) else {}).items() if str(a)}  # as a ruling reads it
+            given = {q: a for q, a in said.items() if str(a)}  # as a ruling reads it
             told.setdefault(tid, []).append((identity(row), given))
-            newest |= {q: max(newest.get(q, 0), first.get(tid, i)) for q in (tuple(q.casefold().split()) for q in given)}
-    return lambda who, tid, q, a: first.get(tid, len(book)) < newest.get(tuple(q.casefold().split()), 0) or any(
+            newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
+    return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""

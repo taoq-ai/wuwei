@@ -3982,6 +3982,30 @@ def test_answer_order_across_github(root, kind):
     assert not any('ask again' in line for line in ws.answers(root)[1])
 
 
+@pytest.mark.parametrize('receipt', [{'questions': ['Colour?']}, {'questions': [], 'answers': {'Colour?': 'Blue'}}])
+def test_answer_order_with_one_tool_id_for_two_questions(root, receipt):
+    """Two hosts gave an unrelated question and the owner review the same tool ID: its receipt dates only its own question."""
+    old, new = answered(root, [REAL_Q], {REAL_Q: 'Yes'}), answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later')
+    ws.record(root, 'answer.pending', {'id': new['tool_use_id'], **receipt})
+    ws.record(root, 'answer.unconfirmed', {'id': old['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    hook.handle(root, 'PostToolUse', new)  # the correction is newer than the refused batch
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    hook.handle(root, 'PostToolUse', dict(old, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
+@pytest.mark.parametrize('receipt', [{}, {'questions': 'x', 'answers': 'y'}, {'questions': [1]}])
+@pytest.mark.parametrize('again', [False, True])
+def test_a_receipt_that_names_no_question_dates_its_whole_batch(root, receipt, again):
+    old = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    ws.record(root, 'answer.pending', {'id': old['tool_use_id'], **receipt})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later'))
+    if again:  # a later receipt that names the question makes the batch no newer
+        ws.record(root, 'answer.unconfirmed', {'id': old['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    hook.handle(root, 'PostToolUse', old)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
 def test_answer_order_uses_the_first_receipt_of_each_batch(root):
     first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
     second = answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later')
