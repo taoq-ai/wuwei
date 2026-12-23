@@ -1,0 +1,12 @@
+{
+  "image": "localhost/wuwei-box@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+  "models": {
+    "box/z-ai/glm-5.3#high": ["z-ai/glm-5.3", "high"],
+    "box/moonshotai/kimi-k3.1-pro#high": ["moonshotai/kimi-k3.1-pro", "high"]
+  },
+  "policy": {
+    "provider": {"only": ["fireworks"], "allow_fallbacks": false, "zdr": true, "data_collection": "deny"},
+    "plugins": [{"id": "web", "enabled": false}]
+  }
+}

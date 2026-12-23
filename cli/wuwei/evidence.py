@@ -455,6 +455,17 @@ def check(root, repo, number, listed=None):
         return [gap(f'evidence unreadable: {exc}', False)], None
     return (found if listed else blocking(found)), audit
 
+def duplicates(body):  # each item a PR body names twice, with the line to remove: an old line before a footer
+    links, found = {}, []
+    for m in ITEM.finditer(body):
+        links.setdefault(m[1].lower(), []).append(m)
+    for group in links.values():
+        old = [m for m in group if m[0].startswith('WUWEI-Item')]
+        if len(group) > 1:
+            found.append(gap('duplicate plan item: remove ' + (
+                f'WUWEI-Item: {old[0][1]}' if 0 < len(old) < len(group) else f'all but one link to {group[0][1]}')))
+    return found
+
 def gaps(root, repo, number, listed=None, audit=None):
     """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
     try:
@@ -471,6 +482,7 @@ def gaps(root, repo, number, listed=None, audit=None):
         files, body, head = [f['path'] for f in pr.get('files') or ()], pr.get('body') or '', pr['headRefOid']
         if reason := credit(pr.get('title') or '') or credit(body):
             found.append(gap('PR credit: ' + reason))
+        found += duplicates(body)
         if (links := [m[0] for m in ITEM.finditer(body)]) and all(m.startswith('WUWEI-Item') for m in links):  # pre-4.x (#1178)
             found.append(gap('PR names its item by the old WUWEI-Item line: end the body with the WUWEI footer'))
         if missing := [s for s in template_sections(root, repo) if s.lower() not in body.lower()]:

@@ -10,7 +10,8 @@ head or did not.
 
 | Evidence | Applies | Kind | Why |
 | --- | --- | --- | --- |
-| The WUWEI footer naming the item | every PR | process | work outside the plan is visible, and the audit can trace each change to a goal |
+| A WUWEI footer linking the PR to its item | every PR | process | work outside the plan is visible, and the audit can trace each change to a goal |
+| Each item named at most once | every PR | safety | Keep one footer per item. Remove the old `WUWEI-Item` line or the extra footer. |
 | The repository's PR template sections | when the repo has a template | process | the repository's own process comes first |
 | A test in the diff, or `No test: <reason>` | code changes | safety | test first is the cheapest defect filter there is |
 | Under about 400 changed lines, or `Size: <reason>` | every PR, generated files aside | process | small batches fail less and are reviewed better |
@@ -180,8 +181,9 @@ review for nothing, so a fix of a documented rule ships as a patch, with release
 
 The gates run before review: the PR opens as a draft, the gates read its head while CI runs, and
 `gh pr ready` and reviewer requests are refused until the gates pass at its head, so reviewers and
-the merge only ever see gated code. They also wait for green CI at the head, naming what holds it
-(a review-triggered status is review evidence, not CI); a red check found after the gates pass goes back to the builder, and its fix is a new head.
+the merge only ever see gated code. Both actions also wait for green CI at the head and a PR body
+that names each item at most once.
+A review-triggered status counts as review evidence. A red check found after the gates pass goes back to the builder, and its fix is a new head.
 
 The tier is a ceiling and the diff decides what runs under it:
 
@@ -288,7 +290,7 @@ Duties show on the board and in the Stop reminder, like safety gaps.
 
 ## Safety and process
 
-Only **safety** gaps hold a merge and reach the team while it works: a test, the gates at the head,
+Only **safety** gaps hold a merge and reach the team while it works: no repeated plan item, a test, the gates at the head,
 green CI, answered threads, owner review, a breaking change's announcement and confirmation, the
 spec engine's steps at `full`, and evidence that can be read. Everything else is
 **process fit**: the plan link, the PR template, small batches, the `Rollback:` line, the spec

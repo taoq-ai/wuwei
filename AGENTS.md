@@ -14,8 +14,8 @@ Instructions for coding agents working in this repository.
   `bin/wuwei agents build`; a test fails when they drift.
 - Keep it simple: reuse what exists, no speculative abstractions, shortest working diff.
 - No emojis and no em dashes in anything you write.
-- Every PR body ends with the WUWEI footer in `charters/_pr.md`, naming the issue number as its
-  item. The older `WUWEI-Item: <issue number>` line still links, as a process-fit line.
+- Every PR body ends with one WUWEI footer in `charters/_pr.md`, naming the issue number as its
+  item. Omit the old `WUWEI-Item` line.
 - Use the repository's configured human or bot identity. No commit, PR, issue or comment credits an AI tool, model or vendor, even by harness default, and only a person signs off. The person who merges reviews the code,
   checks the licence and answers for the change.
 

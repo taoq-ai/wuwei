@@ -120,7 +120,7 @@ again. Remove `auto-merge` to turn unattended merges off.
 
 | Line | When |
 | --- | --- |
-| `` <sub>[WUWEI <version>](https://taoq-ai.github.io/wuwei/) · Item `<id>` · <title> · Goal <G-n> · Tier <tier></sub> `` | always, last line; the older `WUWEI-Item: <id>` still links, with a process-fit line naming the footer |
+| `` <sub>[WUWEI <version>](https://taoq-ai.github.io/wuwei/) · Item `<id>` · <title> · Goal <G-n> · Tier <tier></sub> `` | End with one footer per item. Omit the old `WUWEI-Item: <id>` line. It still links on its own. |
 | `No test: <reason>` | a change no test can hold |
 | `Size: <reason>` | over about 400 changed lines |
 | `Rollback: <how to undo>` | full tier, or `owner_paths` touched |
