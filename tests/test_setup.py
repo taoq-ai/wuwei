@@ -10,6 +10,12 @@ from wuwei import agents, setup, ws
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
+def test_pre_tool_use_receives_every_tool(tmp_path):
+    for path in (PLUGIN / 'hooks/hooks.json', PLUGIN / '.claude/settings.json', setup.merge_settings(tmp_path, cloud=True)):
+        entries = json.loads(path.read_text(encoding='utf-8'))['hooks']['PreToolUse']
+        assert any('matcher' not in entry and any('wuwei hook PreToolUse' in h['command'] for h in entry['hooks']) for entry in entries)
+
+
 def test_init_creates_the_workspace_and_merges_harness_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: 'acme/app')
     settings = tmp_path / '.claude' / 'settings.json'
@@ -121,7 +127,7 @@ def test_the_runtime_holds_its_size_budget():
     forwarders = list((PLUGIN / 'hooks').rglob('*.js'))
     assert len(forwarders) <= 1
     lines = sum(len(path.read_text().splitlines()) for path in [*(PLUGIN / 'cli' / 'wuwei').glob('*.py'), *forwarders])
-    assert lines <= 5200, f'{lines} runtime lines: the constitution budget is 5200'
+    assert lines <= 5600, f'{lines} runtime lines: the constitution budget is 5600'
 
 
 def test_the_runtime_reads_numbers_in_ascii_digits_only():

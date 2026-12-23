@@ -24,8 +24,8 @@
 4. No stage 2 tasks exist. `test_no_code_without_confinement` covers refusal
    before brief delivery. The host command and sibling join are release dependencies.
 5. The [combined estimate](plan.md#constitution-and-runtime-budget) is 5,038
-   plus a reserve of 66, within the combined cap of 5,200 lines the owner approved
-   on 2026-12-22.
+   plus a reserve of 66 before the build. The recount of 2026-12-23 is 5,441, within the
+   combined cap of 5,600 lines the owner approved that day.
 6. `test_opencode_full_item` requires a confirmed merge after a real build and
    all four gates in OpenCode. A docs-only item would miss the execution proof.
 

@@ -871,7 +871,7 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
         role = seat_role(data) if tool in ('Agent', 'Task') else str(data.get('agent_type')).rsplit(':', 1)[-1]
         return role == 'builder' or role.startswith('sentinel-')
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
-    return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or tool == 'Bash' and (any(all(re.search(
+    return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or guards.shell_tool(tool, data) and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(
         network, command, re.I))  # a seat's config and plan words too
 

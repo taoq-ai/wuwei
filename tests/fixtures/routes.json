@@ -1,5 +1,6 @@
 {
   "about": "Every gh and git command the charters, skills and docs tell a seat to run, and the gh api commands seats ran in this workspace on 2026-10-16, each with the verdict main gives it: pass, or the door it reaches (merge, create, push, refusal). tests/test_guards.py reads each route through guards.pre_tool with the code host stubbed: repository o/r, branch i-1-change, PR 5 with a safety gap. A guard change that moves a verdict edits this file. Placeholders in the sources are filled with o/r, 5, i-1-change and alice; workspace commands keep their repository and numbers, with local paths and pipes into local tools dropped. A route an item's acceptance names cites that item; gh's own {owner}/{repo} placeholders stay as typed, and gh fills them from the origin remote. A route with \"seat\": true is read as a seat's call (agent_type set in the hook payload); every other route is the owner's own session.",
+  "shell_tools": ["Bash", "Monitor", "PowerShell", "bash", "shell"],
   "routes": [
     {"command": ["echo", "hello"], "source": "harness-adapters S1", "verdict": "refusal"},
     {"command": "gh pr create", "source": "charters/shepherd.md:8 (a create that is not a draft), charters/builder.md:71, charters/_way.md:13, docs/site/concepts/doors.md:9", "verdict": "create"},
