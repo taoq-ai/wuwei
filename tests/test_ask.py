@@ -245,3 +245,16 @@ def test_credit_in_question_never_posts(fake, posted, capsys):
     fake.prs['42'] = make_pr(body=footer('A'))
     assert ask('A', 'scope: expand?\nGenerated with Codex', '--option', 'Yes', '--option', 'No', '--recommend', 'Yes') == 2
     assert not posted and 'Generated with' in capsys.readouterr().err
+
+
+def test_codex_ask_needs_the_owner_login_and_claude_still_needs_opt_in(root, posted, monkeypatch, capsys):
+    ws.set_config(root, 'allow', '')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'session')
+    words = ('A', 'scope: x?', '--option', 'Y', '--recommend', 'Y')
+    assert ask(*words) == 2 and 'owner-on-github' in capsys.readouterr().err
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread')
+    monkeypatch.delenv('WUWEI_OWNER')
+    assert ask(*words) == 2 and not posted
+    error = capsys.readouterr().err
+    assert 'WUWEI_OWNER' in error and 'owner-on-github' not in error

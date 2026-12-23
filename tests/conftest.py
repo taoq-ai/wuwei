@@ -1,4 +1,5 @@
 import datetime
+import io
 import json
 import os
 import shutil
@@ -15,6 +16,11 @@ HEAD = 'a' * 40
 # The bash a test runs: Git Bash on Windows, as Claude Code runs it there, never the WSL bash.exe Windows finds first
 BASH = str(Path(shutil.which('git') or '.').parents[1] / 'bin' / 'bash.exe') if os.name == 'nt' else 'bash'
 OLD = 'b' * 40
+
+
+def stdin(payload):
+    """What the hook reads: the payload as bytes."""
+    return io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode()))
 
 
 def footer(item='I-1'):
