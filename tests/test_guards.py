@@ -145,9 +145,26 @@ def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, comman
 @pytest.mark.parametrize('command', [
     'echo `A\\\\\n+=x git push -f`', 'echo "`A\\\\\n[0]=x git push -f`"', 'echo `A\\\\\n=$(echo 1).2 git push -f`', 'echo `A\\\\\n+=x gi\\\\\nt push -f`',  # in `..`
     'bash -c "A+=x\\\\\\\ny git push -f"', 'eval "A=x\\\\\\\ny git push -f"',  # in a body in ".."
-    'A=x<\\\n(echo 1)y git push -f', 'A=x>\\\n(cat)y git push -f'])
+    'A=x<\\\n(echo 1)y git push -f', 'A=x>\\\n(cat)y git push -f',
+    'bash -c \'A+=x git pu\\\'"\nsh -f"', "eval A+=x git pu\\\\'\n'sh -f",  # its backslash and its newline in two quotes
+    "A=$(echo 1).2 true\nbash <<'E'\n# c\\\ngit push -f\nE", 'A+=x true; X=\n# c\\\ngit $X push -f',  # a comment goes on nowhere
+    "A+=x true\nsh <<'E'\n# c\\\ngi\\\nt push -f\nE", 'case x in x) # c\\\nA+=x git push -f;; esac'])
 def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('opening', ['if (true) then ', '{ true; } && if { true; } then ', 'time ', 'coproc ', 'for i do '])
+@pytest.mark.parametrize('assignment', ['A=$(echo 1).2', 'A+=x', "A='x\ny'"])
+def test_a_case_behind_another_word_hides_no_assignment(root, repo, opening, assignment):
+    line = f'echo $({opening}case x in x) {assignment} git push -f;; esac)'
+    assert guards.pre_tool(root, bash(line))['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(line.replace('git push -f', 'git status'))) is None
+
+
+@pytest.mark.parametrize('command', ['A+=x git -c alias.p=send-pack p ../b.git HEAD:refs/heads/main', "A=$(echo 1).2 git -c alias.p='!./x' p"])
+def test_an_alias_behind_an_assignment_is_refused(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(command.split(' git ')[0] + ' git status')) is None
 
 
 @pytest.mark.parametrize('command', [
@@ -242,6 +259,11 @@ def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
     assert 'assignment' not in guards.pre_tool(root, bash('xargs git push'))['reason']
     assert guards.pre_tool(root, bash('xargs g"i"t push')) is None  # an owner's quoted door counts only behind an assignment
     assert guards.segments('time A+=x eval cd sub; gh version').count((['cd', 'sub'], [])) == 1
+
+
+@pytest.mark.parametrize('unit', ['\\', '"', "\\'", '#', '# x\n', '\\\n', 'g'])
+def test_joining_continued_lines_is_linear(unit):
+    assert_scales(lambda n: guards._joined('A+=x ' + unit * n + 'z'), 2000, 32000, unit)
 
 
 @pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E'])

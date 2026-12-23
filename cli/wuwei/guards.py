@@ -201,8 +201,10 @@ ALONE = re.compile(r'(?:[ \t]|\\\n)*+(?:\n|;|&&|\|\||\))')
 DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
 
 def _joined(text):
-    """text with its continued lines joined, once as sh reads it and once as in `..`, where each level drops a backslash first."""
-    return text.replace('\\\n', '') + '\n' + re.sub(r'(?<!\\)\\++\n', '', text)
+    """text as written, then with its continued lines joined: as sh reads it, as in `..`, where each level drops a backslash first, and
+    with the quotes around the break gone. Then the same without comments, where a last backslash joins nothing."""
+    return '\n'.join(r for t in (text, re.sub(r'(?<![^\s;&|()<>])#[^\n]*', '', text)) for r in (t, t.replace('\\\n', ''), re.sub(
+        r'(?<!\\)\\++\n', '', t), re.sub(r"""(?<![\\'"])(?=['"]*\\)[\\'"]++\n['"]*+""", '', t)))
 
 def unread_assignment(text):
     """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
@@ -231,9 +233,10 @@ def unread_assignment(text):
             if head not in DATA and (a := SHAPE.match(text, start)):
                 if a[0].endswith('[') or (odd or a[0].endswith('+=')) and not ALONE.match(text, i):
                     return True
-            elif head is None and not re.fullmatch(OPENS, word := '' if odd else text[start:i]):
-                if (head := word) in ('case', '[['):
-                    break
+            word = '' if odd else text[start:i]
+            if head not in DATA and word in ('case', '[['):  # a ) in it may close nothing
+                break
+            head = word if head is None and not re.fullmatch(OPENS, word) else head
             start, odd = None, False
         if t == '$(' or not quoted and t == '(':
             stack.append((start, head, quoted, inner))
@@ -253,7 +256,7 @@ def unread_assignment(text):
             if docs:
                 break
     rest = text[next((s for s, *_ in stack if s is not None), i if start is None else start):]
-    return bool(SHAPE.search(rest) or SHAPE.search(_joined(rest)))
+    return bool(SHAPE.search(_joined(rest)))
 
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
@@ -737,7 +740,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = [p for p in parts if p != ASSIGNED]
     raw = _joined(command) if assigned else command
     own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat)
-    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\binclude\w*+\.|--config-env'),) * assigned
+    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\b(include\w*+|alias)\.|--config-env'),) * assigned
     doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
     doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * (opencode := ws.caller()[0] == 'opencode')
     if (parts is None or UNREAD in parts or assigned or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
