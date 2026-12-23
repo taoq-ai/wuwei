@@ -4332,6 +4332,150 @@ def test_busy_first_answer_defers_the_correction(root, monkeypatch):
     assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
 
 
+def oc(root, tool='shell', data=None, **changes):
+    return {'kind': 'before', 'sessionID': 'root', 'id': 'call', 'agent': 'build', 'parentID': None, 'directory': str(root),
+            'tool': tool, 'input': {'command': 'pwd'} if data is None else data, 'codemode': False, **changes}
+
+
+@pytest.mark.parametrize('bad', [
+    {'id': 'two words'}, {'result': {}}, {'parentID': 'child'}, {'directory': '.'}, {'directory': '/'}, {'sessionID': []}, {'id': ''}, {'agent': None},
+    {'codemode': 0}, {'codemode': True}, {'tool': 'execute'}, {'tool': 'question'}, {'tool': 'subagent'},
+    {'tool': 'x_y_push_files'}, {'tool': 'x_unknown'}, {'tool': 'x_push_files'}, {'input': {'command': 1}},
+    {'input': {'command': '  '}}, {'tool': 'write', 'input': {'path': '', 'content': 'private'}},
+    {'input': {'command': 'pwd', 'workdir': '..'}}, {'input': []}, {'tool': 'edit', 'input': {'path': 'private'}},
+    {'tool': 'write', 'input': {'path': 'private', 'content': False}}, {'tool': 'read', 'input': {'path': []}},
+    {'kind': 'invalid'}, {'kind': 'before', 'status': 'completed'},
+])
+def test_opencode_bad_call(root, bad, monkeypatch):
+    monkeypatch.chdir(root)
+    reply = hook.handle(root, 'OpenCode', oc(root, **bad))
+    assert reply['text'] and 'private' not in reply['text']
+
+
+def test_opencode_requires_each_field(root):
+    for key in oc(root):
+        event = oc(root)
+        del event[key]
+        assert hook.handle(root, 'OpenCode', event)['text']
+
+
+@pytest.mark.parametrize(('tool', 'data'), [('read', {'path': 'a'}), ('skill', {'id': 'doc'}),
+                                           ('glob', {'pattern': '*'}), ('grep', {'pattern': 'x'})])
+def test_opencode_reads(root, monkeypatch, tool, data):
+    monkeypatch.setattr(hook, '_confirm', lambda *args: pytest.fail('local answer'))
+    assert hook.handle(root, 'OpenCode', oc(root, tool, data)) == {'kind': 'before', 'ok': True, 'text': ''}
+
+
+def test_opencode_after_only_records_a_successful_pass(root):
+    for status, code, meta in [('failed', 0, 0), ('completed', 1, 0), ('completed', 0, 1), ('completed', False, 0), ('completed', 0, 0)]:
+        result = {'output': {'exitCode': code, 'output': 'plan pass recorded'}, 'metadata': {'exit': meta}}
+        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status=status, result=result)
+        hook.handle(root, 'OpenCode', event)
+        assert len(list(ws.rows(root, 'plan.session'))) == int(status == 'completed' and type(code) is int and code == meta == 0)
+    assert ws.identity(next(iter(ws.rows(root, 'plan.session')))) == ('opencode', 'root')
+
+
+def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
+    monkeypatch.chdir(root)
+    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(root))))
+    hook.main('OpenCode')
+    assert json.loads(capsys.readouterr().out) == {'kind': 'before', 'ok': True, 'text': ''}
+    # the forwarder is the user's, so it also runs where no workspace is: there WUWEI judges nothing, here it refuses
+    force = {'command': 'git push --force'}
+    for folder, refused in ((tmp_path_factory.mktemp('plain'), False), (root, True)):
+        monkeypatch.chdir(folder)
+        monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(folder, data=force))))
+        hook.main('OpenCode')
+        reply = json.loads(capsys.readouterr().out)
+        assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)
+
+
+@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item', 'wuwei plan view',
+                                     'wuwei watch --shepherd', 'env X=yes wuwei doctor'])
+def test_unavailable_opencode_admission(root, command):
+    assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+
+
+@pytest.mark.parametrize('tool,fields', [
+    ('push_files', {'branch': 'feature', 'message': 'm', 'files': [{'path': 'p', 'content': ''}]}),
+    ('create_or_update_file', {'branch': 'feature', 'message': 'm', 'path': 'p', 'content': ''}),
+    ('delete_file', {'branch': 'feature', 'message': 'm', 'path': 'p'}),
+    ('create_pull_request', {'head': 'feature', 'base': 'main', 'title': 't'}),
+    ('update_pull_request', {'pullNumber': 1}),
+])
+def test_opencode_required_arguments(root, tool, fields):
+    data = dict(owner='o', repo='r', **fields)
+    def call(args):
+        return hook.handle(root, 'OpenCode', oc(root, 'github_' + tool, dict(draft=True, **args)))
+    assert call(data) == {'kind': 'before', 'ok': True, 'text': ''}
+    for key in data:
+        assert call({k: v for k, v in data.items() if k != key})['ok'] is False, key
+        assert call({**data, key: False})['ok'] is False, key
+
+
+@pytest.mark.parametrize('bad', [
+    {'pullNumber': '1'}, {'draft': 'false'}, {'reviewers': False}, {'reviewers': [1]}, {'body': []},
+])
+def test_bad_opencode_mcp_types(root, bad):
+    data = {'owner': 'o', 'repo': 'r', 'pullNumber': 1, **bad}
+    assert hook.handle(root, 'OpenCode', oc(root, 'github_update_pull_request', data))['ok'] is False
+
+
+@pytest.mark.parametrize('files', [[], ['x'], [{}], [{'path': 'p', 'content': False}], [{'content': 'x'}]])
+def test_opencode_files_shape(root, files):
+    data = {'owner': 'o', 'repo': 'r', 'branch': 'feature', 'message': 'm', 'files': files}
+    assert hook.handle(root, 'OpenCode', oc(root, 'github_push_files', data))['ok'] is False
+
+
+def test_opencode_mask_and_caller(root, monkeypatch):
+    (root / ws.DIR / 'canary').write_text('private')
+    monkeypatch.setattr(guards, 'pre_tool', lambda *_: guards.deny('private'))
+    reply = hook.handle(root, 'OpenCode', oc(root))
+    assert reply['text'] == 'WUWEI: ***'
+    row = list(ws.rows(root, 'refused'))[-1]
+    assert ws.identity(row) == ('opencode', 'root') and row['data']['reason'] == '***'
+
+
+def test_opencode_after_masks_canary(root):
+    (root / ws.DIR / 'canary').write_text('private')
+    event = oc(root, data={'command': 'echo private'}, kind='after', status='completed',
+               result={'output': {'exitCode': 0, 'output': ''}, 'metadata': {'exit': 0}})
+    hook.handle(root, 'OpenCode', event)
+    assert list(ws.traces(root))[-1]['target'] == 'echo ***'
+
+
+@pytest.mark.parametrize('tool', ['a_b_create_pull_request', 'a!_create_pull_request', 'a_Write', 'a_unknown', 'a_create_pull_request'])
+def test_opencode_rejects_ambiguous_or_mistyped_call(root, tool):
+    data = {'owner': 'o', 'repo': 'r', 'head': 'feature', 'base': 'main', 'draft': True, 'title': 'title'}
+    if tool == 'a_create_pull_request':
+        data['body'] = True
+    assert hook.handle(root, 'OpenCode', oc(root, tool, data))['ok'] is False
+
+
+def test_opencode_ordinary_plan_pass_and_reads(root):
+    for command in ('wuwei plan', 'wuwei plan pass', 'wuwei status', 'wuwei watch --help'):
+        assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text'] == ''
+
+
+@pytest.mark.parametrize('bad', [[], None, 'private', 0])
+def test_opencode_bad_envelope(root, bad):
+    assert hook.handle(root, 'OpenCode', bad)['ok'] is False
+
+
+@pytest.mark.parametrize('data', [{'command': 'pwd', 'workDir': '..'}, {'command': 'pwd', 'cwd': '..'},
+                                  {'command': 'pwd', 'timeout': '1'}, {'command': 'pwd', 'timeout': True}])
+def test_opencode_shell_overrides(root, data):
+    assert hook.handle(root, 'OpenCode', oc(root, data=data))['text']
+
+
+def test_opencode_incomplete_after_never_records_a_pass(root):
+    for result in ({}, {'output': {}}, {'output': {'exitCode': 0, 'output': ''}, 'metadata': {'exit': False}},
+                   {'output': {'exitCode': 0, 'output': []}, 'metadata': {'exit': 0}}):
+        event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status='completed', result=result)
+        hook.handle(root, 'OpenCode', event)
+    assert not list(ws.rows(root, 'plan.session'))
+
+
 @pytest.mark.parametrize('question, asks', [('Trust: which queue?', True), ('  infra: which queue?', True), (' one-way: which queue?', True), ('scope: which queue?', False)])
 @pytest.mark.parametrize('options', [[{'label': 'Drop'}, {'label': 'Accept'}], None, 1])
 def test_decision_first_names_what_an_adr_holds_and_when_none_is_owed(root, question, asks, options):

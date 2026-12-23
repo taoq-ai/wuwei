@@ -518,6 +518,23 @@ Codex: the same plugin loads in Codex (it reads `.claude-plugin/`, `skills/` and
 (`apply_patch`, `spawn_agent`, `request_user_input`) onto the ones the guards read; `wuwei init
 --codex` writes the role agents to `.codex/agents/` and the doors to `.codex/rules/wuwei.rules`.
 
+OpenCode: the forwarder is one file in the user's own OpenCode folder
+(`~/.config/opencode/plugins/wuwei.js`), outside every working tree. The hook passes a call made where no
+workspace is found and judges the rest. The forwarder remembers each session and folder it saw judged and
+refuses their calls once the workspace is gone, until it is restored or OpenCode restarts. Under OpenCode the
+write tools and the shell writers refuse `.config/opencode` and the `.config` above it, a project's
+`.opencode`, and any `opencode.json` or `opencode.jsonc`.
+
+That refusal catches a direct edit. Git, a script, or code that a project loads at start can still switch the
+forwarder off, and WUWEI does not search commands for ways to do it. Where that matters, root installs the
+forwarder, with a managed settings file and a service whose programs, start folder and settings only root can
+change ([the four parts](../specs/harness-host/plan.md#installation)). There, the settings and files planted in the
+project and the user's folder did not switch it off ([measurements](../specs/harness-host/research.md#b8)).
+The root install does not contain a hostile session. The session's shell runs as the service's own account, so it
+can still write OpenCode's own database, or replace, restart or bypass that service, for example by starting a
+second OpenCode. Containing that needs a separate account or machine
+([ADR 0003](adr/0003-opencode-guards-against-mistakes.md)). The root install also drops the project's OpenCode skills and `AGENTS.md`.
+
 ## 12. Deferred
 
 - Walls: an agent identity on the code host, rulesets, CODEOWNERS, a required `wuwei/evidence`

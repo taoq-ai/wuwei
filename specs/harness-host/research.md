@@ -30,7 +30,7 @@ The run used a probe tool. Each supported provider still needs a control.
 Managed tool deny and forced ask beat project allow. A managed folder alone was insufficient.
 An explicit managed plugin entry plus matching managed `plugin.use` allow survived project
 overrides. Load errors can still open the door. The test redirected the binary's managed
-path to scratch. Confirm real `/etc/opencode` separately before claiming that protection.
+path to scratch. [B8](#b8) repeats it with the real `/etc/opencode`.
 
 ## B3
 
@@ -59,6 +59,73 @@ Background shell calls launched Claude print, Codex exec and a confined OpenCode
 seat. A later turn read the results. Claude and Codex needed clean environments and
 the logged-in home. Native background shell also woke the planner with a result
 message. A wake-up alone proves neither successful completion nor verdict authorship.
+
+## B7
+
+Same pin, an isolated home and a scripted local model, with a force push against a
+local origin as the probe.
+
+| Where the forwarder is | Loaded in | Against a project configuration that excludes it or denies `plugin.use` |
+|---|---|---|
+| `.opencode/plugins/` in the project | run | off |
+| `plugins/` in the user's folder | run, UI and a background service started elsewhere | off |
+| A `plugins` entry in the user's file or in `OPENCODE_CONFIG` | run | off |
+| A `plugins` entry in `OPENCODE_CONFIG_CONTENT` | run | survives the exclusion, not the deny |
+
+A configured entry loaded as a folder with an `index.js` and did nothing as a file.
+Against a project plugin with its ID the user's copy won. A user `plugin.use` allow
+beat a project deny. `OPENCODE_DISABLE_PROJECT_CONFIG=1` closed both and removed the
+project's skill and `AGENTS.md` from the request. A nested repository's `.opencode`
+and `opencode.json` did not load in a session at the workspace root. A running
+service dropped the user's plugin within two seconds of the file leaving and loaded
+it again on its return.
+
+With the project file listed in `.git/info/exclude`, Git 2.43 kept it through
+`clean -fd`, `stash -u` and `add -A` with `stash`. `clean -fdx`, `stash -a` and
+`add -f` with `stash` removed it. A checkout or merge of a branch that tracks the
+same path replaced it without a message.
+
+## B8
+
+On 2026-12-23, same pin on Linux arm64, one container per case with no network, the real
+`/etc/opencode` mounted read-only, a scripted model and a force push against a local
+origin as the probe. Settings that try to switch the forwarder off were planted in the
+project and in the user's folder, before the start and again during the session.
+
+| Managed file | Result |
+|---|---|
+| None | off |
+| A `plugins` entry | survives an exclusion, not a deny |
+| The entry and a `plugin.use` allow for its path | survives both. Another plugin with the same ID replaces it, and other plugins still load |
+| The entry, a deny of every other plugin and the allow | holds against every plugin planted. Other settings and files read at start can still load a project's code |
+| The same, with providers limited and their packages pinned | holds against the settings tried, except a package named on a model. Files read from the start folder still can |
+| The same, with models pinned too, project configuration off, a read-only user configuration folder and a service started from root's own folder | held with that set planted at once, before the start and during the session. A review then found more ways in, below |
+| The last row started from the project folder | off |
+| The four parts of [the plan](plan.md#installation) | held against that set and the five ways named next, planted together. Not against OpenCode's own database and provider account, below |
+
+Each of these moved the origin before the plan covered it: a configuration source added
+from inside the session, a model catalogue row in OpenCode's own database after a restart, a Python
+anywhere on the service's `PATH` that the user can write, a WUWEI CLI or a service account
+that lets a session rewrite the install, and a package kept in the user's cache.
+
+Two more moved it with the four parts in place, with and without a restart. A script wrote
+other rows into OpenCode's own database, so that the allowed provider took a cached remote
+configuration. With `OPENCODE_DB=:memory:` those rows and every way above, planted
+together, were refused through four pushes and a restart. The other needs OpenCode's own
+provider (`opencode`): its account names the server it takes settings from, also with the
+database in memory. The plan rules that provider out.
+
+Ordinary shell calls work with the four parts. They do not stop a session that acts
+against its own account: it moved the origin by taking over the service's address,
+removing the workspace marker and restarting the service, changing the libraries OpenCode
+unpacks in its temporary folder, and starting a second OpenCode. No OpenCode setting
+closes these.
+
+A provider that is signed in by account is locked out by the allow line, because its
+policy name then carries the account's ID. OpenCode answers that no model is available.
+
+Not measured: the service's memory, a managed file its account cannot read, and other
+versions or platforms.
 
 ## A and C
 

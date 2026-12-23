@@ -100,7 +100,7 @@ refuse before, drop audit data afterward. No confirmation from a question event.
 | Live input | Decision under [design §§7-8][design] |
 |---|---|
 | `shell.command` to Bash | Refuse unsafe refs, force, destructive or protection writes, unreadable door calls, leaks, fabricated hooks and unsafe PR create, ready, review and merge routes. Preserve verified host delegation. Refuse unresolved infrastructure asks and direct the owner to GitHub |
-| `edit` and `write` to Edit and Write | Require path and old/new strings or content. Map path to `file_path`. Refuse protected records, transcripts and cache writes. Extend the same path checks on shell and file writes to `.opencode/`, `opencode.json` and `opencode.jsonc` |
+| `edit` and `write` to Edit and Write | Require path and old/new strings or content. Map path to `file_path`. Refuse protected records, transcripts and cache writes. Extend the same path checks on shell and file writes to `.opencode/`, `opencode.json`, `opencode.jsonc` and the user's `.config/opencode` |
 | Direct MCP with `codemode:false` | Map only known unambiguous `<server>_<tool>` names to `mcp__server__tool` with original arguments. Apply leak, push and PR doors. Refuse opaque `execute`, unknown tools and ambiguous names |
 | Read, glob, grep, skill | Pass recognized reads through the normal checks. No extra tool grants |
 | Model drift, ceiling, missing reports, PR gaps | Detected only, via advice, masked traces and PostToolUse where evidence exists |
