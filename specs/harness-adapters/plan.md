@@ -288,7 +288,12 @@ The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner
 foundations would fit, without boxed builds or gate credit.
 
-The checkout enforces 5,200. Keep the limit consistent across
+The owner raised the cap to **5,600** on 2026-12-23. After #1407 and #1410 the
+runtime measures 4,897 lines. Two features outside this plan (#1400 and #1405)
+had used the reserve. The open changes #1403, #1411 and #1412 add 154 and the steps
+still to build are priced at 390, so the estimate is 5,441 with 159 left.
+
+The checkout enforces 5,600. Keep the limit consistent across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
 design §§6-8 before enabling. Recount each build and stop before overrun.
 Never remove boundary checks to fit. Roll back by disabling the profile and
