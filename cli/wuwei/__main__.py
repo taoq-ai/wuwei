@@ -454,6 +454,8 @@ def main(argv=None):
         p.add_argument(f'--{name}', type=float)
     p = command('status', cmd_status, switches=('--json',), help='the board: what each open item still lacks')
     p.add_argument('--all', action='store_true', help='include process gaps (for the watch)')
+    from wuwei import review
+    command('review', review.shadow, help='judge a PR snapshot offline').add_argument('--shadow', required=True, action='store_true')
     p = command('evidence', cmd_evidence, 'pr', switches=('--json',), help='the gaps of one PR, owner/repo#number')
     p.add_argument('--record', metavar='DIR', help='save the case for a replay test')
     p = command('report', lambda args: print(json.dumps(report.dora(_root(), args.window), indent=1)

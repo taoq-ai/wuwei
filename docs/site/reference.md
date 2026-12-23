@@ -19,6 +19,7 @@
 | `wuwei plan pass --reason "..."` | Record a plan pass; reopens a closed day |
 | `wuwei plan view [--html]` | The plan as a view: writes `.wuwei/plan.html`, prints a summary and the question line (`--html` prints the page). Beside the build hours it shows an AI estimate: open size points times this workspace's seat wall-clock per size point (builders and gates of items merged in the last 28 days), unmeasured below 5 items |
 | `wuwei status [--json]` | The board: what each open item lacks; past the WIP limit, an approved item with no PR shows `queued` |
+| `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |
 | `wuwei evidence owner/repo#n [--json] [--record DIR]` | One PR's gaps; exit 1 when there are gaps |
 | `wuwei report [--day YYYY-MM-DD]` | The day report |
 | `wuwei report --dora [--window 28]` | The DORA keys per repository |
@@ -39,6 +40,38 @@
 | `wuwei agents [check\|build]` | Check or build the role agents from the charters |
 | `wuwei --version` | The plugin version |
 | `wuwei hook <event>` | Called by the harness only |
+
+## Shadow review
+
+This command is a trial. The exchange and JSON formats may change.
+Run `wuwei review --shadow < snapshot.json 3< reply.json` on Linux or macOS.
+The caller supplies one UTF-8 JSON object with these fields.
+
+- `repo` (owner/name), `number` (positive integer), `head` (40 hex digits),
+  `title` and `body` (strings, body may be empty).
+- `diff` and `context` are arrays of numbered lines such as
+  `{"file":"main.py","line":12,"text":"+return total"}`. Keep the change
+  marker in diff text. Use positive line numbers and repository-relative paths.
+- `evidence` is the complete array from `wuwei evidence owner/repo#n --json`.
+
+The first stdout line contains the review `method`, reply `schema` and snapshot
+as untrusted `data`. The caller can read that line, obtain a reply, write it to
+descriptor 3 and close the writer. WUWEI calls no model or network service.
+The reply is one UTF-8 JSON object of at most 1 MiB, for example
+`{"head":"0123456789abcdef0123456789abcdef01234567","findings":[]}`.
+The reply must name the same head, ignoring hex letter case.
+Each finding needs a supplied `file` and `line` pair, a concrete `failure` string,
+`severity` (low, medium, high or critical) and `state` (proven, refuted or open).
+
+Read the final JSON line for `head`, `opinion`, `reason`, `findings`, `gaps` and
+`eligible`. At medium or higher, any proven finding means `fix`, otherwise
+an open lead means `hold`. All other valid replies mean `approve`. Only approval
+with no gaps is eligible. A malformed reply, wrong head or unreadable channel
+gives a hold with a reason. Invalid snapshots and Windows produce just the
+hold line. Ignore unknown keys. On `hold`, nonempty `findings` means an open
+lead and empty `findings` means the run failed, so skip it in comparisons.
+Use the opinion for comparison only. This command can neither vote
+nor merge and changes no gate.
 
 ## Item lanes
 
