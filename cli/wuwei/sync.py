@@ -71,22 +71,22 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
-TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+(?:"{3,5})?|'{3}[\s\S]*?(?:'{3,5}|\Z)|"(?:[^"\\\r\n]++|\\.)*+"?|'[^'\r\n]*'?|[][{},=\r\n]""")
+TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
 def _spelled(word):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
-    join = r'(?:\\[ \t]*(?:\r\n?|\n)[ \t\r\n]*+|[\0\udc80-\udcff])*+'  # a line that ends in a backslash goes on; a repair drops a stray byte
-    text = join.join(rf'(?:{re.escape(c)}|\\(?:x|u00|U000000)(?i:{ord(c):02x}))' for c in word)
+    odd = r'\0-\x08\x0b\x0c\x0e-\x1f\x7f\udc80-\udcff'  # no TOML holds these: a repair drops them, wherever they stand in the word or its escapes
+    stray = f'[{odd}]*+'
+    join = rf'{stray}(?:\\[ \t{odd}]*+(?:\r\n?|\n)[ \t\r\n{odd}]*+)*+'  # a line that ends in a backslash goes on
+    text = join.join(rf'(?:{re.escape(c)}|\\{stray}(?:x|u{stray}(?:0{stray}){{2}}|U{stray}(?:0{stray}){{6}}){stray}(?i:{stray.join(f"{ord(c):02x}")}))' for c in word)
     return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
 WORD, ENTRY = _spelled('repo-settings')
 KEY = rf'[ \t]*(?:allow|{_spelled("allow")[1]})[ \t]*'
-ANY = re.compile(rf'(?<![\w\\-]){WORD}(?![\w-])')
+ANY = re.compile(rf'(?<![\w\\-]){WORD}(?![\w-]|\\[xuU])')
 def _restore_config(data):
     """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
-    In a file this Python cannot read no list is certain, and a later repair would bring the word back: there an underscore replaces it everywhere."""
+    In a file this Python cannot read, or over 16 KB, no list is certain, and a later repair would bring the word back: there an underscore replaces it everywhere."""
     text, out, i, line, key, depth, ours, gone = data.decode('utf-8', 'surrogateescape'), [], 0, 0, None, 0, False, False
-    try:  # as every other reader takes it: UTF-8, with the newlines of read_text. A key's parts cost tomllib their square: none has 2,000
-        data.decode('utf-8')
-        bare = TOML.sub(lambda m: '' if m[0][0] in '"\'' else '\n', text)
-        sure = sum(m[0].count('.') ** 2 for m in re.finditer('.+', bare)) < 2000 ** 2 and tomllib.loads(re.sub('\r\n?', '\n', text)) is not None
+    try:  # as every other reader takes it: UTF-8, with the newlines of read_text. A long key costs tomllib its square, so a big file is not read
+        sure = len(data) <= 16384 and tomllib.loads(re.sub('\r\n?', '\n', data.decode('utf-8'))) is not None
     except (ValueError, RecursionError, MemoryError):
         sure = False
     if not sure:

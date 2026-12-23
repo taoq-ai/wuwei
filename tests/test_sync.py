@@ -1122,7 +1122,7 @@ def test_restore_keeps_plain_comments():
     assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
 
 
-REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'digits': 'x = ' + '9' * 5000, 'key': 'a.' * 3000 + 'b = 1', 'broken': 'x = "a'}
+REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'digits': 'x = ' + '9' * 5000, 'key': 'a.' * 9000 + 'b = 1', 'broken': 'x = "a'}
 
 
 @pytest.mark.parametrize('rest', REST.values(), ids=REST)
@@ -1163,8 +1163,8 @@ def test_no_repair_of_a_broken_config_brings_the_opt_in_back(text, left):
 
 
 @pytest.mark.parametrize('data', [
-    b'bad\n# repo-\\\n\x0bsettings', b'bad\n# repo-\\\n\xc2\xa0settings', b'bad\n"a\\\\x72epo-settings"', b'bad\nallow = ["my-repo-settings"]',
-    b'allow = ["""repo-\\\n\xc2\xa0settings"""]\n'])
+    b'bad\n# repo-\\\n\xc2\xa0settings', b'bad\n"a\\\\x72epo-settings"', b'bad\nallow = ["my-repo-settings"]',
+    b'allow = ["""repo-\\\n\xc2\xa0settings"""]\n', *[b'bad\nallow = ["repo-settings\\' + e + b'extra"]' for e in (b'x2d', b'u002D', b'U0000002d')]])
 def test_another_word_stays(data):
     assert sync._restore_config(data) == (data, '')
 
@@ -1172,7 +1172,11 @@ def test_another_word_stays(data):
 @pytest.mark.parametrize('data, left', [
     (b'allow = ["a", "repo-\xffsettings"]', b'allow = ["a", "_"]'), (b'allow = ["repo-settings\xff"]', b'allow = ["_\xff"]'), (b'allow = ["r\0epo-settings"]', b'allow = ["_"]'),
     *[('allow = ["repo-settings"]'.encode(code), 'allow = ["'.encode(code) + tail + '"]'.encode(code[:6] + '-le' if code == 'utf-16' else code))
-      for code, tail in (('utf-16', b'_\0'), ('utf-16-be', b'\0_'))]])
+      for code, tail in (('utf-16', b'_\0'), ('utf-16-be', b'\0_'))],
+    ('allow = ["\\u0072epo-settings"]'.encode('utf-16-le'), 'allow = ["'.encode('utf-16-le') + b'_\0' + '"]'.encode('utf-16-le')),
+    *[(b'allow = ["""repo-' + joined + b'settings"""]', b'allow = ["""_"""]') for joined in (b'\\\xff\n', b'\\ \0\r\n \xff ', b'\xff\\\n\0\\\n', b'\\\x01\n')],
+    *[(b'allow = ["' + first + b'epo-settings"]', b'allow = ["_"]')
+      for first in (b'\\\xffx72', b'\\x\xff72', b'\\x7\xff2', b'\\u0\xff072', b'\\u007\x002', b'\\U000\xff00072', b'\\U0000007\x012', b'r\x01')]])
 def test_no_repair_of_unreadable_bytes_brings_the_opt_in_back(data, left):
     assert sync._restore_config(data) == (left, '; left out repo-settings')
 
@@ -1183,11 +1187,13 @@ def test_a_config_the_parser_gives_up_on_loses_the_word_everywhere(monkeypatch, 
     assert sync._restore_config(b'x = "repo-settings"\n') == (b'x = "_"\n', '; left out repo-settings')
 
 
-@pytest.mark.parametrize('rest', ['# ' + '.' * 9000, 'x = "' + '.' * 9000 + '"', 'x = [' + '1.5, ' * 9000 + ']', 'a.b.c = 1\n[t]\n' + ''.join(f'a.b.k{i} = 1.5\n' for i in range(3000))],
-                         ids=['comment', 'string', 'numbers', 'keys'])
-def test_dots_do_not_make_a_config_unreadable(rest):
-    text = 'tracker = "repo-settings"\nallow = [{}"a"]\n' + rest
-    assert sync._restore_config(text.format('"repo-settings",').encode()) == (text.format('').encode(), '; left out repo-settings')
+@pytest.mark.parametrize('rest', ['# {}', 'x = "{}"', 'x = [1.5, 2.5] # {}'])
+@pytest.mark.parametrize('size, left', [(16384, 'tracker = "repo-settings"\nallow = ["a"]\n'), (16385, 'tracker = "_"\nallow = ["_","a"]\n')])
+def test_only_a_config_up_to_16_kb_is_read(rest, size, left):
+    text = 'tracker = "repo-settings"\nallow = ["repo-settings","a"]\n'
+    rest = rest.format('.' * (size - len(text + rest) + 2))
+    assert len(text + rest) == size
+    assert sync._restore_config((text + rest).encode()) == ((left + rest).encode(), '; left out repo-settings')
 
 
 @pytest.mark.parametrize('entry', [r'"\x72epo-settings"', r'"repo\x2Dsettings"', r'"repo\u002dsettings"', r'"\U00000072epo-settings"',
@@ -1207,7 +1213,7 @@ def test_every_toml_spelling_of_the_opt_in_goes(key, entry):
 
 @pytest.mark.parametrize('data', [b'allow = [' + b'"repo-settings",' * 30000, b'x = "' + b'\\"' * 100000, b'"repo-' * 3000 + b'settings"' * 3000,
                                   b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000,
-                                  b'.'.join([b'a'] * 20000) + b' = 1\nallow = ["repo-settings"]\n',
+                                  b'.'.join([b'a'] * 8000) + b' = 1\nallow = ["repo-settings"]\n',
                                   b'allow = ["repo-settings"]\n' + b''.join(b'[' + b'a.' * 500 + b'b%d]\n' % i for i in range(180)), b'"""\n\\"' * 50000 + b'allow = ["repo-settings"]\n'],
                          ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters', 'long key', 'deep tables', 'open strings'])
 def test_a_broken_config_restores_in_time(data):
@@ -1220,6 +1226,6 @@ def test_a_broken_config_restores_in_time(data):
 def test_a_long_string_restores_in_little_memory():
     code = ('import resource, sys\nfrom wuwei import sync\nresource.setrlimit(resource.RLIMIT_AS, (800 << 20,) * 2)\n'
             'kept, note = sync._restore_config(b\'allow = ["repo-settings"]\\nx = "\' + b"\\\\\\\\" * 5_000_000 + b\'"\\n\')\n'
-            'assert note and len(kept) == 10_000_018, len(kept)')
+            'assert note and len(kept) == 10_000_021, len(kept)')
     run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr[-500:]
