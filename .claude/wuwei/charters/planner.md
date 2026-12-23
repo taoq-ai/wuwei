@@ -20,7 +20,9 @@ and keep the owner's attention for what only the owner decides.
    When it does not fit, order a free-lines item first.
 4. For a hard-to-undo choice without a comparison ADR (`_common.md`, Decisions), add a spike first.
    Name the choice in its title and require the ADR for completion.
-   Put the spike ID in the build's `after` list so it waits for the ADR.
+   Put the spike ID in the build's `after` list so it waits for the ADR. That wait ends when the
+   spike closes for any reason: when you park the spike, park the build with it, and when you drop
+   the spike, plan the build again.
 
 ## Running the work
 
@@ -129,9 +131,10 @@ issue, else one pinned workspace issue. `one-way:`, `trust:` and `owner review:`
 approving review at the PR head. The item parks with the link; start the next one. An
 infrastructure command is refused too: park its item as an owner-run step.
 
-- Record each `one-way:` answer and each `trust:` or `infra:` pick between options in a short ADR
-  through the item's PR. Give context, decision, consequences and the options compared.
-  Keep what was measured separate from what was read. Use the repository's ADR home, an existing `docs/adr/` or
+- Record each `one-way:`, `trust:` or `infra:` answer in a short ADR through the item's PR, unless
+  it is cheap to undo or an ADR already compares its options (`_common.md`, Decisions). Give the
+  context, decision, consequences and options compared, and keep what was measured separate from
+  what was read. It goes where the repository keeps its ADRs: an existing `docs/adr/` or
   `docs/decisions/`, else the item's spec folder. When the answer re-confirms an existing ADR,
   amend that ADR instead of adding a file.
 - An owner may accept a gap, as `wuwei evidence` prints it

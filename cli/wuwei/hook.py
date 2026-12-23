@@ -571,8 +571,6 @@ def post_tool(root, payload):
         ws.record(root, 'answer.pending', kept)  # never a silent drop: with no later prompt or answer.unconfirmed it reads as unconfirmed
         name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'])
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
-            kept['labels'] = {q['question']: [o.get('label') for o in q.get('options') or () if isinstance(o, dict)]
-                              for q in data.get('questions') or () if isinstance(q, dict) and isinstance(q.get('question'), str)}
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
         text = json.dumps(payload.get('tool_response')).replace('\\"', '"')  # the JSON body of an MCP text block reads as JSON
@@ -660,8 +658,6 @@ def _answers(root, kept):
     ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
                                **{k: kept[k] for k in ('url', 'author', 'head') if k in kept}})  # a GitHub answer's comment or review (gh-ask-in)
     notes = []
-    def label(s):
-        return s.strip().lower().rstrip('.!').removesuffix(' (recommended)') if isinstance(s, str) else ''
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
         yes = bool((word := re.fullmatch(r'(yes|approve|accept|proceed|(met))(?: \(recommended\))?[.!]?', answer.strip().lower())) and not word[2])  # one offered label: added text grants nothing (#1350)
@@ -695,11 +691,11 @@ def _answers(root, kept):
             name, outcome = goal[1].upper(), {k.upper(): v[0] for k, v in view.goals(root).items()}.get(goal[1].upper(), '')  # the goal answered
             ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := bool(word)), 'question': question, 'answer': answer})
             notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if met else 'open; the plan pass offers it again once its date moves.'))
-        options = set(map(label, kept.get('labels', {}).get(question, ()))) - {'', 'yes', 'no', 'approve', 'accept', 'proceed', 'reject', 'decline', 'change', 'fix', 'hold'}
-        if answer and (question.lower().startswith('one-way:') or question.lower().startswith(('trust:', 'infra:')) and label(answer) in options and len(options) > 1):
-            notes.append("WUWEI: record this decision as an ADR (context, decision, consequences, the owner's answer) through the item's PR. "
-                         "Name the options compared. Keep what was measured separate from what was read. Use the repository's ADR home "
-                         "(existing docs/adr/ or docs/decisions/, else the item's spec folder). If reconfirmed, amend that ADR instead of adding a file.")
+        if question.strip().lower().startswith(('one-way:', 'trust:', 'infra:')) and answer:
+            notes.append("WUWEI: unless this is cheap to undo or an ADR already compares its options, record the decision as an ADR (context, decision, "
+                         "consequences, the owner's answer) through the item's PR. Name the options compared and keep what was measured apart from what was read. "
+                         "It goes where the repository keeps its ADRs: an existing docs/adr/ or docs/decisions/, else the item's spec folder. "
+                         'When the answer re-confirms an existing ADR, amend that ADR instead of adding a file.')
     return notes
 REF = re.compile(r'(?:([\w.-]+/[\w.-]+))?#([0-9]+) at ([0-9a-f]{7,40})\b')
 SESSION_CAP = 10000  # Claude Code's additionalContext cap; a longer one reaches the session as a file path

@@ -76,8 +76,8 @@ For a hard-to-undo choice under [Decisions](https://github.com/taoq-ai/wuwei/blo
 the planner adds a spike first. The board shows the build waiting on the spike until its Architecture Decision Record (ADR)
 lands. Cheap reversals and choices an ADR already compares skip the spike.
 
-The planner records each `one-way:` answer and each choice between `trust:` or `infra:` options
-in a short ADR (context, decision, consequences) through the item's PR. The ADR names the
+The planner records each `one-way:`, `trust:` or `infra:` answer in a short ADR (context, decision,
+consequences) through the item's PR, unless it is cheap to undo or an ADR already compares its options. The ADR names the
 options compared and separates measurements from what the team read. It goes where the
 repository keeps its ADRs: an existing `docs/adr/` or `docs/decisions/`, else the item's spec
 folder. When your answer re-confirms an existing ADR, the planner amends that ADR instead of adding

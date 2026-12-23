@@ -210,7 +210,7 @@ Use C4 or arc42 views and fitness functions.
    head; cite the command. A budget the change breaks without first deleting something blocks.
 6. Decisions the change quietly settles belong under `Assumptions:` if cheap to undo. Flag omissions.
    If the change pins a hard-to-undo choice (Decisions) and no ADR compares the options,
-   block and name the choice.
+   block and name the choice. ESCALATE a one-way choice left unsettled.
 7. Write `Breaking: no` with the bump (patch or minor), or `Breaking: yes: <what breaks for which
    clients>`, read against the public API declared at the base commit. Yes is a SemVer major: a
    documented element removed, renamed or given another meaning or shape, an input every client

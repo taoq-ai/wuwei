@@ -149,7 +149,7 @@ def _accept(root, d, item, label, url, who, head):
             ws.record(root, 'ask.ignored', {'id': d['id'], 'item': d.get('item'), 'ask': d['url'], 'url': url, 'author': who, 'reason': 'stale answer'})
             return []
         notes = hook._answers(root, {'id': d['id'], 'questions': [d['question']], 'answers': {d['question']: label},
-                                     'labels': {d['question']: d['labels']}, 'url': url, 'author': who, **({'head': head} if head else {})})
+                                     'url': url, 'author': who, **({'head': head} if head else {})})
         item and plan.mark(root, item['id'], 'open', f'owner answered {label} at {url}')
         return notes + [f'{d.get("item") or d["class"]} answered {label} by {who} at {url}']
 def _answered(root, questions=None, login=None):

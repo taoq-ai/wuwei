@@ -581,8 +581,9 @@ def test_credit_rule_reaches_the_session_and_pr_template():
     ('_common', ('vendor, protocol, trust boundary, data format or public interface', 'migration', 'no spike or ADR')),
     ('lead', ('hard-to-undo choice without a comparison ADR (Decisions)', 'spike first', 'require the ADR for completion', '`after`')),
     ('planner', ('hard-to-undo choice without a comparison ADR (`_common.md`, Decisions)', 'spike first',
-                 'require the ADR for completion', '`after`', '`trust:` or `infra:`', 'options compared', 'measured', 'read')),
-    ('sentinel-arch', ('Decisions', 'no ADR compares the options', 'block and name the choice')),
+                 'require the ADR for completion', '`after`', 'park the build with it', '`trust:` or `infra:`',
+                 'unless it is cheap to undo', 'options compared', 'measured', 'read')),
+    ('sentinel-arch', ('Decisions', 'no ADR compares the options', 'block and name the choice', 'ESCALATE')),
 ])
 def test_decision_first_before_the_build(seat, phrases):
     text = ' '.join((PLUGIN / 'charters' / f'{seat}.md').read_text(encoding='utf-8').split())
