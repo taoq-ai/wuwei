@@ -11,7 +11,7 @@ import time
 import pytest
 
 from conftest import claude_record, HEAD, answered, launched, make_pr, verdict_text, write_plan
-from wuwei import board, evidence, guards, hook, plan, report, verdict, view, ws
+from wuwei import __main__ as cli, board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
 def plan_one(root, tier='light'):
@@ -3001,6 +3001,7 @@ def test_a_batch_answer_that_differs_from_the_user_row_stays_unconfirmed_beside_
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{q: a for q, a in said.items() if q != other}]
     [row] = ws.rows(root, 'answer.unconfirmed')
     assert row['data']['questions'] == [other] and "with 'Yes', not 'No'" in row['data']['reason']
+    assert any(other in line and 'ask again' in line for line in ws.answers(root)[1])
 
 
 @pytest.mark.parametrize('rows, kind', [([BLOB[0], BLOB[3]], None), (BLOB[2:4], None), ([BLOB[0], BLOB[2], BLOB[3]], None),
@@ -3839,7 +3840,8 @@ def test_only_native_evidence_for_this_session_counts(root, upgraded, fake):
         assert 'ambiguous pending' not in str(board.compute(root))
 
 
-def test_a_session_with_glob_characters_cannot_collect_an_old_answer(root, upgraded):
+def test_a_session_with_glob_characters_cannot_collect_an_old_answer(root, upgraded, monkeypatch, tmp_path):
+    monkeypatch.setattr(ws, 'SESSIONS', tmp_path / 'sessions')
     with ws.calling(('claude', '*')):
         assert not list(hook._files(root, root / ws.DIR / 'cache', 'answer-{}--*.json'))
 
@@ -3949,6 +3951,55 @@ def test_answer_replay_batch(root, upgraded, old, said, change):
     hook.handle(root, 'PostToolUse', dict(shows({**both, 'New?': 'Go'}), **change, tool_response={'answers': said}))
     new = [{'New?': 'Go'}] * ('New?' in said and bool(old or change))
     assert sorted((r['data']['answers'] for r in ws.rows(root, 'prompt')), key=len) == [*new, both] and not ws.rows(root, 'ruling')
+
+
+@pytest.mark.parametrize('change', [{}, {'turn_id': 't'}, {'session_id': 'other'}])
+@pytest.mark.parametrize('second', [None, 'Colour?'])
+def test_answer_order(root, change, second):
+    batch = {REAL_Q: 'Yes', **({second: 'Blue'} if second else {})}
+    first = answered(root, batch, batch)
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': dict.fromkeys(batch, 'No')}))
+    assert ws.rows(root, 'answer.unconfirmed')
+    question = REAL_Q.replace('Merge it', 'MERGE   IT')
+    hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'No'}, session='later'))
+    hook.handle(root, 'PostToolUse', dict(first, **change))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'No'}] + [{second: 'Blue'}] * bool(second)
+    assert not pending(root)
+
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+@pytest.mark.parametrize('kind', ['answer.pending', 'answer.unconfirmed'])
+def test_answer_order_across_github(root, kind):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    ws.record(root, kind, {'id': first['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    cli._accept(root, {'id': first['tool_use_id'], 'class': 'review', 'question': REAL_Q}, None, 'No',
+                'https://github.com/acme/app/issues/1#issuecomment-2', 'owner', None)
+    hook.handle(root, 'PostToolUse', first)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    assert not any('ask again' in line for line in ws.answers(root)[1])
+
+
+def test_answer_order_uses_the_first_receipt_of_each_batch(root):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    second = answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later')
+    for payload in (first, second):
+        ws.record(root, 'answer.pending', {'id': payload['tool_use_id'], 'answers': payload['tool_response']['answers']})
+    for payload in (first, second):
+        hook.handle(root, 'PostToolUse', payload)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True, False]
+
+
+def test_answer_order_without_a_ledger_receipt(root):
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'No'}))
+    new = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    with ws.calling(ws.event_caller(new)):
+        ws.cache_put(root, f"answer-{ws.delivery_key()}--{new['tool_use_id']}", {
+            'id': new['tool_use_id'], 'path': new['transcript_path'], 'questions': [REAL_Q], 'answers': {REAL_Q: 'Yes'}})
+    planner_read(root, new['session_id'])
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False, True]
 
 
 def test_another_question_closes_no_pending_answer(root, upgraded):

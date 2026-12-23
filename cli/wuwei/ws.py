@@ -340,15 +340,24 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
-def settled(prompts, who, tid, question, answer):
-    """The one replay rule, for the recorder and the reader: a prompt row with this tool ID settles every answer from its
-    own host and session, and from anyone the same answer to the same question."""
-    return any((d := r.get('data') or {}).get('id') == tid and (identity(r) == who or isinstance(a := d.get('answers'), dict) and question in a and a[question] == answer)
-               for r in prompts)
+def settled(book, who, tid, question, answer):
+    """Date each batch by its first receipt. A GitHub answer arrives with its prompt."""
+    first = {}
+    for i, row in enumerate(book):
+        kind, d = row.get('kind'), row.get('data') or {}
+        if kind in ('answer.pending', 'answer.unconfirmed'):
+            first.setdefault(d.get('id'), i)
+        if kind == 'prompt':
+            key, given = d.get('url') or d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
+            if key == tid:
+                if identity(row) == who or question in given and given[question] == answer:
+                    return True
+            elif first.get(tid, i) < first.get(key, i) and any(q.casefold().split() == question.casefold().split() for q in given):
+                return True
+    return False
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
-    prompts = [r for r in book if r.get('kind') == 'prompt']  # of every age, as the recorder reads them
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
@@ -359,17 +368,18 @@ def answers(root, days=7):
         questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
         if kind == 'answer.unconfirmed':
             refused += [(tid, q, given.get(q)) for q in questions]
-            asked = d.get('questions')
+            asked, who = questions, None  # a partial prompt from this session leaves its refused questions open
         else:
             if (*who, tid) in done:
                 continue
             done.add((*who, tid))
             if kind == 'prompt':
                 continue
-            asked = ([q for q, a in given.items() if (tid, q, a) not in refused and not settled(prompts, who, tid, q, a)] if given else
+            asked = ([q for q, a in given.items() if (tid, q, a) not in refused] if given else
                      [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
-            if not asked and (given or questions):
-                continue
+        asked = [q for q in asked if not settled(book, who, tid, q, given.get(q))]
+        if not asked and (given or questions):
+            continue
         left.append(f'{ts[:10]} unrecorded, ask again: {asked!s:.100} ({d.get("reason", "pending")!s:.100})')
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
