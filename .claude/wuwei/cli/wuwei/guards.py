@@ -126,11 +126,19 @@ def opencode_path(path):  # a project's .opencode, the user's .config/opencode (
     return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
 def opencode_write(lands, paths):
     return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
-def git_words(argv, command, home):  # every word a git command holds, in options, messages, commands it runs and its GIT_ variables: no list of verbs
-    text = ' '.join([*argv[1:], *re.findall(r'\bGIT_\w+=([^\s;&|]+)', unquoted(command))])
-    words = {*argv[1:], *re.split(r'[\s(),;<>|&`=:!]+', unquoted(text))}
-    words |= {re.sub(r'^-\w*?(?=[.~/$]|opencode)', '', w) for w in words}  # -oDIR
-    return {w for w in words if not (home and re.fullmatch(r'(\+?((?!opencode/)\w[\w-]*/)+\*+:?)+', w))}  # src/* and refs/heads/*, below the folder it runs in
+ASSIGNED = re.compile(r"""(?s)(?<![\w-])\w+\+?=((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|'"\\])*)""")  # a variable's whole value
+def _texts(command):  # it, and each quoted text in it that a shell may run, at every depth, read as sh reads quotes
+    try:
+        return [command, *(t for w in shlex.split(command) if len(w) < len(command) and re.search(r'\s', w) for t in _texts(w))]
+    except ValueError:
+        return [command]
+def git_words(argv, command, home):  # every word a git command holds, in options, messages, commands it runs and variables: no list of verbs
+    args = [a for a in argv[1:] if not (home and re.fullmatch(r'(--[\w-]+=)?(\+?((?!opencode/)\w[\w-]*/)+\*+:?)+', a))]  # src/*, refs/heads/*: below here
+    values = [v for text in _texts(command) for v in ASSIGNED.findall(text)]
+    text = unquoted('\n'.join([*args, *values]).replace('\\\n', ''))
+    whole = re.split(r'[\s();<>|&`=%]+', text)  # {a,b} and [!x] stay whole
+    words = {*args, *whole, *(part for word in whole for part in re.split('[,:!]+', word))}
+    return words | {re.sub(r'^-\w*?(?=[.~/$]|opencode)', '', w) for w in words}  # -oDIR
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
@@ -603,7 +611,7 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
         lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
-        git = opencode and program.startswith('git')
+        git = opencode and (program.startswith('git') or '=' in ''.join(argv[:1]))  # or a variable set before it
         if opencode and (writer or targets or git) and opencode_write(lands, (*targets, *(git_words(argv, command, lands == {cwd}) if git else words if writer else ()))):
             return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (

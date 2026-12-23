@@ -3274,7 +3274,8 @@ def test_opencode_shell_config(root, command):
     'git clean -fd', 'git clean -fd "$PWD"', 'cd src/a && git clean -fd ../..', 'git add -A && git stash', 'git stash -u',
     'cd lnk/.. && git clean -fd', 'cd other && git status && cd .. && git clean -fd', 'git checkout main', 'git switch -c x origin/main',
     'git reset --hard origin/main', 'git -C other restore .', 'git commit -m "feat(opencode): add the plugin"', 'git commit -F msg', 'git mv a b', 'git clone https://github.com/o/opencode',
-    "git fetch origin '+refs/heads/*:refs/remotes/origin/*'", 'git mv src/* lib/', 'git push origin feat/opencode-doors', 'cat opencode.json && git status',
+    "git fetch origin '+refs/heads/*:refs/remotes/origin/*'", 'git mv src/* lib/', "GIT_TERMINAL_PROMPT=0 git fetch origin 'refs/tags/*'",
+    "git log --glob='refs/heads/*' --format='%h %s'", "git rebase -x 'make test' HEAD~1", 'GIT_PAGER=cat git log -- src/*', 'git push origin feat/opencode-doors', 'cat opencode.json && git status',
     'git worktree add ../wt -b opencode', 'git config user.name dev',
     # reads of the protected folders, and writes beside them
     'ls ~/.config/opencode', 'cat ~/.config/opencode/opencode.json', 'rm ~/.config/gh/hosts.yml', 'cp -r plugins ~/.config/other/',
@@ -3283,6 +3284,35 @@ def test_opencode_shell_config(root, command):
 def test_opencode_passes(root, command):
     from test_hook import oc
     assert hook.handle(root, 'OpenCode', oc(root, data={'command': command})) == {'kind': 'before', 'ok': True, 'text': ''}
+
+
+@pytest.mark.parametrize('body', ['cp a opencode.json', 'echo x>opencode.json', 'true&&cp a op\\encode.json', 'cp a ~/.config/opencode/x', 'cp a .opencode/x',
+                                  "bash -c 'cp {a,opencode}.json'", 'cp a opencode.jso[!x]', 'cp a opencode.jso[[:alpha:]]', 'tee lnk/*', 'cp a opencode.\\\njson'])
+def test_opencode_command_git_runs_is_refused_as_when_typed(root, body):
+    from test_hook import oc
+    (root / 'lnk').symlink_to(root)
+    (root / 'opencode.json').write_text('{}')
+    dq = lambda text: '"' + re.sub(r'([\\"$`])', r'\\\1', text) + '"'
+    q, refused = shlex.quote, lambda c: hook.handle(root, 'OpenCode', oc(root, data={'command': c}))['text']
+    assert refused(body)
+    for command in (f'git rebase -x {q(body)} HEAD~1', f'git grep -lO{q(body + ";:")} a', f'git grep --open={q(body)} a', f'git -c core.pager={q(body)} log',
+                    f'git bisect run sh -c {q(body)}', f'git submodule foreach {q(body)}', f'GIT_EDITOR={q(body)} git commit --amend',
+                    f'export EDITOR={q(body)}; git commit', f'env -u GIT_EDITOR EDITOR={q(body)} git commit', 'bash -c ' + q(f'GIT_EDITOR={q(body)} git commit'),
+                    'bash -c ' + dq(f'GIT_EDITOR={dq(body)} git commit')):
+        assert refused(command), command
+    assert not refused('git rebase -x true HEAD~1')
+
+
+@pytest.mark.parametrize('mark', '();<>|&`=%\n')
+def test_opencode_name_beside_a_shell_mark_in_a_command_git_runs(root, mark):
+    from test_hook import oc
+    command = f'git rebase -x {shlex.quote("true" + mark + "{a,opencode}.json" + mark + "true")} HEAD~1'
+    assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+
+
+def test_opencode_git_transport_command(root):
+    from test_hook import oc
+    assert hook.handle(root, 'OpenCode', oc(root, data={'command': "git fetch 'ext::sh -c tee% opencode.json% <a'"}))['text']
 
 
 def test_opencode_config_refusal_names_the_file_family(root):

@@ -510,8 +510,8 @@ each session and folder it saw judged and refuses their calls once the workspace
 restored or OpenCode restarts. Under OpenCode the write tools and the shell writers refuse
 `.config/opencode` and the `.config` above it, a project's `.opencode`, and any `opencode.json` or
 `opencode.jsonc`. Git is refused when it runs in one of those folders or names one anywhere: in an option, a
-message, a command it is told to run, a `GIT_` variable or a wildcard that can match `opencode.json`. There is
-no list of verbs, so `git log -- .opencode` and `git add opencode.json` are refused too. A project configuration can still switch a plugin off: a branch,
+message, a command it is told to run, a variable the same call sets or a wildcard that can match
+`opencode.json`. There is no list of verbs, so `git log -- .opencode` and `git add opencode.json` are refused too. A project configuration can still switch a plugin off: a branch,
 stash or patch that carries one applies it at the workspace root without naming it.
 `OPENCODE_DISABLE_PROJECT_CONFIG=1` closes that and also drops the project's skills and `AGENTS.md`.
 Programs outside the writer list, a name held in a variable and a change made outside the session stay
