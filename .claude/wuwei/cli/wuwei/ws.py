@@ -360,37 +360,60 @@ def verify(root):
     return broken
 def rows(root, kind, day=None):
     return [row for row in ledger(root) if row.get('kind') == kind and (day is None or day_of(row.get('ts')) == day)]
-def settled(prompts, who, tid, question, answer):
-    """The one replay rule, for the recorder and the reader: a prompt row with this tool ID settles every answer from its
-    own host and session, and from anyone the same answer to the same question."""
-    return any((d := r.get('data') or {}).get('id') == tid and (identity(r) == who or isinstance(a := d.get('answers'), dict) and question in a and a[question] == answer)
-               for r in prompts)
+def _batch(tid):  # rows whose tool ID is missing, blank or not text belong to no batch
+    return tid if isinstance(tid, str) and tid.strip() else None
+def settler(book):
+    """Read the ledger once; the result says whether an answer is recorded, or a newer one is. A question of a batch dates from the
+    batch's first receipt that holds it or holds none, or from its prompt: two hosts may give unrelated questions one tool ID. Rows
+    without a tool ID have no date, and an empty answer replaces none."""
+    first, newest, told = {}, {}, {}
+    def key(q):
+        return tuple(q.casefold().split())
+    def date(tid, q, other):
+        return min(first.get((tid, q), other), first.get((tid, None), other))
+    for i, row in enumerate(book):
+        kind, d = row.get('kind'), row.get('data') or {}
+        tid = _batch(kind == 'prompt' and d.get('url') or d.get('id'))
+        said = d['answers'] if isinstance(d.get('answers'), dict) else {}
+        if kind in ('answer.pending', 'answer.unconfirmed') and tid:
+            asked = d['questions'] if isinstance(d.get('questions'), list) else []
+            for q in {key(q) for q in (*asked, *said) if isinstance(q, str)} or {None}:
+                first.setdefault((tid, q), i)
+        elif kind == 'prompt':
+            given = {q: a for q, a in said.items() if str(a)}  # as a ruling reads it
+            told.setdefault(tid, []).append((identity(row), given))
+            newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
+    return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
+        by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
 def answers(root, days=7):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
-    prompts = [r for r in book if r.get('kind') == 'prompt']  # of every age, as the recorder reads them
+    settled = settler(book)
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
         if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
             continue
-        who, tid, given = identity(row), d.get('id'), d['answers'] if isinstance(d.get('answers'), dict) else {}
+        who, tid, given = identity(row), _batch(d.get('id')), d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
         questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
         if kind == 'answer.unconfirmed':
             refused += [(tid, q, given.get(q)) for q in questions]
-            asked = d.get('questions')
+            asked, who = questions, None  # a partial prompt from this session leaves its refused questions open
         else:
-            if (*who, tid) in done:
+            if tid and (*who, tid) in done:
                 continue
             done.add((*who, tid))
             if kind == 'prompt':
                 continue
-            asked = ([q for q, a in given.items() if (tid, q, a) not in refused and not settled(prompts, who, tid, q, a)] if given else
+            asked = ([q for q, a in given.items() if (tid, q, a) not in refused] if given else
                      [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
             if not asked and (given or questions):
                 continue
-        left.append(f'{ts[:10]} unrecorded, ask again: {asked!s:.100} ({d.get("reason", "pending")!s:.100})')
+        still = [q for q in asked if not settled(who, tid, q, given.get(q))]
+        if asked and not still:
+            continue
+        left.append(f'{ts[:10]} unrecorded, ask again: {still or d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')
     said = left + [f'{ts:.10} {q:.120} -> {a:.120}' for ts, q, a in sorted(found.values(), reverse=True)]
     return found, [' '.join(n.split()) for n in said]  # a line break in a question or answer adds no line
 

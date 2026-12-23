@@ -11,7 +11,7 @@ import time
 import pytest
 
 from conftest import claude_record, HEAD, answered, launched, make_pr, verdict_text, write_plan
-from wuwei import board, evidence, guards, hook, plan, report, verdict, view, ws
+from wuwei import __main__ as cli, board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
 def plan_one(root, tier='light'):
@@ -3005,6 +3005,7 @@ def test_a_batch_answer_that_differs_from_the_user_row_stays_unconfirmed_beside_
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{q: a for q, a in said.items() if q != other}]
     [row] = ws.rows(root, 'answer.unconfirmed')
     assert row['data']['questions'] == [other] and "with 'Yes', not 'No'" in row['data']['reason']
+    assert any(other in line and 'ask again' in line for line in ws.answers(root)[1])
 
 
 @pytest.mark.parametrize('rows, kind', [([BLOB[0], BLOB[3]], None), (BLOB[2:4], None), ([BLOB[0], BLOB[2], BLOB[3]], None),
@@ -3953,6 +3954,154 @@ def test_answer_replay_batch(root, upgraded, old, said, change):
     hook.handle(root, 'PostToolUse', dict(shows({**both, 'New?': 'Go'}), **change, tool_response={'answers': said}))
     new = [{'New?': 'Go'}] * ('New?' in said and bool(old or change))
     assert sorted((r['data']['answers'] for r in ws.rows(root, 'prompt')), key=len) == [*new, both] and not ws.rows(root, 'ruling')
+
+
+@pytest.mark.parametrize('change', [{}, {'turn_id': 't'}, {'session_id': 'other'}])
+@pytest.mark.parametrize('second', [None, 'Colour?'])
+def test_answer_order(root, change, second):
+    batch = {REAL_Q: 'Yes', **({second: 'Blue'} if second else {})}
+    first = answered(root, batch, batch)
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': dict.fromkeys(batch, 'No')}))
+    assert ws.rows(root, 'answer.unconfirmed')
+    question = REAL_Q.replace('Merge it', 'MERGE   IT')
+    hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'No'}, session='later'))
+    hook.handle(root, 'PostToolUse', dict(first, **change))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'No'}] + [{second: 'Blue'}] * bool(second)
+    assert not pending(root)
+
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+@pytest.mark.parametrize('kind', ['answer.pending', 'answer.unconfirmed'])
+def test_answer_order_across_github(root, kind):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    ws.record(root, kind, {'id': first['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    cli._accept(root, {'id': first['tool_use_id'], 'class': 'review', 'question': REAL_Q}, None, 'No',
+                'https://github.com/acme/app/issues/1#issuecomment-2', 'owner', None)
+    hook.handle(root, 'PostToolUse', first)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    assert not any('ask again' in line for line in ws.answers(root)[1])
+
+
+@pytest.mark.parametrize('receipt', [{'questions': ['Colour?']}, {'questions': [], 'answers': {'Colour?': 'Blue'}}])
+def test_answer_order_with_one_tool_id_for_two_questions(root, receipt):
+    """Two hosts gave an unrelated question and the owner review the same tool ID: its receipt dates only its own question."""
+    old, new = answered(root, [REAL_Q], {REAL_Q: 'Yes'}), answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later')
+    ws.record(root, 'answer.pending', {'id': new['tool_use_id'], **receipt})
+    ws.record(root, 'answer.unconfirmed', {'id': old['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    hook.handle(root, 'PostToolUse', new)  # the correction is newer than the refused batch
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+    hook.handle(root, 'PostToolUse', dict(old, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
+@pytest.mark.parametrize('receipt', [{}, {'questions': 'x', 'answers': 'y'}, {'questions': [1]}])
+@pytest.mark.parametrize('again', [False, True])
+def test_a_receipt_that_names_no_question_dates_its_whole_batch(root, receipt, again):
+    old = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    ws.record(root, 'answer.pending', {'id': old['tool_use_id'], **receipt})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later'))
+    if again:  # a later receipt that names the question makes the batch no newer
+        ws.record(root, 'answer.unconfirmed', {'id': old['tool_use_id'], 'questions': [REAL_Q], 'reason': 'mismatch'})
+    hook.handle(root, 'PostToolUse', old)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
+def test_answer_order_uses_the_first_receipt_of_each_batch(root):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    second = answered(root, [REAL_Q], {REAL_Q: 'No'}, session='later')
+    for payload in (first, second):
+        ws.record(root, 'answer.pending', {'id': payload['tool_use_id'], 'answers': payload['tool_response']['answers']})
+    for payload in (first, second):
+        hook.handle(root, 'PostToolUse', payload)
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True, False]
+
+
+def test_answer_order_keeps_the_newest_receipt_whatever_order_the_prompts_come_in(root):
+    replayed = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    for tid in ('first', replayed['tool_use_id'], 'last'):
+        ws.record(root, 'answer.pending', {'id': tid, 'questions': [REAL_Q]})
+    for tid in ('last', 'first'):
+        ws.record(root, 'prompt', {'id': tid, 'questions': [REAL_Q], 'answers': {REAL_Q: 'No'}})
+    hook.handle(root, 'PostToolUse', replayed)
+    assert not ws.rows(root, 'ruling')
+
+
+@pytest.mark.parametrize('said', [False, 0, None, [], {}])
+def test_an_answer_that_is_not_text_still_replaces_an_older_one(root, said):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': {REAL_Q: 'No'}}))
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: said}, session='later'))
+    hook.handle(root, 'PostToolUse', dict(first, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
+
+
+def test_an_empty_answer_with_the_same_id_keeps_the_reminder(root):
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': ['X?'], 'answers': {'X?': ''}, 'reason': 'r'})
+    ws.record(root, 'prompt', {'id': 't', 'questions': ['X?'], 'answers': {'X?': ''}})
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
+def test_an_empty_answer_replaces_none(root):
+    first = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    hook.handle(root, 'PostToolUse', dict(first, tool_response={'answers': {REAL_Q: 'No'}}))
+    ws.record(root, 'prompt', {'id': 'later', 'questions': [REAL_Q], 'answers': {REAL_Q: ''}})
+    assert any('ask again' in line for line in ws.answers(root)[1])
+    hook.handle(root, 'PostToolUse', dict(first, session_id='other'))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True]
+
+
+@pytest.mark.parametrize('kind', ['answer.pending', 'answer.unconfirmed', 'prompt'])
+@pytest.mark.parametrize('tid', [[], ['x'], {}, {'a': 1}, 1, True, None, '', ' '])
+def test_a_row_with_an_odd_tool_id_loses_no_answer(root, kind, tid):
+    ws.record(root, kind, {'id': tid, 'questions': ['X?'], 'answers': {'X?': 'Yes'}, 'reason': 'odd'})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [True]
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
+@pytest.mark.parametrize('ids', [(2, 3), (42, True), (None, None), (' ', ' '), ([], {})])
+@pytest.mark.parametrize('last', ['answer.pending', 'prompt'])
+def test_rows_without_a_usable_tool_id_hide_no_other_question(root, ids, last):
+    for tid, question, kind in zip(ids, ('X?', 'Y?'), ('answer.pending', last)):
+        ws.record(root, kind, {'id': tid, 'questions': [question], 'answers': {question: 'Yes'}})
+    assert any('X?' in line for line in ws.answers(root)[1])
+
+
+@pytest.mark.parametrize('tid', [None, '', ' ', 'absent'])
+def test_refusals_without_a_tool_id_are_not_one_batch(root, tid):
+    odd = {} if tid == 'absent' else {'id': tid}
+    ws.record(root, 'answer.unconfirmed', {**odd, 'questions': ['X?'], 'reason': 'first'})
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'Yes'}))
+    ws.record(root, 'answer.unconfirmed', {**odd, 'questions': [REAL_Q], 'reason': 'second'})
+    assert any('(second)' in line for line in ws.answers(root)[1])
+
+
+def test_a_refusal_without_a_readable_question_keeps_its_reason(root):
+    ws.record(root, 'answer.unconfirmed', {'id': 't', 'questions': [42], 'answers': {'X?': 'Yes'}, 'reason': 'invalid'})
+    assert any('[42]' in line and 'invalid' in line for line in ws.answers(root)[1])
+
+
+def test_the_order_check_reads_the_ledger_once(root, monkeypatch):
+    for n in range(40):
+        ws.record(root, 'answer.unconfirmed', {'id': f't{n}', 'questions': [f'Q{n}?'], 'reason': 'r'})
+    for n in range(2):
+        ws.record(root, 'prompt', {'id': f'p{n}', 'questions': [f'P{n}?'], 'answers': {f'P{n}?': 'Yes'}})
+    calls, real = [], ws.identity
+    monkeypatch.setattr(ws, 'identity', lambda row: calls.append(row) or real(row))
+    assert len([line for line in ws.answers(root)[1] if 'ask again' in line]) == 40 and len(calls) <= 84
+
+
+def test_answer_order_without_a_ledger_receipt(root):
+    hook.handle(root, 'PostToolUse', answered(root, [REAL_Q], {REAL_Q: 'No'}))
+    new = answered(root, [REAL_Q], {REAL_Q: 'Yes'})
+    with ws.calling(ws.event_caller(new)):
+        ws.cache_put(root, f"answer-{ws.delivery_key()}--{new['tool_use_id']}", {
+            'id': new['tool_use_id'], 'path': new['transcript_path'], 'questions': [REAL_Q], 'answers': {REAL_Q: 'Yes'}})
+    planner_read(root, new['session_id'])
+    assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False, True]
 
 
 def test_another_question_closes_no_pending_answer(root, upgraded):
