@@ -4,7 +4,7 @@
 
 ## Summary
 
-Keep OpenCode's normal UI. A small project plugin forwards calls to the existing
+Keep OpenCode's normal UI. A small plugin in the user's OpenCode folder forwards calls to the existing
 Python doors. The OpenCode CLI call consumes a single-use stamp. The ledger
 identifies the caller and GitHub supplies owner answers. [B2, B5 and D1-D6](research.md) explain why
 a second client, a permission veto and periodic probes add little here.
@@ -40,16 +40,26 @@ including their long-call proofs. Keep existing native planners unchanged.
 ### Installation
 
 From a trusted installation, `wuwei init --opencode` runs normal workspace init
-and adds only these project files beside the existing setup. Use rooted
-`ws.atomic_write`, preflight all targets, refuse links or conflicting content,
+and adds only these files beside the existing setup: the forwarder in the user's
+OpenCode folder, the rest in the project. Use `ws.atomic_write` rooted at each
+target's own folder, preflight all targets, refuse links or conflicting content,
 skip identical bytes and allow a partial install to be rerun. Keep machine policy,
-logins, owner instructions and OpenCode configuration untouched.
+logins, owner instructions and OpenCode configuration files untouched.
 
 | File | Content |
 |---|---|
-| `.opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
+| `~/.config/opencode/plugins/wuwei.js` | Forwarder below with the quoted placeholder replaced by the JSON string for the absolute installed `bin/wuwei` |
 | `.agents/skills/<name>/SKILL.md` | Unchanged shipped skills from `skills/`, including `wuwei-run`, `wuwei-watch` and `wuwei-close` |
 | `.opencode/commands/wuwei-run.md` | The prompt below with the same absolute executable shell-quoted for the first command |
+
+The forwarder stays outside every working tree ([B7](research.md#b7)), and one file
+serves every workspace of that user. Where no workspace is found the hook passes the
+call, and the forwarder refuses it for a session or folder judged before. Write it to
+the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
+else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
+both that folder and the installed file, or when the file resolves inside the
+workspace. Rerun init after an upgrade: a forwarder that names a missing executable
+refuses every OpenCode call of that user, in any folder.
 
 ```text
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
@@ -66,22 +76,61 @@ pass, read the charter, goals, standards, plan and board. Use the installed
 charter path from SessionStart. Preserve `AGENTS.md`. The plugin supplies context
 again after compaction, including directions to reread the active skill.
 
-Print that project configuration must be enabled, how to check for OFF and the
-[GitHub prerequisites](contracts/planner-host.md#decisions). Also print this
-optional administrator advice for `/etc/opencode/opencode.json` as static text.
-Replace both placeholders with the same managed plugin path. Never write there.
-A folder alone is insufficient and load errors remain possible ([B2](research.md#b2)).
+Print how to check for OFF and the
+[GitHub prerequisites](contracts/planner-host.md#decisions). Then print which of these
+two installs the user has, and the managed file below as static text. Never write it.
+
+| Install | What holds |
+|---|---|
+| The user's folder alone | WUWEI refuses a direct edit of OpenCode's settings and plugins. Git, a script or code that a project loads at start can still switch the forwarder off ([B7](research.md#b7)) |
+| Installed by root, as below | The settings and files planted in the project and the user's folder did not switch the forwarder off ([B8](research.md#b8)). A session that works against the doors still can: it can write OpenCode's own database, or replace, restart or bypass the service, because its shell runs as the same account |
+
+The second install needs all four parts. Only root can write any file or folder named here.
+
+1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
+   same absolute plugin path twice. The path is a folder that holds the forwarder as
+   `index.js`. Name each provider in use with its settings, and pin its `package` and
+   the `package` of each of its models. Use only packages built into OpenCode, such as
+   `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache
+   without a check. OpenCode's own provider (`opencode`) cannot be used here, because
+   its account names the server it takes settings from.
+2. `opencode serve` started by root's service manager as an ordinary account, never as
+   root, from a folder that root owns, never from the project. Clients connect with
+   `--server` and a password.
+3. The `opencode` program, the WUWEI CLI that the forwarder names and its Python belong
+   to root. The service's `PATH` holds only folders that root alone can write, because
+   the CLI takes the first `python3.x` it finds in any of them.
+4. In that service, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `XDG_CONFIG_HOME` set to a
+   read-only folder that already holds an empty `opencode` folder, and
+   `OPENCODE_MODELS_PATH` set to a model file that root owns (`{}` when the managed file
+   names every model). The project's OpenCode skills and `AGENTS.md` then stop loading,
+   so the managed file names the instructions to read.
+
+`OPENCODE_DB=:memory:` in the service also closes the database, and OpenCode then loses
+its session history at each restart. It is left out for that reason
+([ADR 0003](../../docs/adr/0003-opencode-guards-against-mistakes.md)).
 
 ```json
-{"plugins":["<managed-plugin-path>"],
- "policies":[{"action":"plugin.use","resource":"<managed-plugin-path>","effect":"allow"}]}
+{"plugins": ["<managed-plugin-path>"],
+ "policies": [{"action": "plugin.use", "resource": "*", "effect": "deny"},
+              {"action": "plugin.use", "resource": "<managed-plugin-path>", "effect": "allow"},
+              {"action": "provider.use", "resource": "*", "effect": "deny"},
+              {"action": "provider.use", "resource": "<provider>", "effect": "allow"},
+              {"action": "integration.use", "resource": "*", "effect": "deny"},
+              {"action": "integration.use", "resource": "<provider>", "effect": "allow"}],
+ "providers": {"<provider>": {"package": "<package>", "models": {"<model>": {"package": "<package>"}}}}}
 ```
+
+The managed file without the other three parts still loads code from some project
+settings. A plugin that fails to load leaves the doors open ([B2](research.md#b2)), so
+check the doctor's hooks line after each start.
 
 ### Forwarder
 
-Proposed complete template. Register before any executable lookup. Only the before
-callback can veto. A callback error after execution emits a fixed diagnostic and
-returns normally. The CLI gets JSON on stdin without shell interpolation.
+Proposed complete template. `hooks/wuwei.js` is the source once it exists: render
+that file. Register before any executable lookup. Only the before callback can veto.
+A callback error after execution emits a fixed diagnostic and returns normally. The
+CLI gets JSON on stdin without shell interpolation.
 
 ```js
 import { execFile } from "node:child_process"
