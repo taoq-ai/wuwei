@@ -10,9 +10,9 @@ SCHEMA = dict(head='snapshot head', findings=[dict(file='path', line='positive i
               severity='low|medium|high|critical', failure='nonempty string', state='proven|refuted|open')])
 
 def unique(pairs):
-    if len(dict(pairs)) != len(pairs):
+    if len(obj := dict(pairs)) != len(pairs):
         raise ValueError('duplicate key')
-    return dict(pairs)
+    return obj
 
 def finite(number):
     if not math.isfinite(value := float(number)):
@@ -61,7 +61,7 @@ def shadow(args):
         if not raw or len(raw) > 1048576:
             raise ValueError('empty or too large')
         reply = json.loads(raw.decode(), object_pairs_hook=unique, parse_constant=finite, parse_float=finite)
-        if field(reply, 'head') != head:
+        if field(reply, 'head').lower() != head.lower():
             raise ValueError('head mismatch')
         findings = field(reply, 'findings', list)
         states = set()

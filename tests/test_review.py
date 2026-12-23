@@ -28,7 +28,8 @@ def run(monkeypatch, capsys):
     monkeypatch.setattr(sys, 'platform', 'linux')
 
     def invoke(reply=OK, snapshot=SNAP):
-        monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(json.dumps(snapshot, ensure_ascii=False).encode())))
+        raw = snapshot if isinstance(snapshot, bytes) else json.dumps(snapshot, ensure_ascii=False).encode()
+        monkeypatch.setattr(sys, 'stdin', io.TextIOWrapper(io.BytesIO(raw)))
         def channel(fd, mode):
             assert (fd, mode) == (3, 'rb')
             if reply is None:
@@ -109,8 +110,26 @@ def test_windows_one_line(run, monkeypatch):
     assert result['opinion'] == 'hold' and 'descriptor 3' in result['reason']
 
 
-def test_invalid_json_number(run):
-    _, result = run(json.dumps(dict(OK, extra=float('nan'))).encode())
+def test_duplicate_evidence_holds(run):
+    raw = json.dumps(dict(SNAP, evidence=[evidence.gap('CI')]))[:-1] + ', "evidence":[]}'
+    result, = run(snapshot=raw.encode())
+    assert result['opinion'] == 'hold' and 'duplicate' in result['reason']
+
+
+def test_reply_head_ignores_hex_case(run):
+    _, result = run(dict(head=HEAD.upper(), findings=[FIND]))
+    assert result['opinion'] == 'fix' and result['head'] == HEAD
+
+
+def test_review_requires_shadow(capsys):
+    with pytest.raises(SystemExit) as exc:
+        __main__.main(['review'])
+    assert exc.value.code == 2 and '--shadow' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('number', ['NaN', '1e999'])
+def test_invalid_json_number(run, number):
+    _, result = run(json.dumps(dict(OK, extra=float('nan'))).replace('NaN', number).encode())
     assert result['opinion'] == 'hold' and 'reply' in result['reason']
 
 
