@@ -98,7 +98,10 @@ def test_the_old_item_line_alone_is_process_fit_that_names_the_footer(root, fake
 @pytest.mark.parametrize('body, remove', [
     ('WUWEI-Item: I-1\n' + footer(), 'WUWEI-Item: I-1'),
     (footer() + '\nWUWEI-Item: I-1', 'WUWEI-Item: I-1'),
-    (footer() + '\n' + footer(), 'extra WUWEI footer for I-1'),
+    (footer() + '\n' + footer(), 'all but one link to I-1'),
+    ('\n'.join([footer()] * 3), 'all but one link to I-1'),
+    ('WUWEI-Item: I-1\nWUWEI-Item: i-1', 'all but one link to I-1'),
+    (footer() + '\nWUWEI-Item: I-1' * 2, 'WUWEI-Item: I-1'),
     (footer() + '\n' + footer('I-2') + '\nWUWEI-Item: i-2', 'WUWEI-Item: i-2'),
 ])
 def test_duplicate_item_names_the_line_to_remove(root, fake, body, remove):
@@ -106,7 +109,7 @@ def test_duplicate_item_names_the_line_to_remove(root, fake, body, remove):
     fake.prs['42'] = make_pr(body=body)
     found = evidence.gaps(root, 'acme/app', 42)
     assert evidence.gap('duplicate plan item: remove ' + remove) in evidence.blocking(found)
-    assert OLD_LINE not in texts(found)
+    assert (OLD_LINE in texts(found)) == ('](' not in body)
 
 
 def test_a_verdict_counts_only_when_attested(root, fake):

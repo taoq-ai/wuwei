@@ -1719,8 +1719,17 @@ def test_duplicate_item_holds_ready_until_the_body_is_fixed(root, drafts, body):
     drafts.prs['7']['body'] = body
     decision = guards.bash(root, 'gh pr ready 7', str(root), 's1')
     assert door_reached(decision) == 'ready' and 'remove WUWEI-Item: I-1' in decision['reason']
+    edit = {'pullNumber': 7, 'draft': False}  # a body sent with the flip is the one that counts
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit, body=footer())) is None
     drafts.prs['7']['body'] = footer()
     assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None
+    assert 'remove WUWEI-Item: I-1' in guards.pre_tool(root, mcp('update_pull_request', **edit, body=body))['reason']
+    assert guards.pre_tool(root, mcp('update_pull_request', **edit)) is None
+    (root / 'twice.md').write_text(body)
+    for flag in ('--body-file twice.md', '-F twice.md', '--body ' + shlex.quote(body), '-b ' + shlex.quote(body)):
+        assert 'remove WUWEI-Item: I-1' in guards.bash(root, f'gh pr edit 7 --add-reviewer bob {flag}', str(root), 's1')['reason'], flag
+    except_gap(root, 'duplicate plan item: remove WUWEI-Item: I-1', head='ccccccc')
+    assert guards.bash(root, 'gh pr edit 7 --add-reviewer bob -F twice.md', str(root), 's1') is None
 
 
 def test_an_accepted_running_gap_opens_the_ready_door_at_its_head(root, drafts):
