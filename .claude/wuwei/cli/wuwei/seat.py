@@ -16,8 +16,12 @@ def publish(root, admitted, text):
         if not re.fullmatch(r'[\w.-]+', item) or item in ('.', '..') or not admitted['acceptance']:
             return 'invalid item or missing acceptance'
         headers = re.findall(r'^(Verdict|Gate|Item|PR|Head|Confidence|Breaking|Trust|Supersedes):', text, re.MULTILINE)
-        if len(set(headers)) != len(headers) or re.search(r'^[ \t]*Verdict file:', text, re.MULTILINE | re.IGNORECASE):
-            return 'duplicate header or verdict file directive'
+        if again := next((h for h in headers if headers.count(h) > 1), None):
+            return f'duplicate {again}: line'
+        if re.search(r'^[ \t]*Verdict file:', text, re.MULTILINE | re.IGNORECASE):
+            return 'verdict file directive'
+        if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)', text):
+            return 'control character in verdict'  # evidence prints header values to a terminal
         canary = ws.canary(root)
         if guards.mask(text, canary) != text:
             return 'unmasked verdict'
@@ -41,9 +45,9 @@ def publish(root, admitted, text):
                 return 'path already attested'
             ws.publish(root, Path(root) / rel, body, prior)
 
-        problem = hook._finish(root, {'agent_id': admitted['agent']}, role, item, 'opencode', rel, body, lambda: 'a fresh job', save)
+        problem = hook._finish(root, {'agent_id': admitted['agent']}, role, item, 'opencode', rel, body, lambda: 'a fresh job', save, canary=canary)
         if problem:
-            return guards.mask(problem, canary).splitlines()[0][:300]
+            return ' '.join(guards.mask(problem, canary).splitlines()[:2])[:300]
     except FileExistsError:
         return 'verdict path already occupied'
     except OSError:

@@ -44,39 +44,42 @@ def refused(root, record, text):
     why = publish(root, record, text)
     assert why and len(why.splitlines()) == 1 and 'private' not in why
     assert not ws.rows(root, 'attest')
+    return why
 
 
-@pytest.mark.parametrize('record,text', [
-    (admitted(role='builder'), candidate()),
-    (admitted(agent=''), candidate()),
-    (admitted(head=HEAD[:7] + OLD[7:]), candidate()),
-    (admitted(item='bad id', path=admitted()['path'].replace('I-1', 'bad id')), candidate(item='bad id')),
-    (admitted(role='quality'), candidate()),
-    (admitted(role='sentinel-arch'), candidate()),
-    (admitted(), candidate(gate='goal')),
-    (admitted(), candidate(item='I-2')),
-    (admitted(), candidate(pr='other/app#42')),
-    (admitted(), candidate(pr='acme/app#43')),
-    (admitted(), candidate(pr='acme/app')),
-    (admitted(), candidate(head=OLD)),
-    (admitted(), candidate().replace('> first', 'first')),
-    (admitted(), candidate().replace('> second', '> Second')),
-    (admitted(), candidate().replace('## Probes', '## Notes')),
-    (admitted(acceptance=[]), candidate()),
-    (admitted('arch'), candidate(gate='arch', breaking=None)),
-    (admitted('security'), candidate(gate='security', trust=None)),
-    (admitted(), candidate(findings='private')),
-    (admitted(), candidate() + 'Gate: quality\n'),
-    (admitted(), candidate() + 'Verdict file: elsewhere\n'),
-    (admitted(path='other.md'), candidate()),
-    (admitted(suffix='-999'), candidate()),
-    (admitted(suffix='-2'), candidate()),
-    (admitted(item='..', path=admitted()['path'].replace('I-1', '..')), candidate(item='..')),
-    (admitted(), candidate() + 'private'),
+@pytest.mark.parametrize('record,text,reason', [
+    (admitted(role='builder'), candidate(), 'primary gate'),
+    (admitted(agent=''), candidate(), 'primary gate'),
+    (admitted(head=HEAD[:7] + OLD[7:]), candidate(), 'differs from admission'),
+    (admitted(item='bad id', path=admitted()['path'].replace('I-1', 'bad id')), candidate(item='bad id'), 'invalid item'),
+    (admitted(role='quality'), candidate(), 'primary gate'),
+    (admitted(role='sentinel-arch'), candidate(), 'must say Gate: arch'),
+    (admitted(), candidate(gate='goal'), 'must say Gate: quality'),
+    (admitted(), candidate(item='I-2'), 'item differs'),
+    (admitted(), candidate(pr='other/app#42'), 'differs from admission'),
+    (admitted(), candidate(pr='acme/app#43'), 'differs from admission'),
+    (admitted(), candidate(pr='acme/app'), 'differs from admission'),
+    (admitted(), candidate(head=OLD), 'differs from admission'),
+    (admitted(), candidate().replace('> first', 'first'), 'missing acceptance quote'),
+    (admitted(), candidate().replace('> second', '> Second'), 'missing acceptance quote'),
+    *((admitted('security'), candidate(gate='security', trust=f'unchanged{c}x'), 'control character') for c in '\0\b\f\x1b\x7f\x9b\r'),
+    (admitted(), candidate().replace('## Probes', '## Notes'), 'missing acceptance quote'),
+    (admitted(acceptance=[]), candidate(), 'missing acceptance'),
+    (admitted('arch'), candidate(gate='arch', breaking=None), 'shape: - Breaking:'),
+    (admitted('security'), candidate(gate='security', trust=None), 'shape'),
+    (admitted(), candidate(findings='private'), 'unmasked'),
+    (admitted(), candidate() + 'Gate: quality\n', 'duplicate Gate:'),
+    (admitted(), candidate() + 'Verdict file: elsewhere\n', 'file directive'),
+    (admitted(path='other.md'), candidate(), 'unexpected verdict path'),
+    (admitted(suffix='-999'), candidate(), 'unexpected verdict path'),
+    (admitted(suffix='-2'), candidate(), 'path differs'),
+    (admitted(item='..', path=admitted()['path'].replace('I-1', '..')), candidate(item='..'), 'invalid item'),
+    (admitted(item='.', path=admitted()['path'].replace('I-1', '.')), candidate(item='.'), 'invalid item'),
+    (admitted(), candidate() + 'private', 'unmasked'),
 ])
-def test_unbound_verdict_leaves_no_file(root, record, text):
+def test_unbound_verdict_leaves_no_file(root, record, text, reason):
     (root / ws.DIR / 'canary').write_text('private')
-    refused(root, record, text)
+    assert reason in refused(root, record, text)
     assert not list(root.rglob('*.md'))
 
 
@@ -119,7 +122,7 @@ def test_one_publisher_wins(root):
     assert (root / admitted()['path']).read_bytes() == (candidate() + winner).encode()
 
 
-@pytest.mark.parametrize('failure', ['error', 'short', 'changed'])
+@pytest.mark.parametrize('failure', ['error', 'short', 'changed', 'longer'])
 @requires_descriptors
 def test_publication_requires_exact_readback(root, monkeypatch, failure):
     write = os.write
@@ -127,6 +130,8 @@ def test_publication_requires_exact_readback(root, monkeypatch, failure):
     def broken(fd, data):
         if failure == 'error':
             raise OSError('private\nfailure')
+        if failure == 'longer':
+            return write(fd, data + b'x') - 1
         return write(fd, data[:-1] if failure == 'short' else data.upper())
 
     monkeypatch.setattr(os, 'write', broken)
@@ -191,13 +196,16 @@ def test_short_count_even_when_all_bytes_visible(root, monkeypatch):
     refused(root, admitted(), candidate())
 
 
+@requires_descriptors
 def test_exhausted_suffixes(root):
     path = root / admitted()['path']
     path.parent.mkdir(parents=True)
     path.touch()
-    for i in range(2, 999):
+    for i in range(2, 998):
         (root / admitted(suffix=f'-{i}')['path']).touch()
-    refused(root, admitted(suffix='-999'), candidate())
+    assert publish(root, admitted(suffix='-998'), candidate()) is None
+    assert publish(root, admitted(suffix='-999'), candidate()) == 'unexpected verdict path'
+    assert len(ws.rows(root, 'attest')) == 1
 
 
 @requires_descriptors

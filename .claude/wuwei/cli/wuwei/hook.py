@@ -344,8 +344,8 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
         return (f'{rel} held the {others[-1].get("verdict")} verdict another seat wrote; yours replaced it, and theirs still '
                 f'counts as recorded. Write yours to {free(path)} and end with its Verdict file: line.')
     return _finish(root, payload, role, item, source, rel, body, lambda: free(path), sha=sha)
-def _finish(root, payload, role, item, source, rel, body, retry, publish=None, sha=None):
-    canary = ws.canary(root)
+def _finish(root, payload, role, item, source, rel, body, retry, publish=None, sha=None, canary=None):
+    canary = canary or ws.canary(root)
     parsed = verdict.parse(content := body.decode('utf-8', 'replace'), strict=True)
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
