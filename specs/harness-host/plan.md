@@ -40,9 +40,9 @@ including their long-call proofs. Keep existing native planners unchanged.
 ### Installation
 
 From a trusted installation, `wuwei init --opencode` runs normal workspace init
-and adds only these files beside the existing setup: the forwarder in the user's
+and adds these files beside the existing setup: the forwarder in the user's
 OpenCode folder, the rest in the project. Use `ws.atomic_write` rooted at each
-target's own folder, preflight all targets, refuse links or conflicting content,
+workspace or filesystem root, preflight all targets, refuse links or conflicting content,
 skip identical bytes and allow a partial install to be rerun. Keep machine policy,
 logins, owner instructions and OpenCode configuration files untouched.
 
@@ -58,12 +58,14 @@ call, and the forwarder refuses it for a session or folder judged before. Write 
 the folder OpenCode reads (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
 else `~/.config/opencode`) and refuse when `guards.opencode_path` does not protect
 both that folder and the installed file, or when the file resolves inside the
-workspace. On upgrade, accept the same templates with a previous absolute executable
-if it still exists or both templates name it.
-Compare changed skills with that installation, preferring the workspace command over
-the shared plugin. If the bytes cannot be verified, stop for the owner to move the
-conflicting file aside. Rerun init after an upgrade: a forwarder that names a missing executable
-refuses every OpenCode call of that user, in any folder.
+workspace. After successful preflight and writes, cache each target's SHA-256
+in the workspace, including files already identical. Replace a differing command
+or skill only if it matches its recorded digest. A missing record cannot verify it.
+A shared forwarder also qualifies if it matches the current template with another
+absolute path ending in `/bin/wuwei` that is missing or names an executable regular
+file. Otherwise stop and name the file for the owner to move aside. Rerun init
+after an upgrade. A forwarder that names a missing executable refuses every
+OpenCode call of that user, in any folder.
 
 ```text
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
@@ -83,6 +85,10 @@ again after compaction, including directions to reread the active skill.
 Print how to check for OFF and the
 [GitHub prerequisites](contracts/planner-host.md#decisions). Then print which of these
 two installs the user has, and the managed file below as static text. Never write it.
+Report root ownership only for a regular managed file and plugin `index.js` whose
+paths contain no links. Both files and all parents must belong to root and allow
+no group or other writes. If the managed file exists but this check fails, report
+that the install is uncertain.
 
 | Install | What holds |
 |---|---|
@@ -93,8 +99,9 @@ The second install needs all four parts. Only root can write any file or folder 
 
 1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
    same absolute plugin path twice. The path is a folder that holds the forwarder as
-   `index.js`. Name each provider in use with its settings, and pin its `package` and
-   the `package` of each of its models. Use only packages built into OpenCode, such as
+   `index.js`. Keep provider keys out of this file. Name each provider in use with
+   its settings and pin its `package` and the `package` of each of its models.
+   Use only packages built into OpenCode, such as
    `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache
    without a check. OpenCode's own provider (`opencode`) cannot be used here, because
    its account names the server it takes settings from.

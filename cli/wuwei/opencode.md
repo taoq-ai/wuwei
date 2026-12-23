@@ -14,8 +14,9 @@ as writer. Set WUWEI_BOT_LOGIN to its actual login if discovery fails.
 Root installation needs all four parts. Only root may write these files and folders.
 1. `/etc/opencode/opencode.json` as below, readable by the service's account, with the
    same absolute plugin path twice. The path is a folder that holds the forwarder as
-   `index.js`. Name each provider in use with its settings, and pin its `package` and
-   the `package` of each of its models. Use only packages built into OpenCode, such as
+   `index.js`. Keep provider keys out of this file. Name each provider in use with
+   its settings and pin its `package` and the `package` of each of its models.
+   Use only packages built into OpenCode, such as
    `@opencode/ai/providers/openai-compatible`: it loads any other from the user's cache
    without a check. OpenCode's own provider (`opencode`) cannot be used here, because
    its account names the server it takes settings from.
