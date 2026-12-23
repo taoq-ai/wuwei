@@ -120,18 +120,17 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
     return any((p[:1] == '.' or '~' in p) and named(name, p) and (below is None or (bare or bool(re.search(r'[^.*?]', p))) if i + 1 == len(parts) else below is None or any(  # * ? [..] skip a leading dot
         named(n, parts[i + 1]) for n in below)) for i, p in enumerate(parts))
 
-OPENCODE = 'OpenCode configuration and plugins are protected: the owner changes them outside this session. Run Git in the project folder, on project paths.'
-GIT_READS = {*'''add annotate blame branch cat-file check-attr check-ignore cherry-pick commit describe diff diff-files diff-index diff-tree
-    for-each-ref grep log ls-files ls-tree merge merge-base name-rev notes range-diff reflog remote reset rev-list rev-parse revert shortlog
-    show status tag whatchanged'''.split()}  # verbs that write no file their words name, but for --output and grep -O, which runs a program
+OPENCODE = ('OpenCode configuration and plugins are protected: the owner changes them outside this session. A git command that names one anywhere is '
+            'refused: read it with cat, pass a message with -F, and name files instead of a wildcard that can match opencode.json.')
 def opencode_path(path):  # a project's .opencode, the user's .config/opencode (and .config, its parent), a config file or plugin folder by name
     return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
 def opencode_write(lands, paths):
     return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
-def git_paths(verb, args):  # the words of a git command that can name a file it writes
-    if verb in GIT_READS:
-        args = [w for before, w in pairwise(['', *args]) if before == '--output' or w.startswith(('--output=', '-O', '--open-files'))]
-    return [w for a in args for w in (a, a.rpartition('=')[2], a[2:] if a[:1] == '-' else a)]
+def git_words(argv, command, home):  # every word a git command holds, in options, messages, commands it runs and its GIT_ variables: no list of verbs
+    text = ' '.join([*argv[1:], *re.findall(r'\bGIT_\w+=([^\s;&|]+)', unquoted(command))])
+    words = {*argv[1:], *re.split(r'[\s(),;<>|&`=:!]+', unquoted(text))}
+    words |= {re.sub(r'^-\w*?(?=[.~/$]|opencode)', '', w) for w in words}  # -oDIR
+    return {w for w in words if not (home and re.fullmatch(r'(\+?((?!opencode/)\w[\w-]*/)+\*+:?)+', w))}  # src/* and refs/heads/*, below the folder it runs in
 def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
@@ -604,7 +603,8 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
                 a, a.rpartition('=')[2], *(a[i:] for i in range(2, len(re.match(r'-?\w*', a)[0]) + 1)[-13:] if a[:1] == '-'))) for d in lands)):  # -ov, -xov: a name starts in the last 12
             return deny(READER_ONLY)
         lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
-        if opencode and (writer or targets) and opencode_write(lands, (*targets, *(words if writer else ()))):
+        git = opencode and program.startswith('git')
+        if opencode and (writer or targets or git) and opencode_write(lands, (*targets, *(git_words(argv, command, lands == {cwd}) if git else words if writer else ()))):
             return deny(OPENCODE)
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
@@ -628,8 +628,6 @@ def bash(root, command, cwd, session, seat=False):  # seat: the payload names an
             if odd and ((run := (m := GIT_OPTS.match(odd.replace(' ', '\0', 1) + '\0')) and m['run']) or 'push' in rest):  # alias or include: anywhere
                 return deny(f'git {odd}: ' + ('an alias or include can run a command the guard cannot read: set it with git config first.' if run else
                             'an unknown option, or -c remote, branch, url or push.default, hides a push: run git push without it, or use git config.'))
-            if opencode and opencode_write(lands, rest[:i] + git_paths(''.join(rest[i:i + 1]), rest[i + 1:])):  # run in an OpenCode folder, told to use one (-C, --git-dir, --work-tree) or to write one
-                return deny(OPENCODE)
             flags, dirs, top = _flags(rest[i + 1:], ex := {'exclude'[:j] for j in range(1, 8)}), rest[1:i:2], normpath(join('.', *rest[1:i:2]))
             if 'clean' in str(rest) and ((other := {*rest[:i:2]} - {'-C'}) or rest[i:i + 1] == ['clean']) and ('GIT_' in command or other or any(  # only -C
                     n in ('x', 'X') or n in ex and not plain(v) for n, v in flags) and (inside or not (paths := [v for n, v in flags if not n]) or any(

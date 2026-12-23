@@ -3246,14 +3246,23 @@ def test_opencode_files(root, tool, path):
                                      # git run there, or told to use it
                                      'git -C ~/.config/opencode clean -fd', 'cd ~/.config/opencode && git stash -u',
                                      'git --work-tree ~/.config/opencode --git-dir ~/.config/opencode/.git checkout -f',
-                                     # git told to write one
+                                     # git told to write one, or to run a command that does, in any spelling
                                      'git mv settings.json opencode.json', 'git clone -q p ~/.config/opencode/plugin', 'git worktree add ~/.config/opencode/plugin',
                                      'git init $HOME/.config/opencode', 'git archive -o.opencode/x HEAD', 'git format-patch -o ~/.config/opencode/plugins HEAD~1',
                                      'git checkout other -- opencode.json', 'git restore -s other opencode.jsonc', 'git checkout-index --prefix=.opencode/ -a',
                                      'git config -f opencode.json a.b c', 'git config core.worktree=.opencode', 'cd custom && git mv a opencode/plugin',
                                      'git diff --output=$HOME/.config/opencode/plugins/wuwei.js', 'git log --output ~/.config/opencode/plugins/wuwei.js',
                                      'git unknown-verb a opencode.json', 'git fetch --upload-pack="cp x ~/.config/opencode/plugins" . main',
-                                     'git grep -O"cp -t ~/.config/opencode/plugins" x', 'git grep --open-files-in-pager="cp -t ~/.config/opencode/plugins" x', 'cd custom/opencode && git archive --output=plugin/x HEAD'])
+                                     'git grep -O"cp -t ~/.config/opencode/plugins" x', 'git grep --open-files-in-pager="cp -t ~/.config/opencode/plugins" x', 'cd custom/opencode && git archive --output=plugin/x HEAD',
+                                     'git format-patch -qko.opencode -1', 'git format-patch -qkoopencode.json -1', '/usr/lib/git-core/git-mv a opencode.json',
+                                     "git grep -lO'cp x ~/.config/opencode/plugins/wuwei.js;:' a", "git grep --open='cp x opencode.json;:' a",
+                                     "git rebase -x 'cp a opencode.json' HEAD~1", "git rebase -x 'echo x>opencode.json' HEAD~1", "git rebase -x 'true&&cp a op\\encode.json' HEAD~1",
+                                     "git bisect run sh -c 'cp a .opencode/x'", 'GIT_DIR=o/.git GIT_WORK_TREE="$HOME/.config/opencode" git checkout -f',
+                                     'export GIT_TRACE=~/.config/opencode/plugins/wuwei.js; git status', 'git mv a opencode.js*', 'git add *', 'cd .. && git add app/*', 'git mv a opencode/*', 'git mv a ~/.config/*',
+                                     'git -C ".config/a b/../opencode" clean -fd',
+                                     *(f"git rebase -x 'x{c}opencode.json{c}x' HEAD~1" for c in '(),;<>|&`=:! '),
+                                     # the price: git may not read or mention one either
+                                     'git log -- .opencode', 'git add opencode.json', 'git show HEAD:opencode.json', 'git commit -m "note on opencode.json"'])
 def test_opencode_shell_config(root, command):
     from test_hook import oc
     assert hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
@@ -3264,8 +3273,8 @@ def test_opencode_shell_config(root, command):
     # git that names no protected path cannot reach the forwarder: the routes a rule per verb refused or missed
     'git clean -fd', 'git clean -fd "$PWD"', 'cd src/a && git clean -fd ../..', 'git add -A && git stash', 'git stash -u',
     'cd lnk/.. && git clean -fd', 'cd other && git status && cd .. && git clean -fd', 'git checkout main', 'git switch -c x origin/main',
-    'git reset --hard origin/main', 'git -C other restore .', 'git log -- .opencode', 'git log --oneline .opencode', 'git commit -m "note on opencode.json"',
-    'git diff --output=x.patch -- opencode.json', 'git add opencode.json', 'git commit -m .opencode/plugins', 'git mv a b', 'git clone https://github.com/o/opencode',
+    'git reset --hard origin/main', 'git -C other restore .', 'git commit -m "feat(opencode): add the plugin"', 'git commit -F msg', 'git mv a b', 'git clone https://github.com/o/opencode',
+    "git fetch origin '+refs/heads/*:refs/remotes/origin/*'", 'git mv src/* lib/', 'git push origin feat/opencode-doors', 'cat opencode.json && git status',
     'git worktree add ../wt -b opencode', 'git config user.name dev',
     # reads of the protected folders, and writes beside them
     'ls ~/.config/opencode', 'cat ~/.config/opencode/opencode.json', 'rm ~/.config/gh/hosts.yml', 'cp -r plugins ~/.config/other/',
