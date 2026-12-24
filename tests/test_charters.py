@@ -362,12 +362,13 @@ SESSION_CAP = 10000  # Claude Code saves a longer additionalContext to a file an
 
 
 def session_plan(root, items, newline='', pad=0, first=0):
-    from conftest import write_plan
+    from conftest import planned, write_plan
     from wuwei import ws
     write_plan(root, [{'id': f'item-{n:02d}', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'status': 'open',
                        'score': 50 - n, 'title': f'fix(hook): item {n} keeps the long title a real plan item carries,{newline} '
                        'with its promise named in the title the way this plan writes them' + 'x' * (pad + (first if n == 0 else 0))}
                       for n in range(items)])
+    planned(root)
     ws.cache_put(root, 'board', None)
 
 
@@ -430,7 +431,7 @@ def test_an_andon_reason_that_reads_like_an_item_line_is_not_counted_or_trimmed(
     from wuwei import board
     fragment, header = '\n- item-00, a fragment of the reason', '\nBoard (what each open item still lacks):\n'
     board.andon(root, 'acme/lib', 'base branch red' + fragment)
-    room = SESSION_CAP - 20 - len(session_context(root)) + len('Board: nothing open in the plan.') - len(header + left_out(40)) + 1
+    room = SESSION_CAP - 20 - len(session_context(root)) + len('Board: nothing open here.') - len(header + left_out(40)) + 1
     session_plan(root, 40)
     for over, size, end in ((0, SESSION_CAP - 20, left_out(40)), (40, SESSION_CAP, left_out(40)[:-20])):
         board.andon(root, 'acme/lib', 'base branch red' + 'x' * (room + over) + fragment)

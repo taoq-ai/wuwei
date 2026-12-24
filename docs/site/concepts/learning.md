@@ -34,8 +34,8 @@ From site reliability engineering: when a repository's change failure rate over 
 and failed production deployments over merges, with at least five merges) goes over 15 percent, every tier in that repository rises
 one step until it recovers. Light changes get the full gate set; standard changes get the goal gate.
 
-**Why:** autonomy should be earned by results and lost by escapes, automatically, without anyone
-configuring it.
+**Why:** more changes get extra review while failures are frequent. This leaves
+[what you delegate](philosophy.md#responsible-autonomy) unchanged.
 
 ## Skills and memory
 

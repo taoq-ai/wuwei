@@ -39,11 +39,11 @@ The goal is autonomy you can trust, which needs two things at once:
 
 - **Fewer mistakes.** The evidence contract, the gates, the doors and the learning loop each exist
   to catch a class of mistake before it ships, or to stop it from shipping twice.
-- **Less of your attention.** The model decides everything it can undo cheaply, records its
-  assumptions, and asks only what is yours. Questions the process can answer are sent back.
+- **Less of your attention.** The team records its assumptions and asks only what is yours.
+  Questions the process can answer are sent back.
 
-Autonomy here is not a switch. It grows when results are good (fewer escaped defects, calibrated
-confidence) and shrinks when they are not, by itself: see the [error budget](learning.md#error-budget).
+[Principle IV](https://github.com/taoq-ai/wuwei/blob/main/.specify/memory/constitution.md#iv-the-owner-decides-only-what-matters)
+sets out what you can delegate and when. The [error budget](learning.md#error-budget) adjusts gate coverage.
 
 ## No wrappers
 

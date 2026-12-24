@@ -519,12 +519,14 @@ def _api(args, cwd, alone=True):
     write = (body if len(files) == 1 and not unread and not pairs and body is not None else None) if files else fields
     return method, endpoint.replace('{owner}', owner).replace('{repo}', name), fields, draft, unread, write, body
 
-def gh_command(root, args, cwd, session, command='', interactive=False):
-    plain, i, path = command == shlex.join(['gh', *args]), 0, []
+def gh_args(args):
+    i, path = 0, []
     while i < len(args) and len(path) < 2 and args[i] != '--' and [args[j] for j in path] != ['api']:  # gh's command words first, as cobra finds them: gh pr -R o/A merge 5 (api is a leaf)
         path += [i] if args[i][:1] not in ('', '-') else []
         i += 2 if re.fullmatch(r'-[^-=]|--[^=]+', args[i]) and args[i] not in ('-h', '--help') else 1  # a flag with no value in it takes the next word
-    args = [args[j] for j in path] + [a for j, a in enumerate(args) if j not in path]
+    return [args[j] for j in path] + [a for j, a in enumerate(args) if j not in path]
+def gh_command(root, args, cwd, session, command='', interactive=False):
+    plain, args = command == shlex.join(['gh', *args]), gh_args(args)
     if args[:1] in (['pr'], ['issue']) and (found := credit_flags(cwd, args[2:])):
         return found
     if args[:2] == ['pr', 'merge']:
@@ -839,6 +841,9 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
 def shell_tool(tool, data):
     return tool in ('Bash', 'PowerShell', 'bash', 'shell') or (isinstance(data, dict) and 'command' in data
         and tool not in ('Agent', 'Task', 'codex_spawn_unconfirmed', 'AskUserQuestion', 'request_user_input'))
+def async_owner(data):
+    return isinstance(data, dict) and isinstance(questions := data.get('questions'), list) and any(
+        re.sub(r'^[\W_0-9]+', '', str(q.get('title', ''))).lower().startswith(OWNER_CLASSES) for q in questions if isinstance(q, dict))
 def pre_tool(root, payload):
     tool = payload.get('tool_name', '')
     data = payload.get('tool_input') or {}
@@ -863,7 +868,13 @@ def pre_tool(root, payload):
             if (why or ws.owner_set(content)) and 'repo-settings' not in ws.config(root)['allow']:
                 return deny(why or ws.SETTINGS)
         return deny(LEDGER_DENIED + OWNER_ONLY * seat) if any(records(p, CACHE + OWNED * seat) for p in paths) else deny(HARNESS) if any(harness(p, keep=True) for p in paths) else None
+    if tool == 'request_user_input_async' and async_owner(data):
+        return deny('WUWEI cannot confirm async owner answers. Use wuwei ask and continue approved work.')
     if tool == 'AskUserQuestion':
+        if payload.get('codex_unread'):
+            return deny('WUWEI cannot read every question of this batch. Send an object with a list of questions, each an object with its own text id and question.')
+        if payload.get('codex_repeated'):
+            return deny('Use distinct question ids and texts. A repeated one cannot confirm an answer.')
         try:
             questions = [str(q.get('question', '')) for q in data.get('questions') or () if isinstance(q, dict)]
             process = [q for q in questions if q.strip().lower().startswith('exception:') and re.search(

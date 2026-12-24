@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from conftest import claude_record, footer, make_pr, write_plan
+from conftest import claude_record, planned, footer, make_pr, write_plan
 from wuwei import board, hook, plan, ws
 
 
@@ -38,11 +38,12 @@ def test_the_item_closest_to_done_lists_first_and_age_orders_ties(root, fake):
     fake.prs['42'] = pr(42, 'I-2')  # just got its CI result; its gates are next
     fake.prs['43'] = pr(43, 'I-3', created=ago(hours=1))  # the same column, older
     assert order(root) == ['I-3', 'I-2', 'I-1']
-    reason = stop(root)['reason']
-    assert reason.index('I-3') < reason.index('I-2') < reason.index('I-1')
     shown = board.text(board.compute(root), root)
     assert 'I-1 change (acme/app#41) [standard, last event 3h ago]' in shown
     assert 'I-3 change (acme/app#43) [standard, last event 1h ago]' in shown
+    planned(root)
+    reason = stop(root)['reason']
+    assert reason.index('I-3') < reason.index('I-2') < reason.index('I-1')
 
 
 def test_an_expedite_item_lists_above_every_class_and_a_second_is_sent_back(root, fake):
@@ -69,8 +70,9 @@ def test_an_item_that_waits_shows_waiting_and_adds_its_cost_of_delay_to_what_it_
     rows = {row['item']: row for row in board.compute(root)}
     assert rows['I-2']['gaps'][0] == {**rows['I-2']['gaps'][0], 'text': 'waiting on I-1', 'actionable': False}
     assert rows['I-1']['score'] == 13.0 and rows['I-2']['score'] == 10.0
+    planned(root)
     reason = stop(root)['reason']
-    assert 'I-1: no pull request yet' in reason and 'I-2' not in reason.split('Left out')[0]
+    assert 'I-1: no pull request yet' in reason and 'I-2' not in reason
     plan.mark(root, 'I-1', 'done', 'merged')
     ws.cache_put(root, 'board', None)
     assert not any(g['text'].startswith('waiting on') for row in board.compute(root) for g in row['gaps'])
@@ -97,7 +99,7 @@ def test_in_progress_work_idle_four_hours_with_no_live_seat_shows_stale_at_the_t
     assert 'last event 5h ago' in board.text(board.compute(root), root)
     ws.cache_put(root, 'board', None)
     with pytest.MonkeyPatch.context() as patch:  # a seat started on I-1 more than 4 hours ago, still running
-        patch.setattr(board, 'running', lambda root, hours=6, hosted=False: [{'role': 'builder', 'agent': 'b1', 'session': 's2', 'item': 'i-1'}])
+        patch.setattr(board, 'running', lambda root, hours=6, hosted=False, book=None: [{'role': 'builder', 'agent': 'b1', 'session': 's2', 'item': 'i-1'}])
         assert not any(g['text'].startswith('stale') for row in board.compute(root) for g in row['gaps'])
         assert order(root) == ['I-2', 'I-1']
     ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'b1', 'session': 's9', 'item': 'i-1'})  # an event
@@ -258,3 +260,149 @@ def test_time_in_progress_counts_from_the_items_first_pr(root, fake):
     fake.prs['41'] = pr(41, 'I-1', created=ago(days=2, hours=1))
     fake.prs['42'] = pr(42, 'I-1')
     assert {row['score'] for row in board.compute(root) if row['item'] == 'I-1'} == {12.0}
+
+
+def test_private_status_and_full_status(root, fake, monkeypatch, capsys):
+    from wuwei.__main__ import main
+    monkeypatch.chdir(root)
+    items(root, 'ONE', 'TWO', 'THREE', THREE=dict(lane='away'))
+    for session in ('a', 'b'):
+        claude_record(root, 'plan.session', dict(session=session))
+    for i in ('ONE', 'TWO', 'THREE'):
+        claude_record(root, 'item.added', dict(id=i, session='a' if i != 'TWO' else 'b'))
+    with ws.calling(('claude', 'a')):
+        assert main(['status']) == 0
+        text = capsys.readouterr().out
+        assert 'ONE' in text and '--all' in text and 'TWO' not in text and 'THREE' not in text
+        assert main(['status', '--all']) == 0
+        text = capsys.readouterr().out
+        assert all(i in text for i in ('ONE', 'TWO', 'THREE'))
+
+
+@pytest.mark.parametrize('limit', [0, 1])
+def test_private_queue_is_silent(root, fake, limit):
+    items(root, 'BUSY', 'QUEUED')
+    (root / ws.DIR / 'standards.md').write_text(f'WIP limit: {limit}')
+    fake.prs['42'] = pr(42, 'BUSY')
+    claude_record(root, 'item.added', dict(id='BUSY', session='other'))
+    claude_record(root, 'item.added', dict(id='QUEUED', session='s1'))
+    assert stop(root) is None
+    with ws.calling(('claude', 's1')):
+        text = board.text(board.personal(root, board.rows(root), status=True))
+        assert 'WIP limit' in text and '1 items in progress' not in text
+        assert ('over the WIP limit' in text) == (limit == 0)
+
+
+def test_private_dependency_and_queue_counts(root, fake):
+    items(root, 'HIDDEN', 'WAIT', 'NEXT', WAIT=dict(after=['HIDDEN']))
+    fake.prs['42'] = pr(42, 'HIDDEN')
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'plan.session', dict(session='peer'))
+    claude_record(root, 'item.updated', dict(session='peer', id='HIDDEN'))
+    claude_record(root, 'plan.session', dict(session='s1'))
+    text = hook.handle(root, 'SessionStart', dict(session_id='s1'))['hookSpecificOutput']['additionalContext']
+    assert 'WAIT' in text and 'NEXT' in text
+    assert 'HIDDEN' not in text and '1 items in progress' not in text
+
+
+@pytest.mark.parametrize('source', ['seat', 'job'])
+def test_warm_stop_rechecks_capacity(root, fake, source):
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9), BUSY=dict(score=1, promise='ready', acceptance=['works']))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'plan.session', dict(session='peer'))
+    assert 'no pull request yet' in str(board.rows(root))
+    with ws.calling(('claude', 'peer')):
+        if source == 'seat':
+            ws.record(root, 'seat.started', dict(role='builder', item='BUSY', agent='child'))
+        else:
+            (root / 'job.json').write_text('{"status":"running"}')
+            plan.mark(root, 'BUSY', 'open', job='job.json')
+    assert stop(root) is None
+
+
+def test_status_json_stays_whole(root, fake, monkeypatch, capsys):
+    import json
+    from wuwei.__main__ import main
+    monkeypatch.chdir(root)
+    items(root, 'ONE', 'TWO', 'THREE', THREE=dict(lane='away'))
+    planned(root)
+    claude_record(root, 'plan.session', dict(session='s1'))
+    with ws.calling(('claude', 's1')):
+        assert main(['status', '--json']) == 0
+        assert json.loads(capsys.readouterr().out) == board.compute(root)
+
+
+def test_warm_stop_releases_a_freed_slot(root, fake):
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9), BUSY=dict(score=1))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'seat.started', dict(session='peer', item='BUSY', agent='agent', role='builder'))
+    assert 'queued:' in str(board.rows(root))
+    claude_record(root, 'seat.stopped', dict(session='peer', agent='agent'))
+    assert 'NEXT' in stop(root)['reason']
+
+
+@pytest.mark.parametrize('change', ['seat', 'job', 'gh -R acme/app pr create', 'gh pr create -R acme/app', 'gh pr create -R Acme/App',
+                                    'watch', 'own job', 'park'])
+def test_warm_stop_matches_fresh_board(root, fake, change, monkeypatch, capsys):
+    from test_hook import plan_pass
+    from wuwei import __main__ as cli, evidence
+    monkeypatch.chdir(root)
+    ready = dict(promise='ready', acceptance=['works'])
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9, **ready), BUSY=dict(score=1, **ready))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    plan_pass(root)
+    plan_pass(root, 'peer')
+    claude_record(root, 'item.updated', dict(session='peer', id='BUSY'))
+    assert 'no pull request yet' in str(board.rows(root))
+    with ws.calling(('claude', 's1' if change in ('own job', 'park') else 'peer')):
+        if change == 'seat':
+            event = dict(session_id='peer', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: BUSY'))
+            hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        elif change.endswith('job'):
+            job = root / 'job.json'
+            job.write_text('{"status":"running"}')
+            assert cli.main(['plan', 'run', 'NEXT' if change == 'own job' else 'BUSY', '--job', str(job)]) == 0
+        elif change == 'park':
+            assert cli.main(['plan', 'park', 'NEXT', '--reason', 'later']) == 0
+        else:
+            if change == 'watch':
+                assert cli.main(['watch', '--record', 'baseline']) == 0
+            fake.prs['71'] = pr(71, 'BUSY')
+            if change == 'watch':
+                assert cli.main(['watch', '--due']) == 0 and '#71' in capsys.readouterr().out
+            else:
+                plan_pass(root, 'peer', change, f'https://github.com/{"Acme/App" if "Acme" in change else "acme/app"}/pull/71')
+                assert ws.rows(root, 'pr.raised')
+    actual = stop(root)
+    warm = board.rows(root)
+    ws.cache_put(root, evidence.pr_key('acme/app'), None)
+    fresh = board.compute(root)
+    monkeypatch.setattr(board, 'rows', lambda *args, **kwargs: fresh)
+    with ws.calling(('claude', 's1')):
+        ws.cache_put(root, 'stop-' + ws.session_key(), None)
+    assert actual == stop(root)
+    assert warm == fresh
+
+
+def test_board_signature_precedes_compute(root, fake, monkeypatch):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    compute = board.compute
+    calls = []
+
+    def during(root):
+        rows = compute(root)
+        calls.append(True)
+        if len(calls) == 1:
+            assert cli.main(['owe', 'thread', 'question', '--who', 'reader']) == 0
+        return rows
+
+    monkeypatch.setattr(board, 'compute', during)
+    assert not board.rows(root)
+    assert 'reply owed' in stop(root)['reason']
+    assert stop(root) is None
+    assert len(calls) == 2

@@ -3,13 +3,14 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tomllib
 
 import pytest
 
 from conftest import verdict_text, write_plan
-from wuwei import board, hook, setup, ws
+from wuwei import agents, board, hook, setup, ws
 
 PLUGIN = Path(__file__).resolve().parents[1]
 PATCH = '*** Begin Patch\n*** Update File: src/app.py\n@@\n-a\n+b\n*** Add File: .wuwei/ledger/0a1b2c3d.jsonl\n+{}\n*** End Patch\n'
@@ -71,7 +72,7 @@ def test_a_codex_spawn_without_a_string_id_records_no_seat(root, response):
 
 
 def test_a_codex_question_without_a_class_is_sent_back_and_an_answer_is_recorded_unconfirmed(root):
-    """No reader for Codex's own transcript yet: its answers count for nothing and say why (hook-transcript)."""
+    """An answer outside the session record stays unconfirmed."""
     asked = {'questions': [{'id': 'q1', 'header': 'Go?', 'question': 'Should I continue with the next item?'}]}
     assert pre(root, 'request_user_input', asked)['hookSpecificOutput']['permissionDecision'] == 'deny'
     question = 'one-way: drop the legacy table? Recommended: yes, it has had no reads for 90 days.'
@@ -93,12 +94,41 @@ def test_a_codex_gate_verdict_is_unconfirmed_until_a_codex_transcript_reader_exi
     assert ws.rows(root, 'attest') == [] and ws.rows(root, 'seat.unconfirmed')[0]['data']['agent'] == 'a1'
 
 
+def test_codex_roles_name_the_installed_command_and_tools(tmp_path, monkeypatch):
+    root = tmp_path / ('team workspace' if os.name == 'nt' else "team's workspace")  # Git Bash hands Python a path with a quote untranslated
+    root.mkdir()
+    plugin = setup.vendor(root) / 'wuwei'
+    monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
+    for release in ('old', 'new' if os.name == 'nt' else 'new\u3000\xa0\u200c\x01 "build"\\𐐀'):
+        plugin = plugin.rename(root / release)
+        monkeypatch.setattr(ws, 'PLUGIN', plugin)
+        setup.init(root, codex=True)
+        for role in ('builder', 'sentinel-quality'):
+            path = root / '.codex' / 'agents' / f'{role}.toml'
+            instructions = tomllib.loads(path.read_text(encoding='utf-8'))['developer_instructions']
+            command = instructions.splitlines()[0].removeprefix('WUWEI command: ')
+            assert shlex.split(command) == [(plugin / 'bin' / 'wuwei').as_posix()]
+            version = subprocess.check_output(['sh', '-c', command + ' --version'], cwd=root, text=True)
+            assert version.strip() == ws.version()
+            assert 'init --codex' in instructions
+            assert 'apply_patch' in instructions
+
+
+@pytest.mark.parametrize('folder', ['a\x7fb', 'a\udcffb'])
+def test_codex_roles_stay_readable_for_a_folder_name_toml_cannot_hold(monkeypatch, folder):
+    monkeypatch.setattr(agents, 'charter', lambda plugin, role: 'the charter\n')
+    role = agents.render_codex(Path('/opt') / folder, 'builder').encode().decode()
+    assert tomllib.loads(role)['developer_instructions'].startswith('WUWEI command: wuwei\n')
+
+
 def test_init_codex_writes_the_role_agents_and_the_door_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.guards, 'origin', lambda cwd: None)
     setup.init(tmp_path, codex=True)
     setup.init(tmp_path, codex=True)
     role = tomllib.loads((tmp_path / '.codex' / 'agents' / 'sentinel-quality.toml').read_text())
     assert role['name'] == 'sentinel-quality' and 'Quality sentinel charter' in role['developer_instructions']
+    for tool in ('exec_command', 'apply_patch', 'spawn_agent', 'request_user_input', 'send_message'):
+        assert tool in role['developer_instructions']
     assert (role['model'], role['model_reasoning_effort']) == ('gpt-6-luna', 'high')
     assert len(list((tmp_path / '.codex' / 'agents').glob('*.toml'))) == 8
     rules = (tmp_path / '.codex' / 'rules' / 'wuwei.rules').read_text()

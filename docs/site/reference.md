@@ -18,20 +18,21 @@
 | `wuwei plan session <id> <session id>` | Record the builder session of an open `--host session` item; while the item is open the board counts it as a live builder seat and names the session, and with no PR and no event for four hours shows the row stale; refused for an item with host `agent` or a done, parked or dropped item |
 | `wuwei plan pass --reason "..."` | Record a plan pass; reopens a closed day |
 | `wuwei plan view [--html]` | The plan as a view: writes `.wuwei/plan.html`, prints a summary and the question line (`--html` prints the page). Beside the build hours it shows an AI estimate: open size points times this workspace's seat wall-clock per size point (builders and gates of items merged in the last 28 days), unmeasured below 5 items |
-| `wuwei status [--json]` | The board: what each open item lacks; past the WIP limit, an approved item with no PR shows `queued` |
+| `wuwei status [--json]` | Text shows your items in this lane. `--json` and shells without a session ID keep the whole board. Use `--all` to include process gaps. Past the WIP limit, an approved item with no PR shows `queued` |
+| `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |
 | `wuwei evidence owner/repo#n [--json] [--record DIR]` | One PR's gaps; exit 1 when there are gaps |
 | `wuwei report [--day YYYY-MM-DD]` | The day report |
 | `wuwei report --dora [--window 28]` | The DORA keys per repository |
 | `wuwei close` | Checkpoint: write the report for the day so far |
 | `wuwei andon owner/repo --reason "..."` / `--clear` | Pull or clear the cord on one repository |
-| `wuwei ask [<id>] "<class: question>" --option <label> ... --recommend <label> [--repo <owner/name>] [--key <key>]` | With `owner-on-github` in `allow`: post an owner question as one GitHub comment that mentions `WUWEI_OWNER` (the owner's login, required), on the item's open PR, else the issue the item names by a numeric id or an `issue` field, else one pinned workspace issue (the only place for `plan:` and goal met, which take no id); `one-way:`, `trust:` and `owner review:` go only on the item's PR and ask for an approving review at its head. It posts with the identity gh holds: point `GH_CONFIG_DIR` at a bot's gh config (for example a GitHub App's) so the question is the bot's comment, not yours, and your reply is not one by the login gh writes as. It records an `ask.posted` row with the question, and parks the item with `owner: <class> <url>`, which the board shows as waiting on the owner. Refused without the entry, `WUWEI_OWNER`, a class, labels or a recommendation among them, and from a seat. With no item, `--repo` names the configured repository to ask on instead of the first in `repos`; one not in `repos` is refused. `--key` posts at most once per key: a repeat, even one running at the same time, prints the first question's URL and posts nothing |
+| `wuwei ask [<id>] "<class: question>" --option <label> ... --recommend <label> [--repo <owner/name>] [--key <key>]` | In Codex or with `owner-on-github` in `allow`, post an owner question as one GitHub comment that mentions `WUWEI_OWNER` (the owner's login, required), on the item's open PR, else the issue the item names by a numeric id or an `issue` field, else one pinned workspace issue (the only place for `plan:` and goal met, which take no id); `one-way:`, `trust:` and `owner review:` go only on the item's PR and ask for an approving review at its head. It posts with the identity gh holds: point `GH_CONFIG_DIR` at a bot's gh config (for example a GitHub App's) so the question is the bot's comment, not yours, and your reply is not one by the login gh writes as. It records an `ask.posted` row with the question, and parks the item with `owner: <class> <url>`, which the board shows as waiting on the owner. Refused without `WUWEI_OWNER`, a class, labels or a recommendation among them, and from a seat. With no item, `--repo` names the configured repository to ask on instead of the first in `repos`; one not in `repos` is refused. `--key` posts at most once per key: a repeat, even one running at the same time, prints the first question's URL and posts nothing |
 | `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key, URL, options, recommendation and your recorded answer (label, time, author, URL) or none. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
 | `wuwei owe <thread link> "<what>" --who <name> [--within 4h \| --due <ISO>]` | Record a reply someone is waiting for |
-| `wuwei watch [--record "<summary>"]` | The last watch pass and replies owed; record a pass. With `owner-on-github`, it first reads the replies to each open `wuwei ask` question and records one as the owner's answer, like a widget answer with its URL, author and head, and restores the item, only when it is by `WUWEI_OWNER` (never the login gh writes as), created after the question, never edited, and exactly `<label> <question id>` once quoted lines (starting with `>`) and blank lines are dropped, so a quote reply counts; `one-way:`, `trust:` and `owner review:` take only the owner's approving review at the asked head. A head-bound question whose PR moved is asked again. Other replies show on the board as ignored answers with their reason; no reply text is kept. `WUWEI_ANSWERER_PLAN`, `_GOAL` (goal met) and `_SCOPE` (an item on an open goal) may name one more login for that class. gh's own login is read once per pass, from `WUWEI_BOT_LOGIN` where an App token is refused `GET /user`; with neither, no answer is read |
+| `wuwei watch [--record "<summary>"]` | The last watch pass and replies owed; record a pass. In Codex or with `owner-on-github`, it first reads the replies to each open `wuwei ask` question and records one as the owner's answer, like a widget answer with its URL, author and head, and restores the item, only when it is by `WUWEI_OWNER` (never the login gh writes as), created after the question, never edited, and exactly `<label> <question id>` once quoted lines (starting with `>`) and blank lines are dropped, so a quote reply counts; `one-way:`, `trust:` and `owner review:` take only the owner's approving review at the asked head. A head-bound question whose PR moved is asked again. Other replies show on the board as ignored answers with their reason; no reply text is kept. `WUWEI_ANSWERER_PLAN`, `_GOAL` (goal met) and `_SCOPE` (an item on an open goal) may name one more login for that class. gh's own login is read once per pass, from `WUWEI_BOT_LOGIN` where an App token is refused `GET /user`; with neither, no answer is read |
 | `wuwei watch --wait [--max 1h]` | Wait for a job, seat, owner answer, reply deadline, planned PR change, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d. |
-| `wuwei watch --due` | Check once and list pending reasons. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
+| `wuwei watch --due` | Check once and list pending reasons. A planner sees every unheld ID in its lane once, in score order. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
 | `wuwei watch --ack "<summary>"` | Record the scheduled pass silently and acknowledge the last observation. Run plain watch during an active pass to handle day-end notices and extensions. |
-| `wuwei status --all` | The board with process fit too (for the watch) |
+| `wuwei status --all` | Every lane and session, including process fit. Plain status and watch show your own work. |
 | `wuwei idle` | Exit 0 when no seat runs, no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
 | `wuwei watch --extend 1h\|3h --source "<where>"` | The owner said keep going: move the day end (`WUWEI_DAY_END`, else 17:00) once today. With `WUWEI_DAY_END`, `wuwei watch` also posts one notice in the last 30 minutes, reads an owner Extend answer to it, and past the end says to start no new seats. A seat is refused `wuwei watch` |
 | `wuwei config [key value]` | Show, or set one of the seven keys; setting runs in your own session only, a seat is refused |
@@ -39,6 +40,38 @@
 | `wuwei agents [check\|build]` | Check or build the role agents from the charters |
 | `wuwei --version` | The plugin version |
 | `wuwei hook <event>` | Called by the harness only |
+
+## Shadow review
+
+This command is a trial. The exchange and JSON formats may change.
+Run `wuwei review --shadow < snapshot.json 3< reply.json` on Linux or macOS.
+The caller supplies one UTF-8 JSON object with these fields.
+
+- `repo` (owner/name), `number` (positive integer), `head` (40 hex digits),
+  `title` and `body` (strings, body may be empty).
+- `diff` and `context` are arrays of numbered lines such as
+  `{"file":"main.py","line":12,"text":"+return total"}`. Keep the change
+  marker in diff text. Use positive line numbers and repository-relative paths.
+- `evidence` is the complete array from `wuwei evidence owner/repo#n --json`.
+
+The first stdout line contains the review `method`, reply `schema` and snapshot
+as untrusted `data`. The caller can read that line, obtain a reply, write it to
+descriptor 3 and close the writer. WUWEI calls no model or network service.
+The reply is one UTF-8 JSON object of at most 1 MiB, for example
+`{"head":"0123456789abcdef0123456789abcdef01234567","findings":[]}`.
+The reply must name the same head, ignoring hex letter case.
+Each finding needs a supplied `file` and `line` pair, a concrete `failure` string,
+`severity` (low, medium, high or critical) and `state` (proven, refuted or open).
+
+Read the final JSON line for `head`, `opinion`, `reason`, `findings`, `gaps` and
+`eligible`. At medium or higher, any proven finding means `fix`, otherwise
+an open lead means `hold`. All other valid replies mean `approve`. Only approval
+with no gaps is eligible. A malformed reply, wrong head or unreadable channel
+gives a hold with a reason. Invalid snapshots and Windows produce just the
+hold line. Ignore unknown keys. On `hold`, nonempty `findings` means an open
+lead and empty `findings` means the run failed, so skip it in comparisons.
+Use the opinion for comparison only. This command can neither vote
+nor merge and changes no gate.
 
 ## Item lanes
 
@@ -50,7 +83,7 @@ To queue work for another session, include `--lane b` in `wuwei plan add`.
 With `--from`, this flag overrides each candidate's optional string `lane`. Updating an
 item without specifying a lane keeps its current lane.
 
-`wuwei plan` and `wuwei status` show all items and label named lanes. Only the owning lane can launch
+`wuwei plan` and `wuwei status --all` show all items and label named lanes. Only the owning lane can launch
 a builder, register a job with `wuwei plan run <id> --job`,
 or record a hosted builder with `wuwei plan session`.
 
@@ -78,7 +111,7 @@ With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting ite
 | `tracker` | `github` | where issues live |
 | `telemetry` | `true` | local tool-call traces |
 | `models` | `{}` | your rows over the [model table](concepts/models.md): `"<role>[ <tier>]" = "<model> <effort>"`; set with `wuwei config models "builder light=opus medium"` |
-| `allow` | `[]` | what you allow WUWEI to let through: `admin-merge` suppresses the gap for a merge GitHub blocks for an unidentified reason. WUWEI always refuses `--admin`. Eligible default-branch operations defer under [verified GitHub rules](concepts/doors.md). `auto-approve` lets `wuwei plan view` and `wuwei plan add` approve each open item on an open goal (a heading of `.wuwei/goals.md` you have not ruled met) without a `plan:` question; each approval is a `plan.approved` ledger row with `auto: true` and the view line, which `wuwei report` lists, and an item on any other goal label still waits for you. It applies to every repository in the workspace; `wuwei config allow <names>` replaces the whole list, so name both to keep both: `wuwei config allow "admin-merge, auto-approve"` writes `allow = ["admin-merge", "auto-approve"]`. `repo-settings` lets your Claude Code session in `default`, `acceptEdits` or `auto` [ask before each settings write](concepts/doors.md#repository-settings). Add it by hand to `.wuwei/config.toml`. State sync carries it with the rest of the config. `owner-on-github` sends every owner question to GitHub: the question tool refuses each one and names `wuwei ask`, and an infrastructure command is refused (park its item as an owner-run step) instead of asking you in the session |
+| `allow` | `[]` | what you allow WUWEI to let through: `admin-merge` suppresses the gap for a merge GitHub blocks for an unidentified reason. WUWEI always refuses `--admin`. Eligible default-branch operations defer under [verified GitHub rules](concepts/doors.md). `auto-approve` lets `wuwei plan view` and `wuwei plan add` approve each open item on an open goal (a heading of `.wuwei/goals.md` you have not ruled met) without a `plan:` question; each approval is a `plan.approved` ledger row with `auto: true` and the view line, which `wuwei report` lists, and an item on any other goal label still waits for you. It applies to every repository in the workspace; `wuwei config allow <names>` replaces the whole list, so name both to keep both: `wuwei config allow "admin-merge, auto-approve"` writes `allow = ["admin-merge", "auto-approve"]`. `repo-settings` lets your Claude Code session in `default`, `acceptEdits` or `auto` [ask before each settings write](concepts/doors.md#repository-settings). Add it by hand to `.wuwei/config.toml`. A restored config leaves out `repo-settings`. `owner-on-github` sends every owner question to GitHub: the question tool refuses each one and names `wuwei ask`, and an infrastructure command is refused (park its item as an owner-run step) instead of asking you in the session |
 
 ### Unattended merges
 

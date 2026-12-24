@@ -62,7 +62,7 @@ def day_end(root, default=''):
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
-def atomic_write(path, text, root=None):  # every folder below root and the file are reached by descriptor: no link is followed
+def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
     if '..' in (path if root is None else path.relative_to(root)).parts:
         raise ValueError('parent step in write path')
@@ -74,7 +74,7 @@ def atomic_write(path, text, root=None):  # every folder below root and the file
     with _parent(root, path) as fd:
         with contextlib.suppress(FileNotFoundError):  # a link planted at the temporary name is removed, never written through
             os.unlink(temp, dir_fd=fd)
-        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666, dir_fd=fd), 'wb') as out:
+        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd), 'wb') as out:
             out.write(text if isinstance(text, bytes) else text.encode('utf-8'))
         os.replace(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd)
 @contextlib.contextmanager
@@ -185,9 +185,10 @@ def _toml(value):  # a bool, string or number is the same in JSON
     if isinstance(value, dict):
         return '{' + ', '.join(f'{json.dumps(k)} = {_toml(v)}' for k, v in value.items()) + '}'
     return json.dumps(value)
+def config_text(data):
+    return ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n' for key in DEFAULTS if key not in ('models', 'allow') or data.get(key))
 def write_config(root, data):
-    atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
-                         for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)))
+    atomic_write(Path(root) / DIR / 'config.toml', config_text(data), root)
 def set_config(root, key, value):
     if key not in DEFAULTS:
         raise ValueError(f'unknown key {key}; the keys are {", ".join(DEFAULTS)}')
@@ -218,7 +219,7 @@ def clone(root):
     if (path := _cached(root, 'clone', '')) is None:  # the id names the ledger file: never read through a link
         raise OSError(f'{Path(root) / DIR / "cache"} or its clone entry is a link; remove the link so WUWEI can record')
     if not path.is_file() or not path.read_text(encoding='utf-8').strip().isalnum():  # a planted ../ is replaced, never followed
-        atomic_write(path, os.urandom(4).hex() + '\n')
+        atomic_write(path, os.urandom(4).hex() + '\n', root)
     return path.read_text(encoding='utf-8').strip()
 def _ledgers(root):
     """The 0.34-era single file, then one file per clone."""
@@ -237,7 +238,11 @@ def _parse(text):
     return rows
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
-    return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
+    rows = []
+    for path in _ledgers(root):
+        with reading(path):
+            rows += _parse(path.read_text(encoding='utf-8'))
+    return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
 def _locked(handle, wait=True):
@@ -330,8 +335,10 @@ def native_hosts(root, session):
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
+    if path.is_symlink() or not path.parent.resolve().is_relative_to(Path(root).resolve()):
+        raise ValueError(f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a+', encoding='utf-8', newline='') as handle, _locked(handle):  # in turn (#1057), \n on every OS
+    with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):
         handle.seek(0)
         mine = _parse(handle.read())
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
@@ -385,14 +392,18 @@ def settler(book):
             newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
     return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
-def answers(root, days=7):
+def active(book):  # Any ledger entry renews a session for a day, including overnight.
+    since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
+    return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
+
+def answers(root, days=7, personal=False):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
-    settled = settler(book)
+    settled, private = settler(book), active(book) if personal else set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
-        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
+        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt') or private and identity(row) in private and not owns(root, row):
             continue
         who, tid, given = identity(row), _batch(d.get('id')), d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
@@ -437,6 +448,12 @@ def cache_get(root, name, max_age):
     with contextlib.suppress(OSError, ValueError):
         if (path := _cached(root, name)) and path.is_file() and now().timestamp() - path.stat().st_mtime <= max_age:
             return read_json(path)
+@contextlib.contextmanager
+def reading(path):  # names the file whose content the block cannot use
+    try:
+        yield
+    except (ValueError, AttributeError, TypeError, RecursionError) as exc:
+        raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth
     try:
         return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -450,5 +467,5 @@ def cache_prune(root, max_age, *patterns):
                 path.unlink()
 def cache_put(root, name, value):
     if path := _cached(root, name):  # a name or link leaving the cache is never written
-        atomic_write(path, json.dumps(value))
+        atomic_write(path, json.dumps(value), root)
     return value

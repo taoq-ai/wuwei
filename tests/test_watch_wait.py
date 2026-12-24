@@ -104,7 +104,7 @@ def test_short_pass_and_dynamic_schedule():
     rules = (ws.PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text()
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
-    assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status --all')
+    assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status') and 'status --all' not in skill
     assert 'watch --ack "nothing changed"' in skill
     assert 'wuwei-rules' in skill and 'without a delivery receipt' in rules
 
@@ -503,3 +503,368 @@ def test_stalled_listing_retries_before_wait_ends(root, watch, monkeypatch):
     assert watch('--wait', '--max', '2m') == ['acme/app#42 changed']
     assert len(starts) == 2 and 60 < starts[1] < 120
     assert sum(elapsed) <= starts[1] + 1 + 30
+
+
+@pytest.mark.parametrize('cause', ['silent', 'missing', 'malformed'])
+def test_private_watch_recovers_once(root, watch, monkeypatch, cause):
+    write_plan(root, [dict(id='LOST', title='lost'), dict(id='AWAY', lane='blue')])
+    now = ws.now()
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        if cause == 'missing':
+            (root / ws.DIR / 'ledger.jsonl').write_text(json.dumps(dict(kind='item.added', data=dict(id='LOST'))))
+        elif cause == 'malformed':
+            (root / ws.DIR / 'ledger.jsonl').write_text('{')
+        else:
+            ws.record(root, 'item.added', dict(id='LOST'))
+            monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=25))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--wait', '--max', '1s')
+        line, = watch('--due')
+        assert 'LOST' in line and 'silent' in line
+        assert 'LOST' not in str(watch())
+        ws.record(root, 'item.updated', dict(id='LOST'))
+    with ws.calling(('claude', 'c')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == []
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=50))
+        assert 'LOST' in str(watch())
+        assert 'LOST' not in str(watch())
+
+
+def test_private_watch_filters_events_and_shares_lane_replies(root, watch, monkeypatch):
+    write_plan(root, [dict(id='I-1', repo='acme/app'), dict(id='I-2', repo='acme/app')])
+    prs = [make_pr(), make_pr(43, body='WUWEI-Item: I-2')]
+    monkeypatch.setattr(gh, 'run', lambda *a, **k: prs)
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='I-1'))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='I-2'))
+        assert watch('--due') == []
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'seat.stopped', dict(agent='foreign'))
+        reply = plan.owe(root, 'thread', 'question', 'author', within='0m')
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        plan.owe(root, 'thread2', 'other', 'author', within='0m')
+        plan.owe(root, 'thread3', 'extra', 'author', within='0m')
+        monkeypatch.delenv('WUWEI_LANE')
+        for pr in prs:
+            pr.update(headRefOid='new')
+    with ws.calling(('claude', 'b')):
+        assert set(watch('--due')) == {'acme/app#43 changed', f'reply {reply["id"]} due'}
+        assert 'replies owed: 1' in str(watch())
+
+
+def test_private_registered_job_and_session(root, watch, projects):
+    state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    state.mkdir(parents=True)
+    for job, sid in [('mine', 'b'), ('other', 'b'), ('gate', 'a')]:
+        (state / f'{job}.json').write_text(json.dumps({'status': 'completed', 'sessionId': sid}))
+    write_plan(root, [dict(id=i, title=i, promise='ready', acceptance=['works'], host='session') for i in ('J', 'S', 'R')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        assert cli.main(['plan', 'run', 'J', '--job', str(state / 'mine.json')]) == 0
+        assert cli.main(['plan', 'session', 'S', 'worker']) == 0
+        assert cli.main(['plan', 'run', 'R', '--reason', 'done']) == 0
+        watch()
+        assert set(watch('--due')) == {'job mine completed', 'job gate completed'}
+        assert {r['item'] for r in board.personal(root, board.rows(root))} == {'J', 'S', 'R'}
+
+
+def test_private_activity_renews_all_claims(root, watch, monkeypatch):
+    now = ws.now()
+    write_plan(root, [dict(id='RECENT')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='RECENT'))
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=5))
+        ws.record(root, 'watch.pass', {})
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=28))
+        assert watch('--due') == []
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=30))
+        assert 'RECENT' in str(watch('--due'))
+
+
+def test_private_transfer_forgets_old_watch_links(root, watch, monkeypatch):
+    write_plan(root, [dict(id=i, repo='acme/app') for i in ('I-1', 'I-2')])
+    pr = make_pr()
+    monkeypatch.setattr(gh, 'run', lambda *a, **k: [pr])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        for item in ('I-1', 'I-2'):
+            ws.record(root, 'item.added', dict(id=item))
+        assert watch('--due') == []
+        pr['headRefOid'] = 'updated'
+        assert watch('--due') == ['acme/app#42 changed']
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.updated', dict(id='I-1'))
+    with ws.calling(('claude', 'a')):
+        monkeypatch.setattr(gh, 'run', lambda *a, **k: None)
+        assert watch('--due') == []
+        monkeypatch.setattr(gh, 'run', lambda *a, **k: [pr])
+        assert watch('--due') == []
+
+
+def test_private_ack_does_not_consume_a_peers_events(root, watch):
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == []
+        ws.record(root, 'seat.stopped', dict(agent='first'))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == []
+        watch('--ack', 'quiet')
+    with ws.calling(('claude', 'a')):
+        assert watch('--due') == ['first finished']
+
+
+def test_one_ranked_handoff_names_every_id(root, watch, capsys):
+    write_plan(root, [dict(id=f'Q-{i:03}', score=i, title='item') for i in range(100)])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--wait', '--max', '1s') and not ws.rows(root, 'watch.unheld')
+        line, = watch('--due')
+        assert '100' in line and 'silent' in line
+        assert ', '.join(f'Q-{i:03}' for i in reversed(range(100))) in line and line.count('Q-') == 100
+        assert len(ws.rows(root, 'watch.unheld')) == 1
+        assert cli.main(['plan']) == 0 and capsys.readouterr().out.count('Q-') == 100
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == []
+
+
+@pytest.mark.parametrize('kind', ['seat.started', 'pr.raised'])
+def test_registered_builder_must_be_a_planner_to_hold(root, watch, fake, capsys, kind):
+    write_plan(root, [dict(id='I-1', title='change', repo='acme/app', host='session')])
+    with ws.calling(('claude', 'planner')):
+        ws.record(root, 'plan.session', {})
+        assert cli.main(['plan', 'session', 'I-1', 'worker']) == 0
+        capsys.readouterr()
+    with ws.calling(('claude', 'worker')):
+        if kind == 'pr.raised':
+            from test_hook import plan_pass
+            fake.prs['42'] = make_pr()
+            plan_pass(root, 'worker', 'gh pr create', 'https://github.com/acme/app/pull/42')
+        else:
+            ws.record(root, kind, dict(item='I-1', agent='agent', role='builder'))
+        assert cli.main(['status']) == 0 and ('I-1' in capsys.readouterr().out) == (kind == 'seat.started')
+    with ws.calling(('claude', 'planner')):
+        assert cli.main(['status']) == 0 and ('I-1' in capsys.readouterr().out) == (kind == 'pr.raised')
+
+
+def test_private_pending_question_stays_with_holder(root, watch, monkeypatch):
+    monkeypatch.delenv('WUWEI_OWNER', raising=False)
+    write_plan(root, [dict(id='ASK', status='parked')])
+    with ws.calling(('codex', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='ASK'))
+        ws.record(root, 'ask.posted', dict(id='q', item='ASK', url='unavailable'))
+        assert watch('--due') == [cli.OWNER_LOGIN]
+    with ws.calling(('codex', 'b')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == [] and cli.OWNER_LOGIN not in watch()
+
+
+def test_sessionless_watch_keeps_the_existing_pr_baseline(root, watch, monkeypatch):
+    import hashlib
+    write_plan(root, [dict(id='I-1', repo='acme/app')])
+    pr = make_pr()
+    monkeypatch.setattr(gh, 'run', lambda *a, **k: [pr])
+    prior = {'acme/app#42 changed': hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()}
+    ws.cache_put(root, 'watch', dict(seen=prior, current=prior))
+    assert watch('--due') == []
+
+
+def test_wrong_lane_run_leaves_claim(root, watch, monkeypatch, capsys):
+    write_plan(root, [dict(id='TASK', title='code')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='TASK'))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        assert cli.main(['plan', 'run', 'TASK', '--reason', 'work']) == 0
+        capsys.readouterr()
+        monkeypatch.delenv('WUWEI_LANE')
+    with ws.calling(('claude', 'a')):
+        assert cli.main(['status']) == 0 and 'TASK' in capsys.readouterr().out
+
+
+def test_lane_destination_gets_handoff(root, watch, monkeypatch, capsys):
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        assert cli.main('plan add TASK work --lane blue --value 1 --time 1 --risk 1 --size 1'.split()) == 0
+        capsys.readouterr()
+        assert watch('--due') == []
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        ws.record(root, 'plan.session', {})
+        assert 'TASK' in str(watch('--due'))
+
+
+@pytest.mark.parametrize('host', ['codex', 'claude'])
+def test_job_registration_overrides_session_id(root, projects, watch, host):
+    state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    state.mkdir(parents=True)
+    for job in ['AWAY-99', 'gate', 'OTHER']:
+        (state / f'{job}.json').write_text(json.dumps(dict(status='completed', sessionId='a')))
+    write_plan(root, [dict(id=i, lane=lane, job=str(state / f'{i}.json')) for i, lane in [('AWAY-99', 'blue'), ('OTHER', 'default')]])
+    with ws.calling(('claude', 'peer')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', dict(id='OTHER'))
+    with ws.calling((host, 'a')):
+        ws.record(root, 'plan.session', {})
+        assert watch('--due') == (['job gate completed'] if host == 'claude' else [])
+
+
+def test_identified_record_seeds_jobs(root, watch, projects):
+    path = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/gate.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(dict(status='completed', sessionId='a')))
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        watch('--record', 'checked')
+        assert watch('--due') == []
+
+
+def test_handoff_preserves_code_work(root, watch):
+    write_plan(root, [dict(id='CODE', title='code')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        line, = watch('--due')
+        assert 'plan run' not in line and all(word in line for word in ('seat', 'job', 'pull request'))
+        assert 'kind' not in plan.find(root, 'CODE')
+
+
+@pytest.mark.skipif(not hasattr(time, 'tzset'), reason='requires a selectable local time zone')
+def test_reply_without_offset_uses_local_time(root, watch, monkeypatch):
+    try:
+        with monkeypatch.context() as m:
+            m.setenv('TZ', 'PST8')
+            time.tzset()
+            m.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-07-14T12:00:00+00:00'))
+            write_plan(root, [dict(id='R-1', kind='reply', due='2026-07-14T10:00:00')])
+            assert watch('--due') == []
+    finally:
+        time.tzset()
+
+
+def test_record_follows_successful_processing(root, watch, monkeypatch):
+    def fail(root):
+        raise ValueError('failed')
+    monkeypatch.setattr(cli, '_day', fail)
+    assert cli.main(['watch', '--record', 'checked']) == 2
+    assert not ws.rows(root, 'watch.pass')
+
+
+def test_nonplanner_cannot_consume_handoff(root, watch):
+    write_plan(root, [dict(id='UNHELD')])
+    with ws.calling(('claude', 'child')):
+        assert watch('--due') == []
+    with ws.calling(('claude', 'parent')):
+        ws.record(root, 'plan.session', {})
+        assert 'UNHELD' in str(watch('--due'))
+
+
+@pytest.mark.parametrize('change', ['move', 'restore'])
+def test_handoff_after_new_event(root, watch, monkeypatch, capsys, change):
+    add = 'plan add TASK work --value 1 --time 1 --risk 1 --size 1 --lane'.split()
+    with ws.calling(('claude', 'a')):
+        assert cli.main([*add, 'blue']) == 0
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        ws.record(root, 'plan.session', {})
+        capsys.readouterr()
+        assert 'TASK' in str(watch('--due'))
+        assert watch('--due') == []
+        if change == 'move':
+            monkeypatch.delenv('WUWEI_LANE')
+            assert cli.main([*add, 'green']) == 0
+            monkeypatch.setenv('WUWEI_LANE', 'green')
+        else:
+            assert cli.main(['plan', 'park', 'TASK', '--reason', 'later']) == 0
+            assert cli.main(['plan', 'restore', 'TASK']) == 0
+        capsys.readouterr()
+        assert 'TASK' in str(watch('--due'))
+        assert watch('--due') == []
+
+
+def test_an_id_of_something_else_is_no_new_event(root, watch):
+    from conftest import answered
+    from wuwei import hook
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        event = answered(root, ['scope: lunch?'], {'scope: lunch?': 'Yes'}, 'a')
+        name = event['tool_use_id']
+        write_plan(root, [dict(id=name, added='2026-10-01')])
+        assert name in str(watch('--due'))
+
+        def last():
+            return board.flow(root, [dict(item=name, pr=None, gaps=[])])[0]['last']
+        before = last()
+        hook.handle(root, 'PostToolUse', event)
+        assert ws.rows(root, 'prompt')[-1]['data']['id'] == name
+        assert name not in str(watch('--due')) and last() == before
+
+
+def test_a_seat_started_during_the_reads_keeps_its_item(root, watch, monkeypatch):
+    from wuwei import hook
+    write_plan(root, [dict(id='NEXT', repo='acme/app'), dict(id='BUSY')])
+    event = dict(session_id='a', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: BUSY'))
+
+    def listing(*args, **kwargs):
+        with ws.calling(('claude', 'a')):
+            hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        return []
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.updated', dict(id='NEXT'))
+        monkeypatch.setattr(gh, 'run', listing)
+        assert 'BUSY' not in str(watch('--due')) and board.running(root)
+        monkeypatch.setattr(gh, 'run', lambda *args, **kwargs: [])
+        later = ws.now() + datetime.timedelta(hours=25)
+        monkeypatch.setattr(ws, 'now', lambda: later)
+        assert 'BUSY' in str(watch('--due'))
+
+
+@pytest.mark.parametrize('role', ['builder', 'sentinel-arch'])
+def test_live_seat_across_lanes(root, watch, monkeypatch, capsys, role):
+    from wuwei import hook
+    add = 'plan add TASK work --value 1 --time 1 --risk 1 --size 1 --promise ready --accept works'.split()
+    with ws.calling(('claude', 'a')):
+        assert cli.main(add) == 0
+        event = dict(session_id='a', tool_name='Agent', tool_input=dict(subagent_type=role, prompt='Item: TASK'))
+        hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        assert board.running(root)
+        assert cli.main([*add, '--lane', 'blue']) == 0
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        ws.record(root, 'plan.session', {})
+        capsys.readouterr()
+        assert watch('--due') == []
+        assert 'held by session a' in str(hook.handle(root, 'PreToolUse', dict(event, session_id='b')))
+
+
+def test_peer_words_stay_out_of_updates(root, watch, capsys, fake):
+    from test_hook import plan_pass
+    write_plan(root, [dict(id='PRIVATE TASK', title='secret', repo='acme/app')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'seat.started', dict(item='PRIVATE TASK', role='builder', agent='private'))
+        ws.record(root, 'seat.stopped', dict(agent='private'))
+        ws.record(root, 'prompt', dict(answers={'scope: general?': 'secret'}))
+        ws.record(root, 'watch.pass', dict(summary='secret'))
+        ws.record(root, 'seat.started', dict(item='PRIVATE TASK', role='builder', agent='second'))
+    with ws.calling(('claude', 'b')):
+        assert plan_pass(root, 'b') is None
+        assert watch('--due') == []
+        assert watch() == ['last pass: never; replies owed: 0 (0 overdue)']
+        assert cli.main(['idle']) == 1
+        text = capsys.readouterr().out
+        assert 'work in progress' in text and 'PRIVATE' not in text and 'secret' not in text

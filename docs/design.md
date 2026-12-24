@@ -24,12 +24,12 @@ the work was done, only whether its evidence exists.
    what they cannot: plan changes, attestations, rulings, exceptions, refusals, andon, checkpoints.
 3. An auditor with narrow police powers: a closed list of doors; everything else passes and is
    recorded.
-4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
-   reviews, exceptions. A process step never reaches the owner.
-5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first opt-in
-   exception is `wuwei ask`, opt-in by `allow = ["owner-on-github"]`: it posts an owner question as a
-   GitHub comment (creating one pinned workspace issue when needed) and parks the item, because the
-   owner answers on GitHub and never in a session. The second is `wuwei watch --shepherd`
+4. [Principle IV](../.specify/memory/constitution.md#iv-the-owner-decides-only-what-matters)
+   sets the limits of autonomy by kind of work. A process step never reaches the owner.
+5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first
+   exception is `wuwei ask`, available in Codex or with `allow = ["owner-on-github"]`. It posts an
+   owner question as a GitHub comment (creating one pinned workspace issue when needed) and parks
+   the item. The second is `wuwei watch --shepherd`
    in the planner session with `auto-merge` in `allow`. It requests a normal squash merge only
    for an open, ready board PR at the exact head with no gaps from `wuwei evidence`. That read
    includes owner-only paths and rename sources, strict attestations, all check pages, current
@@ -85,6 +85,10 @@ role's lines of `.wuwei/standards.md`.
   (no stop, started within 4 hours, in any session) or a Codex job reading running. Free slots under
   the WIP limit (4, or the last `WIP limit: <n>` line in `.wuwei/standards.md`) go to the highest
   scores; every other approved item with no PR shows `queued` as waiting, so the Stop leaves it out.
+  A live seat holds across lanes for six hours. Otherwise the latest planner to work on the item in
+  its lane holds it. After 24 hours of silence a planner watch in that lane names each unheld ID once.
+  A new event naming the item lets watch report it again if it is still open and unheld.
+  Planners report only their own work. Replies stay shared in the lane. Status JSON stays global.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
@@ -142,6 +146,11 @@ item`, so each takes its own yes. A row whose feature folder name holds a `. ` o
 waived, since the hook ends its gap there.
 
 ## 6. The evidence contract
+
+`wuwei review --shadow` gives an offline opinion on one supplied PR head so
+owners can compare it with their own judgment. It shows every evidence gap
+even on approval. It can neither vote nor merge and changes no gate.
+[ADR 0004](adr/0004-shadow-review-exchange.md) explains the trial exchange.
 
 | Evidence | Applies |
 |---|---|
@@ -337,7 +346,9 @@ short option's glued value such as `-o.wuwei/plan.json`), or run in `.wuwei` or 
 `shasum`, `sha256sum`, `cd`, `pushd`), the words a wrapper's cut drops included, so a seat's
 `sed -n`, `git log`, `git ls-files`, a reader behind a wrapper (`sudo cat`) and a title or `-m`
 message naming a record are refused too; a command whose `eval` or `sh -c`
-bodies nest more than 64 deep; an owner question without a class.
+bodies nest more than 64 deep; an owner question without a class. WUWEI also refuses
+a Codex batch that repeats a question ID or that it cannot read in full, and an owner question sent through
+`request_user_input_async`. Use `wuwei ask` for the latter.
 An unreadable Bash command whose raw text names a door program (git and push; gh with
 pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.wuwei` itself; and from a seat,
 `.wuwei/config.toml`, `.wuwei/plan.json`, `.wuwei/goals.md`, or wuwei followed by config, plan or sync, also read with
@@ -376,7 +387,7 @@ Only the owner's Claude Code session in `default`, `acceptEdits` or `auto` mode 
 can ask. Omit the body or pass one JSON object with `--input file.json`.
 The prompt shows the method, endpoint and complete JSON body with ASCII escapes.
 Unreadable or oversize bodies, duplicate keys, numbers that are not whole and detected leaks stay refused.
-Sync carries the config unchanged. No answer is reused.
+A restored config leaves out `repo-settings`. If this Python cannot read or parse the config, or it is over 16 KB, an underscore replaces the word wherever it stands. No answer is reused.
 
 Infrastructure writes to terraform, tofu, pulumi, kubectl and helm also ask through the harness.
 
@@ -394,12 +405,12 @@ and older items without a lane use
 check it again while holding the plan lock. A run with only a reason records evidence in any lane.
 
 A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder or gate launch,
-including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
+including an unreadable plan, a Codex question to the owner, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
 or a network program in `guards.NETWORK`, or from a seat the config and plan door words, read with
 its quotes and backslashes removed) refuses
 it, names the error and records `hook.error`. Every other hook fails open and records `hook.error`.
 The launcher is the one exception: when the PreToolUse hook fails before it can judge (an import, its
-arguments, the version read), `bin/wuwei` exits 2 and refuses every PreToolUse call, not only door calls.
+arguments, input it cannot parse, the version read), `bin/wuwei` exits 2 and refuses every PreToolUse call, not only door calls.
 `bin/wuwei` (sh) and `bin/wuwei.cmd` (cmd.exe, Codex on Windows) run the first Python 3.11 or later among
 `WUWEI_PYTHON`, python3.15 down to python3.11, python3, `py -3` and python (the `.cmd`: `WUWEI_PYTHON`,
 `py -3`, python). With none, they exit 2 with one line naming each interpreter tried and its version.
@@ -415,16 +426,16 @@ flow.
 
 | Hook | Role |
 |---|---|
-| SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, the owner's answers of the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; any other session gets the andon lines and one line, `<n> open items; wuwei status lists them.` |
+| SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, answers received here or in sessions silent for 24 hours, from the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; every session gets andons. Other sessions get no open count. |
 | PreToolUse | the doors, including the builder item and lane checks; an owner question answered in the last 7 days (same class and text, case and spacing aside) sent back with its answer and date, unless it is `plan:` and the plan has an unapproved item; the PR standard with a ready body once per session; a gate's verdict lint and attestation at its hand-back, the file masked for `guards.SECRETS` and the canary first, and the refused row masked too; outside auto mode a hand-back, which the harness refuses, is answered with the plain-text report rule so the seat ends instead of retrying; a note, never a refusal, on a launch that takes this session's live seats over the seat ceiling |
 | PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output starts with the CLI's `plan pass recorded` reply (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason. A Codex planner can attest a Claude gate on its Bash launch or a later transcript check |
 | SubagentStop | seat stops with tokens and confidence; verdict lint and attestation of the file masked for `guards.SECRETS` and the canary, or a masked `verdict.missing` when a block can no longer reach the seat; all only when the session transcript shows the seat's launch, else `seat.unconfirmed`; outside auto mode a seat's report is kept for the planner, with `guards.SECRETS` and the canary masked, once per text, and given once on its next call or stop; one the seat's own task notification enqueued after it was kept gave (or its hand-back), and no cleared queue dropped, is a pointer on a call and never blocks a Stop |
-| Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order (an item waiting on another is left out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour, or to plan from the goals when the queue is empty; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close, and no other reminder past that end; never a loop |
+| Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order for this session (queued and dependent work stays out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close, and no other reminder past that end; never a loop |
 
 An owner answer and a seat stop count only when the harness wrote them (#962). The harness keeps
 each session's transcript under the projects folder (`.claude/projects` in the account's home,
 read from the password database on POSIX and from the logon profile in the registry on Windows,
-never from `HOME` or `USERPROFILE`). An answer counts when that transcript holds the
+never from `HOME` or `USERPROFILE`). A Claude Code answer counts when that transcript holds the
 AskUserQuestion tool_use with the payload's `tool_use_id` and, in the last `user` row holding a
 tool_result for it (never the `api-request-blob` copy Claude Code writes after it), the same answer
 to that question; each question in a batch counts on its own. Only the row's
@@ -474,7 +485,13 @@ The final assistant text ends with the verdict path. Both directions use the sam
 item, head, hash, rewrite and report checks. This direction records `source` as `claude`
 and returns the same masked note on failed proof.
 
-Codex owner answers, moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
+For `request_user_input`, Codex must record one `retained_context` row of type `verified_answer`
+for the call in the same root session and turn under the account's `.codex/sessions`.
+Each answer must match its question exactly, allowing the selected label and description
+on the next line. The question ID and selected label must each be unique in their
+respective batch and option list. A note stays with the pick and grants no approval.
+
+Moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).
 
 ## 9. Learning
@@ -485,7 +502,7 @@ skills and memory lines for a repository (landed through a PR there), and rules 
 that caught nothing in 30 days; a new rule is a note for its first five days). Charters shrink the
 same way: a line nothing cited in 30 days, or one that names one repository's files, is proposed
 for deletion or for a standards line, and a test holds each generated agent under a word ceiling.
-A kind of owner question always answered with the recommendation becomes a rule.
+When the owner always accepts a recommendation, the steward may propose a rule under [principle IV](../.specify/memory/constitution.md#iv-the-owner-decides-only-what-matters).
 
 ## 10. Records, report, DORA
 

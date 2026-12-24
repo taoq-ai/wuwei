@@ -45,6 +45,8 @@ def session_lane():
     return os.environ.get('WUWEI_LANE') or 'default'
 def lane_label(item):
     return f' [lane {lane}]' if (lane := item.get('lane', 'default')) != 'default' else ''
+def names_item(row):  # elsewhere data.id is a tool call or a question
+    return row.get('kind', '').startswith(('item.', 'reply.'))
 def lane_problem(item):
     if item and item['lane'] != session_lane():
         return f'item {item["id"]} belongs to lane {item["lane"]}, this session works lane {session_lane()}'
@@ -93,7 +95,7 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
         row.setdefault('lane', 'default')
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
-    ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
+    ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n', root)
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
         return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
@@ -135,7 +137,7 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
             item = {'id': item_id, **fields, 'lane': lane or session_lane(), 'status': 'open', 'added': ws.today(), 'approved': False}
             rows.append(item)
         save(root, rows)
-        ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')})
+        ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')} | {'lane': session_lane()})
         return item
 
 def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
@@ -161,7 +163,7 @@ def mark(root, item_id, status, reason='', **fields):
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)
-        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason})
+        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason, **({'work': True, 'lane': session_lane()} if fields.keys() & {'session', 'kind', 'job'} else {})})
         return item
 def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
     return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})
@@ -184,7 +186,6 @@ def approve(root, answer, line='', goals=(), shown=None):
         if ids or not line:
             save(root, rows)
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
-            ws.cache_put(root, 'board', None)
         return ids
 
 def owe(root, where, what, who, within='4h', due=None):

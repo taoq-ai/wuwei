@@ -473,7 +473,7 @@ def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch, write
               'followup': lambda: plan.followup(root, 'close it', 'acme/app', 'G-1', 'why'),
               'owe': lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
               'merge': lambda: plan.merge(root, json.dumps({'items': [{'id': 'I-9', 'title': 'theirs', 'status': 'open'}]})),
-              'approve': lambda: plan.approve(root, 'yes'), 'upgrade': lambda: upgrade._add(root, 'I-3', 't', {}, 'wsjf', 'why')}
+              'approve': lambda: plan.approve(root, 'yes'), 'upgrade': lambda: upgrade._add(root, upgrade._item('I-3', 't', {}, 'wsjf', 'why'))}
     with ThreadPoolExecutor(1) as pool:
         if writer == 'followup':  # the first draw must see the ID the other writer just took
             first = pool.submit(plan.add, root, 'X-7', 'first', 'G-1', 'acme/app', 'light', scores())
@@ -518,7 +518,7 @@ def test_a_plan_that_cannot_be_read_is_never_replaced(root, bad):
                lambda: plan.mark(root, 'I-1', 'parked', 'later'), lambda: plan.approve(root, 'yes'),
                lambda: plan.owe(root, 'https://example.com/t/1', 'a question', 'owner'),
                lambda: plan.followup(root, 'close it', 'acme/app', 'G-1', 'why'),
-               lambda: upgrade._add(root, 'I-2', 't', {}, 'wsjf', 'why')]
+               lambda: upgrade._add(root, upgrade._item('I-2', 't', {}, 'wsjf', 'why'))]
     for writer in writers:
         with pytest.raises(ValueError, match='not a readable plan'):
             writer()

@@ -23,7 +23,9 @@ queue; this pass adds, drops or re-ranks.
    with open PRs, start the shepherd and the owed gate wave first (the board's `team` row names
    them), before any resume list or finished Codex round.
 4. If `goals.md` has no filled goal, propose up to three goal blocks from the repositories and the
-   owner's words and ask once: `goal: approve these goals?` with Approve and Change.
+   owner's words. Check the session's tools. Use AskUserQuestion or, in Codex,
+   `request_user_input` when available (Plan mode). Otherwise use `wuwei ask` as in step 9
+   and continue approved work. Ask once: `goal: approve these goals?` with Approve and Change.
 5. Before launching the lead, read every goal measure that `goals.md` states in a tracker's
    states (Linear, Jira) with your own MCP tools, and put the states as you read them in the
    lead's brief. Pass a measure you cannot read (no tool, no access, an error) as unmeasured,
@@ -45,14 +47,14 @@ queue; this pass adds, drops or re-ranks.
 8. Show the plan as a view: run `wuwei plan view`. With a tool that renders HTML (a visualize or
    show-widget tool), render the output of `wuwei plan view --html`; otherwise show the printed
    summary and the path of `.wuwei/plan.html`, which the owner can open in a browser.
-9. Ask once, with the harness's question tool (AskUserQuestion; `request_user_input` in Codex):
+9. Check for AskUserQuestion or, in Codex, `request_user_input` (Plan mode). Ask once:
    `plan: approve this plan? <the line wuwei plan view prints>`, options `Approve` and `Change`. On
    Approve, WUWEI marks the items approved when the line's digest still matches the plan; after
    another item is added or a shown one changes, it approves nothing: view and ask again. On Change, apply what the owner said, show the view
-   again and re-ask. The answer is recorded only from that question tool. Work outside the goals
+   again and re-ask. Work outside the goals
    sits in the view under unplanned; the same question covers it. When the view prints no `Ask:`
    line (the owner put `auto-approve` in `allow`), every open item is approved: ask nothing.
-   With `owner-on-github` in `allow`, the question tool is refused: post the question on GitHub
+   Without that tool, or with `owner-on-github` in `allow`, post the question on GitHub
    with `wuwei ask "plan: approve this plan? <line>" --option Approve --option Change --recommend
    Approve` and go on with the approved work.
 10. Start the approved work as the planner charter says: highest score first, under the WIP limit

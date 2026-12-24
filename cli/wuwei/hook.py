@@ -103,15 +103,14 @@ def advise(root, data, note='', check=False):  # Model advice after the ceiling 
                    f"brief (asked: {model} {effort}" + ''.join(f'; the row also allows {s} {when}' for s, when in allowed[1:]) + ').' + (
                        " Haiku 5.5 never runs a gate on risky, owner or contract paths, and neither a reason nor a models row "
                        "covers that: it is an exception: for the owner." if floor else ''))
-def closed(root):
-    marks = [row['kind'] for row in ws.ledger(root)
-             if row.get('kind') in ('day.closed', 'plan.pass') and ws.day_of(row.get('ts')) == ws.local_day()]
-    return bool(marks) and marks[-1] == 'day.closed'
-def planner(root):  # a session that ran a plan pass or launched a seat for an item; open items reach only it (#1276)
-    return any(ws.owns(root, r) and (r.get('kind') == 'plan.session' or (r.get('data') or {}).get('item'))
-                                 for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
+def closed(root, book=None):
+    return next((r['kind'] for r in reversed(ws.ledger(root) if book is None else book) if r.get('kind') in ('day.closed', 'plan.pass')
+                 and ws.day_of(r.get('ts')) == ws.local_day()), None) == 'day.closed'
+def planner(root, book=None):  # a plan pass or a seat launched for an item (#1276)
+    return ws.masked(root) in board.planners(ws.ledger(root) if book is None else book)
 def stop(root, payload):
-    if payload.get('stop_hook_active') or not planner(root) or any(ws.owns(root, s) for s in board.running(root)):
+    book = ws.ledger(root)
+    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
@@ -119,18 +118,15 @@ def stop(root, payload):
         ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
         return {'decision': 'block', 'reason': f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
                 'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
-    if closed(root):
+    if closed(root, book):
         return None
-    rows = board.rows(root)
+    rows = [r for r in board.personal(root, board.rows(root, book), book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
-    waiting = sum(1 for row in rows for gap in row['gaps'] if not gap['actionable'])
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
-    if not open_work and waiting and not any(r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
+    if not open_work and any(r['gaps'] for r in rows) and not any(r.get('kind') == 'watch.pass' and r['ts'] >= recent and ws.owns(root, r) for r in book):
         open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
-    elif not rows and (Path(root) / ws.DIR / 'goals.md').is_file():  # the flow never waits on the owner's nudge
-        open_work = ['the queue is empty: run a plan pass from the goals (/wuwei-run)']
     if not open_work:
         return None
     name = 'stop-' + ws.session_key()
@@ -144,10 +140,8 @@ def stop(root, payload):
     shown = '\n'.join('- ' + line for line in new[:10])
     more = f'\nand {len(new) - 10} more (wuwei status lists all)' if len(new) > 10 else ''
     more += f'\n{len(open_work) - len(new)} more unchanged since {since} (wuwei status lists all)' if len(new) < len(open_work) else ''
-    held = f'\nLeft out: {waiting} waiting on CI, the owner, plan approval, an andon or the WIP limit.' if waiting else ''
-    return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more + held +
-            '\nThe plan is your mandate: do not ask the owner whether to continue. Close these, or say in '
-        'one line why each waits, then stop.'}
+    return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more +
+            '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.'}
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     try:  # split on newlines only: a JSON string may hold U+2028 and kin raw, and str.splitlines() splits there
         real = Path(path).resolve(strict=True)
@@ -558,7 +552,7 @@ def post_tool(root, payload):
             departed = advise(root, data, check=True)
         except Exception:  # a corrupt plan or models row: the seat row is still written, its departure unmeasured
             departed = 'unmeasured'
-        seat = {'role': seat_role(data), 'description': guards.mask(str(data.get('description', '')), canary)[:120],
+        seat = {'role': seat_role(data), 'lane': plan.session_lane(), 'description': guards.mask(str(data.get('description', '')), canary)[:120],
                 'session': payload.get('session_id'), 'agent': seat_identity(response['agentId'], canary), 'model': str(response.get('resolvedModel') or 'unmeasured'),
                 'asked': str(requested({**data, 'prompt': prompt}) or 'unrecorded'), 'effort': effort or 'unrecorded', 'reason': reason, 'item': item, 'departed': departed,
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
@@ -567,14 +561,18 @@ def post_tool(root, payload):
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})
         return context('PostToolUse', 'WUWEI: ' + reason) if tool == 'codex_spawn_unconfirmed' else None
-    if tool == 'AskUserQuestion' and ws.session_key():  # recorded once the session transcript shows it (_confirm)
+    if tool == 'AskUserQuestion' and (ws.session_key() or 'codex_options' in payload):  # recorded once the session transcript shows it (_confirm)
         answers = response.get('answers', {}) if isinstance(response := payload.get('tool_response'), dict) else {}
         kept = {'id': str(payload.get('tool_use_id') or ''), 'path': payload.get('transcript_path'), 'answers': answers,
                 'questions': [s for q in data.get('questions') or () if isinstance(q, dict) and isinstance(s := q.get('question'), str)]}
-        if transcript_rows(kept['path'], kept['id'] or '\0') is None:
+        if 'codex_options' in payload:
+            if (agent := payload.get('agent_id') or payload.get('agent_type')) or not ws.session_key():
+                return context('PostToolUse', _unconfirmed(root, kept, 'only the planner can answer, not an agent' if agent else 'missing session id'))
+            kept.update(id=ws._batch(payload.get('tool_use_id')), turn=payload.get('turn_id'), options=payload['codex_options'], repeated=payload['codex_repeated'])
+        elif transcript_rows(kept['path'], kept['id'] or '\0') is None:
             return context('PostToolUse', _unconfirmed(root, kept, _shown(kept)[1]))
         ws.record(root, 'answer.pending', kept)  # never a silent drop: with no later prompt or answer.unconfirmed it reads as unconfirmed
-        name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'])
+        name = ws.delivery_key() + '--' + re.sub(r'[^\w-]', '', kept['id'] or '')
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
@@ -586,11 +584,11 @@ def post_tool(root, payload):
     if tool == 'Bash' and (str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '').startswith('plan pass recorded')
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id')})  # the CLI cannot see the session id; its reply covers $W plan pass
-    if tool == 'Bash' and any(argv[:1] == ['gh'] and argv[1:3] == ['pr', 'create']
+    if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
         if match := re.search(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)', json.dumps(payload.get('tool_response'))):
-            gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2])))
-            ws.cache_put(root, 'board', None)
+            ws.cache_put(root, evidence.pr_key(match[1]), None)
+            gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2]), created=True))
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 def _replied(root, tool, sent, landed):  # Close matching replies and flag missing receipts for readback.
@@ -603,11 +601,53 @@ def _replied(root, tool, sent, landed):  # Close matching replies and flag missi
         if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
             plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
             landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
-            closed.append(item['id'])
-    if closed or landed:  # a receipt's 'sent' row may close an owe keyed to a PR it names (board.replies)
-        ws.cache_put(root, 'board', None)
-        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.') if closed else None
+            if not plan.lane_problem(item):
+                closed.append(item['id'])
+    if closed:
+        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.')
+def _verified(kept):
+    if (rows := transcript_rows(kept['path'], '', ws.SESSIONS)) is None:
+        return {}, 'not a transcript under .codex/sessions'
+    try:
+        _, rows = native_rows(rows, ws.caller()[1])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}, 'invalid record or different session'
+    if not kept['id']:
+        return {}, 'missing call id'
+    found = [p for r in rows if r.get('type') == 'retained_context' and (p := r['payload']).get('type') == 'verified_answer'
+             and p.get('call_id') == kept['id']]
+    if len(found) != 1:
+        return {}, f"expected one verified_answer for this call, found {len(found)}"
+    if not isinstance(turn := kept.get('turn'), str) or not turn.strip() or found[0].get('turn_id') != turn:
+        return {}, 'missing or different turn id'
+    pairs, same, why, texts = found[0].get('questions'), {}, [], {}
+    for q in kept['questions']:
+        label = kept['answers'].get(q, '').partition('\n')[0]
+        options = [o.get('description') for o in kept['options'].get(q, ()) if isinstance(o, dict) and o.get('label') == label]
+        if len(options) > 1 or options and (not isinstance(d := options[0], str) or re.search(r'[\r\n]', d + label)):
+            continue
+        texts.setdefault(q, []).append(q)
+        if options:
+            texts.setdefault(f'{q}\n{label}: {d}', []).append(q)
+    for q in kept['questions']:
+        matches = [p for p in pairs if isinstance(p, dict) and isinstance(t := p.get('question'), str) and texts.get(t) == [q]] if isinstance(pairs, list) else []
+        if q in kept.get('repeated', ()):
+            why.append('repeated question id or unreadable payload')
+        elif not (answer := kept['answers'].get(q)):
+            why.append('no valid payload answer')
+        elif len(matches) != 1:
+            why.append('missing, different or repeated question')
+        elif matches[0].get('answer') != answer:
+            why.append('the recorded answer differs')
+        else:
+            same[q] = answer
+    return same, '; '.join(dict.fromkeys(why)) if kept['questions'] else 'no payload question'
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
+    if ws.caller()[0] == 'codex':
+        try:
+            return _verified(kept)
+        except (KeyError, TypeError, AttributeError):  # an expired or planted entry: claimed and named, so later answers go on
+            return {}, 'unreadable pending answer'
     if (rows := transcript_rows(kept.get('path'), tid := str(kept.get('id') or '\0'))) is None:
         return {}, f'{kept.get("path")} is not a transcript under {ws.PROJECTS}'
     if not any(p.get('id') == tid and p.get('name') == 'AskUserQuestion' for p in parts(rows, 'tool_use')):
@@ -623,7 +663,7 @@ def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion 
     return same, why or ('' if same else 'the payload holds no answer')
 def _unconfirmed(root, kept, why, same=()):
     ws.record(root, 'answer.unconfirmed', {**kept, 'questions': (left := [q for q in kept.get('questions') or () if q not in same]), 'reason': why[:600]})
-    return f'WUWEI: the answer to {left} is not recorded: {why}.'[:1000]
+    return f'WUWEI: the answer to {str(left)[:350]} is not recorded: {why[:600]}.'
 def _confirm(root, final):  # Claim each pending answer once. Only Stop waits for the transcript.
     notes, end, folder = [], time.monotonic() + WAIT * final, Path(root) / ws.DIR / 'cache'
     def arrival(path):
@@ -634,7 +674,8 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
     for path in sorted(_files(root, folder, 'answer-{}--*.json'), key=arrival):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
             continue
-        kept = entry if isinstance(entry := ws.cache_get(root, path.stem, 7 * 86400), dict) else {}  # a planted [1] reads as nothing
+        entry = ws.cache_get(root, path.stem, 7 * 86400)
+        kept = entry if isinstance(entry, dict) and isinstance(qs := entry.get('questions') or [], list) and all(isinstance(q, str) for q in qs) else {}  # a planted [1] reads as nothing
         fresh = ws.cache_get(root, path.stem, BOUND) is not None  # kept less than BOUND seconds ago: a Stop waits for its row
         while (shown := _shown(kept)) is None and fresh and time.monotonic() < end:
             time.sleep(0.1)
@@ -657,6 +698,8 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             settled, who = ws.settler(ws.ledger(root)), ws.masked(root)
             if new := {q: a for q, a in same.items() if not settled(who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
                 notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
+            elif same and ws.caller()[0] == 'codex' and not why:
+                notes.append(_unconfirmed(root, kept, 'answer already recorded or superseded'))
     return notes
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
@@ -743,12 +786,13 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
                      '`Item: <id>` from `wuwei plan`, each ops step a `wuwei plan run <id>` record, each owner `one-way:` answer an ADR.')
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
-        if said := ws.answers(root)[1]:
+        found = board.personal(root, board.rows(root)) if (is_planner := planner(root)) else []
+        said, cut = ws.answers(root, personal=True)[1], 0
+        if said:
             more = [f'{len(said) - 12} older left out.'] * (len(said) > 12)
             parts.append('Owner answers, last 7 days (act on them; never ask again):\n' + '\n'.join(said[:12] + more))
-        found, cut = board.rows(root), 0
-        lines, items = (board.text(found, root).split('\n'), tuple(f'- {row["item"]} ' for row in found)) if planner(root) \
-            else (board.text([], root).rsplit('\n', 1)[:-1] + [f'{len(found)} open item{"s" * (len(found) != 1)}; wuwei status lists them.'], ())
+        lines = board.text(found, root).split('\n') if is_planner else board.text([], root).split('\n')[:-1]
+        items = tuple(f'- {row["item"]} ' for row in found)
         while len('\n\n'.join(parts + ['\n'.join(lines + left(cut))])) >= SESSION_CAP and (at := [n for n, x in enumerate(lines) if x.startswith(items)]):
             lines, cut = lines[:at[-1]], cut + 1  # the last item goes whole, with the lines its title's newlines make
         parts.append('\n'.join(lines + left(cut)))
@@ -773,13 +817,21 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
                 'description': data.get('task_name') or '', 'prompt': data.get('message') or '', 'effort': data.get('reasoning_effort')}}
     if tool == 'request_user_input':
-        ids = {q.get('id'): q.get('question', '') for q in data.get('questions') or () if isinstance(q, dict)}
+        given = data.get('questions') if isinstance(data, dict) else None
+        questions = [q for q in given if isinstance(q, dict) and isinstance(q.get('question'), str)] if isinstance(given, list) else []
+        unread = not questions or len(questions) < len(given) or not all(isinstance(q.get('id'), str) for q in questions)  # Codex also reads arrays
         response = payload.get('tool_response')
-        answers = response.get('answers') if isinstance(response, dict) else None
-        if isinstance(answers, dict):
-            response = {'answers': {ids.get(key, key): ', '.join(value.get('answers', [])) if isinstance(value, dict)
-                                    else str(value) for key, value in answers.items()}}
-        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_response': response}
+        if isinstance(response, str):
+            with contextlib.suppress(ValueError, RecursionError):
+                response = json.loads(response)
+        raw = response.get('answers') if isinstance(response, dict) else None
+        ids, texts = [q.get('id') for q in questions], [q['question'] for q in questions]
+        repeated = [q['question'] for q in questions if unread or ids.count(q.get('id')) > 1 or texts.count(q['question']) > 1]
+        answers = {q['question']: '\n'.join(labels) for q in questions if isinstance(raw, dict) and isinstance(q.get('id'), str)
+                   and isinstance(a := raw.get(q['id']), dict) and isinstance(labels := a.get('answers'), list)
+                   and all(isinstance(label, str) for label in labels)}
+        return {**payload, 'tool_name': 'AskUserQuestion', 'tool_input': {'questions': questions}, 'tool_response': {'answers': answers},
+                'codex_unread': unread, 'codex_repeated': repeated, 'codex_options': {q['question']: q['options'] for q in questions if isinstance(q.get('options'), list)}}
     return payload
 def _native_told(path, agent, text, at, canary=''):
     try:
@@ -917,6 +969,10 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
     if isinstance(data, dict) and tool in ('Agent', 'Task', 'spawn_agent', 'collaborationspawn_agent'):
         role = seat_role(data) if tool in ('Agent', 'Task') else str(data.get('agent_type')).rsplit(':', 1)[-1]
         return role == 'builder' or role.startswith('sentinel-')
+    if tool == 'request_user_input_async':
+        return guards.async_owner(data)
+    if tool == 'request_user_input':
+        return True
     network = rf'(^|[\s;&|(`/])({"|".join(guards.NETWORK)})(\.exe)?(\s|$)'  # in any case, as macOS and Windows run it
     return tool in (*guards.DOORS['edit'], 'apply_patch') or tool.startswith('mcp__') or guards.shell_tool(tool, data) and (any(all(re.search(
         w, command, re.I) for w in words) for words in guards.DOOR_WORDS + guards.SEAT_WORDS * bool(payload.get('agent_type'))) or re.search(
@@ -935,8 +991,10 @@ def main(event):
     if VENDORED and not sync.remote():
         return 0  # on a machine the installed plugin serves; the vendored copy is for cloud sessions
     try:
-        payload = json.loads(sys.stdin.read() or '{}')
+        payload = json.loads(sys.stdin.buffer.read() or b'{}')  # bytes: Windows decodes text stdin as its code page
     except ValueError:
+        if event == 'PreToolUse':  # a call nobody could read is refused: bin/wuwei exits 2
+            raise
         return 0
     if event == 'OpenCode':
         print(json.dumps(handle(ws.find(), event, payload)))

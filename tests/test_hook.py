@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from conftest import claude_record, HEAD, answered, launched, make_pr, verdict_text, write_plan
+from conftest import claude_record, planned, HEAD, answered, launched, make_pr, stdin, verdict_text, write_plan
 from wuwei import __main__ as cli, board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
@@ -36,6 +36,7 @@ def opened(root, session='s1', source='startup'):
 
 def test_only_a_planner_session_gets_the_stop_reminder(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     assert stop(root, session='other', planner=False) is None
     plan_pass(root, 'p1', 'cd /repo && /opt/wuwei/bin/wuwei plan show I-1')
     assert stop(root, session='p1', planner=False) is None
@@ -44,15 +45,16 @@ def test_only_a_planner_session_gets_the_stop_reminder(root, fake):
     assert stop(root, session='other', planner=False) is None
 
 
-def test_a_session_that_is_not_a_planner_gets_a_count_instead_of_the_board(root, fake):
+def test_a_session_that_is_not_a_planner_gets_neither_count_nor_board(root, fake):
     write_plan(root, [{'id': f'I-{n}', 'title': f'change {n}', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light',
                        'status': 'open', 'score': n} for n in range(1, 6)])
     context = opened(root, 'other')
-    assert '5 open items; wuwei status lists them.' in context and 'WUWEI CLI:' in context and '## Done' in context
+    assert 'open items;' not in context and 'WUWEI CLI:' in context and '## Done' in context
     assert not re.search(r'^- I-[0-9] ', context, re.M) and 'Board (' not in context
     compacted = opened(root, 'other', 'compact')
-    assert 'just compacted' in compacted and '5 open items; wuwei status lists them.' in compacted
+    assert 'just compacted' in compacted and 'open items;' not in compacted
     assert not re.search(r'^- I-[0-9] ', compacted, re.M) and 'Board (' not in compacted
+    planned(root, 'p1')
     plan_pass(root, 'p1')
     assert re.search(r'^- I-1 ', opened(root, 'p1', 'resume'), re.M)
     claude_record(root, 'seat.started', {'session': 'p2', 'agent': 'a1', 'role': 'builder', 'item': 'I-2'})
@@ -63,6 +65,7 @@ def test_a_session_that_is_not_a_planner_gets_a_count_instead_of_the_board(root,
 
 def test_stop_reminds_once_per_set_of_open_gaps(root, fake):
     plan_one(root)
+    planned(root)
     fake.prs['42'] = make_pr(files=('src/app.py',))
     first = stop(root)
     assert first['decision'] == 'block'
@@ -73,6 +76,7 @@ def test_stop_reminds_once_per_set_of_open_gaps(root, fake):
 
 def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
     plan_one(root)
+    planned(root)
     pr = make_pr()
     pr['statusCheckRollup'] = [{'name': 'test', 'conclusion': '', 'status': 'IN_PROGRESS'}]
     fake.prs['42'] = pr
@@ -82,7 +86,7 @@ def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
     import hashlib
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    ws.record(root, 'watch.pass', {'summary': 'nothing changed'})
+    claude_record(root, 'watch.pass', {'session': 's1', 'summary': 'nothing changed'})
     assert stop(root) is None
     fake.prs['42'] = make_pr(files=('src/app.py',))
     ws.cache_put(root, 'board', None)
@@ -91,13 +95,15 @@ def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
 
 def test_an_item_without_a_pr_is_open_work(root, fake):
     plan_one(root)
+    planned(root)
     assert 'I-1: no pull request yet' in stop(root)['reason']
 
 
 def test_a_closed_day_stops_quietly_until_the_next_plan_pass(root, fake):
     plan_one(root)
+    planned(root, 's2')
     ws.record(root, 'day.closed', {})
-    assert stop(root) is None
+    assert stop(root, session='s2') is None
     ws.record(root, 'plan.pass', {})
     assert stop(root, session='s2')['decision'] == 'block'
 
@@ -254,6 +260,7 @@ def test_pre_tool_deny_holds_when_the_last_ledger_line_is_not_a_row(root, tool, 
 
 def test_a_ledger_row_with_no_kind_or_data_keeps_the_planner_reminder_and_board(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     plan_pass(root, 'p1')
     (root / ws.DIR / 'ledger' / 'planted.jsonl').write_text('{}\n{"ts": "2026-01-01T00:00:00", "kind": "seat.started"}\n')
     assert 'I-1: no pull request yet' in stop(root, session='p1', planner=False)['reason']
@@ -270,22 +277,24 @@ def test_only_the_wuwei_program_marks_a_planner_and_a_payload_with_no_session_ne
 
 def test_a_plan_pass_through_a_variable_marks_the_session_by_the_cli_reply(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     plan_pass(root, 'p1', 'grep -rn "plan pass" cli', 'cli/wuwei/__main__.py:62: print("plan pass recorded; the day is open")\n')
     assert stop(root, session='p1', planner=False) is None
     plan_pass(root, 'p1', 'W=/opt/wuwei/bin/wuwei; $W plan pass --reason "goals read"', 'plan pass recorded; the day is open\n')
     assert 'I-1: no pull request yet' in stop(root, session='p1', planner=False)['reason']
 
 
-def test_a_session_that_is_not_a_planner_still_sees_an_andon_above_the_count(root, fake):
+def test_a_session_that_is_not_a_planner_still_sees_an_andon_without_the_count(root, fake):
     plan_one(root)
     board.andon(root, 'acme/lib', 'base branch red\nsince the last merge')
     context = opened(root, 'other')
-    assert 'ANDON acme/lib: base branch red\nsince the last merge\n1 open item; wuwei status lists them.' in context
+    assert 'ANDON acme/lib: base branch red\nsince the last merge' in context and 'open item;' not in context
     assert not re.search(r'^- I-1 ', context, re.M) and 'Board (' not in context
 
 
 def test_session_start_orients_with_the_board(root, fake):
     plan_one(root)
+    planned(root)
     plan_pass(root)
     context = hook.handle(root, 'SessionStart', {'session_id': 's1', 'cwd': str(root)})['hookSpecificOutput']['additionalContext']
     assert 'WUWEI' in context and 'I-1' in context
@@ -300,6 +309,7 @@ def test_after_a_compaction_session_start_names_the_skill_steps_the_session_lost
     write_plan(root, [{'id': f'item-{n:02d}', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'status': 'open',
                        'score': 50 - n, 'title': f'fix(hook): item {n} keeps the long title a real plan item carries ' + 'x' * 80}
                       for n in range(40)])
+    planned(root)
     text = session(root, source='compact')
     assert len(text) < hook.SESSION_CAP and re.search(r'^\d+ more items left out', text, re.M)
     for said in (f're-read {ws.PLUGIN / "charters" / "planner.md"} and the SKILL.md of the WUWEI skill in use under '
@@ -333,6 +343,7 @@ def test_a_hook_error_fails_open(root, monkeypatch):
 
 def test_the_stop_reminder_says_the_plan_is_the_mandate(root, fake):
     plan_one(root)
+    planned(root)
     assert 'do not ask the owner whether to continue' in stop(root)['reason']
 
 
@@ -454,6 +465,7 @@ def test_session_start_names_the_cli_and_refreshes_the_pointer(root, fake):
 
 def test_process_gaps_never_hold_the_turn(root, fake):
     plan_one(root)
+    planned(root)
     fake.prs['42'] = make_pr(lines=300, requests=())
     import hashlib
     path = root / ws.DIR / 'verdicts' / 'I-1' / 'quality.md'
@@ -461,7 +473,7 @@ def test_process_gaps_never_hold_the_turn(root, fake):
     path.write_text(verdict_text())
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    ws.record(root, 'watch.pass', {'summary': 'nothing changed'})
+    claude_record(root, 'watch.pass', {'session': 's1', 'summary': 'nothing changed'})
     assert stop(root) is None
     assert 'changed lines' not in board.text(board.compute(root), root)
 
@@ -538,6 +550,7 @@ def test_every_exception_the_guard_passes_is_one_the_hook_records_as_written(roo
 
 def test_stop_stays_quiet_while_a_seat_is_running(root, fake):
     plan_one(root)
+    planned(root, 's2')
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'tool_name': 'Agent', 'cwd': str(root),
                                       'tool_input': {'subagent_type': 'wuwei:builder', 'prompt': 'Build I-1'},
                                       'tool_response': {'agentId': 'b1'}})
@@ -549,6 +562,7 @@ def test_stop_stays_quiet_while_a_seat_is_running(root, fake):
 
 def test_a_seat_another_session_left_running_never_silences_the_stop(root, fake):
     plan_one(root)
+    planned(root, 's2')
     claude_record(root, 'seat.started', {'role': 'shepherd', 'agent': 'old', 'session': 'gone'})  # died without a stop
     assert stop(root, session='s2')['decision'] == 'block'
 
@@ -558,6 +572,7 @@ def test_the_same_orchestration_state_reminds_once_while_the_pr_count_moves(root
                       for n in range(1, 5)])
     for n in range(1, 5):
         fake.prs[str(40 + n)] = make_pr(number=40 + n, head=f'{n}' * 40, body=f'WUWEI-Item: I-{n}')
+    planned(root)
     assert 'team: orchestration: open PRs with no shepherd seat running' in stop(root)['reason']
     write_plan(root, [{'id': f'I-{n}', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
                       for n in range(1, 4)])
@@ -573,6 +588,7 @@ def test_the_team_row_survives_the_stop_and_session_start_cuts(root, fake, monke
                        'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'} for n in range(1, count + 1)])
     for n in range(1, count + 1):
         fake.prs[str(100 + n)] = make_pr(number=100 + n, head=f'{n:040d}', body=f'WUWEI-Item: I-{n}')
+    planned(root)
     assert '- team: orchestration: open PRs with no shepherd seat running' in stop(root)['reason']
     assert stop(root) is None
     start = hook.handle(root, 'SessionStart', {'session_id': 's1', 'cwd': str(root)})['hookSpecificOutput']['additionalContext']
@@ -627,6 +643,7 @@ def test_stop_lists_at_most_ten_lines_and_says_what_it_left_out(root, fake):
     plan_rows(root, [{'id': f'I-{n}', 'title': 't', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light',
                       'status': 'open', 'score': 1} for n in range(14)])
     (root / ws.DIR / 'standards.md').write_text('WIP limit: 14\n')  # else ten of them queue at the WIP limit of 4
+    planned(root)
     reason = stop(root)['reason']
     assert reason.count('\n- ') == 10 and 'and 4 more' in reason
 
@@ -983,29 +1000,28 @@ def test_waiting_work_with_no_watch_armed_asks_once_to_arm_it(root, fake):
     import hashlib
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    planned(root)
     reason = stop(root)['reason']
     assert 'arm /wuwei-watch' in reason
     assert 'nothing will wake this session for the waiting work unless a check-in or PR subscription is armed' in reason
     assert stop(root) is None
 
 
-def test_an_empty_queue_with_goals_asks_once_for_a_plan_pass(root, fake):
+def test_an_empty_queue_with_goals_stays_quiet(root, fake):
     assert stop(root) is None
     (root / ws.DIR / 'goals.md').write_text('G-1: ship the grant flow\n')
-    assert 'run a plan pass from the goals (/wuwei-run)' in stop(root, session='s2')['reason']
     assert stop(root, session='s2') is None
 
 
-def test_an_unreadable_login_leaves_the_empty_queue_nudge_and_the_session_count_alone(root, fake, monkeypatch):
+def test_an_unreadable_login_keeps_the_empty_queue_quiet(root, fake, monkeypatch):
     def run(args, timeout=30):  # GET /user and the GraphQL viewer refused, as for a GitHub App token (#1332)
         if args[:2] == ['api', 'user'] or 'query={viewer{login}}' in args:
             raise board.gh.GhError('HTTP 403: Resource not accessible by integration')
         return fake(args, timeout)
     monkeypatch.setattr(board.gh, 'run', run)
     (root / ws.DIR / 'goals.md').write_text('G-1: ship the grant flow\n')
-    assert '0 open items; wuwei status lists them.' in opened(root, 'other')
-    reason = stop(root)['reason']
-    assert 'run a plan pass from the goals (/wuwei-run)' in reason and 'Left out' not in reason
+    assert 'open items;' not in opened(root, 'other')
+    assert stop(root) is None
 
 
 def test_an_unreadable_command_after_it_ran_is_no_hook_error(root):
@@ -1279,8 +1295,10 @@ def test_a_changed_open_work_list_names_only_what_changed(root, fake):
     items = [{'id': f'I-{n}', 'title': 't', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open',
               'score': 1} for n in range(3)]
     plan_rows(root, items)
+    planned(root)
     assert stop(root)['reason'].count('\n- ') == 3
     plan_rows(root, items + [dict(items[0], id='I-9')])
+    planned(root)
     ws.cache_put(root, 'board', None)
     reason = stop(root)['reason']
     assert reason.count('\n- ') == 1 and 'I-9: no pull request yet' in reason
@@ -1306,9 +1324,9 @@ def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_w
     written = checkout / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md'  # the gate's cwd was the checkout
     written.parent.mkdir(parents=True)
     written.write_text(verdict_text())
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(launched({
+    monkeypatch.setattr('sys.stdin', stdin(launched({
         'hook_event_name': 'SubagentStop', 'session_id': 's1', 'agent_id': 'rev1', 'agent_type': 'wuwei:sentinel-quality',
-        'last_assistant_message': f'Verdict file: {written}', 'agent_transcript_path': '/t/agent.jsonl', 'cwd': str(checkout)}))))
+        'last_assistant_message': f'Verdict file: {written}', 'agent_transcript_path': '/t/agent.jsonl', 'cwd': str(checkout)})))
     assert hook.main('SubagentStop') == 0 and capsys.readouterr().out == ''
     assert (root / ws.DIR / 'verdicts' / 'I-1' / 'quality-aaaaaaa.md').read_bytes() == written.read_bytes()
     assert ws.rows(root, 'attest')[0]['data']['path'] == '.wuwei/verdicts/I-1/quality-aaaaaaa.md'
@@ -1317,8 +1335,8 @@ def test_a_verdict_a_gate_wrote_in_a_checkout_below_the_workspace_lands_in_the_w
 
 @pytest.mark.skipif(os.name == 'nt' or os.geteuid() == 0, reason='POSIX modes; root reads past them')
 def test_a_workspace_folder_the_hook_cannot_search_still_shuts_a_door(root, monkeypatch, capsys):
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 's1', 'tool_name': 'Bash',
-                                                             'cwd': str(root), 'tool_input': {'command': 'git ' + 'push origin HEAD:main'}})))
+    monkeypatch.setattr('sys.stdin', stdin({'hook_event_name': 'PreToolUse', 'session_id': 's1', 'tool_name': 'Bash',
+                                                             'cwd': str(root), 'tool_input': {'command': 'git ' + 'push origin HEAD:main'}}))
     (root / ws.DIR).chmod(0)
     try:
         assert hook.main('PreToolUse') == 0
@@ -3190,8 +3208,25 @@ def test_a_working_install_keeps_its_hook_exit_codes(root, tmp_path):
     assert run('hook').returncode == 2 and run('nonesuch').returncode == 2  # argparse's own usage errors
 
 
+@pytest.mark.parametrize('raw', [b'{"tool_name": "Read", "n": ' + b'9' * 5000 + b'}', b'{"tool_name": "Read"', b'\xff\xfe\xfd'], ids=['number', 'cut short', 'bytes'])
+def test_a_call_whose_input_cannot_be_parsed_is_refused(root, tmp_path, raw):
+    import subprocess
+    entry = ['sh', str(ws.PLUGIN / 'bin' / 'wuwei'), 'hook']
+    before = subprocess.run([*entry, 'PreToolUse'], input=raw, capture_output=True, cwd=tmp_path)
+    assert before.returncode == 2 and not before.stdout and before.stderr.startswith(b'wuwei')
+    assert subprocess.run([*entry, 'PostToolUse'], input=raw, capture_output=True, cwd=tmp_path).returncode == 0
+
+
+def test_the_hook_reads_its_input_as_utf_8_under_any_code_page(root, monkeypatch, capsys):
+    payload = {'cwd': str(root), 'tool_name': 'Bash', 'tool_input': {'command': 'git push --force origin main  # \u201cnow\u201d'}}
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(json.dumps(payload, ensure_ascii=False).encode()), encoding='cp1252'))
+    hook.main('PreToolUse')
+    assert json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecision'] == 'deny'
+
+
 def test_a_session_id_holding_dot_dot_keeps_the_stop_entry_inside_the_cache(root, fake):
     plan_one(root)
+    planned(root, 'x/../../../escape')
     fake.prs['42'] = make_pr(files=('src/app.py',))
     assert stop(root, session='x/../../../escape')['decision'] == 'block'
     assert not list(root.rglob('escape.json')) and not (root.parent / 'escape.json').exists()
@@ -3311,6 +3346,7 @@ def test_many_answers_take_a_bounded_share_of_the_cap_and_name_what_was_cut(root
     real = ws.now
     write_plan(root, [{'id': f'I-{n}', 'title': 'x' * 300, 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
                       for n in range(1, 40)])
+    planned(root)
     for n in range(60):
         question = f'scope: question {n} ' + 'q' * 300
         monkeypatch.setattr(ws, 'now', lambda: real() - datetime.timedelta(minutes=60 - n))  # question 59 is the latest
@@ -3638,6 +3674,8 @@ def test_planner_reminders_are_local_to_the_event_host(root, fake):
         event = dict(fields, host='opencode', session_id='same', cwd=str(root))
         assert hook.handle(root, 'Stop', event) is None
         hook.handle(root, 'PostToolUse', dict(event, tool_name='Bash', tool_input={'command': 'wuwei plan pass'}))
+        with ws.calling(ws.event_caller(event)):
+            ws.record(root, 'item.added', {'id': 'I-1'})
         assert hook.handle(root, 'Stop', event)['decision'] == 'block'
     assert [r['host'] for r in ws.rows(root, 'stop.reminded')] == ['claude', 'codex']
 
@@ -3673,6 +3711,7 @@ def test_native_hook_identity_uses_event_session(root, monkeypatch):
 def test_codex_resume_without_turn(root, fake, monkeypatch):
     plan_one(root)
     with ws.calling(('codex', 's1')):
+        ws.record(root, 'item.added', {'id': 'I-1'})
         ws.record(root, 'plan.session', {'session': 's1'})
     monkeypatch.setenv('CODEX_HOME', str(root))
     for path in (None, str(root / 'sessions/x')):
@@ -3734,12 +3773,29 @@ def test_ambiguous_upgrade(root, upgraded, fake):
     assert 'ambiguous' in str(board.compute(root))
 
 
+def codex_answer(payload, recorded=None):
+    """The same batch and tool ID on a second host."""
+    session, tid, answers = payload['session_id'], payload['tool_use_id'], payload['tool_response']['answers']
+    path = ws.SESSIONS / 'answers.jsonl'
+    rows = [dict(type='session_meta', ordinal=0, payload=dict(id=session)),
+            dict(type='retained_context', ordinal=1, payload=dict(type='verified_answer', turn_id='t', call_id=tid,
+                 questions=[dict(question=q, answer=a) for q, a in (recorded or answers).items()]))]
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+    return dict(payload, tool_name='request_user_input', turn_id='t', transcript_path=str(path),
+                tool_input=dict(questions=[dict(id=q, question=q) for q in answers]),
+                tool_response=dict(answers={q: dict(answers=[a]) for q, a in answers.items()}))
+
+
 def test_answers_by_host(root):
     hosts = ('claude', 'codex', 'opencode')
     for host in hosts:
         with ws.calling((host, ASK['session_id'])):
             payload = installed(ASK, ASK_FLOW[:1])
-            hook._handle(root, 'PostToolUse', dict(payload, tool_response={'answers': {REAL_Q: host}}))
+            payload = dict(payload, tool_response={'answers': {REAL_Q: host}})
+            if host == 'codex':
+                hook.post_tool(root, hook.codex(codex_answer(payload)))
+            else:
+                hook._handle(root, 'PostToolUse', payload)
     assert len(ws.answers(root)[1]) == 3
     for host in hosts:
         installed(ASK, [ASK_FLOW[0], json.dumps(dict(json.loads(ASK_FLOW[1]), toolUseResult={'answers': {REAL_Q: host}}))])
@@ -3758,7 +3814,7 @@ def test_equal_ids_held_stop_and_ceiling(root, fake):
     event = {'session_id': 's1', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
     assert 'held by session' in str(hook.handle(root, 'PreToolUse', event))
     assert 'held by session' in str(hook.handle(root, 'PreToolUse', dict(event, session_id=None)))
-    assert stop(root)['decision'] == 'block'
+    assert stop(root) is None  # the other host holds I-1
     assert hook.handle(root, 'PreToolUse', dict(event, tool_input={'subagent_type': 'shepherd'})) is None
     claude_record(root, 'seat.started', {'session': 's1', 'agent': 'b'})
     assert 'over the ceiling' not in str(board.compute(root))
@@ -3812,8 +3868,8 @@ def test_codex_upgrade_answer(root, upgraded, monkeypatch):
     monkeypatch.setattr(ws, 'SESSIONS', ws.PROJECTS)
     monkeypatch.setattr(ws, 'PROJECTS', root / 'projects')
     hook.handle(root, 'PreToolUse', {'session_id': upgraded, 'turn_id': 't', 'tool_name': 'Read'})
-    assert ws.rows(root, 'prompt')[0]['host'] == 'codex'
-    assert all('unrecorded' not in line for line in ws.answers(root)[1])
+    assert not ws.rows(root, 'prompt')
+    assert ws.rows(root, 'answer.unconfirmed')[0]['host'] == 'codex'
 
 
 def test_old_prompt_does_not_settle_another_hosts_answer(root, upgraded):
@@ -3951,7 +4007,9 @@ def test_answer_replay_batch(root, upgraded, old, said, change):
     both = {REAL_Q: 'Yes', 'Next?': 'No'}
     with ws.calling(('claude', upgraded)):
         (old_row if old else ws.record)(root, 'prompt', {'id': REAL_ID, 'questions': list(both), 'answers': both})
-    hook.handle(root, 'PostToolUse', dict(shows({**both, 'New?': 'Go'}), **change, tool_response={'answers': said}))
+    recorded = {**both, 'New?': 'Go'}
+    payload = dict(shows(recorded), tool_response={'answers': said})
+    hook.handle(root, 'PostToolUse', codex_answer(payload, recorded) if change else payload)
     new = [{'New?': 'Go'}] * ('New?' in said and bool(old or change))
     assert sorted((r['data']['answers'] for r in ws.rows(root, 'prompt')), key=len) == [*new, both] and not ws.rows(root, 'ruling')
 
@@ -3965,7 +4023,7 @@ def test_answer_order(root, change, second):
     assert ws.rows(root, 'answer.unconfirmed')
     question = REAL_Q.replace('Merge it', 'MERGE   IT')
     hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'No'}, session='later'))
-    hook.handle(root, 'PostToolUse', dict(first, **change))
+    hook.handle(root, 'PostToolUse', codex_answer(first) if 'turn_id' in change else dict(first, **change))
     assert [r['data']['approved'] for r in ws.rows(root, 'ruling')] == [False]
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'No'}] + [{second: 'Blue'}] * bool(second)
     assert not pending(root)
@@ -4167,7 +4225,7 @@ def test_mixed_pending_reminder(root, pending_first):
     confirmed = installed(ASK, ASK_FLOW)
     for payload in ((batch, confirmed) if pending_first else (confirmed, batch)):
         hook.handle(root, 'PostToolUse', payload)
-    reminder, = [line for line in opened(root, 'reader').splitlines() if 'ask again:' in line]
+    reminder, = [line for line in opened(root, 'second').splitlines() if 'ask again:' in line]
     assert REAL_Q not in reminder and 'Colour?' in reminder
     installed(second, late_rows(REAL_ID, questions, both))
     planner_read(root, 'second')
@@ -4196,8 +4254,9 @@ def test_concurrent_answer_replay(root, monkeypatch):
     from threading import Event
 
     payload = installed(ASK, ASK_FLOW[:1])
-    for change in ({}, {'turn_id': 't'}):
-        hook.handle(root, 'PostToolUse', dict(payload, **change))
+    hook.handle(root, 'PostToolUse', payload)
+    with ws.calling(('codex', ASK['session_id'])):
+        hook.post_tool(root, hook.codex(codex_answer(payload)))
     installed(ASK, ASK_FLOW)
     paused, resume = Event(), Event()
     record = hook._answers
@@ -4377,14 +4436,14 @@ def test_opencode_after_only_records_a_successful_pass(root):
 
 def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
     monkeypatch.chdir(root)
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(root))))
+    monkeypatch.setattr('sys.stdin', stdin(oc(root)))
     hook.main('OpenCode')
     assert json.loads(capsys.readouterr().out) == {'kind': 'before', 'ok': True, 'text': ''}
     # the forwarder is the user's, so it also runs where no workspace is: there WUWEI judges nothing, here it refuses
     force = {'command': 'git push --force'}
     for folder, refused in ((tmp_path_factory.mktemp('plain'), False), (root, True)):
         monkeypatch.chdir(folder)
-        monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps(oc(folder, data=force))))
+        monkeypatch.setattr('sys.stdin', stdin(oc(folder, data=force)))
         hook.main('OpenCode')
         reply = json.loads(capsys.readouterr().out)
         assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)
@@ -4483,3 +4542,211 @@ def test_decision_first_names_what_an_adr_holds_and_when_none_is_owed(root, ques
     note = str(hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'Drop'}, data=data)))
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'Drop'}]
     assert all((words in note) == asks for words in ('unless this is cheap to undo', 'already compares', 'options compared', 'measured apart from what was read'))
+
+
+@pytest.mark.parametrize('host', ['claude', 'codex'])
+def test_private_board_after_shared_cache(root, fake, host):
+    write_plan(root, [dict(id=i, title=i, repo='acme/app', lane=lane) for i, lane in
+                      [('LOCAL', 'default'), ('FOREIGN', 'default'), ('AWAY', 'blue')]])
+    plan_pass(root)
+    with ws.calling(('claude', 's1')):
+        for item in ('LOCAL', 'AWAY'):
+            ws.record(root, 'item.added', {'id': item})
+    with ws.calling((host, 's1' if host == 'codex' else 's2')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', {'id': 'FOREIGN'})
+        fake.prs['71'] = make_pr(71, body='WUWEI-Item: FOREIGN')
+        board.andon(root, 'other/lib', 'broken')
+        board.rows(root)
+    for source in ('startup', 'compact', 'resume'):
+        text = opened(root, source=source)
+        assert 'LOCAL' in text and 'ANDON other/lib' in text
+        assert all(word not in text for word in ('FOREIGN', 'AWAY', '#71', 'gates owed'))
+    reason = stop(root)['reason']
+    assert 'LOCAL' in reason and 'listed' in reason
+    assert all(word not in reason for word in ('FOREIGN', 'AWAY', '#71', 'gates owed', 'Left out'))
+    (root / ws.DIR / 'goals.md').write_text('G-1')
+    assert stop(root, session='idle') is None
+
+
+def test_builder_takes_over_and_reads_do_not(root, fake):
+    plan_one(root)
+    claude_record(root, 'item.added', dict(id='I-1', session='a'))
+    claude_record(root, 'seat.started', dict(item='I-1', session='b', agent='agent', role='builder'))
+    claude_record(root, 'seat.stopped', dict(session='b', agent='agent'))
+    claude_record(root, 'attest', dict(item='I-1', session='a'))
+    assert stop(root, session='a') is None
+    assert 'I-1' in stop(root, session='b')['reason']
+
+
+def test_pr_creation_takes_over(root, fake):
+    plan_one(root)
+    fake.prs['42'] = make_pr(files=('src/app.py',))
+    claude_record(root, 'item.added', dict(id='I-1', session='a'))
+    plan_pass(root, 'b')
+    plan_pass(root, 'b', 'gh pr create', 'https://github.com/acme/app/pull/42')
+    assert stop(root, session='a') is None
+    assert '#42' in stop(root, session='b')['reason']
+
+
+def test_private_start_skips_answers_about_hidden_work(root, fake):
+    plan_one(root)
+    fake.prs['42'] = make_pr()
+    planned(root, 'peer')
+    plan_pass(root, 'peer')
+    plan_pass(root)
+    claude_record(root, 'prompt', dict(session='peer', answers={'scope: I-1?': 'yes', 'owner review: acme/app#42?': 'yes'}))
+    text = opened(root)
+    assert 'I-1' not in text and 'acme/app#42' not in text
+
+
+def test_private_unplanned_pr_follows_opener(root, fake):
+    for n in (41, 42):
+        fake.prs[str(n)] = make_pr(n, body='draft', author='owner')
+    plan_pass(root, 'a')
+    plan_pass(root, 'a', 'gh pr create', 'https://github.com/acme/app/pull/41')
+    reason = stop(root, session='a')['reason']
+    assert '#41' in reason and '#42' not in reason
+    assert stop(root, session='b') is None
+
+
+def test_live_holder_beats_rescore(root, fake):
+    plan_one(root)
+    claude_record(root, 'seat.started', dict(item='I-1', session='a', agent='agent', role='builder'))
+    plan_pass(root, 'b')
+    claude_record(root, 'item.updated', dict(id='I-1', session='b'))
+    event = dict(session_id='b', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+    assert 'held by session a' in str(hook.handle(root, 'PreToolUse', event))
+    assert stop(root, session='b') is None
+    claude_record(root, 'seat.stopped', dict(session='a', agent='agent'))
+    assert 'I-1' in stop(root, session='b')['reason']
+
+
+def test_native_child_pr_stays_with_parent(root, fake, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    plan_one(root)
+    fake.prs['42'] = make_pr()
+    hook.handle(root, 'PostToolUse', dict(session_id='parent', tool_name='spawn_agent',
+                tool_input=dict(agent_type='builder', message='Item: I-1'), tool_response=dict(agent_id='/root/build')))
+    hook.handle(root, 'PostToolUse', dict(session_id='child', agent_id='/root/build', tool_name='Bash',
+                tool_input=dict(command='gh pr create'), tool_response='https://github.com/acme/app/pull/42'))
+    assert ws.rows(root, 'pr.raised')[-1]['session'] == 'child'
+    with ws.calling(('codex', 'parent')):
+        ws.record(root, 'seat.stopped', dict(agent='/root/build'))
+        assert cli.main(['status']) == 0 and '#42' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('command', ['gh -R acme/app pr create', 'gh pr create -R acme/app'])
+def test_repo_option_transfers_pr(root, fake, command):
+    plan_one(root)
+    fake.prs['42'] = make_pr()
+    plan_pass(root, 'a')
+    planned(root, 'a')
+    plan_pass(root, 'b')
+    plan_pass(root, 'b', command, 'https://github.com/acme/app/pull/42')
+    assert stop(root, session='a') is None
+    assert '#42' in stop(root, session='b')['reason']
+
+
+def test_other_lane_never_means_empty(root, fake):
+    write_plan(root, [dict(id='OTHER', lane='blue', title='change')])
+    (root / ws.DIR / 'goals.md').write_text('G-1')
+    assert stop(root) is None
+
+
+@pytest.mark.parametrize('who', ['mine', 'idle', 'fresh'])
+@pytest.mark.parametrize('kind', ['prompt', 'answer.pending', 'answer.unconfirmed'])
+def test_answers_follow_receiver_until_silent(root, fake, who, kind, monkeypatch):
+    plan_one(root)
+    plan_pass(root, 'mine')
+    planned(root, 'mine')
+    plan_pass(root, 'idle')
+    questions = ['scope: I-1 or SECRET-99?', 'scope: PR # 71', 'scope: PRIVATE TASK?', 'scope: general?',
+                 'scope: https://api.github.com/repos/acme/app/pulls/71']
+    data = dict(id='batch', questions=questions, answers={q: 'private' for q in questions})
+    claude_record(root, kind, dict(session='peer', **data))
+    for source in ('startup', 'compact', 'resume'):
+        text = opened(root, who, source)
+        assert not any(q in text for q in questions) and 'open items;' not in text
+    assert questions[0] in opened(root, 'peer')
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=25))
+    assert questions[0] in opened(root, who)
+
+
+def test_orientation_keeps_legacy_and_host_identity(root):
+    ws.record(root, 'prompt', dict(answers={'scope: #71?': 'legacy'}))
+    with ws.calling(('codex', 's1')):
+        ws.record(root, 'prompt', dict(answers={'scope: general?': 'other-host'}))
+    text = opened(root)
+    assert 'legacy' in text and 'other-host' not in text
+
+
+def test_cord_order_after_reopening(root, fake):
+    for repo, clear in [('a/lib', False), ('b/lib', False), ('a/lib', True), ('a/lib', False)]:
+        board.andon(root, repo, 'held', clear)
+    text = opened(root)
+    assert text.index('ANDON b/lib') < text.index('ANDON a/lib')
+
+
+def test_turn_only_lists_planned_launched_or_opened_work(root, fake, monkeypatch, capsys):
+    (root / ws.DIR / "standards.md").write_text("WIP limit: 6")
+    monkeypatch.chdir(root)
+    write_plan(root, [dict(id=i, title='change', repo='acme/app', promise='ready', acceptance=['works'])
+                      for i in ('OWN', 'SEAT', 'JOB', 'PULL', 'PEER')])
+    plan_pass(root, 'a')
+    plan_pass(root, 'b')
+    planned(root, 'b')
+    for n, item in enumerate(('JOB', 'PULL', 'PEER'), 41):
+        fake.prs[str(n)] = make_pr(n, body=f'WUWEI-Item: {item}')
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'item.updated', dict(id='OWN'))
+        ws.record(root, 'seat.started', dict(item='SEAT', agent='agent', role='builder'))
+        ws.record(root, 'seat.stopped', dict(agent='agent'))
+        assert cli.main(['plan', 'run', 'JOB', '--job', 'job.json']) == 0
+    plan_pass(root, 'a', 'gh pr create', 'https://github.com/acme/app/pull/42')
+    why = stop(root, session='a')['reason']
+    assert all(i in why for i in ('OWN', 'SEAT', 'JOB', 'PULL')) and 'PEER' not in why and '#43' not in why
+    assert stop(root, session='idle') is None
+
+
+def test_private_across_orientation_stop_and_watch(root, fake, monkeypatch, capsys):
+    monkeypatch.chdir(root)
+    write_plan(root, [dict(id=i, title=i, repo='acme/app', lane=lane) for i, lane in
+                      [('LOCAL', 'default'), ('FOREIGN', 'default'), ('AWAY', 'blue')]])
+    plan_pass(root)
+    plan_pass(root, 'peer')
+    planned(root, 'peer')
+    claude_record(root, 'item.updated', dict(session='s1', id='LOCAL'))
+    for n, item in enumerate(('FOREIGN', 'AWAY'), 71):
+        fake.prs[str(n)] = make_pr(n, body=f'WUWEI-Item: {item}')
+    claude_record(root, 'prompt', dict(session='peer', answers={'scope: FOREIGN.': 'yes', 'review #72': 'ok'}))
+    texts = [opened(root, source=s) for s in ('startup', 'compact', 'resume')] + [stop(root)['reason']]
+    with ws.calling(('claude', 's1')):
+        for args in (['watch', '--due'], ['watch'], ['status']):
+            assert cli.main(args) == 0
+            result = capsys.readouterr()
+            texts.append(result.out + result.err)
+    assert all('LOCAL' in text for text in texts[:4])
+    assert not any(key in text for text in texts for key in ('FOREIGN', 'AWAY', '#71', '#72', '2 open PRs', 'gates owed'))
+
+
+def test_mixed_orientation_answers_show_only_allowed_questions(root):
+    questions = ['scope: see #91?', 'scope: colour?']
+    claude_record(root, 'answer.pending', dict(session='peer', id='batch', questions=questions))
+    text = opened(root)
+    assert 'colour?' not in text and '#91' not in text
+
+
+def test_warm_stop_reuses_ledger(root, fake, monkeypatch):
+    plan_one(root)
+    planned(root)
+    plan_pass(root)
+    board.rows(root)
+    ledger, calls = ws.ledger, []
+    def read(root):
+        calls.append(root)
+        return ledger(root)
+    monkeypatch.setattr(ws, 'ledger', read)
+    assert 'I-1' in stop(root, planner=False)['reason']
+    assert len(calls) <= 5

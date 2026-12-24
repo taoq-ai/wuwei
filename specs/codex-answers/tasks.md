@@ -1,0 +1,4 @@
+- [x] T1 Test real hook shapes and the GitHub round trip.
+- [x] T2 Confirm each answer against the session record.
+- [x] T3 Route async owner questions to GitHub and read replies.
+- [x] T4 Update guidance, refresh copies and check the suite and reversals.
