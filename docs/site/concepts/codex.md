@@ -112,14 +112,19 @@ job says escalation was refused or the launch never ran. Leave the private
 job file alone while the job runs. The supervisor holds a lock until it
 records a result. If only the supervisor dies, the board says the worker
 stopped even though the builder may still finish. Check the worktree
-before retrying with a fresh filename.
+before retrying with a fresh filename. Launch waits up to about two seconds
+for a board read. A timeout reports a locked job. A second launch leaves a
+running builder alone.
 
 The board shows completion, the handoff path, a question or the last
 200 characters of the masked error. Even when GitHub is unreachable,
 the board includes the registered job, including a companion job.
-The file's `result.rawOutput` holds up to the last 8 KiB of combined
-progress, errors and answer. A cut at the start drops the incomplete
-word. Treat the file as sensitive.
+On success, `result.rawOutput` holds only the final answer from stdout.
+An empty answer counts as completed. On failure it holds stderr, which
+may include the settings banner, brief and progress, or stdout if stderr
+is empty. Treat the file as sensitive. WUWEI keeps up to the last 8 KiB
+and drops a partial first word. After a short drain period, processes
+the builder leaves behind do not delay the result and may lose their output.
 
 On Windows use a native builder while the session stays open. The detached
 launcher is unavailable. Existing Claude Code companion jobs still work

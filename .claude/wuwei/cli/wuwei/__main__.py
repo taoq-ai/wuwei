@@ -18,12 +18,13 @@ def _ref(text):
     return repo, int(number)
 def launch(args, seed="escalation refused or launch not run"):
     ws.require(os.name != 'nt', 'background needs Linux or macOS')
-    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job, ws._locked(job, False):
+    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job, ws._locked(job, False, retry_seed=(expected := background.encode('failed', seed))) as blocked:
         if args.item is not None:
             plan.mark(_root(), args.item, 'open', kind='run', job=os.path.abspath(args.path))
             return background.save(job.fileno(), 'failed', seed)
-        ws.require(job.read(50001) == json.dumps(dict(wuwei=True, status='failed', result=dict(rawOutput=seed))).encode().ljust(50000), 'prepare a fresh job with --item')
-        background.save(job.fileno(), 'running', '')
+        ws.require(job.read(len(expected) + 1) == expected, 'job already started or invalid, prepare a fresh job with --item')
+        background.save(job.fileno(), 'failed' if blocked else 'running', 'job stayed locked' if blocked else '')
+        ws.require(not blocked, 'job stayed locked')
         try:
             subprocess.Popen([sys.executable, '-IS', background.__file__], start_new_session=True, stdout=job, stderr=subprocess.DEVNULL)
         except OSError as exc:
@@ -555,7 +556,7 @@ def main(argv=None):
     try:
         with ws.calling(ws.caller()):
             return args.func(args) or 0  # a command that returns nothing succeeded
-    except ((ValueError, OSError, RuntimeError) if args.command == 'init' else ValueError) as exc:
+    except ((ValueError, OSError, RuntimeError) if args.command in ('init', 'background') else ValueError) as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2
 

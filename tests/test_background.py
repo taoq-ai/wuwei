@@ -4,6 +4,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -120,7 +121,7 @@ Path('go').read_bytes()
     assert 'job running' in running and not (root / 'bad').exists()
     assert expected in shown(root)
     if 'warning' in action and expected == 'asked a question':
-        assert 'warning' in ws.read_json(prepared)['result']['rawOutput']
+        assert 'warning' not in ws.read_json(prepared)['result']['rawOutput']
     if expected == 'asked a question':
         assert ws.read_json(prepared)['result']['rawOutput'].endswith('?')
     assert len(board.job(root, prepared)) <= 212 or LONG in expected
@@ -181,7 +182,8 @@ def test_locked_companion_keeps_its_own_status(root, status, text, expected):
 def test_background_existing_path(workspace, root):
     path = root / 'job.json'
     path.write_text('keep')
-    assert subprocess.call(workspace) != 0
+    result = subprocess.run(workspace, capture_output=True)
+    assert result.returncode == 2 and b'Traceback' not in result.stderr
     assert path.read_text() == 'keep' and not plan.find(root, 'I-1').get('job')
 
 
@@ -231,16 +233,17 @@ def test_short_write_rolls_back(prepared, root, monkeypatch):
 
 
 @pytest.mark.skipif(not Path('/proc/self/status').exists(), reason='Linux process counters')
-def test_continuous_output_is_bounded(prepared, root):
+@pytest.mark.parametrize('fd', [1, 2])
+def test_continuous_output_is_bounded(prepared, root, fd):
     os.mkfifo('sample')
     (root / 'codex').write_text(f"""#!{sys.executable}
 import os, select
 from pathlib import Path
 for _ in range(1024):
-    os.write(1, b'x'*8192)
+    os.write({fd}, b'x'*8192)
 Path('sample').write_text(str(os.getppid()))
 while not select.select([0], [], [], 0)[0]:
-    os.write(1, b'x'*8192)
+    os.write({fd}, b'x'*8192)
 """)
     with subprocess.Popen(['wuwei', 'background', 'job.json'], stdin=subprocess.PIPE) as launcher:
         launcher.wait()
@@ -254,6 +257,8 @@ while not select.select([0], [], [], 0)[0]:
         finally:
             launcher.stdin.close()
             finished(prepared)
+    assert board.job(root, prepared) == 'job completed'
+    assert ws.read_json(prepared)['result']['rawOutput'] == ''
 
 
 def test_real_descriptor_limit(prepared, root):
@@ -300,3 +305,128 @@ def test_lock_probe_never_waits(root, monkeypatch):
         raise BlockingIOError
     monkeypatch.setattr(ws.fcntl, 'flock', busy)
     assert board.job(root, path) == 'job running'
+
+
+def run_stub(root, action, brief=b'Please write /planned/HANDOFF.md'):
+    (root / 'codex').write_text(f'#!{sys.executable}\nimport os, subprocess, sys\n{action}\n')
+    subprocess.run(['wuwei', 'background', 'job.json'], input=brief, check=True)
+
+
+@pytest.mark.parametrize('answer, expected', [
+    ('Which branch?', 'asked a question'), ('Done.', 'completed'), ('', 'completed'),
+])
+@pytest.mark.parametrize('brief', [b'Please write /planned/HANDOFF.md', b'Which branch?'])
+def test_only_the_answer_counts(root, prepared, answer, expected, brief):
+    run_stub(root, f"os.write(2, sys.stdin.buffer.read())\nos.write(1, {answer.encode()!r})", brief)
+    finished(prepared)
+    assert board.job(root, prepared) == 'job ' + expected
+    assert ws.read_json(prepared)['result']['rawOutput'] == answer
+
+
+@pytest.mark.parametrize('exit_code, diagnostic, expected', [
+    (0, b'progress', 'job asked a question'),
+    (1, b'failure', 'job failed: failure'),
+    (1, b'', 'job failed: stdout?'),
+])
+def test_both_pipes_drain(root, prepared, exit_code, diagnostic, expected):
+    run_stub(root, f"""import threading
+def emit(fd, text):
+    if text:
+        os.write(fd, b'x'*2000000 + b' ' + text)
+other = threading.Thread(target=emit, args=(2, {diagnostic!r}))
+other.start()
+emit(1, b'stdout?')
+other.join()
+sys.exit({exit_code})
+""")
+    finished(prepared)
+    assert board.job(root, prepared) == expected
+    assert ws.read_json(prepared)['result']['rawOutput'] == (diagnostic.decode() if exit_code and diagnostic else 'stdout?')
+
+
+def test_final_byte_survives_cut(root, prepared):
+    run_stub(root, "os.write(1, b' '*8192 + b'?')")
+    finished(prepared)
+    assert board.job(root, prepared) == 'job asked a question'
+
+
+def test_descendant_does_not_hold_job(root, prepared):
+    os.mkfifo('pid')
+    run_stub(root, """from pathlib import Path
+p = subprocess.Popen(['sleep', '8'])
+Path('pid').write_text(str(p.pid))
+print('/actual/HANDOFF.md')
+""")
+    pid = int(Path('pid').read_text())
+    try:
+        start = time.monotonic()
+        finished(prepared)
+        assert time.monotonic() - start < 6
+        assert board.job(root, prepared) == 'job completed, handoff /actual/HANDOFF.md'
+    finally:
+        if time.monotonic() - start < 7:
+            os.kill(pid, signal.SIGTERM)
+
+
+def test_paused_board_allows_launch(prepared, root, monkeypatch):
+    (root / 'codex').write_text('#!/bin/sh\necho Done.\n')
+    read = ws.read_json
+    calls = []
+    def paused(path):
+        calls.append(path)
+        if len(calls) == 2:
+            calls.append(subprocess.Popen(['wuwei', 'background', 'job.json'], stdin=subprocess.DEVNULL))
+            with pytest.raises(subprocess.TimeoutExpired):
+                calls[-1].wait(.6)
+        return read(path)
+    monkeypatch.setattr(ws, 'read_json', paused)
+    board.job(root, prepared)
+    assert calls[-1].wait(timeout=6) == 0
+    finished(prepared)
+    assert board.job(root, prepared) == 'job completed'
+
+
+def test_lock_deadline(prepared, root):
+    with prepared.open() as handle, ws._locked(handle, shared=True):
+        result = subprocess.run(['wuwei', 'background', 'job.json'], capture_output=True, timeout=6)
+    assert result.returncode and b'locked' in result.stderr
+    assert 'locked' in board.job(root, prepared)
+
+
+def test_two_launches(prepared, root):
+    os.mkfifo('release')
+    (root / 'codex').write_text('#!/bin/sh\necho run >> starts\ncat release\n')
+    launches = [subprocess.Popen(['wuwei', 'background', 'job.json'], stderr=subprocess.PIPE, stdin=subprocess.DEVNULL) for _ in range(2)]
+    try:
+        results = sorted((p.wait(timeout=6), p.stderr.read()) for p in launches)
+        assert results[0][0] == 0 and results[1][0] != 0
+        assert b'already running' in results[1][1] and b'Traceback' not in results[1][1]
+        assert board.job(root, prepared) == 'job running'
+    finally:
+        Path('release').write_text('Done.')
+    finished(prepared)
+    assert Path('starts').read_text() == 'run\n'
+
+
+def test_seed_and_results_use_one_encoder(prepared, root, monkeypatch):
+    original = cli.background.encode
+    def changed(status, text):
+        return original(status, text) + b' '
+    monkeypatch.setattr(cli.background, 'encode', changed)
+    with pytest.raises(ValueError, match='prepare'):
+        cli.launch(SimpleNamespace(path=prepared, item=None))
+
+
+def test_running_launch_skips_reader_retries(prepared, monkeypatch):
+    with prepared.open('r+b') as handle, ws._locked(handle):
+        cli.background.save(handle.fileno(), 'running', '')
+        original = prepared.read_bytes()
+        monkeypatch.setattr(time, 'sleep', lambda delay: pytest.fail('waited on a running builder'))
+        with pytest.raises(ValueError, match='already running'):
+            cli.launch(SimpleNamespace(path=prepared, item=None))
+        assert prepared.read_bytes() == original
+
+
+def test_marked_question_does_not_claim_handoff(prepared, root):
+    prepared.write_text(json.dumps(dict(wuwei=True, status='completed', result=dict(rawOutput='Use /planned/HANDOFF.md ?'))))
+    assert board.job(root, prepared) == 'job asked a question'

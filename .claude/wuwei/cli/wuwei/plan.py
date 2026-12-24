@@ -33,8 +33,7 @@ def lock(root):  # the rows, for one plan writer at a time from this read throug
     if (held := getattr(_held, 'handle', None)) and not held.closed:  # a nested writer (followup's add) goes on under it
         yield items(root, strict=True)
         return
-    if (path := ws._cached(root, 'plan', '.lock')) is None:
-        raise ValueError(f'{Path(root) / ws.DIR / "cache"} is a link; nothing written')
+    ws.require(path := ws._cached(root, 'plan', '.lock'), f'{Path(root) / ws.DIR / "cache"} is a link; nothing written')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
         yield items(root, strict=True)
@@ -150,12 +149,9 @@ def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
 
 def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
-        if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
-            raise ValueError(f'{item_id} is not in the plan')
-        if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
-            raise ValueError(problem)
-        if fields.get('job') and (problem := builder_problem(item_id, item)):
-            raise ValueError(problem)
+        ws.require(item := next((row for row in rows if row['id'].lower() == item_id.lower()), None), f'{item_id} is not in the plan')
+        ws.require(not (problem := fields.keys() & {'job', 'session'} and lane_problem(item)), problem)
+        ws.require(not (problem := fields.get('job') and builder_problem(item_id, item)), problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)

@@ -263,7 +263,7 @@ def job(root, path):  # read only the registered job. Recheck a released lock in
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
     if marked:
         said = ' '.join(re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', guards.mask(said, ws.canary(root))).split())
-        status, said = (status, said) if s == 'completed' else ({'failed': 'failed: ' + said[-200:], 'running': 'failed: worker stopped'}.get(status, 'state unreadable'), '')
+        status, said = (status, said if status == 'completed' else '') if s == 'completed' else ({'failed': 'failed: ' + said[-200:], 'running': 'failed: worker stopped'}.get(status, 'state unreadable'), '')
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
 def rows(root, book=None):
     signature = next((r.get('hash', '') for r in reversed(book if book is not None else ws.ledger(root)) if r.get('kind', '').startswith(BOARD_EVENTS)), '')

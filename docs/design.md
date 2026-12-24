@@ -249,8 +249,12 @@ records its run evidence (`wuwei plan run <id> --reason`); the board shows that 
 missing PR, and `wuwei plan done` closes it with the final evidence. On Linux and macOS a Codex planner registers
 a fresh job with `wuwei background job.json --item <id>` before requesting approval for
 `wuwei background job.json < brief.md` outside its sandbox. A refused launch leaves the
-initial failure visible. The supervisor reads one pipe and overwrites a fixed 50,000-byte
-record with the last 8 KiB of combined output, dropping a partial first word.
+initial failure visible. A launch retries a busy board read for about two seconds.
+A timeout records a lock failure only on a still-prepared job. A duplicate launch
+leaves the running job alone. The supervisor drains stdout and stderr separately
+and waits for the builder, then up to one second per reader. One encoder writes
+each 50,000-byte record. Keep the last 8 KiB of stdout on success, even when
+empty, or stderr on failure with stdout as fallback. Drop a partial first word.
 For a marked job, a held lock means running. With the lock free, running means the
 supervisor stopped without recording a result. The builder may still finish.
 Unrecognized states are unreadable. The board masks the error before showing
