@@ -93,7 +93,10 @@ role's lines of `.wuwei/standards.md`.
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
   Every successful idle records `day.idle` even when there is nothing to list. It stops
-  the session for handover without closing the day, changing the report or waking watch.
+  the session for handover. The day stays open if it was open, and the report skips
+  `day.idle` in its checkpoint summary. Like any ledger entry, it renews the session's
+  24-hour activity window in `ws.active`. Another planner's watch can therefore stop
+  flagging that session's items as unheld, even in a different lane.
   Sync leaves the note local. A plan pass rebuilds the note from the plan, board and ledger before
   recording itself. A planner start previews just the heading. With no visible work there is
   no handover. A new session sees its first handover on the pass. A direct pass only
@@ -112,8 +115,9 @@ role's lines of `.wuwei/standards.md`.
   about finished or unlisted work. Include answers from the caller and stopped sessions
   in the last seven days, each since that session's last pass in the lane.
   A pending answer keeps the lane of its question through confirmation at Stop. Older
-  pending records use the confirmation lane. Rows without a usable timestamp contribute
-  neither decisions nor missing-close warnings. The note uses the parsed calendar date.
+  pending records use the confirmation lane. The handover skips rows without a usable
+  timestamp and orders the rest by the instant they represent across time zones.
+  Equal instants keep ledger order. Each answer shows its recorded calendar date.
   The note escapes nonprintable characters, keeps full IDs and marks cuts
   after 120 title characters or 2,000 characters in a reason, question or answer.
   Prefer the highest scoring actionable work in progress, then approved starts. Skip running

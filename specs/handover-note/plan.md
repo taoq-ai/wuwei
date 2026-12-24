@@ -13,7 +13,9 @@ that held work, passed or received an answer in the lane missed its checkpoint.
 Record successful idle checks even with nothing to list. Count every pass for history.
 Use the claim for holder selection and planner registration. Keep the question's lane
 until Stop confirms the answer. Older pending records use the confirmation lane.
-Ignore unusable timestamps for decisions and warnings. Render the parsed date.
+Skip undated rows and sort the rest by instant once for the note. Preserve ledger order
+on ties and compare builder activity by instant. Render the parsed date. Exclude idle
+from the report's checkpoint summary and keep the usual 24-hour activity rule.
 Escape nonprintable characters, keep full IDs and mark cuts. Rebuild the local note before a
 pass. Claim one item in a dedicated field that leaves board freshness unchanged.
 Exclude the note from sync.

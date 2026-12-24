@@ -74,7 +74,7 @@ def since_checkpoint(root, date):
     rows = ws.ledger(root)
     if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and ws.day_of(row.get('ts')) == date]):
         return []
-    after = Counter(row['kind'] for row in rows[marks[-1] + 1:])
+    after = Counter(row['kind'] for row in rows[marks[-1] + 1:] if row.get('kind') != 'day.idle')
     return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',
             ', '.join(f'{kind} {n}' for kind, n in sorted(after.items())) or 'nothing recorded']
 

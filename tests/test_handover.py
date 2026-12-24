@@ -767,3 +767,61 @@ def test_unknown_or_busy_idle_records_no_stop(day, monkeypatch, capsys):
     turns(day, [(1, 'work', HUMAN)], 'one')
     assert idle(capsys)[0] == 1
     assert not ws.rows(day, 'day.idle')
+
+
+def test_mixed_offsets_keep_active_planner_private(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T13:00:00+06:00'))
+    ws.record(day, 'plan.session', {'session': 'one'})
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T10:00:00Z'))
+    ws.record(day, 'item.added', {'id': 'FREE'})
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T11:00:00Z'))
+    answer(day, 'EU only')
+    assert not ws.verify(day)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T12:00:00Z'))
+    assert resume(capsys) == 'plan pass recorded; the day is open\n'
+    assert 'claim' not in ws.rows(day, 'plan.pass')[-1]['data']
+    assert not note(day).exists()
+
+
+def test_mixed_offsets_bound_answers_by_instant_and_keep_ties(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T14:00:00+06:00'))
+    answer(day, 'before')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T09:00:00Z'))
+    assert 'before' in resume(capsys)
+    answer(day, 'first choice')
+    answer(day, 'second choice')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T07:00:00-03:00'))
+    answer(day, 'last choice')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T12:00:00Z'))
+    out = resume(capsys)
+    assert 'before' not in out
+    assert out.index('first choice') < out.index('second choice') < out.index('last choice')
+
+
+def test_idle_after_close_leaves_checkpoint_summary_alone(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    turns(day, [(30, 'work', HUMAN)], 'one')
+    assert cli.main(['close']) == 0
+    before = report.since_checkpoint(day, ws.local_day())
+    assert before[-1] == 'nothing recorded'
+    assert idle(capsys)[0] == 0
+    assert report.since_checkpoint(day, ws.local_day()) == before
+    assert cli.main(['watch', '--record', 'reviewed']) == 0
+    assert report.since_checkpoint(day, ws.local_day())[-1] == 'watch.pass 1'
+
+
+def test_mixed_offsets_keep_running_builder(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T03:00:00-08:00'))
+    ws.record(day, 'seat.started', {'item': 'FREE', 'role': 'builder', 'agent': 'live'})
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T12:00:00Z'))
+    assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert 'continue FREE' not in resume(capsys)
+    assert 'claim' not in ws.rows(day, 'plan.pass')[-1]['data']
