@@ -27,6 +27,15 @@ except (KeyError, OSError):  # no account entry: nothing lies under /dev/null, s
     PROJECTS = Path('/dev/null/.claude/projects')
 SESSIONS = PROJECTS.parent.parent / '.codex' / 'sessions'
 
+def require(ok, *reason):
+    if not ok:
+        raise ValueError(*reason)
+
+def unique(pairs, reason='duplicate JSON key'):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), reason)
+    return obj
+
 def find(start=None):
     """Find the enclosing workspace by config.toml. Linked worktrees defer to the main checkout."""
     path, read = Path(start or os.getcwd()).resolve(), lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''  # never a FIFO

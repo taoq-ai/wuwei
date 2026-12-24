@@ -134,7 +134,7 @@ def _install(left, right):
             MANAGED.lstat()
         except FileNotFoundError:
             return 'OpenCode: user folder only.'
-        match json.loads(_checked(MANAGED).read_text(encoding='utf-8'), object_pairs_hook=guards._unique):
+        match json.loads(_checked(MANAGED).read_text(encoding='utf-8'), object_pairs_hook=ws.unique):
             case {'plugins': [str(folder)]} if Path(folder).is_absolute():
                 index = _checked(Path(folder) / 'index.js').read_bytes()
                 exe = json.loads(index[len(left):].partition(right)[0])

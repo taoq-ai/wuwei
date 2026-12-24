@@ -483,11 +483,6 @@ def _read(cwd, path, limit=None):
     with file.open(encoding='utf-8', newline='' if limit else None) as stream:
         return stream.read(limit)
 
-def _unique(pairs):
-    if len(result := dict(pairs)) != len(pairs):
-        raise ValueError('duplicate JSON key')
-    return result
-
 def _api_words(args):
     """gh api's options, other words, fields as typed (-XPUT, --method=put, -fk=v), method and endpoint (//, %xx and . read as GitHub does)."""
     flags = _flags(args, API_VALUED)  # an empty attached value (-X=, --method=) is a value; a flag with none takes the next word
@@ -564,7 +559,7 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
                 return retry
             try:
                 raw = _read(cwd, files[0], 4097) if files else ''
-                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique, parse_float=int), dict)):
+                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=ws.unique, parse_float=int), dict)):
                     return retry
                 body = json.dumps(obj, allow_nan=False) if files else '(none)'
             except (OSError, ValueError, RecursionError):
