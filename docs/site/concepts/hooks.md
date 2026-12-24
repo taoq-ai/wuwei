@@ -15,7 +15,7 @@ on the spot, and is strict where it matters. WUWEI's hooks play that role.
 
 | Hook | Role |
 | --- | --- |
-| SessionStart | orientation within Claude Code's 10,000-character cap on hook context: the CLI path, the way of working, `_common.md` Decisions and Done, the paths of the planner charter, goals and `.wuwei/standards.md`, answers visible here from the last 7 days (those not recorded first, with their reason), the board with how many items it left out; at every start, compaction included. After a compaction the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Every session gets the andons. Only planners get a board. |
+| SessionStart | orientation within Claude Code's 10,000-character cap on hook context: the CLI path, the way of working, `_common.md` Decisions and Done, the paths of the planner charter, goals and `.wuwei/standards.md`, answers visible here from the last 7 days (those not recorded first, with their reason), the board with how many items it left out; at every start, compaction included. After a compaction the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Every session gets the andons. Only planners get a board and, for open work, the first line of the handover. |
 | PreToolUse | the doors; the PR standard once per session before `gh pr create`; owner questions without a class sent back, and a question you answered in the last 7 days sent back with your answer; a seat launch for an item another live session holds sent back, naming that session |
 | PostToolUse | a trace per call; a `wuwei plan pass` (its command, or the CLI's `plan pass recorded` reply) marks the session a planner session (`plan.session`); what a new PR lacks; owner answers kept as `answer.pending`, then recorded as prompts, rulings, exceptions once the session transcript shows them (on the planner's next call, before its doors, since Claude Code writes the answer after the hook) |
 | SubagentStop | every seat's stop recorded with its tokens and confidence; a sentinel's verdict linted and attested, masked for secrets and the canary first; only when the session transcript shows the seat's launch |
@@ -60,6 +60,9 @@ running it stays silent (the seat's completion wakes the planner anyway; a seat 
 without a stop does not count), the same set of gaps does not block twice,
 waits (CI, the owner, plan approval, an andon) never count, a closed day is quiet, and a turn already
 continued by a Stop hook always passes.
+
+SessionStart previews a handover without claiming work. A new session first sees the note
+on `wuwei plan pass`. A pass with a session ID claims one item on takeover.
 
 Open items reach only a planner session: one that ran `wuwei plan pass` (the hook records its
 session id as a `plan.session` row, read from the command or from the CLI's `plan pass recorded`

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wuwei import guards, plan, ws
 
-LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
+LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'handover.md', 'canary')  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin

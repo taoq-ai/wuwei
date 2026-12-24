@@ -432,6 +432,7 @@ def test_an_andon_reason_that_reads_like_an_item_line_is_not_counted_or_trimmed(
     fragment, header = '\n- item-00, a fragment of the reason', '\nBoard (what each open item still lacks):\n'
     board.andon(root, 'acme/lib', 'base branch red' + fragment)
     room = SESSION_CAP - 20 - len(session_context(root)) + len('Board: nothing open here.') - len(header + left_out(40)) + 1
+    room -= len("Handover: continue item-00\n\n")
     session_plan(root, 40)
     for over, size, end in ((0, SESSION_CAP - 20, left_out(40)), (40, SESSION_CAP, left_out(40)[:-20])):
         board.andon(root, 'acme/lib', 'base branch red' + 'x' * (room + over) + fragment)

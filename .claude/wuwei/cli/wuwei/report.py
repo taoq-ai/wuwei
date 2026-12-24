@@ -9,7 +9,7 @@ from wuwei import board, evidence, gh, plan, view, ws
 def _repos(root):
     return sorted(set(ws.config(root)['repos']) | {i['repo'] for i in plan.items(root) if i.get('repo')})
 
-def day(root, date=None):
+def day(root, date=None, found=None):
     date = date or ws.local_day()  # the day wuwei close names (day-end)
     out = [f'# WUWEI report {date}', '']
     rows = lambda kind: ws.rows(root, kind, date)  # noqa: E731
@@ -19,7 +19,7 @@ def day(root, date=None):
     out += [f'- parked {r["data"]["id"]}: {r["data"].get("reason", "")}' for r in parked]
     out += [f'Met goals: {", ".join(view.goal_status(root)[1]) or "none"}.']
     out += since_checkpoint(root, date)
-    out += ['', '## Board', board.text(board.compute(root), root), '', '## Merges']
+    out += ['', '## Board', board.text(board.compute(root) if found is None else found, root), '', '## Merges']
     checked = {r['data'].get('pr'): r['data'].get('delegated', False) for r in ws.rows(root, 'merge.checked')}
     start = datetime.datetime.fromisoformat(date).astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')  # local midnight
     for repo in _repos(root):
@@ -74,7 +74,7 @@ def since_checkpoint(root, date):
     rows = ws.ledger(root)
     if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and ws.day_of(row.get('ts')) == date]):
         return []
-    after = Counter(row['kind'] for row in rows[marks[-1] + 1:])
+    after = Counter(row['kind'] for row in rows[marks[-1] + 1:] if row.get('kind') != 'day.idle')
     return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',
             ', '.join(f'{kind} {n}' for kind, n in sorted(after.items())) or 'nothing recorded']
 
@@ -144,8 +144,9 @@ def learning(root):
 def close(root):
     """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
     path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)
-    ws.atomic_write(path, day(root, date))
-    ws.record(root, 'day.closed', {'report': str(path.relative_to(root))})
+    ws.atomic_write(path, day(root, date, found := board.compute(root)).encode('utf-8', 'backslashreplace'))
+    board.handover(root, ws.ledger(root), checkpoint=True, found=found)
+    ws.record(root, 'day.closed', {'report': str(path.relative_to(root)), 'lane': plan.session_lane()})
     return path
 
 def _hours(start, end):

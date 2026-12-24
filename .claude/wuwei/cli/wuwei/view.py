@@ -23,8 +23,8 @@ def goals(root):
         found[name] = (field('outcome'), field('date'))
     return found
 
-def goal_status(root):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
-    said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in ws.rows(root, 'ruling') if (g := r['data']).get('kind') == 'goal.met'}
+def goal_status(root, book=None):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
+    said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in (ws.ledger(root) if book is None else book) if r.get('kind') == 'ruling' and (g := r['data']).get('kind') == 'goal.met'}
     seen = [(n, d, *said.get((n, o), (False, ''))) for n, (o, d) in ((k.upper(), v) for k, v in goals(root).items()) if re.fullmatch(r'G-[0-9]+', n)]
     return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()],
             [n for n, _, met, _ in seen if met])
