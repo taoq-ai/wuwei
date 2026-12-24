@@ -57,7 +57,7 @@ the pass includes unclaimed items and work from **all stopped planners in the la
 A session stops at close, idle or after more than four hours of silence. Work in any lane
 reopens it.
 
-The warning “last session did not close” concerns the most recently active of the other
+The warning "last session did not close" concerns the most recently active of the other
 stopped sessions that held work, ran a pass or received an owner answer in this lane.
 A later clean close clears an older interruption. Once you run a pass in the lane,
 the same interruption won't appear again. A direct pass without a claim still counts

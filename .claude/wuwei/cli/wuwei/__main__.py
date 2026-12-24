@@ -59,7 +59,7 @@ def cmd_plan(args):
         print(json.dumps(item, indent=1))
     elif args.action == 'pass':
         book, record = ws.ledger(root), {'note': args.reason or '', 'lane': plan.session_lane()}
-        print(board.handover(root, book, board.rows(root, book), claim=record), end='')
+        print(board.handover(root, book, board.rows(root, book), claim=record).encode(encoding := sys.stdout.encoding or 'utf-8', 'backslashreplace').decode(encoding), end='')
         ws.record(root, 'plan.pass', record)
         print('plan pass recorded; the day is open')
         for name, date in view.goal_status(root, book)[0]:

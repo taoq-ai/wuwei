@@ -1,5 +1,8 @@
 import datetime
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -37,21 +40,22 @@ def test_close_and_pass(day, fake, capsys):
         fake.prs[str(n)] = {**make_pr(body=footer(key)), 'number': n}
     answer(day, 'first\nchoice')
     report.close(day)
-    saved = note(day).read_text()
+    saved = note(day).read_text(encoding='utf-8')
     assert saved.startswith('Handover: continue HIGH\n')
     assert all(t in saved for t in ('LOW', 'acme/app#42', 'acme/app#43', 'ASK', r'[owner] waiting on owner: choose\nnow', r'first\nchoice'))
     assert 'x' * 200 not in saved and ': no pull request yet' in saved
     assert resume(capsys).startswith(saved)
     answer(day, 'second')
     report.close(day)
-    assert 'second' in note(day).read_text() and r'first\nchoice' not in note(day).read_text()
+    saved = note(day).read_text(encoding='utf-8')
+    assert 'second' in saved and r'first\nchoice' not in saved
 
 
 def test_idle_and_same_session_pass(day, capsys):
     write_plan(day, [item('A'), item('B', 5), item('BLOCK', 10, after=['A']), item('OTHER', 20, lane='red')])
     turns(day, [(30, 'work', HUMAN)])
     assert idle(capsys)[0] == 0
-    saved = note(day).read_text()
+    saved = note(day).read_text(encoding='utf-8')
     assert saved.startswith('Handover: continue B\n') and '[waiting] waiting on A' in saved and 'OTHER' not in saved
     assert resume(capsys).startswith(saved)
     answer(day, 'ship')
@@ -69,7 +73,7 @@ def test_start_scope_and_empty(day, monkeypatch, capsys):
     claude_record(day, 'item.added', {'session': 'other', 'id': 'THEIRS'})
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
     assert 'last session did not close' not in start(day)
-    for text in (note(day).read_text(), resume(capsys)):
+    for text in (note(day).read_text(encoding='utf-8'), resume(capsys)):
         assert 'continue MINE' in text and 'THEIRS' not in text and 'ELSEWHERE' not in text
 
 
@@ -82,10 +86,10 @@ def test_upgrade_damage_and_link(day, capsys):
     assert 'OLD' in resume(capsys)
     path.unlink()
     target = day / 'target'
-    target.write_text('planted')
+    target.write_text('planted', encoding='utf-8')
     path.symlink_to(target)
     out = resume(capsys)
-    assert 'OLD' in out and 'planted' not in out and target.read_text() == 'planted'
+    assert 'OLD' in out and 'planted' not in out and target.read_text(encoding='utf-8') == 'planted'
 
 
 def test_lane_decisions_and_second_close(day, monkeypatch, capsys):
@@ -157,7 +161,7 @@ def test_only_this_planners_decisions(day, monkeypatch, capsys):
     answer(day, 'local')
     claude_record(day, 'prompt', {'session': 's2', 'answers': {'secret': 'private'}})
     report.close(day)
-    saved = note(day).read_text()
+    saved = note(day).read_text(encoding='utf-8')
     assert 'local' in saved and 'private' not in saved
     assert resume(capsys).startswith(saved)
 
@@ -346,9 +350,9 @@ def test_idle_close_and_retro_keep_decision(day, monkeypatch, capsys):
     turns(day, [(30, 'work', HUMAN)])
     answer(day, 'approved blue')
     assert idle(capsys)[0] == 0
-    assert 'approved blue' in note(day).read_text()
+    assert 'approved blue' in note(day).read_text(encoding='utf-8')
     assert cli.main(['close']) == 0
-    assert 'approved blue' in note(day).read_text()
+    assert 'approved blue' in note(day).read_text(encoding='utf-8')
     for kind in ('seat.started', 'seat.stopped'):
         ws.record(day, kind, {'agent': 'retro', 'role': 'steward'})
     ws.record(day, 'day.ended', {})
@@ -398,7 +402,7 @@ def test_escape_unprintable_fields(day, monkeypatch, capsys):
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
     out = resume(capsys)
     assert out.count(r'東京é\x1b\u202e\ud800\n') == 5
-    assert out.startswith(note(day).read_text())
+    assert out.startswith(note(day).read_text(encoding='utf-8'))
 
 
 def test_stopped_holder_withdraws_only_its_own_claim(day, monkeypatch, capsys):
@@ -406,7 +410,8 @@ def test_stopped_holder_withdraws_only_its_own_claim(day, monkeypatch, capsys):
     planner_work(day, 'one', 'HELD')
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
     assert cli.main(['close']) == 0
-    assert 'FREE' in note(day).read_text() and '- HELD ' not in note(day).read_text()
+    saved = note(day).read_text(encoding='utf-8')
+    assert 'FREE' in saved and '- HELD ' not in saved
     assert 'continue FREE' in resume(capsys)
     assert '- HELD ' not in resume(capsys)
 
@@ -508,7 +513,7 @@ def test_completed_holding_does_not_hide_lane_decision(day, monkeypatch, capsys)
     assert cli.main(['plan', 'done', 'OLD', '--reason', 'finished']) == 0
     answer(day, 'hold until Friday')
     assert cli.main(['close']) == 0
-    assert 'hold until Friday' in note(day).read_text()
+    assert 'hold until Friday' in note(day).read_text(encoding='utf-8')
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
     assert 'hold until Friday' in resume(capsys)
 
@@ -672,17 +677,17 @@ def test_stop_confirms_question_lane(day, monkeypatch, capsys, asked, confirmed,
     monkeypatch.setenv('WUWEI_LANE', asked)
     payload = answered(day, ['scope: ship?'], {'scope: ship?': 'EU only'}, session='one')
     path = Path(payload['transcript_path'])
-    transcript = path.read_text()
-    path.write_text(transcript.splitlines()[0] + '\n')
+    transcript = path.read_text(encoding='utf-8')
+    path.write_text(transcript.splitlines()[0] + '\n', encoding='utf-8')
     hook.handle(day, 'PostToolUse', payload)
     assert not ws.rows(day, 'prompt')
     if legacy:
         pending = next((day / ws.DIR / 'cache').glob('answer-*.json'))
-        entry = json.loads(pending.read_text())
+        entry = json.loads(pending.read_text(encoding='utf-8'))
         entry.pop('lane', None)
-        pending.write_text(json.dumps(entry))
+        pending.write_text(json.dumps(entry), encoding='utf-8')
     monkeypatch.setenv('WUWEI_LANE', confirmed)
-    path.write_text(transcript)
+    path.write_text(transcript, encoding='utf-8')
     hook.handle(day, 'Stop', {'session_id': 'one', 'cwd': str(day)})
     expected = confirmed if legacy else asked
     assert ws.rows(day, 'prompt')[0]['data'].get('lane') == (None if expected == 'default' else expected)
@@ -696,12 +701,12 @@ def test_stop_confirms_question_lane(day, monkeypatch, capsys, asked, confirmed,
 
 def change_timestamp(day, stamp):
     path = next((day / ws.DIR / 'ledger').glob('*.jsonl'))
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
     if stamp is None:
         del rows[-1]['ts']
     else:
         rows[-1]['ts'] = stamp
-    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
 
 
 @pytest.mark.parametrize('damage', [None, '\ud800', '\n', 'bad'])
@@ -715,7 +720,7 @@ def test_unusable_timestamp_is_neither_decision_nor_interruption(day, monkeypatc
         monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
     out = resume(capsys)
     assert out.startswith('Handover: continue FREE\n') and 'damaged' not in out
-    assert 'Owner ' not in note(day).read_text() and ws.rows(day, 'plan.pass')
+    assert 'Owner ' not in note(day).read_text(encoding='utf-8') and ws.rows(day, 'plan.pass')
 
 
 def test_four_hour_boundary(day, monkeypatch, capsys):
@@ -815,13 +820,26 @@ def test_idle_after_close_leaves_checkpoint_summary_alone(day, monkeypatch, caps
     assert report.since_checkpoint(day, ws.local_day())[-1] == 'watch.pass 1'
 
 
-def test_mixed_offsets_keep_running_builder(day, monkeypatch, capsys):
+@pytest.mark.parametrize(('started', 'checked'), [('03:00:00-08:00', '12:00:00Z'), ('06:00:00Z', '12:00:00.900Z')])
+def test_running_builder_keeps_item_through_cutoff_second(day, monkeypatch, capsys, started, checked):
     write_plan(day, [item('FREE')])
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
-    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T03:00:00-08:00'))
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T' + started))
     ws.record(day, 'seat.started', {'item': 'FREE', 'role': 'builder', 'agent': 'live'})
-    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T12:00:00Z'))
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromisoformat('2026-12-24T' + checked))
     assert cli.main(['close']) == 0
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
     assert 'continue FREE' not in resume(capsys)
     assert 'claim' not in ws.rows(day, 'plan.pass')[-1]['data']
+
+
+def test_cp1252_pass_keeps_utf8_note(day):
+    ws.write_config(day, ws.DEFAULTS)
+    write_plan(day, [item('WORK', title='Café 東京', repo='')])
+    env = dict(os.environ, PYTHONPATH=str(Path(cli.__file__).resolve().parents[1]), PYTHONIOENCODING='cp1252', CLAUDE_CODE_SESSION_ID='new')
+    result = subprocess.run([sys.executable, '-X', 'warn_default_encoding', '-W', 'error::EncodingWarning', '-m', 'wuwei', 'plan', 'pass'],
+                            env=env, capture_output=True, encoding='cp1252', check=False, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert r'Café \u6771\u4eac' in result.stdout
+    assert 'Café 東京' in note(day).read_text(encoding='utf-8')
+    assert ws.rows(day, 'plan.pass')[-1]['data']['claim'] == 'WORK'
