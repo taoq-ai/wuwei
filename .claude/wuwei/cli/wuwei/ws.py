@@ -249,9 +249,9 @@ def ledger(root):
     return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
-def _locked(handle, wait=True):
+def _locked(handle, wait=True, shared=False):
     if os.name != 'nt':
-        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)  # released when the handle closes
+        fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))  # released when the handle closes
         yield
         return
     for _ in range(3 if wait else 1):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds

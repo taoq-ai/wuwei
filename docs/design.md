@@ -246,11 +246,29 @@ after the merge as an escape.
 
 Operations items: an item done by a run, not a change (a backfill, a re-drive, an operator step),
 records its run evidence (`wuwei plan run <id> --reason`); the board shows that evidence, not a
-missing PR, and `wuwei plan done` closes it with the final evidence. A Codex background job is
-registered with `wuwei plan run <id> --job <job file>`: the board reads that one file, never another
+missing PR, and `wuwei plan done` closes it with the final evidence. On Linux and macOS a Codex planner registers
+a fresh job with `wuwei background job.json --item <id>` before requesting approval for
+`wuwei background job.json < brief.md` outside its sandbox. A refused launch leaves the
+initial failure visible. The CLI waits up to two seconds for the exclusive job lock.
+A timeout reports the lock on stderr and leaves the record unchanged. After acquiring
+the lock, the launcher checks the prepared record before starting a builder.
+If the supervisor catches an exception, it tries to record the failure and
+kills its process group even if that write fails. On the normal path it leaves
+descendants alone. It assumes only the builder writes to stdout. A descendant
+can add to the answer during the drain or lose later output.
+The supervisor drains stdout and stderr separately
+and waits for the builder, then up to one second per reader. One encoder writes
+each 50,000-byte record. Keep the last 8 KiB of stdout on success, even when
+empty, or stderr on failure with stdout as fallback. Drop a partial first word.
+For a marked job, a held lock means running. With the lock free, running means the
+supervisor stopped without recording a result. The builder may still finish.
+Unrecognized states are unreadable. The board masks the error before showing
+its last 200 characters and takes a handoff path from the whole retained answer. A Claude planner registers a companion job with
+`wuwei plan run <id> --job <job file>`. The board reads that one file, never another
 plugin's folders, and shows the job running, queued, completed (with the `HANDOFF.md` path it
 names), failed, cancelled or asked a question (its last answer ends in a question). A file it
-cannot read shows `job state unreadable`, never done.
+cannot read shows `job state unreadable`, never done. When the repository cannot be read,
+the board still shows the registered job, including a companion job.
 
 Builder host: an item added with `--host session` (the default is `agent`) has its builder started
 with `create_session` from the default branch (the item's branch once it exists), pushing to the
@@ -266,7 +284,7 @@ after each green step, so a restart loses at most one step.
 ## 7. The doors
 
 Check the plan on an Agent builder launch with an `Item:` line and before recording
-`wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
+`wuwei background <file> --item <id>` or `wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
 acceptance line, refuse with the item and repair command on one line. Record no job.
 Bash text never triggers this check. Refuse an Agent gate brief missing any plan acceptance
 line quoted verbatim with `> `. An unreadable plan or a hook error while checking a launch

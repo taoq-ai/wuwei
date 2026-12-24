@@ -77,6 +77,67 @@ On Windows, workspace-write settings have no effect without the Windows
 sandbox. To enable it, add `windows.sandbox = "elevated"` above every table
 or set `sandbox = "elevated"` in an existing `[windows]` table.
 
+## Background builders
+
+On Linux and macOS, use a trusted Git worktree under the WUWEI workspace.
+Put the installed WUWEI bin directory and Codex on PATH. Use a fresh private
+directory for each job on a local disk that supports file locks. Keep both
+files out of Git. The examples use that directory as the working directory
+inside the worktree. Write the whole brief to `brief.md`, including
+`Role: builder`, `Item: I-1`, the builder instructions and the worktree path.
+Ask for the absolute HANDOFF.md path at the end or a final question ending in
+`?`. Tell the builder to avoid MCP tools.
+
+First register the approved item in the planner's normal sandbox.
+
+```sh
+wuwei background job.json --item I-1
+```
+
+Only after registration succeeds, request approval to run this one command
+outside the planner's sandbox, in the same directory.
+
+```sh
+wuwei background job.json < brief.md
+```
+
+The planner's sandbox can make the Codex home read-only. A shell background
+job can also die with the shell. WUWEI starts a separate session and feeds
+the brief to `codex exec -` on stdin. The builder uses its own Codex settings.
+WUWEI changes no settings and grants no permissions. Check the project
+access above if the task needs Git writes or network access.
+
+Run `wuwei status --all` even after the planner exits. Until launch, the
+job says escalation was refused or the launch never ran. Leave the private
+job file alone while the job runs. The supervisor holds a lock until it
+records a result. If only the supervisor dies, the board says the worker
+stopped even though the builder may still finish. Check the worktree
+before retrying with a fresh filename. The launch waits up to two seconds
+for the job lock. If a board read ends sooner, the launch proceeds. A second
+launch while the builder still holds the lock waits two seconds, then exits
+with `job is running or stayed locked, nothing started`. A timeout leaves the
+file unchanged. The board still shows the original job or the initial failure.
+
+The board shows completion, the handoff path, a question or the last
+200 characters of the masked error. Even when GitHub is unreachable,
+the board includes the registered job, including a companion job.
+On success, WUWEI treats stdout as the answer in `result.rawOutput`.
+This assumes only the builder writes to stdout. A process it leaves behind
+can add to the answer during the short drain period. After that, it cannot
+delay the result and may lose later output.
+An empty answer counts as completed. On failure the record holds stderr,
+which may include the settings banner, brief and progress, or stdout if
+stderr is empty. Treat the file as sensitive. WUWEI keeps up to the last
+8 KiB and drops a partial first word.
+
+If the supervisor catches an exception while running the builder, it tries
+to record the error and then stops its whole process group, even if the
+write fails. A normal builder exit leaves any remaining processes alone.
+
+On Windows use a native builder while the session stays open. The detached
+launcher is unavailable. Existing Claude Code companion jobs still work
+with `wuwei plan run I-1 --job <file>`.
+
 ## Hook launchers
 
 Codex runs hooks through your login shell (`$SHELL -lc`) on macOS and

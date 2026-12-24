@@ -1,11 +1,11 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
-import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, threading, time, uuid
+import argparse, contextlib, datetime, hashlib, json, os, re, signal, subprocess, sys, threading, time, uuid
 from concurrent import futures
 from functools import partial
 from pathlib import Path
 
-from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
+from wuwei import agents, background, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
 def _root():
     if (root := ws.find()) is None:
@@ -16,6 +16,22 @@ def _ref(text):
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
+def launch(args, seed="escalation refused or launch not run"):
+    ws.require(os.name != 'nt', 'background needs Linux or macOS')
+    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job:
+        signal.signal(signal.SIGALRM, lambda *_: ws.require(False, 'job is running or stayed locked, nothing started'))
+        signal.alarm(2)
+        with ws._locked(job):
+            signal.alarm(0)
+            if args.item is not None:
+                plan.mark(_root(), args.item, 'open', kind='run', job=os.path.abspath(args.path))
+                return background.save(job.fileno(), 'failed', seed)
+            ws.require(job.read(len(expected := background.encode('failed', seed)) + 1) == expected, 'job already started or invalid, prepare a fresh job with --item')
+            background.save(job.fileno(), 'running', '')
+            try:
+                subprocess.Popen([sys.executable, '-IS', background.__file__], start_new_session=True, stdout=job, stderr=subprocess.DEVNULL)
+            except OSError as exc:
+                background.save(job.fileno(), 'failed', str(exc))
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
@@ -497,6 +513,7 @@ def main(argv=None):
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
     p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
     command('sync', cmd_sync, help='pull, then push .wuwei/ on the wuwei/state branch')
+    command('background', launch, 'path', '--item', help='register a Codex builder job with --item, then launch it from stdin')
     command('doctor', cmd_doctor, help='install, workspace and the strength of each door')
     def config(args):
         root = _root()
@@ -542,7 +559,7 @@ def main(argv=None):
     try:
         with ws.calling(ws.caller()):
             return args.func(args) or 0  # a command that returns nothing succeeded
-    except ((ValueError, OSError, RuntimeError) if args.command == 'init' else ValueError) as exc:
+    except ((ValueError, OSError, RuntimeError) if args.command in ('init', 'background') else ValueError) as exc:
         print(f'wuwei: {exc}', file=sys.stderr)
         return 2
 

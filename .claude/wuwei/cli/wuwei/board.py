@@ -3,7 +3,7 @@
 import contextlib, concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
 
-from wuwei import evidence, gh, plan, view, ws
+from wuwei import evidence, gh, guards, plan, view, ws
 
 TTL, STALE_HOURS = 60, 4
 BOARD_EVENTS = ('item.', 'seat.', 'pr.', 'andon.', 'sent', 'reply.', 'plan.approved', 'ask.ignored', 'prompt', 'attest', 'ruling', 'auto.merge', 'merge.checked')
@@ -138,7 +138,7 @@ def compute(root, everything=False, refs_only=False):
             prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
-            out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
+            out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]} for i in mine]
             continue
         out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
         if everything or not ws.session_key():
@@ -251,10 +251,19 @@ def flow(root, out):
     return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
                                       r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
 
-def job(root, path):  # only the Codex companion job file the planner registered with plan run --job; no plugin folder is scanned (#1201)
+def job(root, path):  # read only the registered job. Recheck a released lock in case the worker just finished.
     found = next((d for _ in range(3) if isinstance(d := ws.read_json(os.path.join(root, path)), dict) or time.sleep(0.2)), {})  # mid-write: again (#1212)
+    if marked := found.get('wuwei') is True:
+        try:
+            with open(os.path.join(root, path), 'rb') as handle, ws._locked(handle, wait=False, shared=True):
+                found = d if isinstance(d := ws.read_json(handle.name), dict) else {}
+        except OSError as exc:
+            return 'job running' if isinstance(exc, BlockingIOError) else 'job state unreadable'
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
+    if marked:
+        said = ' '.join(re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', guards.mask(said, ws.canary(root))).split())
+        status, said = (status, said if status == 'completed' else '') if s == 'completed' else ({'failed': 'failed: ' + said[-200:], 'running': 'failed: worker stopped'}.get(status, 'state unreadable'), '')
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
 def rows(root, book=None):
     signature = next((r.get('hash', '') for r in reversed(book if book is not None else ws.ledger(root)) if r.get('kind', '').startswith(BOARD_EVENTS)), '')
