@@ -161,7 +161,7 @@ def mark(root, item_id, status, reason='', **fields):
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)
-        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason})
+        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason, **({'work': True} if 'session' in fields or 'kind' in fields or 'job' in fields else {})})
         return item
 def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
     return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})

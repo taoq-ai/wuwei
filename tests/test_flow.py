@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from conftest import claude_record, footer, make_pr, write_plan
+from conftest import claude_record, planned, footer, make_pr, write_plan
 from wuwei import board, hook, plan, ws
 
 
@@ -38,11 +38,12 @@ def test_the_item_closest_to_done_lists_first_and_age_orders_ties(root, fake):
     fake.prs['42'] = pr(42, 'I-2')  # just got its CI result; its gates are next
     fake.prs['43'] = pr(43, 'I-3', created=ago(hours=1))  # the same column, older
     assert order(root) == ['I-3', 'I-2', 'I-1']
-    reason = stop(root)['reason']
-    assert reason.index('I-3') < reason.index('I-2') < reason.index('I-1')
     shown = board.text(board.compute(root), root)
     assert 'I-1 change (acme/app#41) [standard, last event 3h ago]' in shown
     assert 'I-3 change (acme/app#43) [standard, last event 1h ago]' in shown
+    planned(root)
+    reason = stop(root)['reason']
+    assert reason.index('I-3') < reason.index('I-2') < reason.index('I-1')
 
 
 def test_an_expedite_item_lists_above_every_class_and_a_second_is_sent_back(root, fake):
@@ -69,8 +70,9 @@ def test_an_item_that_waits_shows_waiting_and_adds_its_cost_of_delay_to_what_it_
     rows = {row['item']: row for row in board.compute(root)}
     assert rows['I-2']['gaps'][0] == {**rows['I-2']['gaps'][0], 'text': 'waiting on I-1', 'actionable': False}
     assert rows['I-1']['score'] == 13.0 and rows['I-2']['score'] == 10.0
+    planned(root)
     reason = stop(root)['reason']
-    assert 'I-1: no pull request yet' in reason and 'I-2' not in reason.split('Left out')[0]
+    assert 'I-1: no pull request yet' in reason and 'I-2' not in reason
     plan.mark(root, 'I-1', 'done', 'merged')
     ws.cache_put(root, 'board', None)
     assert not any(g['text'].startswith('waiting on') for row in board.compute(root) for g in row['gaps'])
@@ -258,3 +260,44 @@ def test_time_in_progress_counts_from_the_items_first_pr(root, fake):
     fake.prs['41'] = pr(41, 'I-1', created=ago(days=2, hours=1))
     fake.prs['42'] = pr(42, 'I-1')
     assert {row['score'] for row in board.compute(root) if row['item'] == 'I-1'} == {12.0}
+
+
+def test_private_status_and_full_status(root, fake, monkeypatch, capsys):
+    from wuwei.__main__ import main
+    monkeypatch.chdir(root)
+    items(root, 'ONE', 'TWO', 'THREE', THREE=dict(lane='away'))
+    for i in ('ONE', 'TWO', 'THREE'):
+        claude_record(root, 'item.added', dict(id=i, session='a' if i != 'TWO' else 'b'))
+    with ws.calling(('claude', 'a')):
+        assert main(['status']) == 0
+        text = capsys.readouterr().out
+        assert 'ONE' in text and '--all' in text and 'TWO' not in text and 'THREE' not in text
+        assert main(['status', '--all']) == 0
+        text = capsys.readouterr().out
+        assert all(i in text for i in ('ONE', 'TWO', 'THREE'))
+
+
+@pytest.mark.parametrize('limit', [0, 1])
+def test_private_queue_is_silent(root, fake, limit):
+    items(root, 'BUSY', 'QUEUED')
+    (root / ws.DIR / 'standards.md').write_text(f'WIP limit: {limit}')
+    fake.prs['42'] = pr(42, 'BUSY')
+    claude_record(root, 'item.added', dict(id='BUSY', session='other'))
+    claude_record(root, 'item.added', dict(id='QUEUED', session='s1'))
+    assert stop(root) is None
+    with ws.calling(('claude', 's1')):
+        text = board.text(board.personal(root, board.rows(root), status=True))
+        assert 'WIP limit' in text and '1 items in progress' not in text
+        assert ('over the WIP limit' in text) == (limit == 0)
+
+
+def test_private_dependency_and_queue_counts(root, fake):
+    items(root, 'HIDDEN', 'WAIT', 'NEXT', WAIT=dict(after=['HIDDEN']))
+    fake.prs['42'] = pr(42, 'HIDDEN')
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'item.updated', dict(session='peer', id='HIDDEN'))
+    claude_record(root, 'plan.session', dict(session='s1'))
+    text = hook.handle(root, 'SessionStart', dict(session_id='s1'))['hookSpecificOutput']['additionalContext']
+    assert 'WAIT' in text and 'NEXT' in text
+    assert 'HIDDEN' not in text and '1 items in progress' not in text

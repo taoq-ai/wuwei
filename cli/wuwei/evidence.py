@@ -466,7 +466,7 @@ def duplicates(body):  # each item a PR body names twice, with the line to remov
                 f'WUWEI-Item: {old[0][1]}' if 0 < len(old) < len(group) else f'all but one link to {group[0][1]}')))
     return found
 
-def gaps(root, repo, number, listed=None, audit=None):
+def gaps(root, repo, number, listed=None, audit=None, created=False):
     """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
     try:
         name, sig = pr_key(repo, number), listed and [listed.get('headRefOid'), listed.get('updatedAt')]
@@ -474,6 +474,9 @@ def gaps(root, repo, number, listed=None, audit=None):
         hit = hit if hit.get('sig') == sig else {}
         pr = hit.get('pr') or gh.pr(repo, number, audit is not None)
         item, ref, generated = item_for(root, pr, repo), f'{repo}#{number}', release(repo, pr)
+        if created:
+            for key in ITEM.findall(pr.get('body') or '') or [(item or {}).get('id')]:
+                ws.record(root, 'pr.raised', {'pr': ref, 'item': key, 'lane': plan.session_lane()})
         found = [] if item else [gap(f'PR names {m[1]}, which is not in the plan: add it with wuwei plan add {m[1]} "<title>" ... --pr {ref}'
                                      if (m := ITEM.search(pr.get('body') or '')) else 'not linked to a plan item (end the PR body with the WUWEI footer naming its item)')]
         tier = (item or {}).get('tier', 'standard')

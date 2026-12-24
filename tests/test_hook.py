@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from conftest import claude_record, HEAD, answered, launched, make_pr, stdin, verdict_text, write_plan
+from conftest import claude_record, planned, HEAD, answered, launched, make_pr, stdin, verdict_text, write_plan
 from wuwei import __main__ as cli, board, evidence, guards, hook, plan, report, verdict, view, ws
 
 
@@ -36,6 +36,7 @@ def opened(root, session='s1', source='startup'):
 
 def test_only_a_planner_session_gets_the_stop_reminder(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     assert stop(root, session='other', planner=False) is None
     plan_pass(root, 'p1', 'cd /repo && /opt/wuwei/bin/wuwei plan show I-1')
     assert stop(root, session='p1', planner=False) is None
@@ -53,6 +54,7 @@ def test_a_session_that_is_not_a_planner_gets_a_count_instead_of_the_board(root,
     compacted = opened(root, 'other', 'compact')
     assert 'just compacted' in compacted and '5 open items; wuwei status lists them.' in compacted
     assert not re.search(r'^- I-[0-9] ', compacted, re.M) and 'Board (' not in compacted
+    planned(root, 'p1')
     plan_pass(root, 'p1')
     assert re.search(r'^- I-1 ', opened(root, 'p1', 'resume'), re.M)
     claude_record(root, 'seat.started', {'session': 'p2', 'agent': 'a1', 'role': 'builder', 'item': 'I-2'})
@@ -63,6 +65,7 @@ def test_a_session_that_is_not_a_planner_gets_a_count_instead_of_the_board(root,
 
 def test_stop_reminds_once_per_set_of_open_gaps(root, fake):
     plan_one(root)
+    planned(root)
     fake.prs['42'] = make_pr(files=('src/app.py',))
     first = stop(root)
     assert first['decision'] == 'block'
@@ -73,6 +76,7 @@ def test_stop_reminds_once_per_set_of_open_gaps(root, fake):
 
 def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
     plan_one(root)
+    planned(root)
     pr = make_pr()
     pr['statusCheckRollup'] = [{'name': 'test', 'conclusion': '', 'status': 'IN_PROGRESS'}]
     fake.prs['42'] = pr
@@ -82,7 +86,7 @@ def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
     import hashlib
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    ws.record(root, 'watch.pass', {'summary': 'nothing changed'})
+    claude_record(root, 'watch.pass', {'session': 's1', 'summary': 'nothing changed'})
     assert stop(root) is None
     fake.prs['42'] = make_pr(files=('src/app.py',))
     ws.cache_put(root, 'board', None)
@@ -91,11 +95,13 @@ def test_stop_never_loops_and_lets_waits_end_the_turn(root, fake):
 
 def test_an_item_without_a_pr_is_open_work(root, fake):
     plan_one(root)
+    planned(root)
     assert 'I-1: no pull request yet' in stop(root)['reason']
 
 
 def test_a_closed_day_stops_quietly_until_the_next_plan_pass(root, fake):
     plan_one(root)
+    planned(root, 's2')
     ws.record(root, 'day.closed', {})
     assert stop(root) is None
     ws.record(root, 'plan.pass', {})
@@ -254,6 +260,7 @@ def test_pre_tool_deny_holds_when_the_last_ledger_line_is_not_a_row(root, tool, 
 
 def test_a_ledger_row_with_no_kind_or_data_keeps_the_planner_reminder_and_board(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     plan_pass(root, 'p1')
     (root / ws.DIR / 'ledger' / 'planted.jsonl').write_text('{}\n{"ts": "2026-01-01T00:00:00", "kind": "seat.started"}\n')
     assert 'I-1: no pull request yet' in stop(root, session='p1', planner=False)['reason']
@@ -270,6 +277,7 @@ def test_only_the_wuwei_program_marks_a_planner_and_a_payload_with_no_session_ne
 
 def test_a_plan_pass_through_a_variable_marks_the_session_by_the_cli_reply(root, fake):
     plan_one(root)
+    planned(root, 'p1')
     plan_pass(root, 'p1', 'grep -rn "plan pass" cli', 'cli/wuwei/__main__.py:62: print("plan pass recorded; the day is open")\n')
     assert stop(root, session='p1', planner=False) is None
     plan_pass(root, 'p1', 'W=/opt/wuwei/bin/wuwei; $W plan pass --reason "goals read"', 'plan pass recorded; the day is open\n')
@@ -286,6 +294,7 @@ def test_a_session_that_is_not_a_planner_still_sees_an_andon_above_the_count(roo
 
 def test_session_start_orients_with_the_board(root, fake):
     plan_one(root)
+    planned(root)
     plan_pass(root)
     context = hook.handle(root, 'SessionStart', {'session_id': 's1', 'cwd': str(root)})['hookSpecificOutput']['additionalContext']
     assert 'WUWEI' in context and 'I-1' in context
@@ -300,6 +309,7 @@ def test_after_a_compaction_session_start_names_the_skill_steps_the_session_lost
     write_plan(root, [{'id': f'item-{n:02d}', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'status': 'open',
                        'score': 50 - n, 'title': f'fix(hook): item {n} keeps the long title a real plan item carries ' + 'x' * 80}
                       for n in range(40)])
+    planned(root)
     text = session(root, source='compact')
     assert len(text) < hook.SESSION_CAP and re.search(r'^\d+ more items left out', text, re.M)
     for said in (f're-read {ws.PLUGIN / "charters" / "planner.md"} and the SKILL.md of the WUWEI skill in use under '
@@ -333,6 +343,7 @@ def test_a_hook_error_fails_open(root, monkeypatch):
 
 def test_the_stop_reminder_says_the_plan_is_the_mandate(root, fake):
     plan_one(root)
+    planned(root)
     assert 'do not ask the owner whether to continue' in stop(root)['reason']
 
 
@@ -454,6 +465,7 @@ def test_session_start_names_the_cli_and_refreshes_the_pointer(root, fake):
 
 def test_process_gaps_never_hold_the_turn(root, fake):
     plan_one(root)
+    planned(root)
     fake.prs['42'] = make_pr(lines=300, requests=())
     import hashlib
     path = root / ws.DIR / 'verdicts' / 'I-1' / 'quality.md'
@@ -461,7 +473,7 @@ def test_process_gaps_never_hold_the_turn(root, fake):
     path.write_text(verdict_text())
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    ws.record(root, 'watch.pass', {'summary': 'nothing changed'})
+    claude_record(root, 'watch.pass', {'session': 's1', 'summary': 'nothing changed'})
     assert stop(root) is None
     assert 'changed lines' not in board.text(board.compute(root), root)
 
@@ -538,6 +550,7 @@ def test_every_exception_the_guard_passes_is_one_the_hook_records_as_written(roo
 
 def test_stop_stays_quiet_while_a_seat_is_running(root, fake):
     plan_one(root)
+    planned(root, 's2')
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'tool_name': 'Agent', 'cwd': str(root),
                                       'tool_input': {'subagent_type': 'wuwei:builder', 'prompt': 'Build I-1'},
                                       'tool_response': {'agentId': 'b1'}})
@@ -549,6 +562,7 @@ def test_stop_stays_quiet_while_a_seat_is_running(root, fake):
 
 def test_a_seat_another_session_left_running_never_silences_the_stop(root, fake):
     plan_one(root)
+    planned(root, 's2')
     claude_record(root, 'seat.started', {'role': 'shepherd', 'agent': 'old', 'session': 'gone'})  # died without a stop
     assert stop(root, session='s2')['decision'] == 'block'
 
@@ -558,6 +572,7 @@ def test_the_same_orchestration_state_reminds_once_while_the_pr_count_moves(root
                       for n in range(1, 5)])
     for n in range(1, 5):
         fake.prs[str(40 + n)] = make_pr(number=40 + n, head=f'{n}' * 40, body=f'WUWEI-Item: I-{n}')
+    planned(root)
     assert 'team: orchestration: open PRs with no shepherd seat running' in stop(root)['reason']
     write_plan(root, [{'id': f'I-{n}', 'title': 'c', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
                       for n in range(1, 4)])
@@ -573,6 +588,7 @@ def test_the_team_row_survives_the_stop_and_session_start_cuts(root, fake, monke
                        'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'} for n in range(1, count + 1)])
     for n in range(1, count + 1):
         fake.prs[str(100 + n)] = make_pr(number=100 + n, head=f'{n:040d}', body=f'WUWEI-Item: I-{n}')
+    planned(root)
     assert '- team: orchestration: open PRs with no shepherd seat running' in stop(root)['reason']
     assert stop(root) is None
     start = hook.handle(root, 'SessionStart', {'session_id': 's1', 'cwd': str(root)})['hookSpecificOutput']['additionalContext']
@@ -627,6 +643,7 @@ def test_stop_lists_at_most_ten_lines_and_says_what_it_left_out(root, fake):
     plan_rows(root, [{'id': f'I-{n}', 'title': 't', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light',
                       'status': 'open', 'score': 1} for n in range(14)])
     (root / ws.DIR / 'standards.md').write_text('WIP limit: 14\n')  # else ten of them queue at the WIP limit of 4
+    planned(root)
     reason = stop(root)['reason']
     assert reason.count('\n- ') == 10 and 'and 4 more' in reason
 
@@ -983,6 +1000,7 @@ def test_waiting_work_with_no_watch_armed_asks_once_to_arm_it(root, fake):
     import hashlib
     ws.record(root, 'attest', {'path': str(path.relative_to(root)), 'item': 'I-1',
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    planned(root)
     reason = stop(root)['reason']
     assert 'arm /wuwei-watch' in reason
     assert 'nothing will wake this session for the waiting work unless a check-in or PR subscription is armed' in reason
@@ -1279,8 +1297,10 @@ def test_a_changed_open_work_list_names_only_what_changed(root, fake):
     items = [{'id': f'I-{n}', 'title': 't', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open',
               'score': 1} for n in range(3)]
     plan_rows(root, items)
+    planned(root)
     assert stop(root)['reason'].count('\n- ') == 3
     plan_rows(root, items + [dict(items[0], id='I-9')])
+    planned(root)
     ws.cache_put(root, 'board', None)
     reason = stop(root)['reason']
     assert reason.count('\n- ') == 1 and 'I-9: no pull request yet' in reason
@@ -3208,6 +3228,7 @@ def test_the_hook_reads_its_input_as_utf_8_under_any_code_page(root, monkeypatch
 
 def test_a_session_id_holding_dot_dot_keeps_the_stop_entry_inside_the_cache(root, fake):
     plan_one(root)
+    planned(root, 'x/../../../escape')
     fake.prs['42'] = make_pr(files=('src/app.py',))
     assert stop(root, session='x/../../../escape')['decision'] == 'block'
     assert not list(root.rglob('escape.json')) and not (root.parent / 'escape.json').exists()
@@ -3327,6 +3348,7 @@ def test_many_answers_take_a_bounded_share_of_the_cap_and_name_what_was_cut(root
     real = ws.now
     write_plan(root, [{'id': f'I-{n}', 'title': 'x' * 300, 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open'}
                       for n in range(1, 40)])
+    planned(root)
     for n in range(60):
         question = f'scope: question {n} ' + 'q' * 300
         monkeypatch.setattr(ws, 'now', lambda: real() - datetime.timedelta(minutes=60 - n))  # question 59 is the latest
@@ -3654,6 +3676,8 @@ def test_planner_reminders_are_local_to_the_event_host(root, fake):
         event = dict(fields, host='opencode', session_id='same', cwd=str(root))
         assert hook.handle(root, 'Stop', event) is None
         hook.handle(root, 'PostToolUse', dict(event, tool_name='Bash', tool_input={'command': 'wuwei plan pass'}))
+        with ws.calling(ws.event_caller(event)):
+            ws.record(root, 'item.added', {'id': 'I-1'})
         assert hook.handle(root, 'Stop', event)['decision'] == 'block'
     assert [r['host'] for r in ws.rows(root, 'stop.reminded')] == ['claude', 'codex']
 
@@ -3689,6 +3713,7 @@ def test_native_hook_identity_uses_event_session(root, monkeypatch):
 def test_codex_resume_without_turn(root, fake, monkeypatch):
     plan_one(root)
     with ws.calling(('codex', 's1')):
+        ws.record(root, 'item.added', {'id': 'I-1'})
         ws.record(root, 'plan.session', {'session': 's1'})
     monkeypatch.setenv('CODEX_HOME', str(root))
     for path in (None, str(root / 'sessions/x')):
@@ -3791,7 +3816,7 @@ def test_equal_ids_held_stop_and_ceiling(root, fake):
     event = {'session_id': 's1', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
     assert 'held by session' in str(hook.handle(root, 'PreToolUse', event))
     assert 'held by session' in str(hook.handle(root, 'PreToolUse', dict(event, session_id=None)))
-    assert stop(root)['decision'] == 'block'
+    assert stop(root) is None  # the other host holds I-1
     assert hook.handle(root, 'PreToolUse', dict(event, tool_input={'subagent_type': 'shepherd'})) is None
     claude_record(root, 'seat.started', {'session': 's1', 'agent': 'b'})
     assert 'over the ceiling' not in str(board.compute(root))
@@ -4519,3 +4544,65 @@ def test_decision_first_names_what_an_adr_holds_and_when_none_is_owed(root, ques
     note = str(hook.handle(root, 'PostToolUse', answered(root, [question], {question: 'Drop'}, data=data)))
     assert [r['data']['answers'] for r in ws.rows(root, 'prompt')] == [{question: 'Drop'}]
     assert all((words in note) == asks for words in ('unless this is cheap to undo', 'already compares', 'options compared', 'measured apart from what was read'))
+
+
+@pytest.mark.parametrize('host', ['claude', 'codex'])
+def test_private_board_after_shared_cache(root, fake, host):
+    write_plan(root, [dict(id=i, title=i, repo='acme/app', lane=lane) for i, lane in
+                      [('LOCAL', 'default'), ('FOREIGN', 'default'), ('AWAY', 'blue')]])
+    plan_pass(root)
+    with ws.calling(('claude', 's1')):
+        for item in ('LOCAL', 'AWAY'):
+            ws.record(root, 'item.added', {'id': item})
+    with ws.calling((host, 's1' if host == 'codex' else 's2')):
+        ws.record(root, 'item.added', {'id': 'FOREIGN'})
+        fake.prs['71'] = make_pr(71, body='WUWEI-Item: FOREIGN')
+        board.andon(root, 'other/lib', 'broken')
+        board.rows(root)
+    for source in ('startup', 'compact', 'resume'):
+        text = opened(root, source=source)
+        assert 'LOCAL' in text and 'ANDON other/lib' in text
+        assert all(word not in text for word in ('FOREIGN', 'AWAY', '#71', 'gates owed'))
+    reason = stop(root)['reason']
+    assert 'LOCAL' in reason and 'listed' in reason
+    assert all(word not in reason for word in ('FOREIGN', 'AWAY', '#71', 'gates owed', 'Left out'))
+    (root / ws.DIR / 'goals.md').write_text('G-1')
+    assert stop(root, session='idle') is None
+
+
+def test_builder_takes_over_and_reads_do_not(root, fake):
+    plan_one(root)
+    claude_record(root, 'item.added', dict(id='I-1', session='a'))
+    claude_record(root, 'seat.started', dict(item='I-1', session='b', agent='agent', role='builder'))
+    claude_record(root, 'seat.stopped', dict(session='b', agent='agent'))
+    claude_record(root, 'attest', dict(item='I-1', session='a'))
+    assert stop(root, session='a') is None
+    assert 'I-1' in stop(root, session='b')['reason']
+
+
+def test_pr_creation_takes_over(root, fake):
+    plan_one(root)
+    fake.prs['42'] = make_pr(files=('src/app.py',))
+    claude_record(root, 'item.added', dict(id='I-1', session='a'))
+    plan_pass(root, 'b', 'gh pr create', 'https://github.com/acme/app/pull/42')
+    assert stop(root, session='a') is None
+    assert '#42' in stop(root, session='b')['reason']
+
+
+def test_private_start_skips_answers_about_hidden_work(root, fake):
+    plan_one(root)
+    fake.prs['42'] = make_pr()
+    planned(root, 'peer')
+    plan_pass(root)
+    claude_record(root, 'prompt', dict(session='peer', answers={'scope: I-1?': 'yes', 'owner review: acme/app#42?': 'yes'}))
+    text = opened(root)
+    assert 'I-1' not in text and 'acme/app#42' not in text
+
+
+def test_private_unplanned_pr_follows_opener(root, fake):
+    for n in (41, 42):
+        fake.prs[str(n)] = make_pr(n, body='draft', author='owner')
+    plan_pass(root, 'a', 'gh pr create', 'https://github.com/acme/app/pull/41')
+    reason = stop(root, session='a')['reason']
+    assert '#41' in reason and '#42' not in reason
+    assert stop(root, session='b') is None

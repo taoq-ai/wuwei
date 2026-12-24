@@ -78,7 +78,11 @@ def cmd_plan(args):
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
+    if not args.all:
+        rows = board.personal(root, rows, status=True)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
+    if not args.all and not args.json and ws.session_key():
+        print('Use wuwei status --all for every lane and session.')
 OWNER_LOGIN = 'set WUWEI_OWNER to the owner login on GitHub'
 def _github_answers(root):
     return ws.caller()[0] == 'codex' or guards.GITHUB(root)
@@ -167,7 +171,9 @@ def _answered(root, questions=None, login=None):
             return fn(root, *args)
         writes.append(partial(fn, root, *args))
         return []
-    if not _github_answers(root) or not (questions := questions or [r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done]):
+    mine = None if questions else board.scope(root)
+    if not _github_answers(root) or not (questions := questions or [r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done
+                                                                  and (mine is None or not r['data'].get('item') or r['data']['item'] in mine)]):
         return []
     if not owner:
         return [OWNER_LOGIN] if ws.caller()[0] == 'codex' else []
@@ -245,6 +251,8 @@ def cmd_idle(args):
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
+    if why and ws.session_key():
+        why = ['work in progress']
     sessions = {s for r in ws.ledger(root) for host, s in [ws.identity(r)] if ('host' not in r or host == 'claude') and s and re.fullmatch(r'[\w-]+', s, re.A)
                 and (r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and (r.get('data') or {}).get('item'))}
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
@@ -261,27 +269,33 @@ def cmd_idle(args):
         return 2
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
+def _watch_key():
+    return 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
 def _watch_cache(root):
-    data = ws.cache_get(root, 'watch', float('inf'))
+    data = ws.cache_get(root, _watch_key(), float('inf'))
     return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
-def _jobs():
+def _jobs(paths):
     jobs = {}
     state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
     for path in state.glob('*/jobs/*.json'):
-        if path.is_file() and path.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(path), dict):
+        if (paths is None or path.resolve() in paths) and path.is_file() and path.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(path), dict):
             if (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
                 jobs[f'job {path.stem} {status}'] = path.parent.parent.name
     return jobs
 def _due(root, deadline, tick, reads):
     cache = _watch_cache(root)
     seen, current, reasons = cache.get('seen', {}), {}, []
-    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open']
+    mine = board.scope(root, reasons, tick is not None)
+    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open' and (mine is None or i['id'] in mine)]
+    paths = None if mine is None else {(Path(root) / i['job']).resolve() for i in items if i.get('job')}
     repos = sorted({i['repo'] for i in items if i.get('repo')})
     done, pending = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, {}
     for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
+        if mine is not None and d.get('item') and d['item'] not in mine:
+            continue
         pending.setdefault(('answers', str(d.get('url')).split('#')[0]), []).append(d)
     def remaining():
-        return 0 if any(seen.get(k) != v for k, v in _jobs().items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
+        return 0 if any(seen.get(k) != v for k, v in _jobs(paths).items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
     def listing(repo):
         args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
         with contextlib.suppress(gh.GhError):
@@ -313,7 +327,11 @@ def _due(root, deadline, tick, reads):
     ledger, cursor = ws.ledger(root), cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
     for row in reversed(ledger):
-        if cursor is not None and row.get('hash') == cursor or cursor is None and row.get('kind') == 'watch.pass':
+        if cursor is not None and row.get('hash') == cursor:
+            break
+        if mine is not None and not ws.owns(root, row):
+            continue
+        if cursor is None and row.get('kind') == 'watch.pass':
             break
         if row.get('kind') == 'seat.stopped':
             reasons.append(f'{row.get("data", {}).get("agent", "worker")} finished')
@@ -326,16 +344,20 @@ def _due(root, deadline, tick, reads):
         with contextlib.suppress(ValueError):
             if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
                 current[f'reply {item["id"]} due'] = item['due']
+    links = cache.get('links', {})
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
-        old = {k: v for k, v in seen.items() if k.startswith(repo + '#')}
+        def previous(values):
+            return {k: v for k, v in values.items() if k.startswith(repo + '#') and (mine is None or ids.intersection(links.get(k, ())))}
+        old = previous(seen)
         baseline, prs = ready.get(repo) or (False, None)
         if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
-            current.update((k, v) for k, v in cache.get('current', {}).items() if k.startswith(repo + '#'))
+            current.update(previous(cache.get('current', {})))
             prs = []
         for pr in prs:
-            if ids & board.names(root, pr, repo):
+            if matched := ids & board.names(root, pr, repo):
                 key = f'{repo}#{pr["number"]} changed'
+                links[key] = sorted(matched)
                 current[key] = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
                 if baseline:  # the first listing can finish several polls later
                     seen[key] = current[key]
@@ -344,9 +366,9 @@ def _due(root, deadline, tick, reads):
         if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
             ws.cache_put(root, evidence.pr_key(repo), None)
         reasons.extend(sorted(old.keys() - current.keys()))
-    current.update(_jobs())
+    current.update(_jobs(paths))
     if cache.get('current') != current or cache.get('latest') != latest:
-        ws.cache_put(root, 'watch', {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
+        ws.cache_put(root, _watch_key(), {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest, 'links': links})
     return reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
@@ -378,13 +400,18 @@ def cmd_watch(args):
         cache = _watch_cache(root)
         ws.record(root, 'watch.pass', {'summary': summary})
         if cache:
-            ws.cache_put(root, 'watch', dict(cache, seen=cache['current'], cursor=cache.get('latest')))
+            ws.cache_put(root, _watch_key(), dict(cache, seen=cache['current'], cursor=cache.get('latest')))
         elif args.record:
-            jobs = _jobs()
-            ws.cache_put(root, 'watch', dict(seen=jobs, current=jobs))
+            jobs = _jobs(None) if not ws.session_key() else {}
+            ws.cache_put(root, _watch_key(), dict(seen=jobs, current=jobs))
     if args.ack:
         return
-    passes, open_replies = ws.rows(root, 'watch.pass'), board.replies(root)
+    lost = []
+    mine = board.scope(root, lost)
+    for line in lost:
+        print(line)
+    passes = [r for r in ws.rows(root, 'watch.pass') if mine is None or ws.owns(root, r)]
+    open_replies = [r for r in board.replies(root) if mine is None or r['item'] in mine]
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
 

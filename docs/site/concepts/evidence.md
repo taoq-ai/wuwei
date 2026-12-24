@@ -1,7 +1,7 @@
 # Evidence
 
 A pull request is done when its safety evidence is complete. `wuwei evidence owner/repo#n` lists one
-PR's safety gaps; `wuwei status` lists every open item's. Each gap is **actionable** (the team can close it
+PR's safety gaps; `wuwei status` lists yours. Each gap is **actionable** (the team can close it
 now), **waiting** (CI running, CI not started at a code head with no checks yet, the code host unreadable,
 an andon) or **yours** (an owner review).
 

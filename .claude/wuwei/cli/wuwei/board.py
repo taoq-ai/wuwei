@@ -75,9 +75,61 @@ def running(root, hours=6, hosted=False):
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+def scope(root, lost=None, preview=False):
+    # Only planning, launching, registering a run or raising a PR transfers work. Reads and verdicts
+    # keep a holder active without taking its items. A legacy row without a session proves no claim.
+    if not ws.session_key():
+        return None
+    work, active, reported, mine = {}, {}, {}, set()
+    since = (ws.now() - datetime.timedelta(hours=6)).isoformat(timespec='seconds')
+    for r in ws.ledger(root):
+        kind, d = r.get('kind'), r.get('data', {})
+        if kind == 'watch.unheld':
+            reported[str(d.get('unheld'))] = d.get('claim')
+        who = ws.identity(r)
+        if not who[1]:
+            continue
+        active[who] = kind != 'session.ended' and r.get('ts', '') >= since
+        if kind == 'pr.raised' and not d.get('item') and d.get('lane') == plan.session_lane() and ws.owns(root, r):
+            mine.add(('unplanned', str(d.get('pr'))))
+        if kind in ('item.added', 'item.updated', 'seat.started', 'pr.raised') or kind == 'item.open' and d.get('work'):
+            if isinstance(key := d.get('item') or d.get('id'), str):
+                work[key.lower()] = r
+    for i in plan.items(root):
+        if plan.lane_problem(i):
+            continue
+        key = i['id']
+        r = work.get(key.lower(), {})
+        if i.get('kind') == 'reply' or ws.owns(root, r):
+            mine.add(key)
+        elif lost is not None and i.get('status', 'open') == 'open' and not active.get(ws.identity(r)) and reported.get(key) != (claim := r.get('hash', '')):
+            lost.append('work needs a holder' if preview else f'{key}: holding session ended or went silent')
+            if not preview:
+                ws.record(root, 'watch.unheld', {'unheld': key, 'claim': claim})
+    return mine
+
+def personal(root, rows, status=False):
+    if (mine := scope(root)) is None:
+        return rows
+    out = []
+    for row in rows:
+        if row['item'] not in mine and (row['item'], row['pr']) not in mine:
+            continue
+        gaps = row['gaps']
+        first = gaps[0]['text'] if gaps else ''
+        if first.startswith('waiting on ') and not gaps[0]['owner'] and not set(first.removeprefix('waiting on ').split(', ')) <= mine:
+            gaps = [dict(gaps[0], text='waiting on a dependency'), *gaps[1:]]
+        elif first.startswith('queued:'):
+            gaps = [dict(gaps[0], text='queued: WIP limit'), *gaps[1:]]
+        out.append(dict(row, gaps=gaps))
+    live = [s for s in running(root, hosted=True) if ws.owns(root, s) or 'host' not in s and s['item'] in mine]
+    limits = [evidence.gap('over the WIP limit: finish before starting')] if status and any(
+        'over the WIP limit' in g['text'] for r in rows if r['item'] == 'team' for g in r['gaps']) else []
+    return team(root, out, live, limits, scoped=True)
+
 def shepherd(root):
     if 'auto-merge' in ws.config(root)['allow']:
-        for ref in sorted({r['pr'] for r in compute(root, refs_only=True) if r['pr']}):
+        for ref in sorted({r['pr'] for r in personal(root, compute(root, refs_only=True)) if r['pr']}):
             merge(root, *ref.split('#'))
 def merge(root, repo, n):
     found, audit = evidence.check(root, repo, int(n))
@@ -114,7 +166,8 @@ def compute(root, everything=False, refs_only=False):
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}', actionable=False)]} for i in mine]
             continue
         out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
-        print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
+        if everything or not ws.session_key():
+            print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
@@ -145,22 +198,28 @@ def compute(root, everything=False, refs_only=False):
             for i in plan.items(root) if i.get('status') == 'parked' and (why := str(i.get('reason') or '')).startswith('owner: ')]  # wuwei ask parked it
     out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
     out = answers + flow(root, out)  # owed replies stay first
-    (busy, cap), live, prs = queue(root, out, open_items), running(root, hosted=True), [r for r in out if r['pr']]  # a duty's text moves only with its count, so a Stop reminds again only then
+    busy, cap = queue(root, out, open_items)
+    return team(root, out, running(root, hosted=True), [evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap))
+
+def team(root, out, live, limits, scoped=False):
+    prs = [r for r in out if r['pr']]
     crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
                  for s in live for host in ws.compatible(s.get('host', 'claude'))), default=0)
     ceiling = limit(root, 'Seat ceiling', 8)
     owed = any(any(evidence.GATES.search(g['text']) for g in r['gaps']) and not any(g['text'].startswith('CI failing') for g in r['gaps']) for r in prs)  # gates start at push (#1221)
     duties = [evidence.gap('orchestration: open PRs with no shepherd seat running')] * (len({r['pr'] for r in prs}) > 2 and 'shepherd' not in [s.get('role') for s in live]) + [
-        evidence.gap('orchestration: gates owed with no gate seat running')] * (owed and not any(str(s.get('role')).startswith('sentinel-') for s in live)) + [
-        evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap) + [
+        evidence.gap('orchestration: gates owed with no gate seat running')] * (owed and not any(str(s.get('role')).startswith('sentinel-') for s in live)) + limits + [
         evidence.gap(f'orchestration: {crowd} seats running, over the ceiling of {ceiling}', actionable=False)] * (crowd > ceiling)  # one session's seats; another cannot stop them
+    head = [{'item': 'team', 'title': 'seats', 'pr': None, 'gaps': duties}]
+    if scoped:
+        return head * bool(duties) + out
     base = Path(root) / ws.DIR
     pending = {p.name.split('--', 1)[0] for p in (base / 'reports/pending').glob('*--*.md')}
     pending.update(p.name.removeprefix('answer-').split('--', 1)[0] for p in (base / 'cache').glob('answer-*--*.json'))
     for session in sorted(pending):
         if re.fullmatch(r'[\w-]+', session) and len(ws.native_hosts(root, session)) > 1:
             duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}: check transcripts, prefix the session in the filename with claude. or codex.', actionable=False))
-    return [{'item': 'team', 'title': 'seats', 'pr': None, 'gaps': duties}] * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
+    return head * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
         evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
 
 def limit(root, name, default):  # the owner's last '<name>: <n>' line in .wuwei/standards.md, a date before it allowed, else the planner's default
@@ -235,7 +294,7 @@ def text(found, root=None):
     held = andons(root) if root is not None else {}
     cords = [f'ANDON {repo}: {reason}' for repo, reason in held.items()]
     if not found:
-        return '\n'.join(cords + ['Board: nothing open in the plan.'])
+        return '\n'.join(cords + ['Board: nothing open here.' if ws.session_key() else 'Board: nothing open in the plan.'])
     lines = cords + ['Board (what each open item still lacks):']
     for row in found:
         idle = row.get('last') and f', last event {(ws.now() - when(row["last"])) // datetime.timedelta(hours=1)}h ago'

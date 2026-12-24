@@ -15,7 +15,8 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
 
 1. Run `wuwei watch --due`. If empty, run `wuwei watch --ack "nothing changed"`
    and end silently with no further reads.
-2. Run `wuwei watch` and `wuwei status --all`. Act on verified owner answers.
+2. Run `wuwei watch` and `wuwei status`. Report only your own items.
+   Never mention another session's work. Act on verified owner answers.
    Ignore rejected replies. Answer owed threads oldest due first, checking receipts
    before retries. Record new inbound asks with `wuwei owe`.
 3. Follow the shepherd charter for open PRs, including unplanned ones. Start gates at

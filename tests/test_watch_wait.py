@@ -104,7 +104,7 @@ def test_short_pass_and_dynamic_schedule():
     rules = (ws.PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text()
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
-    assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status --all')
+    assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status') and 'status --all' not in skill
     assert 'watch --ack "nothing changed"' in skill
     assert 'wuwei-rules' in skill and 'without a delivery receipt' in rules
 
@@ -503,3 +503,113 @@ def test_stalled_listing_retries_before_wait_ends(root, watch, monkeypatch):
     assert watch('--wait', '--max', '2m') == ['acme/app#42 changed']
     assert len(starts) == 2 and 60 < starts[1] < 120
     assert sum(elapsed) <= starts[1] + 1 + 30
+
+
+@pytest.mark.parametrize('cause', ['silent', 'ended', 'missing', 'malformed'])
+def test_private_watch_recovers_once(root, watch, monkeypatch, cause):
+    write_plan(root, [dict(id='LOST', title='lost'), dict(id='AWAY', lane='blue')])
+    now = ws.now()
+    with ws.calling(('claude', 'a')):
+        if cause == 'missing':
+            (root / ws.DIR / 'ledger.jsonl').write_text(json.dumps(dict(kind='item.added', data=dict(id='LOST'))))
+        elif cause == 'malformed':
+            (root / ws.DIR / 'ledger.jsonl').write_text('{')
+        else:
+            ws.record(root, 'item.added', dict(id='LOST'))
+            if cause == 'ended':
+                from wuwei import hook
+                hook.handle(root, 'SessionEnd', dict(session_id='a'))
+            else:
+                monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=7))
+    with ws.calling(('claude', 'b')):
+        assert watch('--wait', '--max', '1s')
+        line, = watch('--due')
+        assert 'LOST' in line and ('silent' in line or 'ended' in line)
+        assert 'LOST' not in str(watch())
+        ws.record(root, 'item.updated', dict(id='LOST'))
+    with ws.calling(('claude', 'c')):
+        assert watch('--due') == []
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=14))
+        assert 'LOST' in str(watch())
+        assert 'LOST' not in str(watch())
+
+
+def test_private_watch_filters_events_and_shares_lane_replies(root, watch, monkeypatch):
+    write_plan(root, [dict(id='I-1', repo='acme/app'), dict(id='I-2', repo='acme/app')])
+    prs = [make_pr(), make_pr(43, body='WUWEI-Item: I-2')]
+    monkeypatch.setattr(gh, 'run', lambda *a, **k: prs)
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'item.added', dict(id='I-1'))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'item.added', dict(id='I-2'))
+        assert watch('--due') == []
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'seat.stopped', dict(agent='foreign'))
+        reply = plan.owe(root, 'thread', 'question', 'author', within='0m')
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        plan.owe(root, 'thread2', 'other', 'author', within='0m')
+        monkeypatch.delenv('WUWEI_LANE')
+        for pr in prs:
+            pr.update(headRefOid='new')
+    with ws.calling(('claude', 'b')):
+        assert set(watch('--due')) == {'acme/app#43 changed', f'reply {reply["id"]} due'}
+        assert 'replies owed: 1' in str(watch())
+
+
+def test_private_registered_job_and_session(root, watch, projects):
+    state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    state.mkdir(parents=True)
+    for job in ('mine', 'other'):
+        (state / f'{job}.json').write_text(json.dumps({'status': 'completed'}))
+    write_plan(root, [dict(id=i, title=i, promise='ready', acceptance=['works'], host='session') for i in ('J', 'S', 'R')])
+    with ws.calling(('claude', 'a')):
+        assert cli.main(['plan', 'run', 'J', '--job', str(state / 'mine.json')]) == 0
+        assert cli.main(['plan', 'session', 'S', 'worker']) == 0
+        assert cli.main(['plan', 'run', 'R', '--reason', 'done']) == 0
+        watch()
+        assert watch('--due') == ['job mine completed']
+        assert {r['item'] for r in board.personal(root, board.rows(root))} == {'J', 'S', 'R'}
+
+
+def test_private_activity_renews_all_claims(root, watch, monkeypatch):
+    now = ws.now()
+    write_plan(root, [dict(id='RECENT')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'item.added', dict(id='RECENT'))
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=5))
+        ws.record(root, 'watch.pass', {})
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=10))
+        assert watch('--due') == []
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=12))
+        assert 'RECENT' in str(watch('--due'))
+
+
+def test_private_transfer_forgets_old_watch_links(root, watch, monkeypatch):
+    write_plan(root, [dict(id=i, repo='acme/app') for i in ('I-1', 'I-2')])
+    pr = make_pr()
+    monkeypatch.setattr(gh, 'run', lambda *a, **k: [pr])
+    with ws.calling(('claude', 'a')):
+        for item in ('I-1', 'I-2'):
+            ws.record(root, 'item.added', dict(id=item))
+        assert watch('--due') == []
+        pr['headRefOid'] = 'updated'
+        assert watch('--due') == ['acme/app#42 changed']
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'item.updated', dict(id='I-1'))
+    with ws.calling(('claude', 'a')):
+        monkeypatch.setattr(gh, 'run', lambda *a, **k: None)
+        assert watch('--due') == []
+        monkeypatch.setattr(gh, 'run', lambda *a, **k: [pr])
+        assert watch('--due') == []
+
+
+def test_private_ack_does_not_consume_a_peers_events(root, watch):
+    with ws.calling(('claude', 'a')):
+        assert watch('--due') == []
+        ws.record(root, 'seat.stopped', dict(agent='first'))
+    with ws.calling(('claude', 'b')):
+        assert watch('--due') == []
+        watch('--ack', 'quiet')
+    with ws.calling(('claude', 'a')):
+        assert watch('--due') == ['first finished']

@@ -1,6 +1,7 @@
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/wuwei hook SessionStart", "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}\\bin\\wuwei.cmd\" hook SessionStart"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/wuwei hook SessionEnd", "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}\\bin\\wuwei.cmd\" hook SessionEnd"}]}],
     "PreToolUse": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/wuwei hook PreToolUse", "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}\\bin\\wuwei.cmd\" hook PreToolUse"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/wuwei hook PostToolUse", "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}\\bin\\wuwei.cmd\" hook PostToolUse"}]}],
     "SubagentStop": [{"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/wuwei hook SubagentStop", "commandWindows": "\"${CLAUDE_PLUGIN_ROOT}\\bin\\wuwei.cmd\" hook SubagentStop"}]}],

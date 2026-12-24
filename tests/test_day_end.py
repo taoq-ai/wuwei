@@ -264,11 +264,13 @@ def test_past_the_end_a_later_stop_never_nudges_new_work(root, fake, monkeypatch
     write_plan(root, [{'id': 'I-2', 'title': 'b', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'approved': True}])
     monkeypatch.setenv('WUWEI_DAY_END', '19:00')
     monkeypatch.setattr(ws, 'now', lambda: at(18, 50))
+    claude_record(root, 'item.added', {'session': 's1', 'id': 'I-2'})
     assert 'I-2' in stop(root)['reason']  # before the end the nudge holds
     monkeypatch.setattr(ws, 'now', lambda: at(19, 5))
     assert 'the day ended' in stop(root)['reason']
     write_plan(root, [{'id': f'I-{n}', 'title': 'b', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'approved': True} for n in (2, 3)])
     monkeypatch.setattr(ws, 'now', lambda: at(19, 10))
+    claude_record(root, 'item.added', {'session': 's1', 'id': 'I-3'})
     assert stop(root) is None  # I-3 is new work, and the day has ended
 
 

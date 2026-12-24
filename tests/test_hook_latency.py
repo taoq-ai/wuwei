@@ -50,3 +50,11 @@ def test_missing_payload_names_the_uncovered_event(monkeypatch):
 
     with pytest.raises(ValueError, match='^Add benchmark payloads for NewEvent$'):
         hook_latency.measure(hook_latency.ROOT, 1)
+
+
+def test_session_end_uses_stop_budget_until_baseline_has_both():
+    base = {'Stop': (5, 10, 5, 20)}
+    assert hook_latency.regressions({'SessionEnd': (5, 10, 5, 20)}, base) == []
+    assert hook_latency.regressions({'SessionEnd': (5, 16, 5, 20)}, base) == [
+        'SessionEnd cold p95: 16.00 ms > 15.00 ms (baseline 10.00 ms)']
+    assert hook_latency.regressions({'NewEvent': (5, 10, 5, 20)}, base) == ['NewEvent: no baseline']

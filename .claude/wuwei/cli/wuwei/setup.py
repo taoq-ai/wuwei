@@ -31,7 +31,7 @@ def merge_settings(directory, cloud=False):
         ws.atomic_write(path, content)
     return path
 
-EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
+EVENTS = ('SessionStart', 'SessionEnd', 'PreToolUse', 'PostToolUse', 'SubagentStop', 'Stop')
 GUARDED = '; WUWEI keeps guarding: no verified no-bypass PR rule'
 IGNORE = '# The state travels on the wuwei/state branch (wuwei sync), never in a working branch.\n*\n'
 

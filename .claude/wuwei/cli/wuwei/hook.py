@@ -121,15 +121,16 @@ def stop(root, payload):
                 'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
     if closed(root):
         return None
-    rows = board.rows(root)
+    rows = [r for r in board.personal(root, board.rows(root)) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
-    waiting = sum(1 for row in rows for gap in row['gaps'] if not gap['actionable'])
+    waiting = any(not g['actionable'] for r in rows for g in r['gaps'])
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
-    if not open_work and waiting and not any(r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
+    if not open_work and waiting and not any(ws.owns(root, r) and r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
         open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
-    elif not rows and (Path(root) / ws.DIR / 'goals.md').is_file():  # the flow never waits on the owner's nudge
+    elif not rows and (Path(root) / ws.DIR / 'goals.md').is_file() and not any(
+            i.get('status', 'open') == 'open' and not plan.lane_problem(i) for i in plan.items(root)):
         open_work = ['the queue is empty: run a plan pass from the goals (/wuwei-run)']
     if not open_work:
         return None
@@ -144,10 +145,8 @@ def stop(root, payload):
     shown = '\n'.join('- ' + line for line in new[:10])
     more = f'\nand {len(new) - 10} more (wuwei status lists all)' if len(new) > 10 else ''
     more += f'\n{len(open_work) - len(new)} more unchanged since {since} (wuwei status lists all)' if len(new) < len(open_work) else ''
-    held = f'\nLeft out: {waiting} waiting on CI, the owner, plan approval, an andon or the WIP limit.' if waiting else ''
-    return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more + held +
-            '\nThe plan is your mandate: do not ask the owner whether to continue. Close these, or say in '
-        'one line why each waits, then stop.'}
+    return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more +
+            '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.'}
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     try:  # split on newlines only: a JSON string may hold U+2028 and kin raw, and str.splitlines() splits there
         real = Path(path).resolve(strict=True)
@@ -593,7 +592,7 @@ def post_tool(root, payload):
     if tool == 'Bash' and any(argv[:1] == ['gh'] and argv[1:3] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
         if match := re.search(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)', json.dumps(payload.get('tool_response'))):
-            gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2])))
+            gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2]), created=True))
             ws.cache_put(root, 'board', None)
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
@@ -792,11 +791,17 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
                      '`Item: <id>` from `wuwei plan`, each ops step a `wuwei plan run <id>` record, each owner `one-way:` answer an ADR.')
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
-        if said := ws.answers(root)[1]:
+        found, cut, said = board.rows(root), 0, ws.answers(root)[1]
+        if is_planner := planner(root):
+            ws.record(root, 'session.started', {})
+            own = board.personal(root, found)
+            hidden = {key for r in found for key in (r['item'], r['pr']) if key} - {key for r in own for key in (r['item'], r['pr'])}
+            said = [line for line in said if not any(re.search(rf'(?<![\w.-]){re.escape(key)}(?![\w.-])', line, re.I) for key in hidden)]
+            found = own
+        if said:
             more = [f'{len(said) - 12} older left out.'] * (len(said) > 12)
             parts.append('Owner answers, last 7 days (act on them; never ask again):\n' + '\n'.join(said[:12] + more))
-        found, cut = board.rows(root), 0
-        lines, items = (board.text(found, root).split('\n'), tuple(f'- {row["item"]} ' for row in found)) if planner(root) \
+        lines, items = (board.text(found, root).split('\n'), tuple(f'- {row["item"]} ' for row in found)) if is_planner \
             else (board.text([], root).rsplit('\n', 1)[:-1] + [f'{len(found)} open item{"s" * (len(found) != 1)}; wuwei status lists them.'], ())
         while len('\n\n'.join(parts + ['\n'.join(lines + left(cut))])) >= SESSION_CAP and (at := [n for n, x in enumerate(lines) if x.startswith(items)]):
             lines, cut = lines[:at[-1]], cut + 1  # the last item goes whole, with the lines its title's newlines make
@@ -805,7 +810,7 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
         parts.append(f'Answers or board unreadable: {exc}')
     return context('SessionStart', '\n\n'.join(parts)[:SESSION_CAP])  # only a board with no item left to drop reaches the cut
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
-            'SessionStart': session_start}
+            'SessionStart': session_start, 'SessionEnd': lambda root, payload: ws.record(root, 'session.ended', {}) and None}
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
 def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to guard inputs.
     tool, data = payload.get('tool_name'), payload.get('tool_input') or {}

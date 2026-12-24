@@ -621,6 +621,7 @@ def test_a_host_session_builder_counts_as_a_live_seat_from_its_record_and_names_
     assert board.running(root) == []  # the hook's held check: the planner's gate launches on I-2 stay free
     assert [g['text'] for r in board.compute(root) if r['item'] == 'I-2' for g in r['gaps'] if 'running' in g['text']] == ['builder running in session session_01ABC']
     assert refused(launch(root, 'P', 'Item: I-2\nGate it.\n> returns 2', agent='g1', role='sentinel-quality')) is None  # gates stay here
+    conftest.claude_record(root, 'item.added', {'session': 'session_01ABC', 'id': 'I-1'})
     conftest.claude_record(root, 'plan.session', {'session': 'session_01ABC'})  # a planner session (#1276)
     assert hook.handle(root, 'Stop', {'session_id': 'session_01ABC', 'cwd': str(root)})['decision'] == 'block'  # its record quiets no Stop
     plan.mark(root, 'I-1', 'open', '', host='session')  # added with --host session, no session recorded yet: no seat, no crash
@@ -648,9 +649,10 @@ def test_at_the_wip_limit_each_approved_item_with_no_pr_queues_and_the_stop_leav
     wip(root, fake, 4, 'XY')
     queued = 'queued: 4 items in progress, WIP limit 4: finish one first [waiting]'
     assert first(root) == {'X': queued, 'Y': queued}
+    conftest.planned(root)
     conftest.claude_record(root, 'plan.session', {'session': 's1'})  # a planner session (#1276)
     reason = hook.handle(root, 'Stop', {'session_id': 's1', 'cwd': str(root)})['reason']
-    assert 'X' not in reason.split('Left out')[0] and 'Y' not in reason.split('Left out')[0]
+    assert 'X' not in reason and 'Y' not in reason and 'Left out' not in reason and 'WIP limit' not in reason
 
 
 def test_under_the_limit_the_highest_score_fills_the_free_slot(root, fake):
@@ -717,3 +719,13 @@ def test_hosted_builder_ceiling(root, fake):
     for n in range(8):
         conftest.claude_record(root, 'seat.started', {'session': 's', 'agent': str(n)})
     assert 'over the ceiling' in str(team(root))
+
+
+def test_only_own_seats_can_cover_own_team_duties(root, fake):
+    open_prs(root, fake)
+    conftest.planned(root)
+    conftest.claude_record(root, 'seat.started', dict(session='peer', role='shepherd', agent='other'))
+    with ws.calling(('claude', 's1')):
+        assert 'no shepherd' in board.text(board.personal(root, board.rows(root)))
+        ws.record(root, 'seat.started', dict(role='shepherd', agent='local'))
+        assert 'no shepherd' not in board.text(board.personal(root, board.rows(root)))

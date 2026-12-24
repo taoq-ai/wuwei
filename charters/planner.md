@@ -102,8 +102,7 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    `CLAUDE.md`). Seats do not see the session context.
 5. A repository under andon (`wuwei status` shows `ANDON`) gets no new builders until the cause is
    fixed and the cord cleared (`wuwei andon <repo> --clear`); work elsewhere goes on.
-6. Read the board (`wuwei status`) when you need it. It lists what each item still lacks, never a
-   command. Close those gaps with whatever tools fit.
+6. Read `wuwei status` and close your gaps. Report only your items, never another session's.
 7. Nothing waits on the owner's nudge: arm `/wuwei-watch` on a schedule at the start of the session
    (`/loop 20m /wuwei-watch` locally; in the cloud an hourly routine, a PR subscription per open PR
    and a check-in). When a seat hands back, take the next step at once. When the queue runs dry,
