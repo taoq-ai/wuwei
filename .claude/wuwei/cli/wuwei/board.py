@@ -1,6 +1,6 @@
 """The board: each open plan item, its pull request and what it still lacks. The shepherd merges only on a fresh read."""
 
-import concurrent.futures, datetime, os, re, sys, time
+import contextlib, concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
 
 from wuwei import evidence, gh, plan, view, ws
@@ -20,11 +20,10 @@ def andons(root):
 def andon(root, repo, reason='', clear=False):
     ws.record(root, 'andon.cleared' if clear else 'andon.raised', {'repo': repo, 'reason': reason})
 def answered(root, prs, since):  # each PR has an unresolved review thread, each ending with the owner's reply at or after since (#1199)
-    try:
+    with contextlib.suppress(gh.GhError, TypeError):  # an unreadable host keeps the owe
         return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
                    for repo, n in (p.split('#') for p in prs))
-    except (gh.GhError, TypeError):  # an unreadable host keeps the owe
-        return False
+    return False
 
 def replies(root):
     out, now = [], ws.now().isoformat(timespec='seconds')

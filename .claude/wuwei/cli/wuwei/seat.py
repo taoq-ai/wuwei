@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from wuwei import agents, guards, hook, verdict, ws
+from wuwei.ws import require
 
 TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
 
@@ -13,12 +14,10 @@ TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
 def profile(plugin, role):
     """Render the primary and its permissions for the box launcher."""
     builder = role == 'builder'
-    if not builder and role not in ('sentinel-' + gate for gate in verdict.GATES):
-        raise ValueError('unknown seat role')
+    require(builder or role in ('sentinel-' + gate for gate in verdict.GATES), 'unknown seat role')
     grants = agents.grants(plugin).get(role)
     expected = [*TOOLS, 'Write'] + (['Edit'] if builder else [])
-    if not isinstance(grants, list) or len(grants) != len(expected) or not all(tool in grants for tool in expected):
-        raise ValueError('unsupported seat grants')
+    require(isinstance(grants, list) and len(grants) == len(expected) and all(tool in grants for tool in expected), 'unsupported seat grants')
 
     allow = [(tool, '*') for tool in TOOLS.values()]
     if not builder:
@@ -46,15 +45,6 @@ def profile(plugin, role):
 
 def result(stdout: bytes, digest: str, exit_code: int) -> str:
     """Verify bounded live stdout against the host's final answer before masking."""
-    def require(ok):
-        if not ok:
-            raise ValueError
-
-    def unique(pairs):
-        obj = dict(pairs)
-        require(len(obj) == len(pairs))
-        return obj
-
     def name(value):
         require(str.strip(value) and value.encode())
         return value
@@ -66,7 +56,7 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         require(type(exit_code) is int and exit_code == 0 and isinstance(stdout, bytes))
         for line in io.BytesIO(stdout):
             require(len(line) <= 1024 * 1024 and line.endswith(b'\n'))
-            event = json.loads(line.decode(), object_pairs_hook=unique, parse_constant=lambda _: require(False))
+            event = json.loads(line.decode(), object_pairs_hook=lambda pairs: ws.unique(pairs), parse_constant=lambda _: require(False))
             kind, sid = event['type'], event['sessionID']
             require(name(sid) and session in (None, sid) and 'error' not in event)
             session = sid

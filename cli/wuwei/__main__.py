@@ -49,8 +49,7 @@ def cmd_plan(args):
         print(f'{summary}\n\nPage: {path}' + (f'\nAuto-approved (allow holds auto-approve): {", ".join(ids)}' if ids else '')
               + (f'\nAsk: plan: approve this plan? {line}' if wait else '\nEvery open item is approved: ask no plan: question.'))
     elif args.action == 'run':  # an operations item: done by its run evidence, not a pull request (#1049)
-        if not (args.reason or args.job):  # --job: the Codex companion's job file, the one file the board reads for it (#1201)
-            raise ValueError('plan run needs --reason "<what ran and what it showed>" or --job <job file>; nothing recorded')
+        ws.require(args.reason or args.job, 'plan run needs --reason "<what ran and what it showed>" or --job <job file>; nothing recorded')  # --job: the Codex companion's job file, the one file the board reads for it (#1201)
         print(f'{plan.mark(root, args.id, "open", args.reason or "", kind="run", **{"job": args.job} if args.job else {})["id"]} run evidence recorded')
     elif args.action == 'restore':
         print(f'{plan.mark(root, args.id, "open", "restored")["id"]} open again')
@@ -87,12 +86,10 @@ def _github_answers(root):
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
     root = _root()
-    if args.key is not None and not args.key.strip():
-        raise ValueError('--key is blank; nothing posted')
+    ws.require(args.key is None or args.key.strip(), '--key is blank; nothing posted')
     if not args.key:
         return _ask(root, args)
-    if not (lock := ws._cached(root, 'ask', '.lock')):  # never a link out of the workspace
-        raise ValueError('.wuwei/cache is a link; nothing posted')
+    ws.require(lock := ws._cached(root, 'ask', '.lock'), '.wuwei/cache is a link; nothing posted')  # never a link out of the workspace
     lock.parent.mkdir(exist_ok=True)
     with open(lock, 'a+', encoding='utf-8') as handle, ws._locked(handle):
         if url := next((r['data'].get('url') for r in ws.rows(root, 'ask.posted') if r['data'].get('key') == args.key), None):
@@ -102,12 +99,9 @@ def _ask(root, args):
     (*item_id, question), qid = [w for w in (args.item, args.question) if w], uuid.uuid4().hex[:8]
     cls, item = next((c for c in guards.OWNER_CLASSES if question.strip().lower().startswith(c)), ''), item_id and plan.find(root, item_id[0])
     bound, owner, repo = cls in ('one-way:', 'trust:', 'owner review:'), os.environ.get('WUWEI_OWNER', '').strip(), item.get('repo') if item else args.repo or next(iter(ws.config(root)['repos']), '')
-    if args.repo and args.repo not in ws.config(root)['repos']:
-        raise ValueError(f'--repo {args.repo} is not in repos; nothing posted')
-    if not _github_answers(root):
-        raise ValueError('wuwei ask needs allow = ["owner-on-github"]; nothing posted')
-    if not owner:
-        raise ValueError(OWNER_LOGIN + '; nothing posted')
+    ws.require(not args.repo or args.repo in ws.config(root)['repos'], f'--repo {args.repo} is not in repos; nothing posted')
+    ws.require(_github_answers(root), 'wuwei ask needs allow = ["owner-on-github"]; nothing posted')
+    ws.require(owner, OWNER_LOGIN + '; nothing posted')
     if not (cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
         raise ValueError(f'wuwei ask needs an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
@@ -148,10 +142,9 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
 def _login():
-    try:
+    with contextlib.suppress(gh.GhError):  # an App token can be refused both GET /user and GraphQL viewer
         return gh.login()
-    except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
-        return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+    return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
 def _accept(root, d, item, label, url, who, head):
     with plan.lock(root) as rows:  # hold through the nested mark so a newer decision wins
         if (item and item not in rows) or any(r['data'].get('id') == d['id'] for r in ws.rows(root, 'prompt')):
@@ -217,8 +210,7 @@ def _answered(root, questions, login=None):
 NOTICE, IDLE = 'scope: the day closes at ', datetime.timedelta(minutes=20)
 def _extend(root, hours, source):  # the owner's Extend answer or keep going moves the end once a day (day-end)
     today = ws.local_day()
-    if any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')):
-        raise ValueError('the day end moved once today already; nothing recorded')
+    ws.require(not any(r['data'].get('date') == today for r in ws.rows(root, 'day.extended')), 'the day end moved once today already; nothing recorded')
     end = ws.day_end(root, '17:00') + datetime.timedelta(hours=hours)
     ws.record(root, 'day.extended', {'date': today, 'hours': hours, 'end': f'{end:%H:%M}', 'source': source})
     return f'the day end moved to {end:%H:%M} ({source})'
@@ -235,8 +227,7 @@ def _day(root):
             moved, end = True, ws.day_end(root)
     if not asked and not moved and end - datetime.timedelta(minutes=30) <= now < end:
         try:
-            if not guards.GITHUB(root):
-                raise ValueError('automatic notices need owner-on-github')
+            ws.require(guards.GITHUB(root), 'automatic notices need owner-on-github')
             cmd_ask(argparse.Namespace(item=f'{NOTICE}{end:%H:%M} on {today}. Close then, or extend?', question=None, repo=None, key=None,
                                        option=[f'Close at {end:%H:%M}', 'Extend 1h', 'Extend 3h'], recommend=f'Close at {end:%H:%M}'))
         except ValueError as exc:  # no owner channel: the session still hears it
@@ -374,13 +365,11 @@ def _due(root, deadline, tick, reads):
     return _handoff(root, lost, tick is not None, ledger) + reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
-    if args.extend and (args.wait or args.due or args.ack):
-        raise ValueError('--extend cannot be combined with --wait, --due or --ack')
+    ws.require(not args.extend or not (args.wait or args.due or args.ack), '--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
     if args.shepherd:
-        if args.extend or args.source:
-            raise ValueError('--shepherd cannot extend the day')
+        ws.require(not (args.extend or args.source), '--shepherd cannot extend the day')
         return board.shepherd(root)
     if args.wait or args.due:
         deadline = time.monotonic() + int(m[1]) * {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[m[2]] if args.wait else float('inf')
@@ -393,8 +382,7 @@ def cmd_watch(args):
                 return
             time.sleep(max(0, tick - time.monotonic()))
         return
-    if args.extend and not args.source:
-        raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
+    ws.require(not args.extend or args.source, 'watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     if not args.ack:
         mine, lost = board.scope(root, ws.ledger(root))

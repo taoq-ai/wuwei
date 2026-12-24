@@ -1,6 +1,6 @@
 """The code host, read through the gh CLI. Every call returns parsed JSON or raises GhError."""
 
-import datetime, json, re, subprocess
+import contextlib, datetime, json, re, subprocess
 from contextvars import ContextVar
 from urllib.parse import quote
 
@@ -21,10 +21,9 @@ def run(args, timeout=30, input=None):
         lines = (done.stderr or done.stdout).strip().splitlines()
         raise GhError((lines[-1] if lines else f'gh exited {done.returncode}')[:200])
     text = done.stdout.strip()
-    try:
+    with contextlib.suppress(ValueError):
         return json.loads(text) if text[:1] in '[{' else text
-    except ValueError:
-        return text
+    return text
 
 THREADS = '''query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
 reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
@@ -136,11 +135,10 @@ def compare(repo, older, newer):
                               'patch': f.get('patch')} for f in data.get('files') or ()]}
 
 def has_path(repo, path):
-    try:
+    with contextlib.suppress(GhError):
         run(['api', f'repos/{repo}/contents/{path}'])
         return True
-    except GhError:
-        return False
+    return False
 def default_branch(repo):
     return run(['api', f'repos/{repo}', '--jq', '.default_branch'])
 def login():
