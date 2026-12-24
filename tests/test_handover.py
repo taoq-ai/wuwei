@@ -1,12 +1,14 @@
 import datetime
+import json
+from pathlib import Path
 
 import pytest
 import test_day_end
-from conftest import claude_record, footer, make_pr, planned, write_plan
+from conftest import answered, claude_record, footer, make_pr, planned, write_plan
 from test_day_end import HUMAN, idle, turns
 from test_hook import opened, start
 from wuwei import __main__ as cli
-from wuwei import report, ws
+from wuwei import hook, plan, report, ws
 
 day = test_day_end.day
 
@@ -477,7 +479,6 @@ def test_old_session_field_on_agent_item_is_not_a_running_builder(day, monkeypat
 
 
 def test_shared_reply_stays_separate_from_lane_answers(day, monkeypatch, capsys):
-    from wuwei import plan
     write_plan(day, [item('OWN')])
     plan.owe(day, 'thread', 'send update', 'reader')
     with ws.calling(('claude', 'old')):
@@ -627,3 +628,142 @@ def test_callers_close_does_not_hide_previous_interruption(day, monkeypatch, cap
     answer(day, 'today')
     assert cli.main(['close']) == 0
     assert 'last session did not close' in resume(capsys)
+
+
+@pytest.mark.parametrize('minutes', [30, 270])
+def test_idle_without_visible_items_releases_decision(day, monkeypatch, capsys, minutes):
+    then = ws.now() - datetime.timedelta(minutes=minutes)
+    monkeypatch.setattr(ws, 'now', lambda: then)
+    write_plan(day, [item('FREE', approved=False)])
+    planner_work(day, 'one', 'FREE')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    turns(day, [(0, 'work', HUMAN)], 'two')
+    assert resume(capsys).startswith('Handover: waiting')
+    answer(day, 'Only ship FREE in EU')
+    plan.approve(day, 'Approve')
+    note(day).unlink()
+    monkeypatch.setattr(ws, 'now', lambda: then + datetime.timedelta(minutes=30))
+    assert idle(capsys)[0] == 0
+    assert not note(day).exists()
+    monkeypatch.setattr(ws, 'now', lambda: then + datetime.timedelta(minutes=minutes))
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'three')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue FREE\n') and 'Only ship FREE in EU' in out
+
+
+def test_empty_idle_has_no_visible_effect(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    turns(day, [(30, 'work', HUMAN)], 'one')
+
+    def visible():
+        code = cli.main(['watch', '--due'])
+        return code, capsys.readouterr().out, hook.closed(day), report.day(day), opened(day, 'one')
+
+    before = visible()
+    assert idle(capsys)[0] == 0
+    assert visible() == before and not note(day).exists()
+    assert ws.ledger(day)[-1]['kind'] == 'day.idle'
+
+
+@pytest.mark.parametrize(('asked', 'confirmed', 'legacy'), [('blue', 'default', False), ('default', 'blue', False), ('default', 'blue', True)])
+def test_stop_confirms_question_lane(day, monkeypatch, capsys, asked, confirmed, legacy):
+    write_plan(day, [item('OWN'), item('BLUE', lane='blue')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    monkeypatch.setenv('WUWEI_LANE', asked)
+    payload = answered(day, ['scope: ship?'], {'scope: ship?': 'EU only'}, session='one')
+    path = Path(payload['transcript_path'])
+    transcript = path.read_text()
+    path.write_text(transcript.splitlines()[0] + '\n')
+    hook.handle(day, 'PostToolUse', payload)
+    assert not ws.rows(day, 'prompt')
+    if legacy:
+        pending = next((day / ws.DIR / 'cache').glob('answer-*.json'))
+        entry = json.loads(pending.read_text())
+        entry.pop('lane', None)
+        pending.write_text(json.dumps(entry))
+    monkeypatch.setenv('WUWEI_LANE', confirmed)
+    path.write_text(transcript)
+    hook.handle(day, 'Stop', {'session_id': 'one', 'cwd': str(day)})
+    expected = confirmed if legacy else asked
+    assert ws.rows(day, 'prompt')[0]['data'].get('lane') == (None if expected == 'default' else expected)
+    assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    for lane in ('default', 'blue'):
+        monkeypatch.setenv('WUWEI_LANE', lane)
+        out = resume(capsys)
+        assert ('EU only' in out) == (lane == expected)
+
+
+def change_timestamp(day, stamp):
+    path = next((day / ws.DIR / 'ledger').glob('*.jsonl'))
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    if stamp is None:
+        del rows[-1]['ts']
+    else:
+        rows[-1]['ts'] = stamp
+    path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+
+@pytest.mark.parametrize('damage', [None, '\ud800', '\n', 'bad'])
+def test_unusable_timestamp_is_neither_decision_nor_interruption(day, monkeypatch, capsys, damage):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    answer(day, 'damaged')
+    change_timestamp(day, '2026-12-2' + damage if damage is not None else None)
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime(2026, 12, 24, tzinfo=datetime.UTC))
+    if damage != '\ud800':
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue FREE\n') and 'damaged' not in out
+    assert 'Owner ' not in note(day).read_text() and ws.rows(day, 'plan.pass')
+
+
+def test_four_hour_boundary(day, monkeypatch, capsys):
+    then = ws.now().replace(microsecond=0)
+    monkeypatch.setattr(ws, 'now', lambda: then)
+    write_plan(day, [item('WORK')])
+    planner_work(day, 'one', 'WORK', None)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    monkeypatch.setattr(ws, 'now', lambda: then + datetime.timedelta(hours=4))
+    assert resume(capsys).startswith('plan pass recorded')
+    monkeypatch.setattr(ws, 'now', lambda: then + datetime.timedelta(hours=4, seconds=1))
+    assert 'continue WORK' in resume(capsys)
+
+
+def test_owner_day_uses_parsed_date_even_with_unusual_separator(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    answer(day, 'confirmed')
+    change_timestamp(day, ws.today().replace('-', '') + '\n000000')
+    assert f'Owner {ws.today()}: scope: ship? -> confirmed' in resume(capsys)
+
+
+def test_undated_holding_does_not_make_unrelated_activity_an_interruption(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=5))
+    claude_record(day, 'plan.session', {'session': 'one'})
+    ws.record(day, 'item.added', {'id': 'OLD'})
+    change_timestamp(day, None)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert resume(capsys).startswith('Handover: continue FREE\n')
+
+
+def test_invalid_activity_does_not_reopen_close(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE')])
+    planner_work(day, 'one', 'FREE')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    ws.record(day, 'watch.pass', {})
+    change_timestamp(day, 'invalid')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert resume(capsys).startswith('Handover: continue FREE\n')
+
+
+def test_unknown_or_busy_idle_records_no_stop(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    assert idle(capsys)[0] == 2
+    turns(day, [(1, 'work', HUMAN)], 'one')
+    assert idle(capsys)[0] == 1
+    assert not ws.rows(day, 'day.idle')

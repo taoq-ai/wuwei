@@ -10,7 +10,10 @@ lanes. Show dated lane decisions from the caller and stopped sessions over seven
 each since its own last pass in this lane. Include decisions about unlisted work.
 Warn once per caller about an interruption only if the latest other stopped session
 that held work, passed or received an answer in the lane missed its checkpoint.
-Count every pass for history. Only a pass with a claim registers a planner.
+Record successful idle checks even with nothing to list. Count every pass for history.
+Use the claim for holder selection and planner registration. Keep the question's lane
+until Stop confirms the answer. Older pending records use the confirmation lane.
+Ignore unusable timestamps for decisions and warnings. Render the parsed date.
 Escape nonprintable characters, keep full IDs and mark cuts. Rebuild the local note before a
 pass. Claim one item in a dedicated field that leaves board freshness unchanged.
 Exclude the note from sync.
@@ -19,4 +22,5 @@ Exclude the note from sync.
 
 Reuse the board, ledger and atomic writer. Keep the note disposable. Test checkpoint boundaries,
 ranking, scope, recovery and an empty start with fake host data. Test consecutive
-sessions across hosts, lanes and old ledgers. Compare both hooks and the pass on 20,000 rows.
+sessions across hosts, lanes and old ledgers. Test at four hours of silence and again one
+second later. Compare both hooks and the pass on 20,000 rows.

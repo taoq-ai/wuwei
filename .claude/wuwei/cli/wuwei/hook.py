@@ -544,7 +544,7 @@ def post_tool(root, payload):
         return context('PostToolUse', 'WUWEI: ' + reason) if tool == 'codex_spawn_unconfirmed' else None
     if tool == 'AskUserQuestion' and (ws.session_key() or 'codex_options' in payload):  # recorded once the session transcript shows it (_confirm)
         answers = response.get('answers', {}) if isinstance(response := payload.get('tool_response'), dict) else {}
-        kept = {'id': str(payload.get('tool_use_id') or ''), 'path': payload.get('transcript_path'), 'answers': answers,
+        kept = {'id': str(payload.get('tool_use_id') or ''), 'path': payload.get('transcript_path'), 'answers': answers, 'lane': plan.session_lane(),
                 'questions': [s for q in data.get('questions') or () if isinstance(q, dict) and isinstance(s := q.get('question'), str)]}
         if 'codex_options' in payload:
             if (agent := payload.get('agent_id') or payload.get('agent_type')) or not ws.session_key():
@@ -684,7 +684,7 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
     ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
-                               **({'lane': plan.session_lane()} if plan.session_lane() != 'default' else {}),
+                               **({'lane': lane} if (lane := kept.get('lane', plan.session_lane())) != 'default' else {}),
                                **{k: kept[k] for k in ('url', 'author', 'head') if k in kept}})  # a GitHub answer's comment or review (gh-ask-in)
     notes = []
     for question in questions:

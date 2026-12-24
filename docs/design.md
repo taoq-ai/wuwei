@@ -92,14 +92,16 @@ role's lines of `.wuwei/standards.md`.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
-  Sync leaves it local. A plan pass rebuilds the note from the plan, board and ledger before
+  Every successful idle records `day.idle` even when there is nothing to list. It stops
+  the session for handover without closing the day, changing the report or waking watch.
+  Sync leaves the note local. A plan pass rebuilds the note from the plan, board and ledger before
   recording itself. A planner start previews just the heading. With no visible work there is
   no handover. A new session sees its first handover on the pass. A direct pass only
   registers a planner if it claims an item. An empty pass leaves startup unchanged.
 - A session with open claims in its lane sees those items. Otherwise a checkpoint includes
   unclaimed items, and a pass or preview also includes items from every stopped holder in the
   lane. A shell without a session ID follows the latter rules and never claims work.
-  A holder stops at close or idle, or after four hours of silence. Later work of any kind,
+  A holder stops at close or idle, or after more than four hours of silence. Later work of any kind,
   even in another lane, ends the stop. Stop reminders, day-end notices and the steward's
   retro do not count as work.
 - For the missing-close warning, consider other stopped sessions that held an item, ran
@@ -109,12 +111,15 @@ role's lines of `.wuwei/standards.md`.
 - The note lists gaps and waits. Dated answers cover the whole lane, including decisions
   about finished or unlisted work. Include answers from the caller and stopped sessions
   in the last seven days, each since that session's last pass in the lane.
+  A pending answer keeps the lane of its question through confirmation at Stop. Older
+  pending records use the confirmation lane. Rows without a usable timestamp contribute
+  neither decisions nor missing-close warnings. The note uses the parsed calendar date.
   The note escapes nonprintable characters, keeps full IDs and marks cuts
   after 120 title characters or 2,000 characters in a reason, question or answer.
   Prefer the highest scoring actionable work in progress, then approved starts. Skip running
-  builders. A named pass taking over records one `claim` on `plan.pass`. Only the holder
-  calculation uses it. It leaves board freshness and WIP unchanged. A waiting pass claims
-  nothing. Overlapping passes can select the same item before either records its claim.
+  builders. A named pass taking over records one `claim` on `plan.pass`. Holder selection
+  and planner registration read it. Board freshness and WIP stay unchanged. A waiting
+  pass claims nothing. Overlapping passes can select the same item before either records its claim.
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked

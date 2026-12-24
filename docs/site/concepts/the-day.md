@@ -39,16 +39,20 @@ shift. The plan is a running queue that carries across days, not a daily documen
 A session with its own open work continues those items. Otherwise `wuwei close` and a successful
 `wuwei idle` list unclaimed items in the lane. They write `.wuwei/handover.md` locally when
 there is work to show. The note gives the next step for each item and who is waiting on
-whom. Sync leaves the file local.
+whom. Sync leaves the file local. A successful idle check marks the session as stopped
+even when it has no items to list. Idle leaves the day and its report unchanged.
 
 Dated owner answers cover the whole lane, so they can refer to work outside the list.
 The note shows the last seven days of answers from your session and stopped sessions,
 each since its own last pass in the lane. Closing after an idle check keeps those answers.
-Other sessions' answers stay private while they work.
+Other sessions' answers stay private while they work. If you change lanes before the
+answer is confirmed, it stays with the lane where the question was asked. The note skips
+rows with unreadable timestamps when listing decisions and checking for interruptions.
 
 A new session sees the handover on its first `wuwei plan pass`. With no work of its own,
 the pass includes unclaimed items and work from **all stopped planners in the lane**.
-A session stops at close, idle or after four hours of silence. Work in any lane reopens it.
+A session stops at close, idle or after more than four hours of silence. Work in any lane
+reopens it.
 
 The warning “last session did not close” concerns the most recently active of the other
 stopped sessions that held work, ran a pass or received an owner answer in this lane.

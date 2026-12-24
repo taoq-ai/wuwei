@@ -59,7 +59,7 @@ def cmd_plan(args):
         print(json.dumps(item, indent=1))
     elif args.action == 'pass':
         book, record = ws.ledger(root), {'note': args.reason or '', 'lane': plan.session_lane()}
-        print(board.handover(root, book, claim=record), end='')
+        print(board.handover(root, book, board.rows(root, book), claim=record), end='')
         ws.record(root, 'plan.pass', record)
         print('plan pass recorded; the day is open')
         for name, date in view.goal_status(root, book)[0]:
@@ -256,8 +256,8 @@ def cmd_idle(args):
         label = 'not idle' if why else 'unknown'
         print(label + ':\n' + '\n'.join('- ' + w for w in why + unmeasured))
         return 1 if why else 2
-    if board.handover(root, ws.ledger(root), checkpoint=True):
-        ws.record(root, 'day.idle', {'lane': plan.session_lane()})
+    board.handover(root, book := ws.ledger(root), board.rows(root, book), checkpoint=True)
+    ws.record(root, 'day.idle', {'lane': plan.session_lane()})
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 def _watch_cache(root):
