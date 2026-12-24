@@ -36,8 +36,16 @@ Check run hashes back to the first window. A synced run stamped before the
 latest mark still appears once. Earlier history needs `--since` with an ISO
 time (UTC by default). This previews results and current waits without moving
 the mark. Mask before escaping and cutting. Show up to 12 entries of at most
-300 characters each and count further entries as covered by the summary.
-Use a narrower preview for omitted details.
+300 characters each. Show merges first, then run results, owner questions and
+owner waits, then stalled work. Only visible results enter the delivery record.
+Keep the merge cursor back when results overflow so an omitted merge remains
+in reach. A later pass skips delivered results and drains the rest.
+
+Count omitted waits in the last line and remember all current waits. Unchanged
+waits therefore cannot flood a sender on successive passes. A preview includes
+current waits again. Use the board's PR and session flags and its queue decisions.
+Past builder seats, jobs and run evidence distinguish started work from free
+slots in the queue. The digest shows the last event in UTC.
 
 ## Verification
 

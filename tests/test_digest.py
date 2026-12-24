@@ -96,12 +96,12 @@ def test_scope(root, fake, digest, monkeypatch):
 def test_wait_stale_and_safe(root, fake, digest, monkeypatch):
     standard(root)
     (root / ws.DIR / 'canary').write_text('hidden', encoding='utf-8')
-    stamp = ws.record(root, 'item.added', {'id': 'I-1'})['ts']
+    stamp = ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder'})['ts']
     assert digest() == ''
     later = ws.now() + datetime.timedelta(hours=5)
     monkeypatch.setattr(ws, 'now', lambda: later)
     out = digest()
-    assert 'stale' in out and 'item.added' in out and stamp[:16] in out
+    assert 'stale' in out and 'builder started' in out and board.when(stamp).strftime('%d %b %H:%M') in out
     assert digest() == ''
     plan.mark(root, 'I-1', 'parked', 'owner: choose\n\033hidden')
     out = digest()
@@ -240,3 +240,133 @@ def test_stale_merge_cannot_close_a_new_item(root, fake, digest):
     fake.prs['4']['mergedAt'] = (ws.now() - datetime.timedelta(hours=1)).isoformat()
     assert '/pull/4' in digest()
     assert plan.find(root, 'I-1').get('status', 'open') == 'open'
+
+
+def test_crowded_first_message(root, fake, digest, monkeypatch):
+    now = datetime.datetime(2026, 12, 24, 18, 12, tzinfo=datetime.UTC)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 15\n', encoding='utf-8')
+    items = [{'id': f'W-{n}', 'title': f'Export {n}', 'repo': 'acme/app', 'status': 'open',
+              'approved': True, 'added': '2026-12-23'} for n in range(125)]
+    for n in range(13):
+        items[n].update(host='session', session=f'worker-{n}', added='2026-12-24T18:00Z' if n else '2026-12-24T12:12Z')
+    items[13].update(after=['W-0'])
+    items[14].update(approved=False)
+    for n in range(3):
+        merged(fake, n+1, f'M-{n}')
+        items.append({'id': f'M-{n}', 'title': 'done', 'repo': 'acme/app', 'status': 'done'})
+    write_plan(root, items)
+    for sid, ids in [('east', ['M-0', 'M-1', 'W-1', 'W-13', 'W-14', 'W-90']), ('west', ['M-2', 'W-2'])]:
+        with ws.calling(('claude', sid)):
+            ws.record(root, 'plan.session', {})
+            for item in ids:
+                ws.record(root, 'item.added', {'id': item})
+            ws.record(root, 'item.run', {'id': ids[2 if sid == 'east' else 1], 'reason': 'verified'})
+    ws.record(root, 'ask.posted', {'id': 'q', 'question': 'Ship today?', 'url': 'https://example.org/q'})
+    # Session builders hold WIP slots. The claims above belong to two planner sessions.
+    assert sum('queued: 13 items' in g['text'] for r in board.compute(root) for g in r['gaps']) > 100
+    first = 'Merged: feat: change 1 https://github.com/acme/app/pull/1\nMerged: feat: change 2 https://github.com/acme/app/pull/2\n'
+    assert digest() == (first + 'Merged: feat: change 3 https://github.com/acme/app/pull/3\n'
+                        'Export 1: verified (W-1)\nExport 2: verified (W-2)\nShip today? https://example.org/q\n'
+                        'Export 0: stale: no PR from builder session worker-0 (added 24 Dec 12:12) W-0\n')
+    with ws.calling(('claude', 'east')):
+        assert digest() == first + 'Export 1: verified (W-1)\n'
+
+
+def test_overflow_retries_only_results(root, fake, digest, monkeypatch):
+    for n in range(1, 15):
+        merged(fake, n)
+    for n in range(11):
+        ws.record(root, 'item.run', {'id': 'R', 'reason': f'finished {n}'})
+    ws.record(root, 'ask.posted', {'id': 'q', 'question': 'Ship?', 'url': 'https://example.org/q'})
+    later = ws.now() + datetime.timedelta(hours=1)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    first = digest()
+    assert first.count('Merged:') == 12 and first.endswith('14 left out\n')
+    second = digest()
+    assert second.startswith('Merged: feat: change 13 ') and second.count('Merged:') == 2
+    assert second.count('finished') == 10 and second.endswith('1 left out\n')
+    assert digest() == 'Run: finished 10 (R)\n'
+    assert digest() == ''
+
+
+def test_run_owed_and_holds(root, fake, digest, monkeypatch):
+    now = datetime.datetime(2026, 12, 24, 12, 12, tzinfo=datetime.UTC)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    items = [{'id': i, 'title': i, 'repo': 'acme/app', 'kind': 'run', 'added': ws.today(),
+              'reason': 'long history; code merged as acme/app#7, run owed'} for i in ('owed', 'blocked', 'held', 'date')]
+    items[1].update(after=['owed'])
+    items[2].update(repo='acme/paused')
+    board.andon(root, 'acme/paused', 'pause')
+    items[3].update(status='parked', reason='next month')
+    write_plan(root, items)
+    ws.record(root, 'item.open', {'id': 'owed'})
+    now += datetime.timedelta(hours=6)
+    assert digest() == 'owed: stalled: run still owed (code merged 24 Dec 12:12) owed\n'
+
+
+@pytest.mark.parametrize('case', ['clean', 'draft', 'red', 'owner'])
+def test_auto_merge_matches_unlisted_check(root, fake, case):
+    standard(root)
+    ws.set_config(root, 'allow', 'auto-merge')
+    files = ('infra/main.tf' if case == 'owner' else 'src/app.py', 'tests/test_app.py')
+    fake.prs['42'] = dict(make_pr(files=files, checks='FAILURE' if case == 'red' else 'SUCCESS',
+                                   reviews=[('owner', 'APPROVED')]), isDraft=case == 'draft', mergeableState='clean')
+    for gate in ('arch', 'quality', 'security'):
+        attest(root, gate)
+    original = {}
+    expected = evidence.gaps(root, 'acme/app', 42, None, original)
+    found, audit = evidence.check(root, 'acme/app', 42, gh.open_prs('acme/app')[0])
+    assert (found, audit) == (expected, original)
+    assert bool(audit and not found) == (case == 'clean')
+
+
+def test_owner_before_stopped_builder_and_job(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    items = [{'id': i, 'title': i, 'repo': 'acme/app', 'status': 'open', 'added': ws.today()} for i in ('build', 'job', 'wait', 'review')]
+    items[1].update(kind='run', job='job.json')
+    (root / 'job.json').write_text('{"status":"failed"}', encoding='utf-8')
+    items[2].update(status='parked', reason='owner: confirm')
+    write_plan(root, items)
+    for i, role in [('build', 'builder'), ('review', 'reviewer')]:
+        ws.record(root, 'seat.started', {'item': i, 'role': role})
+        ws.record(root, 'seat.stopped', {'item': i, 'role': role})
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=6))
+    lines = digest().splitlines()
+    assert len(lines) == 3 and lines[0].startswith('wait: waiting on owner: confirm')
+    assert any('build: stale: no pull request yet (builder stopped' in line for line in lines)
+    assert any('job: stale: run unfinished' in line for line in lines)
+
+
+def test_cut_at_word_keeps_link(root, fake, digest):
+    merged(fake, 1)
+    fake.prs['1']['title'] = 'clear ' * 19 + 'description'
+    assert digest() == 'Merged: ' + 'clear ' * 18 + 'clear... https://github.com/acme/app/pull/1\n'
+    merged(fake, 2)
+    fake.prs['2']['title'] = 'x' * 160
+    assert digest() == 'Merged: ' + 'x' * 120 + '... https://github.com/acme/app/pull/2\n'
+
+
+def test_andon_holds_session(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    write_plan(root, [{'id': 'S', 'title': 'task', 'repo': 'acme/app', 'host': 'session', 'session': 'worker', 'added': stamp.isoformat()}])
+    board.andon(root, 'acme/app', 'hold')
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=6))
+    assert digest() == ''
+
+
+def test_andon_holds_pr(root, fake, digest, monkeypatch):
+    standard(root)
+    fake.prs['42'] = make_pr()
+    board.andon(root, 'acme/app', 'hold')
+    later = ws.now() + datetime.timedelta(hours=6)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert digest() == ''
+
+
+def test_old_run_started_work(root, fake, digest, monkeypatch):
+    standard(root)
+    main(['plan', 'run', 'I-1', '--reason', 'first attempt'])
+    later = ws.now() + datetime.timedelta(days=2)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert 'stale: run unfinished (run recorded' in digest()

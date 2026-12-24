@@ -92,6 +92,7 @@ role's lines of `.wuwei/standards.md`.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - `wuwei digest [--since <time>]` prints new merges, run results, stale work and owner questions.
+  Only work started by a PR, builder, job or run, including merged code awaiting its run, can go stale in the digest, and queued, dependent, unapproved, paused or parked work stays out of that group.
   After four hours without an event, an approved, gap-free open PR shows `stalled: approved, no gaps, not merged`.
   Drafts and waits for owner review or merge stay out of that count.
 - Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
