@@ -4449,10 +4449,19 @@ def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
         assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)
 
 
-@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item', 'wuwei plan view',
-                                     'wuwei watch --shepherd', 'env X=yes wuwei doctor'])
-def test_unavailable_opencode_admission(root, command):
-    assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei hook Stop', 'env X=yes wuwei doctor', 'pwd', 'wuwei plan view; pwd',
+                                     'wuwei plan view&&pwd', 'wuwei plan view|cat', 'wuwei plan view>file', 'wuwei plan view\npwd',
+                                     'wuwei plan "$(pwd)"', 'wuwei plan *', '/other/wuwei doctor', 'command wuwei doctor'])
+def test_stamp_only_direct(root, command):
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
+
+
+def test_stamp_foreground_installed(root):
+    import shlex
+    data = {'command': shlex.join([str(ws.PLUGIN / 'bin/wuwei'), 'doctor'])}
+    assert hook.handle(root, 'OpenCode', oc(root, data=data))['token']
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data=dict(data, background=True)))
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data=data, parentID='parent'))
 
 
 @pytest.mark.parametrize('tool,fields', [

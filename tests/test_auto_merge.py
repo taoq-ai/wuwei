@@ -386,3 +386,10 @@ def test_private_shepherd_only_merges_held_pr(root, merges):
     with ws.calling(('claude', 'a')):
         shepherd()
         assert len(merges) == 1
+
+
+def test_stamp_shepherd(merges, stamp, capsys):
+    args = ['watch', '--shepherd']
+    assert cli.main(args) == 2 and not merges and capsys.readouterr().err.count('doors are OFF') == 1
+    stamp(*args)
+    assert cli.main(args) == 0 and merges

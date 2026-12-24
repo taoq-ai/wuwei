@@ -868,3 +868,29 @@ def test_peer_words_stay_out_of_updates(root, watch, capsys, fake):
         assert cli.main(['idle']) == 1
         text = capsys.readouterr().out
         assert 'work in progress' in text and 'PRIVATE' not in text and 'secret' not in text
+
+
+def test_stamp_queued_writes(root, stamp, monkeypatch, capsys):
+    ws.set_config(root, 'allow', 'owner-on-github')
+    monkeypatch.setenv('WUWEI_OWNER', 'owner')
+    ws.record(root, 'ask.posted', {'id': 'q', 'url': 'issue'})
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    writes = []
+    def first():
+        nonlocal now
+        writes.append(1)
+        now += datetime.timedelta(seconds=6)
+    monkeypatch.setattr(cli, '_answered', lambda *a: [first, lambda: writes.append(2)])
+    monkeypatch.setattr(cli, '_login', lambda: 'bot')
+    args = ['watch', '--wait', '--max', '10s']
+    stamp(*args)
+    assert cli.main(args) == 0 and writes == [1]
+    out, err = capsys.readouterr()
+    assert out and err.count('doors are OFF') == 1
+
+
+def test_stamp_extend(root, stamp):
+    args = ['watch', '--extend', '1h', '--source', 'chat']
+    stamp(*args)
+    assert cli.main(args) == 2 and not ws.rows(root, 'day.extended')

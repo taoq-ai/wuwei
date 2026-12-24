@@ -399,3 +399,60 @@ def test_silent_parked_question_recovers(root, parked, monkeypatch, capsys, mode
         assert cli.main(['watch', *mode]) == 0 and plan.find(root, 'A')['status'] == 'open'
         assert 'unheld' in capsys.readouterr().out
         assert cli.main(['watch']) == 0 and 'unheld' not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('cls', guards.OWNER_CLASSES)
+def test_stamp_decisions(root, parked, stamp, monkeypatch, cls):
+    from test_hook import oc
+    q = cls + ' proceed?'
+    for kind in ('before', 'after'):
+        event = oc(root, 'question', {'questions': [q]}, kind=kind)
+        if kind == 'after':
+            event.update(status='completed', result={'metadata': {'answers': ['Approve']}})
+        assert 'wuwei ask' in hook.handle(root, 'OpenCode', event)['text']
+    assert not ws.rows(root, 'prompt')
+    def send(args, timeout=30):
+        if args[:2] == ['api', 'repos/acme/app/issues/42/comments'] and '-f' in args:
+            parked.issue_comments['42'] = [comment(100, 'owner', args[-1], ASKED)]
+            return parked.issue_comments['42'][0]
+        return parked(args, timeout)
+    monkeypatch.setattr(gh, 'run', send)
+    args = ['ask', 'A', q, '--option', 'Approve', '--recommend', 'Approve']
+    stamp(*args)
+    assert cli.main(args) == 0
+    d = ws.rows(root, 'ask.posted')[0]['data']
+    assert q in parked.issue_comments['42'][0]['body']
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve ' + d['id'], updated=EDITED))
+    stamp('watch')
+    assert cli.main(['watch']) == 0 and not ws.rows(root, 'prompt')
+    if cls in ('one-way:', 'trust:', 'owner review:'):
+        parked.prs['42']['reviews'] = [dict(author={'login': 'the-owner'}, state='APPROVED', commit=HEAD, at=LATER, url='review')]
+    else:
+        parked.issue_comments['42'].append(comment(102, 'the-owner', 'Approve ' + d['id']))
+    for _ in range(2):
+        stamp('watch')
+        assert cli.main(['watch']) == 0
+    row, = ws.rows(root, 'prompt')
+    assert row['data']['author'] == 'the-owner' and row['data']['answers'] == {q: 'Approve'}
+
+
+@pytest.mark.parametrize('writer', ['THE-OWNER', ''])
+def test_stamp_writer(root, parked, stamp, monkeypatch, writer, capsys):
+    monkeypatch.setattr(cli, '_login', lambda: writer)
+    args = ['ask', 'A', 'scope: proceed?', '--option', 'Yes', '--recommend', 'Yes']
+    stamp(*args)
+    assert cli.main(args) == 2 and 'GitHub App' in capsys.readouterr().err and not ws.rows(root, 'ask.posted')
+    ask(root, parked, 'scope: proceed?')
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
+    stamp('watch')
+    assert cli.main(['watch']) == 0 and not ws.rows(root, 'prompt')
+
+
+@pytest.mark.parametrize('args', [[], ['--record', 'done'], ['--due'], ['--wait', '--max', '1s']])
+def test_stamp_watch(root, parked, stamp, capsys, args):
+    ask(root, parked, 'scope: proceed?')
+    parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
+    assert cli.main(['watch', *args]) == 0 and not ws.rows(root, 'prompt')
+    assert capsys.readouterr().err.count('doors are OFF') == 1
+    stamp('watch', *args)
+    assert cli.main(['watch', *args]) == 0 and ws.rows(root, 'prompt')

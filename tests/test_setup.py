@@ -753,3 +753,61 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
         with pytest.raises(ValueError, match='wuwei.js'):
             setup.init(root, opencode=True)
         assert not (root / js.name).exists()
+
+
+@pytest.mark.parametrize('age', [-1, 0, 5, 6])
+def test_stamp_age(root, stamp, monkeypatch, capsys, age):
+    import datetime
+    from wuwei import __main__ as cli
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    token = stamp('doctor')
+    now += datetime.timedelta(seconds=age)
+    cli.main(['doctor'])
+    out, err = capsys.readouterr()
+    assert ('OpenCode doors checked for this call' in out) == (0 <= age <= 5)
+    assert err.count('doors are OFF') == int(age not in (0, 5))
+    assert token not in out + err and 'WUWEI_CALL' not in os.environ
+
+
+@pytest.mark.parametrize('reverse', [True, False])
+def test_stamp_overlap(root, stamp, capsys, monkeypatch, reverse):
+    from wuwei import __main__ as cli
+    calls = [(stamp(*a, call=a[0]), a) for a in (['plan', '--json'], ['doctor'])]
+    monkeypatch.delenv('WUWEI_CALL')
+    assert cli.main(['plan', '--json']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == [] and err.count('doors are OFF') == 1
+    for token, args in calls[::(-1 if reverse else 1)]:
+        for replay in (False, True):
+            monkeypatch.setenv('WUWEI_CALL', token)
+            cli.main(args)
+            assert capsys.readouterr().err.count('doors are OFF') == int(replay)
+
+
+@pytest.mark.parametrize('bad', ['args', 'session', 'empty', 'token', 'format', 'record', 'call', 'link', 'after', 'different-call'])
+def test_stamp_binding(root, stamp, monkeypatch, capsys, bad):
+    from test_hook import oc
+    from wuwei import __main__ as cli, hook
+    token = stamp('plan', '--json')
+    path, = (root / ws.DIR / 'cache').glob('hook-seen-*.json')
+    if bad in ('session', 'empty'):
+        monkeypatch.setenv('OPENCODE_SESSION_ID', 'other' if bad == 'session' else '')
+    if bad in ('token', 'format'):
+        monkeypatch.setenv('WUWEI_CALL', 'a' * 32 if bad == 'token' else '../bad')
+    if bad in ('record', 'call'):
+        path.write_text('[]' if bad == 'record' else path.read_text(encoding='utf-8').replace('"call"', '"?"'), encoding='utf-8')
+    if bad == 'link':
+        path.rename(root / 'other')
+        path.symlink_to(root / 'other')
+    if bad in ('after', 'different-call'):
+        hook.handle(root, 'OpenCode', oc(root, kind='after', token=token, id='call' if bad == 'after' else 'other', data={'command': 'wuwei plan --json'}))
+    assert cli.main(['plan', 'show', '--json'] if bad == 'args' else ['plan', '--json']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == [] and err.count('doors are OFF') == int(bad != 'different-call')
+
+
+def test_stamp_init(root, stamp, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.setattr(setup, 'init', lambda *a, **k: pytest.fail('import'))
+    assert cli.main(['init']) == 2 and capsys.readouterr().err.count('doors are OFF') == 1
