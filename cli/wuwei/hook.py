@@ -164,32 +164,95 @@ def native_text(row):
 def _settings(rows, final, *fallbacks):
     turn = next((r['payload'] for r in reversed(rows) if r['type'] == 'turn_context' and r['ordinal'] < final['ordinal']), {})
     return {f'recorded_{k}': next((v for data in (turn, *fallbacks) if isinstance(v := data.get(k), str) and v.strip()), 'unmeasured') for k in ('model', 'effort')}
-def _native_report(payload, supplied):
-    with contextlib.suppress(OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-        if any(not Path(payload[k]).resolve().is_relative_to(ws.SESSIONS.resolve()) for k in ('transcript_path', 'agent_transcript_path')):
-            return None
-        before, launches = native_rows(transcript_rows(payload.get('transcript_path'), ''))
-        meta, own = native_rows(transcript_rows(payload.get('agent_transcript_path'), ''))
-        role = str(payload.get('agent_type', '')).rsplit(':', 1)[-1]
-        if payload.get('hook_event_name') != 'SubagentStop' or before['id'] != payload.get('session_id') or meta['parent_thread_id'] != before['id'] or (
-                'subagent_history_start_ordinal' not in meta or meta['id'] == before['id'] or role not in agents.TABLE or meta['agent_role'] != role or payload.get('agent_id') not in (meta['id'], meta['agent_path']) or meta.get('thread_source') != 'subagent'
-                or not re.fullmatch(r'/root(?:/[a-z0-9_]+)+', meta['agent_path'])):
-            return None
-        calls = [r for r in launches if r['type'] == 'response_item' and r['payload'].get('type') == 'function_call'
-                 and r['payload'].get('namespace') == 'collaboration' and r['payload'].get('name') == 'spawn_agent'
-                 and str(json.loads(r['payload']['arguments']).get('agent_type')).rsplit(':', 1)[-1] == role]
-        paired = [(c, r) for c in calls for r in launches if r['type'] == 'response_item' and r['ordinal'] > c['ordinal']
-                  and r['payload'].get('type') == 'function_call_output' and r['payload'].get('call_id') == c['payload']['call_id']
-                  and json.loads(r['payload']['output']).get('task_name') == meta['agent_path']
-                  and meta['agent_path'] == before.get('agent_path', '/root') + '/' + json.loads(c['payload']['arguments'])['task_name']]
-        if len(paired) != 1:
-            return None
+def task_item(root, task):
+    prefix, _, suffix = str(task).partition('__')
+    matches = [i['id'] for i in plan.items(root, strict=True) if re.sub('[^a-z0-9]', '_', i['id'].lower()) == suffix]
+    return matches[0] if re.fullmatch('[a-z0-9_]+', prefix) and suffix and len(matches) == 1 else None
+def _native_report(payload, supplied, root=None):
+    try:
+        records = []
+        for key in ('transcript_path', 'agent_transcript_path'):
+            why = f'{key} missing, unreadable or damaged'
+            path = Path(payload[key]).resolve(strict=True)
+            ws.require(path.is_relative_to(ws.SESSIONS.resolve()) and path.is_file())
+            with path.open('rb') as stream:
+                raw = stream.read((64 << 20) + 1)
+            if len(raw) > 64 << 20:
+                why = f'{key} exceeds 64 MiB'
+                raise ValueError
+            records.append(native_rows([json.loads(line.decode('utf-8')) for line in raw.splitlines()]))
+        (before, launches), (meta, own) = records
+        role = str(payload.get('agent_type', '')).removeprefix('wuwei:')
+        why = 'native parent mismatch'
+        ws.require(before['id'] == payload['session_id'] == meta['parent_thread_id'] != meta['id'])
+        ws.require(not before.get('forked_from_id') or 'subagent_history_start_ordinal' in before)
+        why = 'native role mismatch'
+        ws.require(role in agents.TABLE and meta['agent_role'] == role)
+        why = 'native child identity or fork boundary mismatch'
+        task = meta.get('agent_path')
+        agent = task or meta['id']
+        ws.require(payload['hook_event_name'] == 'SubagentStop' and meta['thread_source'] == 'subagent' and payload['agent_id'] == meta['id'])
+        parent = before.get('agent_path', '/root')
+        if task:
+            ws.require(re.fullmatch(r'/root(?:/[a-z0-9_]+)+', task) and task.rpartition('/')[0] == parent)
+        why = 'native spawn call or result missing or ambiguous'
+        calls, outputs, pairs = {}, set(), []
+        for row in launches:
+            part = row['payload']
+            if row['type'] != 'response_item' or not (cid := part.get('call_id')):
+                continue
+            if part.get('type') == 'function_call' and part.get('name') == 'spawn_agent':
+                ws.require(guards.nonblank(cid) and cid not in calls)
+                calls[cid] = part
+            if part.get('type') == 'function_call_output' and cid in calls:
+                ws.require(cid not in outputs)
+                outputs.add(cid)
+                if json.loads(part['output']).get('task_name' if task else 'agent_id') == agent:
+                    pairs.append(calls[cid])
+        call, = pairs
+        args = json.loads(call['arguments'])
+        ws.require(call.get('namespace') in (('collaboration',) if task else (None, 'multi_agent_v1')) and args.get('task_name') == (task.rpartition('/')[2] if task else None))
+        ws.require('subagent_history_start_ordinal' in meta or (args.get('fork_turns') == 'none' if task else args.get('fork_context', False) is False))
+        why = 'native launch role mismatch'
+        ws.require(args['agent_type'].removeprefix('wuwei:') == role)
+        why = 'native latest final report or completion mismatch'
         final = [r for r in own if r['type'] == 'response_item' and r['payload'].get('type') == 'message'
                  and r['payload'].get('role') == 'assistant' and r['payload'].get('phase') == 'final_answer'][-1]
         found = native_text(final)
         done = [r for r in own if r['payload'].get('type') == 'task_complete' and r['ordinal'] > final['ordinal']]
-        if found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done):
-            return found, meta['agent_path'], _settings(own, final)
+        ws.require(found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done))
+        if role.startswith('sentinel-'):
+            why = 'native gate launch missing or ambiguous'
+            key = seat_identity(agent, ws.canary(root))
+            seat, = [r['data'] for r in ws.rows(root, 'seat.started') if r['data'].get('agent') == key and r['data'].get('role') == role and ws.owns(root, r)]
+            payload['_native_agent'] = key
+            brief = args['message']
+            encrypted = task and brief.startswith('gAAAA')
+            why = 'native launch item mismatch'
+            item = task_item(root, args['task_name']) if encrypted else brief_item(brief)
+            ws.require(item and item == seat['item'])
+            why = 'native brief token mismatch' if encrypted else 'native child brief mismatch'
+            delivered = next(r for r in own if r['ordinal'] < final['ordinal'] and r['type'] == 'response_item' and
+                             (r['payload'].get('type') == 'agent_message' if task else r['payload'].get('type') == 'message' and r['payload'].get('role') == 'user' and brief_item(native_text(r))))
+            if task:
+                ws.require(delivered['payload']['author'] == parent and delivered['payload']['recipient'] == task)
+            if encrypted:
+                ws.require([p['encrypted_content'] for p in delivered['payload']['content'] if p['type'] == 'encrypted_content'] == [brief])
+            else:
+                text = native_text(delivered)
+                ws.require((text.split('Payload:\n', 1)[-1] if task else text) == brief and re.findall(r'^Role: (.*)$', brief, re.M) == [role])
+            why = 'native report item mismatch'
+            if encrypted or re.search(r'^Item:', found, re.M):
+                ws.require(brief_item(found, False) == item)
+            why = 'native report or brief head mismatch'
+            head, = re.findall(r'^Head: *(.*)$', found if encrypted else brief, re.M)
+            ws.require(re.fullmatch('[a-f0-9]{40}', head) and all(h == head for h in re.findall(r'^Head: *(.*)$', found, re.M)))
+            why = 'native report role mismatch'
+            ws.require(all(r == role for r in re.findall(r'^Role: *(.*)$', found, re.M)))
+            payload['_native_gate'] = item, head
+        return found, agent, _settings(own, final)
+    except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration):
+        payload['_native_reason'] = why
 def seat_identity(value, canary=''):
     return 'sha256-' + hashlib.sha256(value.encode()).hexdigest() if guards.SECRETS.search(value) or canary and canary in value else value
 def _report(root, payload, text):  # read the launched seat's last report (#962), retrying while the harness writes it
@@ -199,11 +262,11 @@ def _report(root, payload, text):  # read the launched seat's last report (#962)
     canary = ws.canary(root)
     if path.is_relative_to(ws.SESSIONS):
         for _ in range(9):
-            if found := _native_report(payload, text):
+            if found := _native_report(payload, text, root):
                 payload.update(agent_id=seat_identity(found[1], canary), **{k: guards.mask(v, canary) for k, v in found[2].items()})
                 return found[0]
             time.sleep(0.25)
-        why = 'native parent, role, identity or latest final report did not match the stop'
+        why, agent = payload['_native_reason'], payload.get('_native_agent', agent)
     else:
         why = f'the session transcript shows no {role} launch for agent {agent}'
         projects = ws.PROJECTS.glob(f'*/{session}.jsonl') if isinstance(session, str) and re.fullmatch(r'[\w-]+', session, re.A) else ()
@@ -241,7 +304,7 @@ def _kept_report(path, folder):
     except (OSError, UnicodeError):
         return None
 def subagent_stop(root, payload):
-    payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort')}
+    payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort', '_native_gate', '_native_agent')}
     role, text = str(payload.get('agent_type', '')).rsplit(':', 1)[-1], payload.get('last_assistant_message')
     if (report := _report(root, payload, text if isinstance(text, str) else '')) is None:
         return None
@@ -335,6 +398,12 @@ def _finish(root, payload, role, item, source, rel, body, retry, publish=None, s
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
                 + f'\nWrite the corrected verdict to {retry()} in this shape:\n' + verdict.format_guide())
+    if proof := payload.get('_native_gate'):
+        if proof != (parsed['item'], parsed['head']) or parsed['gate'] != role.removeprefix('sentinel-'):
+            field = 'item' if proof[0] != parsed['item'] else 'head' if proof[1] != parsed['head'] else 'gate'
+            reason = f'native verdict {field} differs from launch or report'
+            ws.record(root, 'seat.unconfirmed', dict(role=role, agent=payload['agent_id'], session=payload['session_id'], reason=reason))
+            return reason
     if item and parsed['item'] != item:
         return 'the verdict item differs from the gate launch'
     probes = re.search(r'^## Probes[ \t]*\r?$(.*?)(?=^##? |\Z)', content, re.M | re.S)
@@ -371,6 +440,8 @@ def launch_problem(root, payload, data):
     role, item = seat_role(data), asked(data)[0]
     if role == 'builder' or role.startswith('sentinel-'):
         if not item or not (planned := plan.find(root, item, strict=True)):
+            if payload.get('_sealed'):
+                return guards.deny('Use task_name check__i_1 for Item: I-1 (unique prefix, __, lowercase ID with punctuation as underscores, unambiguous in plan).')
             return guards.deny(f'Unknown {role} item. Use one plain Item: <id> line naming an existing plan item.')
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
@@ -382,7 +453,7 @@ def launch_problem(root, payload, data):
             return guards.deny(problem)
         if ws.session_key():
             ws.cache_put(root, launch_key(payload, item), True)
-    if role.startswith('sentinel-') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
+    if role.startswith('sentinel-') and not payload.get('_sealed') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
 def launch_key(payload, item):  # A partial plan at PostToolUse cannot invalidate an admitted builder.
     return 'launch-' + hashlib.sha256(json.dumps([ws.caller(), payload.get('tool_use_id'), item]).encode()).hexdigest()
@@ -786,7 +857,7 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
             'SessionStart': session_start}
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
-def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to guard inputs.
+def codex(payload, event='PostToolUse', root=None):  # Map edits, launches and questions to guard inputs.
     tool, data = payload.get('tool_name'), payload.get('tool_input') or {}
     if tool == 'apply_patch':
         paths = [(m[1] or m[2]).strip() for m in PATCHED.finditer(str(data.get('command', '')))]
@@ -796,9 +867,17 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
         spawned = response.get('agent_id', response.get('task_name')) if isinstance(response, dict) else None
         ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
+        prompt = data.get('message') or ''
+        if tool == 'collaborationspawn_agent' and str(prompt).startswith('gAAAA') and (role == 'builder' or role.startswith('sentinel-')):
+            key = launch_key(payload, ['task', role, data.get('task_name')])
+            item = (ws.cache_get(root, key, 6 * 3600) if event == 'PostToolUse' else None) or task_item(root, data.get('task_name'))
+            if event == 'PreToolUse' and item and payload.get('tool_use_id'):
+                ws.cache_put(root, key, item)
+            payload = {**payload, '_sealed': True}
+            prompt = f'Item: {item}' if item else ''
         return {**payload, 'tool_name': 'Agent' if role in agents.TABLE else 'codex_spawn_unconfirmed',
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
-                'description': data.get('task_name') or '', 'prompt': data.get('message') or '', 'effort': data.get('reasoning_effort')}}
+                'description': data.get('task_name') or '', 'prompt': prompt, 'effort': data.get('reasoning_effort')}}
     if tool == 'request_user_input':
         given = data.get('questions') if isinstance(data, dict) else None
         questions = [q for q in given if isinstance(q, dict) and isinstance(q.get('question'), str)] if isinstance(given, list) else []
@@ -924,7 +1003,7 @@ def _handle(root, event, payload):
     except Exception as exc:
         _failed(root, event, exc)
     try:  # at PostToolUse the answers are recorded after it kept its own
-        out = handler(root, codex(payload, event))
+        out = handler(root, codex(payload, event, root))
         said += _confirm(root, False) if planner and event == 'PostToolUse' else []
     except Exception as exc:  # a door that cannot judge stays shut
         message = _failed(root, event, exc)

@@ -167,7 +167,21 @@ Malformed or missing identities produce `hook.error` and no running seat. The ad
 object results and JSON object strings, preserving legacy `agent_id` and native `task_name`.
 Native task paths keep the harness value; stops match them within their session.
 
-The requested message, model and reasoning effort survive normalization. `asked` and `effort`
+For builders and gates, check which version the planner uses.
+
+* With v2, name the task with a fresh prefix, two underscores and the plan ID in
+  lowercase with each punctuation mark replaced by an underscore. For `APP-27`,
+  use `build__app_27`, `quality__app_27` and `retry2__app_27`. If two plan IDs
+  give the same ending, WUWEI refuses the encrypted launch. Keep the item, role,
+  head and quoted acceptance lines in the brief. Ask the gate to repeat
+  `Item: APP-27` and `Head: <full lowercase commit SHA>` on separate lines in its
+  final report before `Verdict file: <path>`. WUWEI can check the acceptance
+  quotes in the verdict's Probes section only after the encrypted launch.
+* With v1, put a plain `Item: APP-27` line in the message. For a gate include
+  `Role: sentinel-quality` (or its actual role), `Head: <full lowercase commit SHA>`
+  and the acceptance quotes. The gate ends with its verdict file line.
+
+Model and reasoning effort survive normalization. `asked` and `effort`
 record the request; a brief's `Model:` line can name it when the schema has no override fields.
 `model` records only a supplied provider-resolved child model, else `unmeasured`. The report shows
 those settings separately from the launching parent's turn metadata and the requested fork policy.
@@ -190,9 +204,10 @@ WUWEI policy, with delivery outcomes still unmeasured.
 
 A gate counts only when WUWEI attests its verdict. Claude Agent seats use hand-back or SubagentStop.
 Native Codex gates count only with protected parent/child proof from the account's default
-`.codex/sessions` root. The first child metadata, its fork boundary, the parent's matching
-`collaboration.spawn_agent` call and result, requested role, native UUID and canonical task path
-must agree. Only the child's last own assistant `final_answer` report counts. The real
+`.codex/sessions` root. WUWEI checks the child's first metadata, parent, role and
+UUID against the stop and pairs the parent's spawn call and result by call ID.
+V1 returns the child ID. V2 returns its canonical task path. WUWEI excludes inherited
+history and compares the delivered brief or encrypted token to the launch. Only the child's last own assistant `final_answer` report counts. The real
 SubagentStop supplies completion; any later available `task_complete` must agree. A missing or
 mismatched record stays `seat.unconfirmed`.
 

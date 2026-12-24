@@ -23,14 +23,10 @@ def test_native_task_identity_redacts_known_secret_shapes(root, native, shape):
     parent[2]['payload']['output'] = json.dumps({'task_name':task})
     path = root/'.wuwei/verdicts/I-1/security.md'
     path.parent.mkdir(parents=True)
-    path.write_text(verdict_text(gate='security'))
+    path.write_text(verdict_text(gate='security'), encoding='utf-8')
     report(native, 'Verdict file: .wuwei/verdicts/I-1/security.md', 'sentinel-security')
-    args = json.loads(parent[1]['payload']['arguments'])
-    args['task_name'] = secret
-    parent[1]['payload']['arguments'] = json.dumps(args)
-    save()
     # A synthetic function call in the archived tree, with only fixture roots.
-    hook.subagent_stop(root, payload)
+    hook.handle(root, 'SubagentStop', payload)
     rows = [*ws.rows(root,'seat.stopped'), *ws.rows(root,'attest')]
     assert {r['kind'] for r in rows} == {'seat.stopped','attest'}
     leaked = [r['kind'] for r in rows if secret in r['data']['agent']]
