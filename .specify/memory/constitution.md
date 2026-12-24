@@ -1,3 +1,5 @@
+<!-- Sync Impact Report: 3.7.1 to 3.8.0. Principle IV clarified in design and site concepts.
+     No charter, template, setting, door or gate changes. -->
 # WUWEI Constitution
 
 What to build: `docs/design.md`. This file governs how it is built. Where they conflict, the design
@@ -25,8 +27,25 @@ hook that fails before it can judge refuses every PreToolUse call, since only ex
 
 ### IV. The owner decides only what matters
 
-Only the decision classes in design section 8 reach the owner. A mechanical failure is never an
-owner question. An instruction the owner gave is the approval.
+At every level, only the owner makes the [decisions reserved to them](../../charters/_common.md#decisions)
+([design section 5](../../docs/design.md#5-decisions)). Their instruction counts as approval.
+Fix mechanical failures without asking.
+
+These are targets by kind of work. They grant no new permissions.
+
+- **Review and merge decisions, fully automated.** A reviewer decides whether a change goes in,
+  subject to the [evidence contract](../../docs/design.md#6-the-evidence-contract) and
+  [doors](../../docs/design.md#7-the-doors). Until a
+  reviewer passes the comparison below and the owner opts in, the owner still decides.
+  The shepherd can carry out an authorized merge.
+- **Maintenance and optimization, partly automated.** Agents fix and optimize code within
+  approved scope and show the owner the change and its evidence.
+- **New features and ideas, owner-led.** Agents may propose them. Wait for the owner to choose
+  the scope before building.
+
+Before a level rises, the agent must pass a measured comparison with the owner's decisions
+on the same cases in that workspace. Only the owner can then raise it by changing their
+settings. Lower it for that kind of work at the first escaped defect.
 
 ### V. Test first (non-negotiable)
 
@@ -71,4 +90,4 @@ never a parallel allow list.
 Amendments are commits to this file with a dated line in the commit message. The design is
 amended by its owner.
 
-**Version**: 3.7.1 | **Ratified**: 2026-10-15 | **Last amended**: 2026-12-23 (runtime cap raised from 5,200 to 5,600)
+**Version**: 3.8.0 | **Ratified**: 2026-10-15 | **Last amended**: 2026-12-23 (autonomy by kind of work)

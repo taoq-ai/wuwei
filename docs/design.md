@@ -24,8 +24,8 @@ the work was done, only whether its evidence exists.
    what they cannot: plan changes, attestations, rulings, exceptions, refusals, andon, checkpoints.
 3. An auditor with narrow police powers: a closed list of doors; everything else passes and is
    recorded.
-4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
-   reviews, exceptions. A process step never reaches the owner.
+4. [Principle IV](../.specify/memory/constitution.md#iv-the-owner-decides-only-what-matters)
+   sets the limits of autonomy by kind of work. A process step never reaches the owner.
 5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first
    exception is `wuwei ask`, available in Codex or with `allow = ["owner-on-github"]`. It posts an
    owner question as a GitHub comment (creating one pinned workspace issue when needed) and parks
@@ -495,7 +495,7 @@ skills and memory lines for a repository (landed through a PR there), and rules 
 that caught nothing in 30 days; a new rule is a note for its first five days). Charters shrink the
 same way: a line nothing cited in 30 days, or one that names one repository's files, is proposed
 for deletion or for a standards line, and a test holds each generated agent under a word ceiling.
-A kind of owner question always answered with the recommendation becomes a rule.
+When the owner always accepts a recommendation, the steward may propose a rule under [principle IV](../.specify/memory/constitution.md#iv-the-owner-decides-only-what-matters).
 
 ## 10. Records, report, DORA
 
