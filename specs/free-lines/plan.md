@@ -1,3 +1,22 @@
+# Free runtime lines
+
+Baseline e17432d has 5,594 lines and a longest line of 334 characters.
+The target is 5,244. The estimates below fall well short of 350.
+Keep each reduction only if the original suite passes and the reason for each check remains clear.
+
+1. Share duplicate JSON key rejection and the existing result validator across readers. Estimate 15 lines.
+   Keep the error arguments and numeric policies of each decoder. Check offline review, API and result tests.
+2. Use standard exception suppression for handlers that already do nothing. Estimate 16 lines.
+   Preserve exception classes and try boundaries. Check the suite, routes and malformed payloads.
+3. Reuse validation for transcript and command inputs. Estimate 30 lines.
+   Keep comparisons in order, short circuiting and messages intact. Compare recorded and altered payloads and CLI tests.
+4. Look for repeated ledger selection and report construction. Estimate 15 lines.
+   Keep read timing, ordering and missing-field behavior. Check the board and ledger tests and compare rows and output.
+
+Do not combine shell scans with different stopping rules or substitute one host's proof for another.
+Compare full guard responses on seeded commands and recorded routes. Measure hook latency on both trees,
+including long repeated inputs and a 20,000-row ledger. Count runtime files again after refreshing the plugin.
+
 # Implementation Plan: the manifest signing code moves out of the runtime into the release script
 
 **Branch**: `claude/free-lines` | **Spec**: `specs/free-lines/spec.md`
