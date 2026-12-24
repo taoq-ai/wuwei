@@ -16,6 +16,13 @@ cannot prove a merge. The run command writes `item.open` with `work` on a run
 item. Include its final `item.done` and explicit `item.run` events. Keep links
 provided in the evidence. A local run has no implicit public URL.
 
+A new job registration carries `job: true` on its ledger row. It starts work
+without reporting a result. Older registrations lack that flag and can appear.
+For each item show the newest unseen result in ledger order. Record every
+result hash for that item only when its line fits. A merge can have independent
+run evidence, so keep the result even if the same item merged. The ledger has
+no field distinguishing a merge-only note from verification after the merge.
+
 ## Delivery
 
 Start 24 hours back. Use an inclusive UTC second sampled before reading.
@@ -37,7 +44,9 @@ latest mark still appears once. Earlier history needs `--since` with an ISO
 time (UTC by default). This previews results and current waits without moving
 the mark. Mask before escaping and cutting. Show up to 12 entries of at most
 300 characters each. Show merges first, then run results, owner questions and
-owner waits, then stalled work. Only visible results enter the delivery record.
+owner waits, then stalled work. Reserve up to four of the twelve places for
+new owner questions and waits, one per entry. Return unused places to results.
+Only visible groups of results enter the delivery record.
 Keep the merge cursor back when results overflow so an omitted merge remains
 in reach. A later pass skips delivered results and drains the rest.
 

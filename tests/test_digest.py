@@ -107,8 +107,8 @@ def test_wait_stale_and_safe(root, fake, digest, monkeypatch):
     out = digest()
     assert 'choose' in out and 'hidden' not in out and '\033' not in out and len(out.splitlines()) == 1
     assert digest() == ''
-    for _ in range(14):
-        ws.record(root, 'item.run', {'id': 'I-1', 'reason': 'hidden\n' + 'x' * 600})
+    for n in range(14):
+        ws.record(root, 'item.run', {'id': f'R-{n}', 'reason': 'hidden\n' + 'x' * 600})
     out = digest()
     assert '2 left out' in out and len(out.splitlines()) == 13 and 'hidden' not in out and len(out) < 4000
 
@@ -250,6 +250,9 @@ def test_crowded_first_message(root, fake, digest, monkeypatch):
               'approved': True, 'added': '2026-12-23'} for n in range(125)]
     for n in range(13):
         items[n].update(host='session', session=f'worker-{n}', added='2026-12-24T18:00Z' if n else '2026-12-24T12:12Z')
+    for item in items[1:9]:
+        item.update(promise='Export totals', acceptance=['Counts agree'])
+    (root / 'job.json').write_text('{"status":"completed"}', encoding='utf-8')
     items[13].update(after=['W-0'])
     items[14].update(approved=False)
     for n in range(3):
@@ -261,7 +264,13 @@ def test_crowded_first_message(root, fake, digest, monkeypatch):
             ws.record(root, 'plan.session', {})
             for item in ids:
                 ws.record(root, 'item.added', {'id': item})
-            ws.record(root, 'item.run', {'id': ids[2 if sid == 'east' else 1], 'reason': 'verified'})
+            run = 'W-1' if sid == 'east' else 'W-2'
+            for n in range(3 if sid == 'east' else 4, 9, 2):
+                assert main(['plan', 'run', f'W-{n}', '--job', 'job.json', '--reason', 'starting']) == 0
+            assert main(['plan', 'run', run, '--job', 'job.json']) == 0
+            for reason in ('incomplete', 'verified'):
+                assert main(['plan', 'run', run, '--reason', reason]) == 0
+            assert main(['plan', 'run', run, '--job', 'job.json', '--reason', 'retry']) == 0
     ws.record(root, 'ask.posted', {'id': 'q', 'question': 'Ship today?', 'url': 'https://example.org/q'})
     # Session builders hold WIP slots. The claims above belong to two planner sessions.
     assert sum('queued: 13 items' in g['text'] for r in board.compute(root) for g in r['gaps']) > 100
@@ -269,24 +278,27 @@ def test_crowded_first_message(root, fake, digest, monkeypatch):
     assert digest() == (first + 'Merged: feat: change 3 https://github.com/acme/app/pull/3\n'
                         'Export 1: verified (W-1)\nExport 2: verified (W-2)\nShip today? https://example.org/q\n'
                         'Export 0: stale: no PR from builder session worker-0 (added 24 Dec 12:12) W-0\n')
+    assert digest() == ''
     with ws.calling(('claude', 'east')):
         assert digest() == first + 'Export 1: verified (W-1)\n'
+        assert digest() == ''
 
 
 def test_overflow_retries_only_results(root, fake, digest, monkeypatch):
     for n in range(1, 15):
         merged(fake, n)
     for n in range(11):
-        ws.record(root, 'item.run', {'id': 'R', 'reason': f'finished {n}'})
+        for state in ('pending', 'finished'):
+            ws.record(root, 'item.run', {'id': f'R-{n}', 'reason': f'{state} {n}'})
     ws.record(root, 'ask.posted', {'id': 'q', 'question': 'Ship?', 'url': 'https://example.org/q'})
     later = ws.now() + datetime.timedelta(hours=1)
     monkeypatch.setattr(ws, 'now', lambda: later)
     first = digest()
-    assert first.count('Merged:') == 12 and first.endswith('14 left out\n')
+    assert first.count('Merged:') == 11 and first.endswith('Ship? https://example.org/q\n14 left out\n')
     second = digest()
-    assert second.startswith('Merged: feat: change 13 ') and second.count('Merged:') == 2
-    assert second.count('finished') == 10 and second.endswith('1 left out\n')
-    assert digest() == 'Run: finished 10 (R)\n'
+    assert second.startswith('Merged: feat: change 12 ') and second.count('Merged:') == 3
+    assert second.count('finished') == 9 and second.endswith('2 left out\n')
+    assert digest() == 'Run: finished 9 (R-9)\nRun: finished 10 (R-10)\n'
     assert digest() == ''
 
 
@@ -370,3 +382,45 @@ def test_old_run_started_work(root, fake, digest, monkeypatch):
     later = ws.now() + datetime.timedelta(days=2)
     monkeypatch.setattr(ws, 'now', lambda: later)
     assert 'stale: run unfinished (run recorded' in digest()
+
+
+def test_four_owner_slots_and_result_retry(root, fake, digest):
+    write_plan(root, [{'id': f'Q-{n}', 'title': 'Choose', 'status': 'parked', 'reason': 'owner: confirm'} for n in range(5)])
+    for n in range(13):
+        ws.record(root, 'item.run', {'id': f'R-{n}', 'reason': 'done'})
+    first = digest()
+    assert first.count('Run:') == 8 and first.count('waiting on owner') == 4 and first.endswith('6 left out\n')
+    assert digest() == ''.join(f'Run: done (R-{n})\n' for n in range(8, 13))
+    assert digest() == ''
+
+
+def test_job_start_is_work_without_result(root, fake, digest, monkeypatch):
+    write_plan(root, [{'id': 'X', 'title': 'Export', 'repo': 'acme/app', 'promise': 'Export', 'acceptance': ['Counts agree']}])
+    (root / 'job.json').write_text('{"status":"completed"}', encoding='utf-8')
+    assert main(['plan', 'run', 'X', '--job', 'job.json', '--reason', 'starting']) == 0
+    assert ws.rows(root, 'item.open')[-1]['data']['job'] is True
+    assert digest() == ''
+    later = ws.now() + datetime.timedelta(hours=6)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert 'stale: run unfinished (job registered' in digest()
+    ws.record(root, 'item.open', {'id': 'X', 'work': True, 'reason': 'old format'})
+    assert digest() == 'Export: old format (X)\n'
+
+
+def test_newest_includes_done_and_keeps_merge_evidence(root, fake, digest):
+    standard(root)
+    merged(fake, 1)
+    main(['plan', 'run', 'I-1', '--reason', 'partial'])
+    main(['plan', 'done', 'I-1', '--reason', 'all counts agree'])
+    assert digest() == 'Merged: feat: change 1 https://github.com/acme/app/pull/1\nchange: all counts agree (I-1)\n'
+    assert digest() == ''
+
+
+def test_stale_work_does_not_consume_owner_slots(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    write_plan(root, [{'id': 'S', 'title': 'task', 'repo': 'acme/app', 'host': 'session', 'session': 'worker', 'added': stamp.isoformat()}])
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=6))
+    for n in range(12):
+        merged(fake, n+1)
+    assert digest().count('Merged:') == 12
+    assert digest() == ''

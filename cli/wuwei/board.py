@@ -236,7 +236,7 @@ def flow(root, out):
     rows, goals = plan.items(root), view.goals(root)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
-    last = {key.lower(): (r.get('ts'), r.get('kind', '')) for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
+    last = {key.lower(): (r.get('ts'), 'job registered' if r.get('kind') == 'item.open' and r['data'].get('job') else r.get('kind', '')) for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
     days = {row['item']: (ws.now() - start).days for row in sorted(out, key=lambda r: str(r.get('opened')), reverse=True)
             if (start := when(row.get('opened')))}  # the first PR's age is the last written
     for row in out:
@@ -349,7 +349,7 @@ def digest(root, since=None):
         host = {'since': prev.get('at', start.astimezone(datetime.UTC).isoformat()), 'merged': [], 'waits': {}, 'held': andons(root)}
         rows = personal(root, compute(root, digest=host), book=book, mine=mine)
         seen = {h for mark in marks for h in mark['sent']}
-        sent, waits = {}, host['waits']
+        sent, runs, waits, stale = {}, {}, host['waits'], {}
         for repo, pr in host['merged']:
             ref = f'{repo}#{pr["number"]}'
             if (token := ws._digest({'ref': ref})) not in seen and (mine is None or ('unplanned', ref) in mine or names(root, pr, repo) & {str(i).lower() for i in mine}):
@@ -363,9 +363,10 @@ def digest(root, since=None):
             result = kind == 'item.run' or (kind == 'item.done' or kind == 'item.open' and d.get('work')) and info.get('kind') == 'run'
             if result or kind == 'seat.started' and d.get('role') == 'builder':
                 started.add(item)
-            if result and (mine is None or item in mine) and when(r['ts']) >= start and r['hash'] not in seen:
-                sent[r['hash']] = f'{short(info.get("title", "Run"), 80)}: {short(d.get("reason", ""), 150)} ({item})'
-        for r in sorted(rows, key=lambda r: not any(g['owner'] for g in r['gaps'])):
+            if result and not d.get('job') and (mine is None or item in mine) and when(r['ts']) >= start and r['hash'] not in seen:
+                runs.setdefault(group := f'run:{item}', []).append(r['hash'])
+                sent[group] = f'{short(info.get("title", "Run"), 80)}: {short(d.get("reason", ""), 150)} ({item})'
+        for r in rows:
             item, gaps = r['item'], r['gaps']
             first = gaps[0]['text'] if gaps else ''
             reason = next((g['text'] for g in gaps if g['owner'] and g['text'] != 'awaiting plan approval'), '')
@@ -378,10 +379,14 @@ def digest(root, since=None):
                 reason += f' ({event} {when(r["last"]):%d %b %H:%M})'
             if reason:
                 link = 'https://github.com/' + r['pr'].replace('#', '/pull/') if r['pr'] else item
-                waits[ws._digest({'alert': reason, 'ref': link})] = f'{short(r["title"], 80)}: {reason} {link}'
-        lines = list(sent.values()) + [v for k, v in waits.items() if k not in prev.get('waits', [])]
+                target = stale if reason.startswith(('stale:', 'stalled:')) else waits
+                target[ws._digest({'alert': reason, 'ref': link})] = f'{short(r["title"], 80)}: {reason} {link}'
+        cap = 12 - min(4, len(waits.keys() - prev.get('waits', [])))  # reserve only as many places as new owner waits need
+        lines = list(sent.values())
+        lines[cap:cap] = [v for k, v in (waits | stale).items() if k not in prev.get('waits', [])]
         if lines:
             note = '\n'.join(short(line) for line in lines[:12])
             print(note.encode(encoding := sys.stdout.encoding or 'utf-8', 'backslashreplace').decode(encoding) + (f'\n{len(lines)-12} left out' if len(lines) > 12 else ''), flush=True)
         if since is None:
-            ws.record(root, 'digest', {'scope': key, 'start': start.isoformat(), 'at': host['since'] if 'offline' in waits or len(sent) > 12 else now.isoformat(), 'sent': list(sent)[:12], 'waits': list(waits)})
+            delivered = [h for k in list(sent)[:cap] for h in runs.get(k, [k])]
+            ws.record(root, 'digest', {'scope': key, 'start': start.isoformat(), 'at': host['since'] if 'offline' in waits or len(sent) > cap else now.isoformat(), 'sent': delivered, 'waits': list(waits | stale)})
