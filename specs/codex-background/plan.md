@@ -41,8 +41,10 @@ to stdout if stderr is empty. A marked question supplies no handoff.
 One encoder pads each record to 50,000 bytes for the worst JSON escaping.
 A short overwrite restores the changed prefix. The board probes the lock
 only for marked jobs and trusts the state after acquiring a shared lock.
-The launcher retries an exclusive lock every tenth of a second while the
-seed remains intact. After two seconds, a shared lock excludes an active
-writer while the launcher checks the seed again and records a lock timeout.
-A changed record stops the retry. Only an exclusive lock permits launch.
+The Linux and macOS CLI runs launch on the main thread, where it can install
+a SIGALRM handler. Set a two-second alarm around the ordinary exclusive lock.
+The handler raises ValueError to interrupt the wait. The command exits nonzero
+and leaves the record alone, even for a second launch of a running job.
+Cancel the alarm as soon as the lock is held, before registration or startup.
+Only an exact match for the prepared record permits startup.
 Offline rows also show companion status.

@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from wuwei import __main__ as cli, board, hook, plan, ws
 
 pytestmark = pytest.mark.skipif(os.name == 'nt', reason='POSIX session and lock')
 LAUNCH = 'wuwei background job.json < brief.md'
+LOCK_ERROR = b'job is running or stayed locked, nothing started'
 ERROR = 'failed to initialize in-process app-server client: Read-only file system (os error 30)'
 
 
@@ -207,6 +209,7 @@ def test_unknown_marker_status(prepared, root):
 
 def test_spawn_failure(prepared, root, monkeypatch):
     def fail(*args, **kwargs):
+        assert signal.alarm(0) == 0
         raise OSError(24, 'Too many open files')
     monkeypatch.setattr(subprocess, 'Popen', fail)
     cli.launch(SimpleNamespace(path=prepared, item=None))
@@ -387,10 +390,14 @@ def test_paused_board_allows_launch(prepared, root, monkeypatch):
 
 
 def test_lock_deadline(prepared, root):
+    original = prepared.read_bytes()
+    start = time.monotonic()
     with prepared.open() as handle, ws._locked(handle, shared=True):
         result = subprocess.run(['wuwei', 'background', 'job.json'], capture_output=True, timeout=6)
-    assert result.returncode and b'locked' in result.stderr
-    assert 'locked' in board.job(root, prepared)
+    assert result.returncode and LOCK_ERROR in result.stderr
+    assert time.monotonic() - start >= 1.9
+    assert prepared.read_bytes() == original
+    assert 'launch not run' in board.job(root, prepared)
 
 
 def test_two_launches(prepared, root):
@@ -400,7 +407,7 @@ def test_two_launches(prepared, root):
     try:
         results = sorted((p.wait(timeout=6), p.stderr.read()) for p in launches)
         assert results[0][0] == 0 and results[1][0] != 0
-        assert b'already running' in results[1][1] and b'Traceback' not in results[1][1]
+        assert LOCK_ERROR in results[1][1] and b'Traceback' not in results[1][1]
         assert board.job(root, prepared) == 'job running'
     finally:
         Path('release').write_text('Done.')
@@ -417,14 +424,28 @@ def test_seed_and_results_use_one_encoder(prepared, root, monkeypatch):
         cli.launch(SimpleNamespace(path=prepared, item=None))
 
 
-def test_running_launch_skips_reader_retries(prepared, monkeypatch):
-    with prepared.open('r+b') as handle, ws._locked(handle):
-        cli.background.save(handle.fileno(), 'running', '')
+def test_second_launch_leaves_builder_running(prepared, root):
+    os.mkfifo('release')
+    run_stub(root, "print(open('release').read())")
+    try:
         original = prepared.read_bytes()
-        monkeypatch.setattr(time, 'sleep', lambda delay: pytest.fail('waited on a running builder'))
-        with pytest.raises(ValueError, match='already running'):
-            cli.launch(SimpleNamespace(path=prepared, item=None))
+        assert original == cli.background.encode('running', '')
+        start = time.monotonic()
+        result = subprocess.run(['wuwei', 'background', 'job.json'], capture_output=True, timeout=6)
+        assert result.returncode and LOCK_ERROR in result.stderr
+        assert time.monotonic() - start >= 1.9
         assert prepared.read_bytes() == original
+        assert board.job(root, prepared) == 'job running'
+    finally:
+        Path('release').write_text('/original/HANDOFF.md')
+    finished(prepared)
+    assert board.job(root, prepared) == 'job completed, handoff /original/HANDOFF.md'
+
+
+def test_launch_requires_main_thread(prepared, monkeypatch):
+    monkeypatch.setattr(subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('started from a worker thread'))
+    with ThreadPoolExecutor(1) as pool, pytest.raises(ValueError, match='main thread'):
+        pool.submit(cli.launch, SimpleNamespace(path=prepared, item=None)).result()
 
 
 def test_marked_question_does_not_claim_handoff(prepared, root):

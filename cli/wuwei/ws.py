@@ -249,20 +249,24 @@ def ledger(root):
     return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
-def _locked(handle, wait=True, shared=False, retry_seed=None):  # callers close the handle on exit, releasing the lock
-    for attempt in range(3 if (windows := os.name == 'nt') and wait else 21 if retry_seed else 1):
-        with contextlib.suppress(OSError if windows else BlockingIOError if retry_seed else ()):
-            if windows:
-                os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
-            else:
-                fcntl.flock(handle, (fcntl.LOCK_SH if shared or attempt == 20 else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))
+def _locked(handle, wait=True, shared=False):
+    if os.name != 'nt':
+        fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))  # released when the handle closes
+        yield
+        return
+    for _ in range(3 if wait else 1):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
+        os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
+        with contextlib.suppress(OSError):
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
             break
-        require(not retry_seed or os.pread(handle.fileno(), len(retry_seed), 0) == retry_seed, 'job already running or locked after launch')
-        time.sleep(.1 if retry_seed else 0)
     else:
         raise OSError(f'{handle.name} stayed locked; retry once the other WUWEI process ends')
-    yield attempt == 20  # shared probe after two seconds: only a still-prepared job can record the timeout
+    try:
+        yield
+    finally:
+        handle.flush()
+        os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 def take(root, path, to=None):
     """Remove or move path as one caller's claim, under the ledger lock: racing Windows handles can both succeed."""

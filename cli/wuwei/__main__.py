@@ -1,6 +1,6 @@
 """wuwei: the process auditor's command line. It reads and records; it never stands in for git or gh. Owner questions and unattended merges are opt-in."""
 
-import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, threading, time, uuid
+import argparse, contextlib, datetime, hashlib, json, os, re, signal, subprocess, sys, threading, time, uuid
 from concurrent import futures
 from functools import partial
 from pathlib import Path
@@ -18,17 +18,20 @@ def _ref(text):
     return repo, int(number)
 def launch(args, seed="escalation refused or launch not run"):
     ws.require(os.name != 'nt', 'background needs Linux or macOS')
-    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job, ws._locked(job, False, retry_seed=(expected := background.encode('failed', seed))) as blocked:
-        if args.item is not None:
-            plan.mark(_root(), args.item, 'open', kind='run', job=os.path.abspath(args.path))
-            return background.save(job.fileno(), 'failed', seed)
-        ws.require(job.read(len(expected) + 1) == expected, 'job already started or invalid, prepare a fresh job with --item')
-        background.save(job.fileno(), 'failed' if blocked else 'running', 'job stayed locked' if blocked else '')
-        ws.require(not blocked, 'job stayed locked')
-        try:
-            subprocess.Popen([sys.executable, '-IS', background.__file__], start_new_session=True, stdout=job, stderr=subprocess.DEVNULL)
-        except OSError as exc:
-            background.save(job.fileno(), 'failed', str(exc))
+    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job:
+        signal.signal(signal.SIGALRM, lambda *_: ws.require(False, 'job is running or stayed locked, nothing started'))
+        signal.alarm(2)
+        with ws._locked(job):
+            signal.alarm(0)
+            if args.item is not None:
+                plan.mark(_root(), args.item, 'open', kind='run', job=os.path.abspath(args.path))
+                return background.save(job.fileno(), 'failed', seed)
+            ws.require(job.read(len(expected := background.encode('failed', seed)) + 1) == expected, 'job already started or invalid, prepare a fresh job with --item')
+            background.save(job.fileno(), 'running', '')
+            try:
+                subprocess.Popen([sys.executable, '-IS', background.__file__], start_new_session=True, stdout=job, stderr=subprocess.DEVNULL)
+            except OSError as exc:
+                background.save(job.fileno(), 'failed', str(exc))
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)

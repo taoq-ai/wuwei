@@ -112,9 +112,11 @@ job says escalation was refused or the launch never ran. Leave the private
 job file alone while the job runs. The supervisor holds a lock until it
 records a result. If only the supervisor dies, the board says the worker
 stopped even though the builder may still finish. Check the worktree
-before retrying with a fresh filename. Launch waits up to about two seconds
-for a board read. A timeout reports a locked job. A second launch leaves a
-running builder alone.
+before retrying with a fresh filename. The launch waits up to two seconds
+for the job lock. If a board read ends sooner, the launch proceeds. A second
+launch while the builder still holds the lock waits two seconds, then exits
+with `job is running or stayed locked, nothing started`. A timeout leaves the
+file unchanged. The board still shows the original job or the initial failure.
 
 The board shows completion, the handoff path, a question or the last
 200 characters of the masked error. Even when GitHub is unreachable,
