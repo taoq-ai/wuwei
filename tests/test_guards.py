@@ -171,6 +171,11 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     'true é\\\\\nA+=x git push -f', 'echo \u0661\\\\\nA=$(echo 1).2 git push -f', "bash -c 'true 日\\\\\nA[0]=x git push -f'", 'case x in x) # é\\\nA+=x git push -f;; esac',
     "eval true $(echo)';' 'A+=x' git push -f", "eval true $(echo)\\; 'A[0]=x' gh pr merge 5 --admin", "ev$Q'al' true ';' 'A+=x' git push -f",
     "eval true ';' '(' 'A+=x' git push -f ')'",
+    "${Q}eval : ';' 'A+=x' git push -f", "E=ev; ${E}al : ';' 'A[0]=x' git push -f", "{ev,}al : ';' 'A+=x' git push -f", "{eval,true} ';' 'A+=x' git push -f",
+    "${E:-ev}al true ';' 'A+=x' git push -f", "command ${E}eval true ';' 'A+=x' gh pr merge 5 --admin", "{e,}val true ';' 'A+=x' git push origin main",
+    "bash -c 'eval true $*' _ ';' 'A+=x' git push -f", 'eval "true $(echo \';\' \'A+=x\' git push -f)"',
+    'bash -c \'bash -c "true $*"\' _ \';\' \'A+=x\' git push -f', 'bash -c "true $(echo \';\' \'A+=x\' git push -f)"',
+    "eval true $(echo ';') 'A+=x' git push -f",
     'eval echo \'&\' \'A="x\' \'y"\' git push origin "$(echo)" main','eval 2>$(echo /dev/null) \'A="x\' \'y"\' git push -f', "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
@@ -287,6 +292,12 @@ def test_unread_openings(root, repo, opening):
     "awk -F '|' 'seen[$2]++ == 0' f && ",
     "find . -type f -exec sed -i 's/a=(1)/a=(2)/' {} \\; && ",
     'find . -exec grep "x; git push --force" {} \\; ; ',
+    "make eval; find . -name x -exec sed -i 's/a=b/c=d/' {} \\; && ",
+    'make eval && curl -s $(cat url) -H "X-Mode: a=b c" && ',
+    'npm run eval && docker build $(cat args) --build-arg "A=b c" . && ',
+    "make eval; printf '%s|%s' 'a=(1 2)' b; ",
+    "grep -rn ';' 'x=[1]' git; ",
+    "npm run eval -- --sep ';' A=x git; ",
     "find . \\( -name '*.py' -o -name '*.js' \\) -exec sed -i 's/a=b/c=d/' {} +; ",
 ])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
@@ -330,7 +341,7 @@ def test_nested_assignments_cost_no_more_than_nested_evals(unit):
 
 def test_nested_evals_with_a_quoted_operator_are_read_once_per_level():
     quoted = plain = 'cd sub'
-    for _ in range(6):
+    for _ in range(8):
         quoted, plain = 'eval ' + shlex.quote(quoted) + ' \\;', 'eval ' + shlex.quote(plain) + ' x'
     assert_no_slower_than(lambda: guards.segments(quoted), lambda: guards.segments(plain), 3)
 

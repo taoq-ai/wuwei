@@ -287,9 +287,12 @@ def segments(command, depth=0, stdout=False):
                 out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
-        if any(re.match(r'eval$|ev?a?l?[$`{]|\{(\S*,)?eval[,}]', t) for words in lines if not DATA & {*words[:1]} for t in words):
-            out += [ASSIGNED] * any(SHAPE.search(_joined(w)) and not re.fullmatch(r'\w+=[\w./:@%,+-]*', w) for last, words in pairwise([[], *lines])
-                                    if '\v' in ''.join(words) or ''.join(last)[-1:] == ')' for w in words[:-1])  # eval may join it to the next word
+        again, op, end = UNREAD in out or any(re.match(r'eval$|ev?a?l?[$`{]|\{\S*,|\$\{[^}]*\}[eval]', t) for words in lines if not DATA & {*words[:1]} for t in words), False, ''
+        for words in (w for w in lines if not READERS & {*w[:1]}):  # behind a quoted operator a shell may read the words again: look up to the last door
+            op = '\v' in ''.join(words) or op and end in ('(', ')')
+            stop = max((i for i, a in enumerate(words) if progname(a) in {'git', 'gh', 'wuwei', 'eval', 'trap', *SHELLS} or again and a[:1] in ('$', '`')), default=0)
+            out += [ASSIGNED] * ((op or again and end == ')') and any(SHAPE.search(_joined(w)) and not re.fullmatch(r'\w+=[\w./:@%,+-]*', w) for w in words[:stop]))
+            end = ''.join(words)[-1:]
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
