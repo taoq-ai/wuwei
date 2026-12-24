@@ -313,27 +313,33 @@ def _native_report(payload, supplied, root=None, cache=None):
             why = 'native launch item mismatch'
             item = task_item(root, args['task_name']) if encrypted else brief_item(launched)
             ws.require(item and item == seat['item'])
-            def fields(text, name):
-                return [line.strip().removeprefix(name + ':').strip() for line in text.splitlines() if re.match(rf'^\s*\**{name}:', line)]
+            def field(name, report, expected=None, optional=False):
+                nonlocal why
+                label = rf'(?:\*\*{name}(?::\*\*|\*\*:)|{name}:)' if report else name + ':'
+                values = {v.strip() for v in re.findall(rf'^[ \t]*{label}(.*)$', found if report else brief, re.MULTILINE)}
+                if report:
+                    values = {re.sub(r'^(`|\*\*)(.+)\1$', r'\2', v) for v in values}
+                part = f"native {'report' if report else 'brief'} {name.lower()}"
+                why = part + (' repeated with different values' if values else ' missing')
+                value, = values or ({expected} if optional else set())
+                if name == 'Head':
+                    why = part + ' not a full sha'
+                    value = value.lower()
+                    ws.require(re.fullmatch('[a-f0-9]{40}', value))
+                why = part + (' differs' if name == 'Head' else ' mismatch')
+                ws.require(expected is None or value == expected)
+                return value
             why = 'native brief token mismatch' if encrypted else 'native child brief mismatch'
             if encrypted:
                 ws.require([p['encrypted_content'] for p in delivered['payload']['content'] if p['type'] == 'encrypted_content'] == [launched])
             else:
-                ws.require(brief == launched and fields(brief, 'Role') == [role])
-            why = 'native report item mismatch'
-            if encrypted or fields(found, 'Item'):
-                ws.require(brief_item(found, False) == item)
-            heads = [h.lower() for h in fields(found, 'Head')]
-            why = 'native report head missing'
-            ws.require(not task or heads)
-            why = 'native report head repeated' if encrypted else 'native brief head line missing or repeated'
-            head, = heads if encrypted else (h.lower() for h in fields(brief, 'Head'))
-            why = 'native report head not a full sha' if encrypted else 'native brief head not a full sha'
-            ws.require(re.fullmatch('[a-f0-9]{40}', head))
-            why = 'native report head differs'
-            ws.require(all(h == head for h in heads))
-            why = 'native report role mismatch'
-            ws.require(all(r == role for r in fields(found, 'Role')))
+                ws.require(brief == launched)
+                field('Role', False, role)
+            field('Item', True, item, optional=not encrypted)
+            head = field('Head', encrypted)
+            if not encrypted:
+                field('Head', True, head, optional=not task)
+            field('Role', True, role, optional=True)
             payload['_native_gate'] = item, head
         return found, agent, _settings(own, final)
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration, MemoryError):

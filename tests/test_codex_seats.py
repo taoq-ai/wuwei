@@ -282,6 +282,9 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
     cid = 'exec-301f0404-a011-421c-b3ab-480610120037'
     launch['tool_use_id'] = cid
     args = launch['tool_input']
+    if fault == 'repeat' and version == 1:
+        args['message'] += f'\nRepeat these lines:\nItem: I-1\nHead: {HEAD}\nRole: {role}'
+        child[1]['payload']['content'][0]['text'] = args['message']
     parent[0]['payload']['history_mode'] = mode
     parent[1]['payload'] = dict(type='custom_tool_call', name='exec', call_id='outer', input='spawn_agent({})')
     parent[2]['payload'] = dict(type='custom_tool_call_output', call_id='outer', output='spawn_agent')
@@ -295,6 +298,8 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
         task = child[0]['payload']['agent_path']
         result = dict(task_name=task)
         args.update(message=f'Role: {role}\nItem: I-1\nHead: {HEAD}\n> works', fork_turns='all')
+        if fault == 'repeat':
+            args['message'] += f'\nRepeat these lines:\nItem: I-1\nHead: {HEAD}\nRole: {role}'
         child[1]['payload']['content'] = [dict(type='input_text', text=f'Message Type: NEW_TASK\nTask name: {task}\nSender: /root\nPayload:\n' + args['message'])]
         item = dict(type='SubAgentActivity', id=cid, kind='started', agent_thread_id=agent, agent_path=task)
     if mode == 'paginated':
@@ -441,18 +446,27 @@ def test_report_line_endings(root, native, version, nested, ending):
 
 
 @pytest.mark.parametrize('version,lines,reason', [
-    (1, '', 'brief head line missing or repeated'),
-    (1, f'Head: {HEAD}\nHead: {HEAD}', 'brief head line missing or repeated'),
+    (1, '', 'brief head missing'),
+    (1, f'Head: {HEAD}\nRepeat these lines:\nItem: I-1\nHead: {HEAD}\nRole: sentinel-quality', ''),
+    (1, f'Head: {HEAD}\nHead: {OLD}', 'brief head repeated with different values'),
+    (1, f'Head: {HEAD}\nRole: builder', 'brief role repeated with different values'),
     (1, 'Head: abc1234', 'brief head not a full sha'),
     (1, f'Head: `{HEAD}`', 'brief head not a full sha'),
     (1, f'  Head:\t{HEAD.upper()}  \r', ''),
     (2, '', 'report head missing'),
+    (2, f'Please review Head: {HEAD}', 'report head missing'),
+    (2, f'> Head: {HEAD}', 'report head missing'),
+    (2, f'Head: {HEAD}\n> Head: {OLD}', ''),
+    (2, f'Head: {HEAD}\n```\nItem: I-2\n```', 'report item repeated with different values'),
+    (2, f'Head: {HEAD}\nRole: sentinel-quality\n**Role**: builder', 'report role repeated with different values'),
+    (2, f'Head: `{HEAD}` extra', 'report head not a full sha'),
+    (2, f'Head: **{HEAD}`', 'report head not a full sha'),
     (2, 'Head: abc1234', 'report head not a full sha'),
     (2, f'Head: {HEAD} extra', 'report head not a full sha'),
-    (2, f'Head: {HEAD}\nHead: {OLD}', 'report head repeated'),
-    (2, f'Head: `{HEAD}`', 'report head not a full sha'),
-    (2, f'**Head:** {HEAD}', 'report head not a full sha'),
-    (2, f'Head: {HEAD}\nRole: `sentinel-quality`', 'report role mismatch'),
+    (2, f'Head: {HEAD}\nHead: {OLD}', 'report head repeated with different values'),
+    (2, f'Head: `{HEAD}`', ''),
+    (2, f'**Head:** {HEAD}', ''),
+    (2, f'Head: {HEAD}\nRole: `sentinel-quality`', ''),
     (2, f'Head: {HEAD}\n**Role:** builder', 'report role mismatch'),
     (2, f'  Head:\t{HEAD.upper()}  \n  Role:\tsentinel-quality  ', ''),
 ])
@@ -489,3 +503,32 @@ def test_indented_wrong_item(root, native):
     hook.handle(root, 'SubagentStop', native[0])
     assert not ws.rows(root, 'attest')
     assert ws.rows(root, 'seat.unconfirmed')[0]['data']['reason'] == 'native report item mismatch'
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('wrap', ['`', '**'])
+@pytest.mark.parametrize('wrong', ['', 'item', 'role', 'head'])
+def test_report_markup(root, native, version, wrap, wrong):
+    launch, result = setup_seat(root, native, version)
+    item = 'I-2' if wrong == 'item' else 'I-1'
+    role = 'builder' if wrong == 'role' else 'sentinel-quality'
+    head = OLD if wrong == 'head' else HEAD
+    report(native, f'**Item:** {wrap}{item}{wrap}\n**Head**: {wrap}{head}{wrap}\nHead: {head}\n'
+                   f'**Role:** {wrap}{role}{wrap}\nRole: {role}\nVerdict file: .wuwei/verdicts/I-1/quality.md')
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    hook.handle(root, 'SubagentStop', native[0])
+    if wrong:
+        assert not ws.rows(root, 'attest')
+    else:
+        assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_nested_repeated_brief(root, native, version):
+    code_spawn(root, native, version, 'legacy', fault='repeat')
+    assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+
+def test_v1_brief_supplies_head(root, native):
+    code_spawn(root, native, 1, 'legacy', fault='missing head')
+    assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
