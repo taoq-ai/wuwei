@@ -121,12 +121,18 @@ file unchanged. The board still shows the original job or the initial failure.
 The board shows completion, the handoff path, a question or the last
 200 characters of the masked error. Even when GitHub is unreachable,
 the board includes the registered job, including a companion job.
-On success, `result.rawOutput` holds only the final answer from stdout.
-An empty answer counts as completed. On failure it holds stderr, which
-may include the settings banner, brief and progress, or stdout if stderr
-is empty. Treat the file as sensitive. WUWEI keeps up to the last 8 KiB
-and drops a partial first word. After a short drain period, processes
-the builder leaves behind do not delay the result and may lose their output.
+On success, WUWEI treats stdout as the answer in `result.rawOutput`.
+This assumes only the builder writes to stdout. A process it leaves behind
+can add to the answer during the short drain period. After that, it cannot
+delay the result and may lose later output.
+An empty answer counts as completed. On failure the record holds stderr,
+which may include the settings banner, brief and progress, or stdout if
+stderr is empty. Treat the file as sensitive. WUWEI keeps up to the last
+8 KiB and drops a partial first word.
+
+If the supervisor catches an exception while running the builder, it tries
+to record the error and then stops its whole process group, even if the
+write fails. A normal builder exit leaves any remaining processes alone.
 
 On Windows use a native builder while the session stays open. The detached
 launcher is unavailable. Existing Claude Code companion jobs still work

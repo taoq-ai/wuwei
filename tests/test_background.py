@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -451,3 +452,49 @@ def test_launch_requires_main_thread(prepared, monkeypatch):
 def test_marked_question_does_not_claim_handoff(prepared, root):
     prepared.write_text(json.dumps(dict(wuwei=True, status='completed', result=dict(rawOutput='Use /planned/HANDOFF.md ?'))))
     assert board.job(root, prepared) == 'job asked a question'
+
+
+@pytest.mark.parametrize('reader', [1, 2])
+@pytest.mark.parametrize('writable', [True, False])
+def test_reader_start_failure_stops_group(prepared, root, reader, writable):
+    (root / 'codex').write_text(f"""#!{sys.executable}
+import os, signal
+if not os.fork():
+    os.write(0, b'ready')
+signal.pause()
+""")
+    supervisor = f"""
+import fcntl, os, runpy, threading
+assert os.getsid(0) == os.getpid()
+fcntl.flock(1, fcntl.LOCK_EX)
+start = threading.Thread.start
+def fail(thread):
+    if threading.active_count() < {reader}:
+        return start(thread)
+    assert os.read(0, 1) == b'x'
+    raise RuntimeError('reader unavailable')
+threading.Thread.start = fail
+runpy.run_path({cli.background.__file__!r}, run_name='__main__')
+"""
+    prepared.write_bytes(cli.background.encode('running', ''))
+    parent, child = socket.socketpair()
+    with parent:
+        parent.settimeout(5)
+        with child, prepared.open('r+b' if writable else 'rb') as job:
+            proc = subprocess.Popen([sys.executable, '-IS', '-c', supervisor], start_new_session=True,
+                                    stdin=child, stdout=job, stderr=subprocess.DEVNULL)
+        try:
+            assert parent.recv(5) == b'ready'
+            parent.sendall(b'x')
+            proc.wait(timeout=5)
+            expected = 'reader unavailable' if writable else 'worker stopped'
+            assert board.job(root, prepared) == 'job failed: ' + expected
+            # Both descendants inherited this socket. EOF requires both to be gone.
+            assert parent.recv(1) == b''
+            assert proc.returncode == -signal.SIGKILL
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=5)

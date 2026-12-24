@@ -38,6 +38,16 @@ allow one second per reader. An inherited descriptor cannot keep the job
 running. Use stdout alone on success and stderr on failure, falling back
 to stdout if stderr is empty. A marked question supplies no handoff.
 
+At `1287d206` the planner's Linux live check retained just the answer and
+left settings unchanged. This assumes only the builder writes to stdout.
+A descendant can add output during the drain or lose later output.
+
+A reader can fail to start after the builder has already begun work. On a
+supervisor exception, register cleanup before trying to save the reason.
+Send SIGKILL to the process group led by the supervisor on both write
+success and failure. The supervisor holds the job lock until it dies.
+This covers descendants in that group. Normal completion leaves them alone.
+
 One encoder pads each record to 50,000 bytes for the worst JSON escaping.
 A short overwrite restores the changed prefix. The board probes the lock
 only for marked jobs and trusts the state after acquiring a shared lock.

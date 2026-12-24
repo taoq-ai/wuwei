@@ -1,4 +1,4 @@
-import collections, functools, itertools, json, os, re, subprocess, threading
+import collections, contextlib, functools, itertools, json, os, re, signal, subprocess, threading
 def encode(status, text):
     return json.dumps(dict(wuwei=True, status=status, result=dict(rawOutput=text))).encode().ljust(50000)
 def save(fd, status, text):
@@ -19,5 +19,7 @@ if __name__ == '__main__':
         tail = bytes(err if code and err else out)
         status, text = 'failed' if code else 'completed', (re.sub(rb'^\S*', b'', tail)[-8192:] if len(tail) > 8192 else tail).decode(errors='replace').strip() or (f'codex exited {code}' if code else '')
     except Exception as exc:
-        status, text = 'failed', str(exc)
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(os.killpg, os.getpid(), signal.SIGKILL)
+            save(1, 'failed', str(exc))
     save(1, status, text)

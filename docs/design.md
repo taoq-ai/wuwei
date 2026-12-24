@@ -252,6 +252,10 @@ a fresh job with `wuwei background job.json --item <id>` before requesting appro
 initial failure visible. The CLI waits up to two seconds for the exclusive job lock.
 A timeout reports the lock on stderr and leaves the record unchanged. After acquiring
 the lock, the launcher checks the prepared record before starting a builder.
+If the supervisor catches an exception, it tries to record the failure and
+kills its process group even if that write fails. On the normal path it leaves
+descendants alone. It assumes only the builder writes to stdout. A descendant
+can add to the answer during the drain or lose later output.
 The supervisor drains stdout and stderr separately
 and waits for the builder, then up to one second per reader. One encoder writes
 each 50,000-byte record. Keep the last 8 KiB of stdout on success, even when
