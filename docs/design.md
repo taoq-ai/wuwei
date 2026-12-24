@@ -94,16 +94,22 @@ role's lines of `.wuwei/standards.md`.
 - Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
   Sync leaves it local. A plan pass rebuilds the note from the plan, board and ledger before
   recording itself. A planner start previews just the heading. With no visible work there is
-  no handover. A new session sees its first handover on the pass.
+  no handover. A new session sees its first handover on the pass. A direct pass only
+  registers a planner if it claims an item. An empty pass leaves startup unchanged.
 - A session with open claims in its lane sees those items. Otherwise a checkpoint includes
   unclaimed items, and a pass or preview also includes items from every stopped holder in the
   lane. A shell without a session ID follows the latter rules and never claims work.
   A holder stops at close or idle, or after four hours of silence. Later work of any kind,
   even in another lane, ends the stop. Stop reminders, day-end notices and the steward's
-  retro do not count as work. Recovery from another holder's silence without a checkpoint
-  says the last session did not close.
-- The note lists gaps and waits, and the covered sessions' owner answers in this lane since
-  each session's last pass. It escapes nonprintable characters, keeps full IDs and marks cuts
+  retro do not count as work.
+- For the missing-close warning, consider other stopped sessions that held an item, ran
+  a pass or received an owner answer in this lane. Use the one with the latest activity.
+  Warn only if it stopped without a checkpoint and the caller has yet to pass in this
+  lane since that activity. Even a pass without a claim counts here.
+- The note lists gaps and waits. Dated answers cover the whole lane, including decisions
+  about finished or unlisted work. Include answers from the caller and stopped sessions
+  in the last seven days, each since that session's last pass in the lane.
+  The note escapes nonprintable characters, keeps full IDs and marks cuts
   after 120 title characters or 2,000 characters in a reason, question or answer.
   Prefer the highest scoring actionable work in progress, then approved starts. Skip running
   builders. A named pass taking over records one `claim` on `plan.pass`. Only the holder

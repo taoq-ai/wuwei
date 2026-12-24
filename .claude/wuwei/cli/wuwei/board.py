@@ -69,7 +69,7 @@ def names(root, pr, repo):
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
 def planners(book):
-    return {(h, sid) for r in book if r.get('kind') in ('plan.session', 'plan.pass') or r.get('kind') == 'seat.started' and r.get('data', {}).get('item')
+    return {(h, sid) for r in book if r.get('kind') == 'plan.session' or r.get('kind') == 'plan.pass' and r.get('data', {}).get('claim') or r.get('kind') == 'seat.started' and r.get('data', {}).get('item')
             for host, sid in [ws.identity(r)] if sid for h in ws.compatible(host)}
 def scope(root, book, taking=False):
     # A live seat wins. Otherwise only planners transfer work.
@@ -84,7 +84,7 @@ def scope(root, book, taking=False):
     holders = {i['id']: work.get(i['id'].lower(), {}) if taking or i.get('kind') != 'reply' else None for i in plan.items(root) if i['lane'] == lane}
     mine.update(key for key, r in holders.items() if r is None or ws.owns(root, r))
     if taking:
-        return mine, {k: ws.identity(r) if r else None for k, r in holders.items()}, live
+        return mine, {k: ws.identity(r) if r else None for k, r in holders.items()}, live, {ws.identity(r) for r, d in claims if d.get('id') or d.get('item')}
     active = ws.active(book)
     return mine, {key for key, r in holders.items() if key not in mine and ws.identity(r) not in active} if ws.masked(root) in eligible else set()
 def personal(root, rows, status=False, book=None, mine=None):
@@ -281,20 +281,20 @@ def handover(root, book, checkpoint=False, found=None, claim=None):
     lane, caller = plan.session_lane(), ws.masked(root)
     items = {i['id']: i for i in plan.items(root) if i['lane'] == lane}
     found = rows(root, book) if found is None else found
-    mine, holders, live = scope(root, events := [r for r in book if r.get('kind', '').startswith(('plan.', 'item.', 'seat.', 'pr.', 'prompt'))], taking=True)
-    owned = any(r['item'] in mine and r['item'] in holders for r in found)
-    last = {ws.identity(r): r for r in book if r.get('kind') not in ('day.ended', 'stop.reminded') and not (
+    mine, holders, live, participants = scope(root, events := [r for r in book if r.get('kind', '').startswith(('plan.', 'item.', 'seat.', 'pr.', 'prompt'))], taking=True)
+    owned = any(r['item'] in mine for r in found)
+    last = {ws.identity(r): n for n, r in enumerate(book) if r.get('kind') not in ('day.ended', 'stop.reminded') and not (
         r.get('kind', '').startswith('seat.') and r.get('data', {}).get('role') == 'steward')}
-    closed = {who for who, r in last.items() if r.get('kind') in ('day.closed', 'day.idle')}
-    active = ws.active(last.values(), STALE_HOURS) - closed
+    closed = {who for who, n in last.items() if book[n].get('kind') in ('day.closed', 'day.idle')}
+    cutoff, since = ((ws.now() - delta).isoformat(timespec='seconds') for delta in (datetime.timedelta(hours=STALE_HOURS), datetime.timedelta(days=7)))
+    active = {who for who, n in last.items() if book[n].get('ts', '') >= cutoff} - closed
     mine.update(k for k, who in holders.items() if not owned and (not who or not checkpoint and who not in active))
     work = [r for r in personal(root, found, book=events, mine=mine) if r['item'] in items]
     if not work:
         return ''
-    sources = {caller} | {holders[r['item']] for r in work if holders.get(r['item'])}
-    if not checkpoint and any(holders.get(r['item']) is None for r in work):
-        sources.update(closed - set(holders.values()))
-    passes = {ws.identity(r): n for n, r in enumerate(events) if r.get('kind') == 'plan.pass'}
+    history = [(n, ws.identity(r), r) for n, r in enumerate(book) if (r.get('kind') == 'plan.pass' or r.get('kind') == 'prompt' and r.get('data', {}).get('answers')) and r.get('data', {}).get('lane', 'default') == lane]
+    passes = {who: n for n, who, r in history if r['kind'] == 'plan.pass'}
+    previous = max((last.get(who, -1) for who in (participants | {w for _, w, _ in history}) - active - {caller}), default=-1)
     def clean(value, limit=2000):
         return ''.join(c if c.isprintable() else repr(c)[1:-1] for c in str(value)[:limit]) + ' [cut]' * (len(str(value)) > limit)
     first = max((r for r in work if (not r['gaps'] or any(g['actionable'] for g in r['gaps'])) and (r['pr'] or items[r['item']].get('approved', True))
@@ -302,12 +302,12 @@ def handover(root, book, checkpoint=False, found=None, claim=None):
                 key=lambda r: (bool(r['pr'] or r.get('stale')), rank(r)), default=None)
     if claim is not None and caller[1] and not owned and first:
         claim['claim'] = first['item']
-    lines = ['Handover: ' + ('continue ' + clean(first['item'], len(first['item'])) if first else 'waiting') + ' (last session did not close)' * bool(sources - closed - {caller})]
+    lines = ['Handover: ' + ('continue ' + clean(first['item'], len(first['item'])) if first else 'waiting') + ' (last session did not close)' * (previous > passes.get(caller, -1) and ws.identity(book[previous]) not in closed)]
     for r in work:
         gaps = [('[owner] ' if g['owner'] else '' if g['actionable'] else '[waiting] ') + clean(g['text']) for g in r['gaps']]
         lines.append(f'- {clean(r["item"], len(r["item"]))} {clean(r["title"], 120)} {clean(r["pr"] or "")}: ' + ('; '.join(gaps) or 'ready to merge'))
-    lines += [f'Owner: {clean(q)} -> {clean(a)}' for n, r in enumerate(events) if r.get('kind') == 'prompt' and r.get('data', {}).get('lane', 'default') == lane
-              and (who := ws.identity(r)) in sources and n > passes.get(who, -1)
+    lines += [f'Owner {r["ts"][:10]}: {clean(q)} -> {clean(a)}' for n, who, r in history if r['kind'] == 'prompt' and r.get('ts', '') >= since
+              and (who == caller or who not in active) and n > passes.get(who, -1)
               and isinstance(given := r.get('data', {}).get('answers'), dict) for q, a in given.items() if a]
     note = '\n'.join(lines) + '\n'
     with contextlib.suppress(OSError):

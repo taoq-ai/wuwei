@@ -395,8 +395,8 @@ def settler(book):
             newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
     return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
-def active(book, hours=24):  # Any ledger entry renews a session for a day, including overnight.
-    since = (now() - datetime.timedelta(hours=hours)).isoformat(timespec='seconds')
+def active(book):  # Any ledger entry renews a session for a day, including overnight.
+    since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
     return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
 
 def answers(root, days=7, personal=False, book=None):
