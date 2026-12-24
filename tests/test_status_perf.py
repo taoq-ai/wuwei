@@ -187,6 +187,20 @@ def test_reading_the_open_list_prunes_pr_entries_older_than_a_day(root, fake, mo
     assert all((cache / f'{name}.json').exists() for name in ('budget-other__repo', 'pr-acme__app-8', f'cmp-acme__app-{HEAD}-{OLD}'))
 
 
+def test_cache_names_ignore_the_spelling_of_the_repository(root, fake, monkeypatch):
+    write_plan(root, [{'id': 'I-1', 'title': 'change', 'goal': 'G-1', 'repo': 'Acme/App', 'status': 'open'}])
+    cache = root / ws.DIR / 'cache'
+    fake.ancestors.add((OLD, HEAD))
+    evidence.compare(root, 'Acme/App', OLD, HEAD)
+    monkeypatch.setattr(evidence.gh, 'compare', lambda *args: pytest.fail('read twice'))
+    evidence.compare(root, 'acme/app', OLD, HEAD)
+    ws.cache_put(root, evidence.pr_key('acme/app', 9), {})
+    for path in cache.glob('*.json'):
+        os.utime(path, (time.time() - 86400 - 60,) * 2)
+    board.compute(root)
+    assert not [p for p in cache.glob('*-acme__app-*') if p.stat().st_mtime < time.time() - 86400]
+
+
 def _spec_pr(root, fake):
     write_plan(root, [{'id': 'I-1', 'title': 'change', 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'standard', 'status': 'open'}])
     fake.paths.add('.specify')

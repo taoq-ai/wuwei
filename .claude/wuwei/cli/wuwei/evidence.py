@@ -130,7 +130,7 @@ def release(repo, pr):
             m[1] == 'version' or f['path'] == '.release-please-manifest.json') for x in f['patch'].split('\n') if x[:1] in ('+', '-'))
     return bool(files) and all(not f.get('renamed') and (f['path'] == 'CHANGELOG.md' or f['path'] in allowed and bumped(f)) for f in files)
 def pr_key(repo, number=None):
-    slug = repo.replace('/', '__')
+    slug = repo.lower().replace('/', '__')  # GitHub answers in its own spelling of the name
     return f'prs-{slug}' if number is None else f'pr-{slug}-{number}'
 def _cached(root, name, read, max_age=86400):
     value = ws.cache_get(root, name, max_age)
@@ -139,7 +139,7 @@ def compare(root, repo, older, newer):
     """gh.compare, kept a day for two commit shas, whose answer never changes (#1161)."""
     if not (SHA.fullmatch(older or '') and SHA.fullmatch(newer or '')):
         return gh.compare(repo, older, newer)
-    return _cached(root, f'cmp-{repo.replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
+    return _cached(root, f'cmp-{repo.lower().replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
 def ancestor(root, repo, older, newer):
     """True when commit older is newer or an ancestor of it."""
     return older == newer or compare(root, repo, older, newer).get('status') in ('ahead', 'identical')

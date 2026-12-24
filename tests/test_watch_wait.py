@@ -795,6 +795,44 @@ def test_handoff_after_new_event(root, watch, monkeypatch, capsys, change):
         assert watch('--due') == []
 
 
+def test_an_id_of_something_else_is_no_new_event(root, watch):
+    from conftest import answered
+    from wuwei import hook
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        event = answered(root, ['scope: lunch?'], {'scope: lunch?': 'Yes'}, 'a')
+        name = event['tool_use_id']
+        write_plan(root, [dict(id=name, added='2026-10-01')])
+        assert name in str(watch('--due'))
+
+        def last():
+            return board.flow(root, [dict(item=name, pr=None, gaps=[])])[0]['last']
+        before = last()
+        hook.handle(root, 'PostToolUse', event)
+        assert ws.rows(root, 'prompt')[-1]['data']['id'] == name
+        assert name not in str(watch('--due')) and last() == before
+
+
+def test_a_seat_started_during_the_reads_keeps_its_item(root, watch, monkeypatch):
+    from wuwei import hook
+    write_plan(root, [dict(id='NEXT', repo='acme/app'), dict(id='BUSY')])
+    event = dict(session_id='a', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: BUSY'))
+
+    def listing(*args, **kwargs):
+        with ws.calling(('claude', 'a')):
+            hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        return []
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.updated', dict(id='NEXT'))
+        monkeypatch.setattr(gh, 'run', listing)
+        assert 'BUSY' not in str(watch('--due')) and board.running(root)
+        monkeypatch.setattr(gh, 'run', lambda *args, **kwargs: [])
+        later = ws.now() + datetime.timedelta(hours=25)
+        monkeypatch.setattr(ws, 'now', lambda: later)
+        assert 'BUSY' in str(watch('--due'))
+
+
 @pytest.mark.parametrize('role', ['builder', 'sentinel-arch'])
 def test_live_seat_across_lanes(root, watch, monkeypatch, capsys, role):
     from wuwei import hook

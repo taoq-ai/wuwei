@@ -45,6 +45,8 @@ def session_lane():
     return os.environ.get('WUWEI_LANE') or 'default'
 def lane_label(item):
     return f' [lane {lane}]' if (lane := item.get('lane', 'default')) != 'default' else ''
+def names_item(row):  # elsewhere data.id is a tool call or a question
+    return row.get('kind', '').startswith(('item.', 'reply.'))
 def lane_problem(item):
     if item and item['lane'] != session_lane():
         return f'item {item["id"]} belongs to lane {item["lane"]}, this session works lane {session_lane()}'

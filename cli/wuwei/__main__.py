@@ -279,9 +279,10 @@ def _jobs(root, mine, caller):
 def _handoff(root, lost, wait=False, book=None):
     # Read after collecting answers: reopening an item starts a new handoff, without transferring it.
     book = (book if book is not None else ws.ledger(root)) if lost else ()
+    lost = lost and board.scope(root, book)[1]  # a peer may have taken an item during the reads
     reported = {k: v for r in book if r.get('kind') == 'watch.unheld' and isinstance(c := r.get('data', {}).get('claims'), dict) for k, v in c.items()}
     last = {key.lower(): r.get('hash', '') for r in book if r.get('kind') != 'watch.unheld' for d in [r.get('data', {})]
-            for key in (d.get('id'), d.get('item'), *(d['items'] if isinstance(d.get('items'), list) else ())) if isinstance(key, str)}
+            for key in (plan.names_item(r) and d.get('id'), d.get('item'), *(d['items'] if isinstance(d.get('items'), list) else ())) if isinstance(key, str)}
     lost = {i['id']: stamp for i in sorted(plan.items(root), key=board.rank, reverse=True) if i['id'] in lost
             and i.get('status', 'open') == 'open' and reported.get(i['id']) != (stamp := last.get(i['id'].lower(), ''))} if lost else {}
     if not lost or wait:

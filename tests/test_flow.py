@@ -344,7 +344,7 @@ def test_warm_stop_releases_a_freed_slot(root, fake):
     assert 'NEXT' in stop(root)['reason']
 
 
-@pytest.mark.parametrize('change', ['seat', 'job', 'gh -R acme/app pr create', 'gh pr create -R acme/app',
+@pytest.mark.parametrize('change', ['seat', 'job', 'gh -R acme/app pr create', 'gh pr create -R acme/app', 'gh pr create -R Acme/App',
                                     'watch', 'own job', 'park'])
 def test_warm_stop_matches_fresh_board(root, fake, change, monkeypatch, capsys):
     from test_hook import plan_pass
@@ -375,7 +375,7 @@ def test_warm_stop_matches_fresh_board(root, fake, change, monkeypatch, capsys):
             if change == 'watch':
                 assert cli.main(['watch', '--due']) == 0 and '#71' in capsys.readouterr().out
             else:
-                plan_pass(root, 'peer', change, 'https://github.com/acme/app/pull/71')
+                plan_pass(root, 'peer', change, f'https://github.com/{"Acme/App" if "Acme" in change else "acme/app"}/pull/71')
                 assert ws.rows(root, 'pr.raised')
     actual = stop(root)
     warm = board.rows(root)

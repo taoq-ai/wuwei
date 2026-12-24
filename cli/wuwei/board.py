@@ -135,7 +135,7 @@ def compute(root, everything=False, refs_only=False):
         mine = [item for item in open_items if item.get('repo') == repo]
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
-            slug = repo.replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
+            slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
             prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
         except gh.GhError as exc:
@@ -228,7 +228,7 @@ def flow(root, out):
     rows, goals = plan.items(root), view.goals(root)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
-    last = {key.lower(): r.get('ts') for r in ws.ledger(root) for field in ('id', 'item', 'pr') if isinstance(key := r.get('data', {}).get(field), str)}
+    last = {key.lower(): r.get('ts') for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
     days = {row['item']: (ws.now() - start).days for row in sorted(out, key=lambda r: str(r.get('opened')), reverse=True)
             if (start := when(row.get('opened')))}  # the first PR's age is the last written
     for row in out:
