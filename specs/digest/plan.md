@@ -10,28 +10,26 @@ An owner review or merge gap takes precedence. A parked question stays open
 until the board drops it. Questions without an item belong to the workspace.
 The first read includes current stalls and waits even if they started earlier.
 
-Reuse the board's repository loop and its closed PR read with the digest window.
-GitHub supplies merge identities, including human merges. A merge check alone
-cannot prove a merge. The run command writes `item.open` with `work` on a run
-item. Include its final `item.done` and explicit `item.run` events. Keep links
-provided in the evidence. A local run has no implicit public URL.
+The board reconciles open items independently of the digest. Its single
+page starts with the earliest item date. Check each item's date before closing it.
+A preview can reconcile a plan even though it leaves the delivery mark alone.
+The digest separately reads merges for configured repositories, open work and
+items changed in the read window, including recently closed items.
 
-A new job registration carries `job: true` on its ledger row. It starts work
-without reporting a result. Older registrations lack that flag and can appear.
-For each item show the newest unseen result in ledger order. Record every
-result hash for that item only when its line fits. A merge can have independent
-run evidence, so keep the result even if the same item merged. The ledger has
-no field distinguishing a merge-only note from verification after the merge.
+Use explicit run records and work on run items with substantive evidence.
+Blank completions, session registrations and job starts leave the result intact.
+Old registrations without a marker can still appear. Keep independent run
+evidence alongside a merge. The ledger cannot distinguish a merge-only note
+from verification after the merge.
 
 ## Delivery
 
-Start 24 hours back. Use an inclusive UTC second sampled before reading.
-A normal read records a digest even when silent so a cleared wait can recur.
-Keep the merge cursor at its previous time during an outage. Report the outage
-once and include new results from readable sources. A retry skips delivered PRs
-by repository and number. Keep only fingerprints for delivery and active alerts.
-The board's session and lane scope has its own mark. A shell without a session
-has one workspace mark.
+Follow [ADR 0005](../../docs/adr/0005-digest-delivery.md). Start 24 hours back.
+Choose the last mark by append sequence within board scope, including across
+clock rollback. The inclusive host window overlaps the last read by an hour
+and reaches back to the oldest pending merge. During an outage keep the old
+bound and the affected repositories' delivered alerts. Report unknown merges
+once. Skip quiet writes until an alert clears or the read bound needs refreshing.
 
 Serialize the read, stdout flush and append with the existing file lock on a
 dedicated cache lock file. The plan and ledger writers remain free during
@@ -46,15 +44,16 @@ the mark. Mask before escaping and cutting. Show up to 12 entries of at most
 300 characters each. Show merges first, then run results, owner questions and
 owner waits, then stalled work. Reserve up to four of the twelve places for
 new owner questions and waits, one per entry. Return unused places to results.
-Only visible groups of results enter the delivery record.
-Keep the merge cursor back when results overflow so an omitted merge remains
-in reach. A later pass skips delivered results and drains the rest.
+Choose one ordered prefix, flush it and record only the tokens on those lines.
+A merge or result stays delivered. A resolved wait or stall loses its token.
+Unprinted entries remain eligible next time if they still apply. Group results
+by item, newest prose first, reserving room for full evidence URLs. A result
+whose links do not fit retains its token for a later message. A single record
+with over 300 characters of links cannot fit and stays pending.
 
-Count omitted waits in the last line and remember all current waits. Unchanged
-waits therefore cannot flood a sender on successive passes. A preview includes
-current waits again. Use the board's PR and session flags and its queue decisions.
-Past builder seats, jobs and run evidence distinguish started work from free
-slots in the queue. The digest shows the last event in UTC.
+Use the board's visible evidence for stalls in both status modes and the digest.
+Flow applies the four-hour threshold, approval, dependencies and holds. Queueing
+removes eligibility. Event times in the message are UTC.
 
 ## Verification
 

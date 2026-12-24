@@ -277,7 +277,7 @@ def test_crowded_first_message(root, fake, digest, monkeypatch):
     first = 'Merged: feat: change 1 https://github.com/acme/app/pull/1\nMerged: feat: change 2 https://github.com/acme/app/pull/2\n'
     assert digest() == (first + 'Merged: feat: change 3 https://github.com/acme/app/pull/3\n'
                         'Export 1: verified (W-1)\nExport 2: verified (W-2)\nShip today? https://example.org/q\n'
-                        'Export 0: stale: no PR from builder session worker-0 (added 24 Dec 12:12) W-0\n')
+                        'Export 0: stale: no PR from builder session worker-0 (added 24 Dec 12:12 UTC) W-0\n')
     assert digest() == ''
     with ws.calling(('claude', 'east')):
         assert digest() == first + 'Export 1: verified (W-1)\n'
@@ -314,7 +314,7 @@ def test_run_owed_and_holds(root, fake, digest, monkeypatch):
     write_plan(root, items)
     ws.record(root, 'item.open', {'id': 'owed'})
     now += datetime.timedelta(hours=6)
-    assert digest() == 'owed: stalled: run still owed (code merged 24 Dec 12:12) owed\n'
+    assert digest() == 'owed: stalled: run still owed (item opened 24 Dec 12:12 UTC) owed\n'
 
 
 @pytest.mark.parametrize('case', ['clean', 'draft', 'red', 'owner'])
@@ -390,7 +390,7 @@ def test_four_owner_slots_and_result_retry(root, fake, digest):
         ws.record(root, 'item.run', {'id': f'R-{n}', 'reason': 'done'})
     first = digest()
     assert first.count('Run:') == 8 and first.count('waiting on owner') == 4 and first.endswith('6 left out\n')
-    assert digest() == ''.join(f'Run: done (R-{n})\n' for n in range(8, 13))
+    assert digest() == ''.join(f'Run: done (R-{n})\n' for n in range(8, 13)) + 'Choose: waiting on owner: confirm Q-4\n'
     assert digest() == ''
 
 
@@ -423,4 +423,275 @@ def test_stale_work_does_not_consume_owner_slots(root, fake, digest, monkeypatch
     for n in range(12):
         merged(fake, n+1)
     assert digest().count('Merged:') == 12
+    assert 'stale:' in digest()
     assert digest() == ''
+
+
+@pytest.mark.parametrize('case', ['long', 'done', 'session', 'links', 'overflow'])
+def test_evidence_survives(root, fake, digest, case):
+    write_plan(root, [{'id': 'X', 'title': 'Export', 'repo': 'acme/app', 'host': 'session'}])
+    urls = ['https://example.org/' + str(n) + ('x' * 170 if case == 'overflow' else '') for n in range(2)]
+    main(['plan', 'run', 'X', '--reason', 'passed ' * 25 + urls[0] if case == 'long' else 'first ' + urls[0]])
+    if case in ('links', 'overflow'):
+        main(['plan', 'run', 'X', '--reason', 'second ' + urls[1]])
+    if case in ('done', 'session'):
+        main(['plan', case, 'X', *(['worker'] if case == 'session' else [])])
+    out = digest()
+    assert len(out.splitlines()[0]) <= 300
+    if case in ('links', 'overflow'):
+        assert urls[1] in out and 'second' in out and 'first' not in out
+    if case == 'overflow':
+        assert urls[0] not in out
+        out = digest()
+    assert urls[0] in out and digest() == ''
+
+
+def test_skew_and_append_order(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    standard(root)
+    assert digest() == ''
+    stamp -= datetime.timedelta(minutes=1)
+    merged(fake, 4, 'other')
+    plan.mark(root, 'I-1', 'parked', 'owner: choose')
+    assert '/pull/4' in digest()
+    assert digest() == ''
+
+
+def test_clock_rollback_wait(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    standard(root)
+    assert digest() == ''
+    stamp -= datetime.timedelta(minutes=1)
+    plan.mark(root, 'I-1', 'parked', 'owner: choose')
+    assert 'choose' in digest()
+    assert digest() == ''
+    plan.mark(root, 'I-1', 'open')
+    assert digest() == ''
+    plan.mark(root, 'I-1', 'parked', 'owner: choose')
+    assert 'choose' in digest()
+
+
+def test_last_repo_closes(root, fake, digest, monkeypatch):
+    ws.write_config(root, {**ws.DEFAULTS, 'repos': []})
+    standard(root)
+    for n in range(14):
+        merged(fake, n+1)
+    assert digest().count('Merged:') == 12
+    assert plan.find(root, 'I-1')['status'] == 'done'
+    later = ws.now() + datetime.timedelta(hours=3)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert digest().count('Merged:') == 2
+    assert digest() == ''
+
+
+def test_cached_open_reconciles(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    write_plan(root, [{'id': 'I-1', 'title': 'change', 'repo': 'acme/app', 'added': ws.today()}])
+    ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder'})
+    fake.prs['42'] = make_pr()
+    digest()
+    stamp += datetime.timedelta(seconds=2)
+    merged(fake, 42)
+    stamp += datetime.timedelta(seconds=3)
+    assert 'Merged:' in digest()
+    stamp += datetime.timedelta(hours=6)
+    assert digest() == ''
+    assert plan.find(root, 'I-1')['status'] == 'done'
+
+
+@pytest.mark.parametrize('preview', [True, False])
+def test_per_item_date(root, fake, digest, preview):
+    old = (ws.now() - datetime.timedelta(days=3)).date().isoformat()
+    write_plan(root, [{'id': i, 'title': i, 'repo': 'acme/app', 'added': date} for i, date in [('I-1', ws.today()), ('A', old)]])
+    merged(fake, 1)
+    fake.prs['1']['mergedAt'] = (ws.now() - datetime.timedelta(hours=26)).isoformat()
+    if preview:
+        digest('--since', old)
+    else:
+        board.compute(root)
+    assert plan.find(root, 'I-1').get('status', 'open') == 'open'
+
+
+def test_unapproved_run(root, fake, digest, monkeypatch):
+    write_plan(root, [{'id': 'A', 'title': 'task', 'kind': 'run', 'repo': 'acme/app', 'approved': False}])
+    ws.record(root, 'item.run', {'id': 'A', 'reason': 'previous'})
+    later = ws.now() + datetime.timedelta(days=2)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert digest() == ''
+
+
+@pytest.fixture
+def clean_pr(root, fake, monkeypatch):
+    standard(root)
+    fake.prs['42'] = dict(make_pr(reviews=[('peer', 'APPROVED')]), mergeableState='clean')
+    for gate in ('arch', 'quality', 'security'):
+        attest(root, gate)
+    later = ws.now() + datetime.timedelta(hours=5)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+
+
+def test_stall_capacity(root, fake, clean_pr, digest):
+    for n in range(12):
+        merged(fake, n+1, 'other')
+    assert digest().endswith('1 left out\n')
+    assert 'stalled: approved' in digest()
+    assert digest() == ''
+
+
+def test_stall_recovery(root, fake, clean_pr, digest, monkeypatch):
+    assert 'stalled: approved' in digest()
+    with monkeypatch.context() as patch:
+        patch.setattr(gh, 'merged_prs', lambda *a, **k: (_ for _ in ()).throw(gh.GhError('offline')))
+        assert 'merges unknown' in digest()
+        assert digest() == ''
+    assert digest() == ''
+
+
+def test_stall_all(root, fake, clean_pr, digest, capsys):
+    fake.prs['42']['createdAt'] = (ws.now() - datetime.timedelta(days=5)).isoformat()
+    main(['status', '--all'])
+    out = capsys.readouterr().out
+    assert 'open 5 days' in out and 'stalled: approved' in out
+    assert 'stalled: approved' in digest()
+
+
+def test_stall_auto(root, fake, clean_pr, digest):
+    ws.set_config(root, 'allow', 'auto-merge')
+    assert 'stalled: approved' in digest()
+
+
+def test_one_pr_alert(root, fake, clean_pr, digest):
+    write_plan(root, [{'id': i, 'title': i, 'repo': 'acme/app'} for i in ('I-1', 'I-2')])
+    fake.prs['42']['body'] += '\n' + footer('I-2')
+    assert digest().count('/pull/42') == 1
+
+
+def test_quiet_mark(root, fake, digest):
+    assert digest() == digest() == ''
+    assert len(ws.rows(root, 'digest')) == 1
+
+
+@pytest.mark.parametrize('encoding', [None, 'ascii'])
+def test_stream(root, fake, monkeypatch, encoding):
+    import io
+    merged(fake, 1)
+    fake.prs['1']['title'] = 'café [view](https://fake.invalid/x)'
+    from types import SimpleNamespace
+    capture = io.StringIO()
+    stream = io.TextIOWrapper(io.BytesIO(), encoding=encoding) if encoding else SimpleNamespace(write=capture.write, flush=capture.flush)
+    monkeypatch.setattr('sys.stdout', stream)
+    board.digest(root)
+    out = stream.buffer.getvalue().decode(encoding) if encoding else capture.getvalue()
+    assert 'fake.invalid' not in out and '/pull/1' in out
+    assert ('caf\\xe9' if encoding else 'café') in out
+
+
+def test_offset_event_and_role(root, fake, digest, monkeypatch):
+    stamp = datetime.datetime.fromisoformat('2026-12-25T04:36:00+05:00')
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    write_plan(root, [{'id': 'S', 'title': 'task', 'repo': 'acme/app', 'host': 'session', 'session': 'worker'}])
+    ws.record(root, 'seat.stopped', {'item': 'S', 'role': 'reviewer'})
+    stamp += datetime.timedelta(hours=6)
+    assert 'reviewer stopped 24 Dec 23:36 UTC' in digest()
+
+
+def test_maximum_link(root, fake, digest):
+    url = 'https://example.org/' + 'a' * 270
+    ws.record(root, 'item.run', {'id': 'R', 'reason': 'logs ' + url})
+    assert url in digest()
+    assert digest() == ''
+
+
+def test_closed_repo_window(root, fake, digest):
+    ws.write_config(root, {**ws.DEFAULTS, 'repos': []})
+    write_plan(root, [{'id': 'X', 'title': 'X', 'repo': 'acme/app', 'status': 'done', 'changed': ws.now().isoformat()},
+                      {'id': 'Y', 'title': 'Y', 'repo': 'acme/old', 'status': 'parked', 'changed': '2001-01-01'}])
+    merged(fake, 1)
+    assert digest() == 'Merged: feat: change 1 https://github.com/acme/app/pull/1\n'
+
+
+def test_refresh_quiet_mark(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    assert digest() == ''
+    stamp += datetime.timedelta(hours=2)
+    assert digest() == ''
+    assert len(ws.rows(root, 'digest')) == 2
+
+
+def test_queued_former_builder(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 0\n', encoding='utf-8')
+    standard(root)
+    ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder'})
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=7))
+    assert digest() == ''
+
+
+def test_board_outage_without_merge_failure(root, fake, clean_pr, digest, monkeypatch):
+    assert 'stalled' in digest()
+    ws.cache_put(root, evidence.pr_key('acme/app'), None)
+    with monkeypatch.context() as patch:
+        patch.setattr(gh, 'open_prs', lambda repo: (_ for _ in ()).throw(gh.GhError('offline')))
+        assert digest() == 'merges unknown\n'
+    assert digest() == ''
+
+
+def test_mark_survives_long_outage(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    assert digest() == ''
+    merged(fake, 5)
+    stamp += datetime.timedelta(hours=4)
+    with monkeypatch.context() as patch:
+        patch.setattr(gh, 'merged_prs', lambda *args: (_ for _ in ()).throw(gh.GhError('offline')))
+        assert digest() == 'merges unknown\n'
+    assert '/pull/5' in digest()
+
+
+def test_session_event(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    write_plan(root, [{'id': 'X', 'title': 'Export', 'repo': 'acme/app', 'host': 'session'}])
+    main(['plan', 'session', 'X', 'worker'])
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=7))
+    assert 'session registered' in digest()
+
+
+def test_unreadable_board_cannot_infer_missing_pr(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    standard(root)
+    ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder'})
+    monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=7))
+    monkeypatch.setattr(gh, 'open_prs', lambda repo: (_ for _ in ()).throw(gh.GhError('offline')))
+    assert digest() == 'merges unknown\n'
+
+
+def test_old_pending_merge_keeps_read_window(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    for n in range(12):
+        merged(fake, n+1)
+    merged(fake, 13)
+    fake.prs['13']['mergedAt'] = (stamp - datetime.timedelta(hours=6)).isoformat()
+    assert digest().endswith('1 left out\n')
+    assert '/pull/13' in digest()
+    assert digest() == ''
+
+
+def test_open_repo_read_outlives_plan_edit(root, fake, digest):
+    ws.write_config(root, {**ws.DEFAULTS, 'repos': []})
+    write_plan(root, [{'id': 'X', 'title': 'X', 'repo': 'acme/app', 'changed': '2001-01-01'}])
+    merged(fake, 7)
+    assert '/pull/7' in digest()
+
+
+def test_link_only_and_too_long(root, fake, digest):
+    url = 'https://example.org/' + 'a' * 280
+    ws.record(root, 'item.run', {'id': 'R', 'reason': url})
+    assert digest() == url + '\n'
+    token = ws.record(root, 'item.run', {'id': 'R', 'reason': url + 'b'})['hash']
+    assert digest() == '1 left out\n'
+    assert all(token not in m['data']['sent'] for m in ws.rows(root, 'digest'))
