@@ -234,12 +234,11 @@ def _parse(text):
     """The well-formed rows: JSON objects whose ts and kind, where present, are strings and data an object."""
     rows = []
     for line in text.splitlines():
-        try:
+        with contextlib.suppress(ValueError):
             row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict), ('host', str))):
-            rows.append(row)
+            if isinstance(row, dict) and isinstance(row.get('ts', ''), str) and isinstance(row.get('kind', ''), str) and (
+                    isinstance(row.get('data', {}), dict) and isinstance(row.get('host', ''), str)):
+                rows.append(row)
     return rows
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
