@@ -20,7 +20,7 @@ def review_channel(root):
         return []
     path = Path(root) / ws.DIR / 'standards.md'
     text = path.read_text(encoding='utf-8') if path.is_file() else '# Standards\n'
-    ws.atomic_write(path, text.rstrip('\n') + f'\n\nReview requests: {channel.strip()}\n')
+    ws.atomic_write(path, text.rstrip('\n') + f'\n\nReview requests: {channel.strip()}\n', root)
     return [f'standards: Review requests: {channel.strip()} (from the 0.34 review_channel)']
 
 def config(root):
@@ -28,7 +28,7 @@ def config(root):
         return []
     backup = Path(root) / ws.DIR / 'config.0x.toml'
     if not backup.exists():
-        backup.write_text((Path(root) / ws.DIR / 'config.toml').read_text(encoding='utf-8'), encoding='utf-8')
+        ws.atomic_write(backup, (backup.parent / 'config.toml').read_bytes(), root)
     ws.write_config(root, ws.config(root))
     return ['config: rewritten to the seven keys (the old file is .wuwei/config.0x.toml); retired: ' + ', '.join(gone)]
 
@@ -37,40 +37,48 @@ def goals(root):
     if target.is_file() and re.search(r'^(Outcome|outcome):[ \t]*\S', target.read_text(encoding='utf-8'), re.M):
         return []
     sources = [d / 'goals.md' for d in _days(root)] + [Path(root) / ws.DIR / 'memory' / 'goals.md']
-    found = next((s for s in sources if s.is_file() and s.read_text(encoding='utf-8').strip()), None)
-    if found is None:
-        return []
-    ws.atomic_write(target, found.read_text(encoding='utf-8'))
-    return [f'goals: copied from {found.relative_to(root)}']
+    for found in filter(Path.is_file, sources):
+        with ws.reading(found):
+            text = found.read_text(encoding='utf-8')
+        if text.strip():
+            ws.atomic_write(target, text, root)
+            return [f'goals: copied from {found.relative_to(root)}']
+    return []
 
-def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
+def _item(item_id, title, row, framework, why, prs=(), approved=False):
     keys = ('value', 'time_criticality', 'risk_reduction', 'job_size') if framework == 'wsjf' else plan.FIELDS['rice']
     old = row.get('score') if isinstance(row.get('score'), dict) else {}
     scores = dict(zip(plan.FIELDS.get(framework, plan.FIELDS['rice']), (old[k] for k in keys))) if old.keys() >= set(keys) else {}
-    item = {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
+    return {'id': item_id, 'title': title, 'goal': row.get('goal') or 'unplanned', 'repo': row.get('repo', ''),
             'tier': row.get('tier') if row.get('tier') in plan.TIERS else 'standard', 'status': 'open',
             'framework': framework, 'scores': scores, 'score': 0, 'why': why, 'added': ws.today(), 'prs': list(prs), 'approved': approved}
-    with plan.lock(root) as rows:
-        if any(r['id'].lower() == item_id.lower() for r in rows):
+
+def _add(root, item):
+    with ws.reading(plan._path(root)), plan.lock(root) as rows:
+        if any(r['id'].lower() == item['id'].lower() for r in rows):
             return 0
         plan.save(root, rows + [item])
-    ws.record(root, 'item.added', {'id': item_id, 'goal': item['goal'], 'repo': item['repo'], 'imported': True})
+    ws.record(root, 'item.added', {'id': item['id'], 'goal': item['goal'], 'repo': item['repo'], 'imported': True})
     return 1
 
 def items(root):
-    framework, moved = ws.config(root)['prioritisation'], 0
-    state = next((ws.read_json(d / 'state.json') for d in _days(root) if (d / 'state.json').is_file()), None) or {}
-    for name, row in (state.get('items') or {}).items():
-        if not isinstance(row, dict) or row.get('phase') in ('merged', 'parked') or row.get('status') == 'done':
-            continue
-        title = (row.get('approved_as') or name).split(';')[0].strip() or name
-        moved += _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
-                      [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
-    lead = next((ws.read_json(p) for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
-    candidates = lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []
-    for row in candidates:
-        if isinstance(row, dict) and isinstance(row.get('id'), str):
-            moved += _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
+    framework, found = ws.config(root)['prioritisation'], []
+    path = next((d / 'state.json' for d in _days(root) if (d / 'state.json').is_file()), None)
+    with ws.reading(path):
+        state = path and ws.read_json(path) or {}
+        for name, row in (state.get('items') or {}).items():
+            if not isinstance(row, dict) or row.get('phase') in ('merged', 'parked') or row.get('status') == 'done':
+                continue
+            title = (row.get('approved_as') or name).split(';')[0].strip() or name
+            found.append(_item(name, title, row, framework, 'imported from 0.34; rescore at the next pass',
+                               [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True))
+    path = next((p for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
+    with ws.reading(path):
+        lead = path and ws.read_json(path)
+        for row in lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []:
+            if isinstance(row, dict) and isinstance(row.get('id'), str):
+                found.append(_item(row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal'))
+    moved = sum(_add(root, item) for item in found)
     return [f'plan: imported {moved} open items from 0.34'] if moved else []
 
 def verdicts(root):

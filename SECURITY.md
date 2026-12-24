@@ -164,8 +164,10 @@ Known shapes they do not read on one line, reported and not yet fixed:
   removes it from the tree; `git stash pop` brings it back.
 
 An owner answer (a ruling, a plan approval, an exception) and a seat stop (with its attestation)
-are recorded only when the harness's session transcript shows them: the AskUserQuestion tool_use
-and its answer row, or the seat's meta file and its Agent tool_use. The transcript must resolve to a
+require evidence in the harness's session transcript. Claude Code records the AskUserQuestion
+tool_use and answer row or the seat's meta file and Agent tool_use. For a Codex answer,
+one retained_context row of type verified_answer must match the root session, turn, call,
+question and answer. The transcript must resolve to a
 regular file under `.claude/projects` or `.codex/sessions` in the account's home, read from the password database, so a
 hand-made hook call that sets `HOME` or `CLAUDE_CONFIG_DIR` moves nothing. Anything else is recorded
 as `answer.unconfirmed` or `seat.unconfirmed` with the reason. The guards refuse writes under
@@ -213,8 +215,9 @@ A matching parent collaboration.spawn_agent call and result proves the requested
 The stop UUID maps to that path only after proof. Persisted identity keeps ordinary task paths unchanged; a credential/canary-bearing path uses a stable SHA256 key at launch and verified stop. Report filenames hash that key, and notification comparison applies the same mapping to the raw canonical author. The last own assistant final_answer supplies the
 report; a later available task_complete must agree. The trusted SubagentStop itself supplies
 completion when that later row has not been written yet. Child turn_context model/effort is recorded
-separately from requested, parent and provider-resolved settings. This does not authenticate ordinary
-owner replies. All process, dynamic-path and unseen-link limits above still apply.
+separately from requested, parent and provider-resolved settings. Only the verified_answer check above confirms a Codex
+question. It confirms what the session recorded. It cannot identify who operated the session.
+Messages, script output and async receipts provide no such evidence. All process, dynamic-path and unseen-link limits above still apply.
 
 Companion gates also trust the codex-companion plugin's job file under
 `~/.claude/plugins/data/codex-openai-codex/state/*/jobs/` and the root Codex rollout under
@@ -258,7 +261,7 @@ command is refused when its text names a door program; the fed text still meets 
 infrastructure check.
 
 When a guard raises on a call, the hook refuses the call if it could pass a door: an edit (the tools
-in `guards.DOORS`, or a Codex `apply_patch`), any MCP tool, or a Bash command naming a door program
+in `guards.DOORS`, or a Codex `apply_patch`), a Codex question to the owner, any MCP tool, or a Bash command naming a door program
 or a network program (`gh`, `curl`, `wget`, `nc`, `ssh`, `scp`, `http`, `https`, the names in
 `guards.NETWORK` read as a program, not inside a URL), with its quotes and backslashes removed. Any other call fails open and the error is recorded.
 
@@ -317,7 +320,7 @@ The doors and what they leave to the code host are in section 6 of the
   has none, in the workspace above the worktree. Only a `.git` file redirects, never one above
   the nearest repository or at or above a set-up workspace (one with `config.toml`). A door that cannot
   read its evidence stays shut; every other hook fails open and records why.
-- Runtime: Python 3.11+ standard library only, at most 4,400 lines.
+- Runtime: Python 3.11+ standard library only, at most 5,600 lines including one JavaScript forwarder.
 - Integrity: a release ships `MANIFEST.sha256` signed with the key in `keys/`.
 - Network: the plugin uses `gh` for code host reads and explicitly requested setup writes.
   Telemetry is local traces only.

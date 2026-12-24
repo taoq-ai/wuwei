@@ -50,6 +50,9 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    reads that file and shows the job running, completed with its `HANDOFF.md` path, failed, or
    asked a question, until the PR opens, so a new session starts no duplicate builder. Answer a
    question or read the handoff when the board shows it; `job state unreadable` is never done.
+   In a reviewed wuwei source checkout, use examples/box/import_bundle.py only on released bundles
+   (see examples/box/README.md). Recheck the assignment. Use --publish with the checked commit and
+   bound old tip only on a qualified local bare origin. Confirm the remote head before the draft.
    For an item with host `session`, start its builder with `create_session`: `source_revision` the
    default branch (the item's branch once it exists), `outcome_branch` the item's branch, the
    table's builder `model`, this session's permission mode, and a prompt that opens `You are the
@@ -99,12 +102,11 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    `CLAUDE.md`). Seats do not see the session context.
 5. A repository under andon (`wuwei status` shows `ANDON`) gets no new builders until the cause is
    fixed and the cord cleared (`wuwei andon <repo> --clear`); work elsewhere goes on.
-6. Read the board (`wuwei status`) when you need it. It lists what each item still lacks, never a
-   command. Close those gaps with whatever tools fit.
+6. Read `wuwei status` and close your gaps. Report only your items. With none, Stop stays quiet.
 7. Nothing waits on the owner's nudge: arm `/wuwei-watch` on a schedule at the start of the session
    (`/loop 20m /wuwei-watch` locally; in the cloud an hourly routine, a PR subscription per open PR
-   and a check-in). When a seat hands back, take the next step at once. When the queue runs dry,
-   run a plan pass from the goals. Record every ask someone is waiting on with `wuwei owe`; a send
+   and a check-in). When a seat hands back, take the next step at once. Watch plans from the goals
+   when the whole queue is empty. Record every ask someone is waiting on with `wuwei owe`; a send
    into its thread closes it.
 8. An operations item (a backfill, a re-drive, an operator step) has no pull request: record what
    its run shows and still lacks with `wuwei plan run <id> --reason "..."`, and `wuwei plan done
