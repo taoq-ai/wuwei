@@ -1,5 +1,38 @@
 # Changelog
 
+## [5.14.0](https://github.com/taoq-ai/wuwei/compare/v5.13.0...v5.14.0) (2026-12-24)
+
+
+### Features
+
+* check and publish a boxed builder's bundle ([#1415](https://github.com/taoq-ai/wuwei/issues/1415)) ([7d7934a](https://github.com/taoq-ai/wuwei/commit/7d7934af9a4afb338cb1c5c328a701359911e791))
+* **hooks:** confirm owner answers from Codex session records ([#1417](https://github.com/taoq-ai/wuwei/issues/1417)) ([906446c](https://github.com/taoq-ai/wuwei/commit/906446c3543bde5644c9ac8c9ede035bd71b6364))
+* **hooks:** guard OpenCode tool calls and audit completed tools ([#1403](https://github.com/taoq-ai/wuwei/issues/1403)) ([f6c999f](https://github.com/taoq-ai/wuwei/commit/f6c999fab457c7ea8820f14c0f2effbf82f9d831))
+* **init:** install WUWEI in OpenCode with one command ([#1419](https://github.com/taoq-ai/wuwei/issues/1419)) ([4769f60](https://github.com/taoq-ai/wuwei/commit/4769f60d1d16fe4567ad3b82cf5730996825a932))
+* **review:** give an opinion on a pull request that cannot vote or merge ([#1420](https://github.com/taoq-ai/wuwei/issues/1420)) ([8635472](https://github.com/taoq-ai/wuwei/commit/863547280747829e9b1a14e0728b5b04afb967c1))
+* **setup:** report missing Codex trust and sandbox settings ([#1423](https://github.com/taoq-ai/wuwei/issues/1423)) ([bdc6c38](https://github.com/taoq-ai/wuwei/commit/bdc6c3810f58e7ffdd13fec649d3fe87ef6b7bee))
+
+
+### Bug Fixes
+
+* **agents:** name the installed command and write tool in Codex roles ([#1421](https://github.com/taoq-ai/wuwei/issues/1421)) ([3dffde3](https://github.com/taoq-ai/wuwei/commit/3dffde30be2fa7ca482cfc4938068adc4e225f64))
+* **guards:** read every assignment form in front of a command ([#1409](https://github.com/taoq-ai/wuwei/issues/1409)) ([0880954](https://github.com/taoq-ai/wuwei/commit/088095410835e16066b551a6ab1664df8f56872a))
+* **guards:** read every shell command through the same Bash doors ([#1411](https://github.com/taoq-ai/wuwei/issues/1411)) ([ae071fd](https://github.com/taoq-ai/wuwei/commit/ae071fdfae8ff6f8b11536eba29def81e64c00b7))
+* **hook:** order answers by when the owner gave them ([#1412](https://github.com/taoq-ai/wuwei/issues/1412)) ([3109e58](https://github.com/taoq-ai/wuwei/commit/3109e58e2b1270b1ce6e61761ca9e2dbeb8253e0))
+* **init:** write only into real folders of the workspace ([#1424](https://github.com/taoq-ai/wuwei/issues/1424)) ([c39894e](https://github.com/taoq-ai/wuwei/commit/c39894e5e0c0200724b48f6cac746023a8a1a25d))
+* sessions hear only about their own work ([#1425](https://github.com/taoq-ai/wuwei/issues/1425)) ([1ca41f6](https://github.com/taoq-ai/wuwei/commit/1ca41f6ab03be8f2cbb24c901e6115565a30eb53))
+* **sync:** leave repo-settings out of restored configs ([#1418](https://github.com/taoq-ai/wuwei/issues/1418)) ([6078c87](https://github.com/taoq-ai/wuwei/commit/6078c874378c87f5ea75da6bd641dd85bb4b9d5e))
+
+
+### Documentation
+
+* define autonomy by kind of work in principle IV ([#1422](https://github.com/taoq-ai/wuwei/issues/1422)) ([6c2eed9](https://github.com/taoq-ai/wuwei/commit/6c2eed9f9c74515d71a3ed5c0ba1013706acc13c))
+
+
+### Miscellaneous Chores
+
+* raise the combined runtime cap to 5,600 lines ([#1413](https://github.com/taoq-ai/wuwei/issues/1413)) ([4b9d131](https://github.com/taoq-ai/wuwei/commit/4b9d13108e59a98894f5383ccf63dbef39fda376))
+
 ## [5.13.0](https://github.com/taoq-ai/wuwei/compare/v5.12.1...v5.13.0) (2026-12-23)
 
 
