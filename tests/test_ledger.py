@@ -1,5 +1,4 @@
 import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +7,7 @@ import threading
 
 import pytest
 
+from conftest import stdin
 from wuwei import ws
 
 
@@ -325,7 +325,7 @@ def test_a_linked_worktree_resolves_to_its_main_checkouts_workspace(root, tmp_pa
     assert '"id": "I-1"' in capsys.readouterr().out
     seen = []
     monkeypatch.setattr(hook, 'handle', lambda found, event, payload: seen.append(found))
-    monkeypatch.setattr('sys.stdin', io.StringIO(json.dumps({'cwd': str(linked)})))
+    monkeypatch.setattr('sys.stdin', stdin({'cwd': str(linked)}))
     hook.main('PreToolUse')
     assert seen == [root] and ws.config(seen[0])['owner_paths'] == ['infra/**']
 

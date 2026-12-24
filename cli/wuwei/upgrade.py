@@ -37,11 +37,13 @@ def goals(root):
     if target.is_file() and re.search(r'^(Outcome|outcome):[ \t]*\S', target.read_text(encoding='utf-8'), re.M):
         return []
     sources = [d / 'goals.md' for d in _days(root)] + [Path(root) / ws.DIR / 'memory' / 'goals.md']
-    found = next((s for s in sources if s.is_file() and s.read_text(encoding='utf-8').strip()), None)
-    if found is None:
-        return []
-    ws.atomic_write(target, found.read_text(encoding='utf-8'), root)
-    return [f'goals: copied from {found.relative_to(root)}']
+    for found in filter(Path.is_file, sources):
+        with ws.reading(found):
+            text = found.read_text(encoding='utf-8')
+        if text.strip():
+            ws.atomic_write(target, text, root)
+            return [f'goals: copied from {found.relative_to(root)}']
+    return []
 
 def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
     keys = ('value', 'time_criticality', 'risk_reduction', 'job_size') if framework == 'wsjf' else plan.FIELDS['rice']
@@ -59,18 +61,21 @@ def _add(root, item_id, title, row, framework, why, prs=(), approved=False):
 
 def items(root):
     framework, moved = ws.config(root)['prioritisation'], 0
-    state = next((ws.read_json(d / 'state.json') for d in _days(root) if (d / 'state.json').is_file()), None) or {}
-    for name, row in (state.get('items') or {}).items():
-        if not isinstance(row, dict) or row.get('phase') in ('merged', 'parked') or row.get('status') == 'done':
-            continue
-        title = (row.get('approved_as') or name).split(';')[0].strip() or name
-        moved += _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
-                      [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
-    lead = next((ws.read_json(p) for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
-    candidates = lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []
-    for row in candidates:
-        if isinstance(row, dict) and isinstance(row.get('id'), str):
-            moved += _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
+    path = next((d / 'state.json' for d in _days(root) if (d / 'state.json').is_file()), None)
+    with ws.reading(path):
+        state = path and ws.read_json(path) or {}
+        for name, row in (state.get('items') or {}).items():
+            if not isinstance(row, dict) or row.get('phase') in ('merged', 'parked') or row.get('status') == 'done':
+                continue
+            title = (row.get('approved_as') or name).split(';')[0].strip() or name
+            moved += _add(root, name, title, row, framework, 'imported from 0.34; rescore at the next pass',
+                          [row['pr']] if isinstance(row.get('pr'), str) else (), approved=True)
+    path = next((p for d in _days(root) for p in sorted(d.glob('lead*.json'), reverse=True)), None)
+    with ws.reading(path):
+        lead = path and ws.read_json(path)
+        for row in lead.get('candidates', []) if isinstance(lead, dict) else lead if isinstance(lead, list) else []:
+            if isinstance(row, dict) and isinstance(row.get('id'), str):
+                moved += _add(root, row['id'], row.get('title') or row.get('scope') or row['id'], row, framework, 'imported from the 0.34 proposal')
     return [f'plan: imported {moved} open items from 0.34'] if moved else []
 
 def verdicts(root):

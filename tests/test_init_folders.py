@@ -289,8 +289,9 @@ def test_cloud_copies_no_settings_from_outside(folders, capsys):
 @pytest.mark.parametrize('name,data', [
     ('.claude/settings.json', b'[]'), ('.claude/settings.json', b'{"permissions": []}'), ('.claude/settings.json', b'{"a": '),
     ('.claude/settings.json', b'{"permissions": {"allow": "Read"}}'), ('.claude/settings.json', b'\xff'),
-    ('.wuwei/config.toml', b'cap = '), ('.wuwei/config.0x.toml', b'cap = '), ('.wuwei/ledger/abc.jsonl', b'\xff'),
-    ('.wuwei/goals.md', b'\xff'), ('.wuwei/standards.md', b'\xff'), ('.wuwei/days/2026-01-01/goals.md', b'\xff')])
+    ('.wuwei/config.toml', b'cap = '), ('.wuwei/config.toml', b'repos = 1'), ('.wuwei/config.0x.toml', b'cap = '),
+    ('.wuwei/ledger/abc.jsonl', b'\xff'), ('.wuwei/ledger.jsonl', b'\xff'), ('.wuwei/ledger/abc.jsonl', b'[' * 200000),
+    ('.wuwei/plan.json', b'[' * 200000), ('.wuwei/cache/clone', b'\xff'), ('.wuwei/goals.md', b'\xff'), ('.wuwei/standards.md', b'\xff')])
 def test_init_names_a_file_it_cannot_read(folders, capsys, name, data):
     root, other = folders
     path = root / name
@@ -299,12 +300,51 @@ def test_init_names_a_file_it_cannot_read(folders, capsys, name, data):
     refused(root, other, path, capsys)
 
 
-def test_cloud_names_broken_hooks(folders, capsys):
+@pytest.mark.parametrize('name,data', [
+    ('.claude/settings.json', b'{"hooks": {"Stop": ["x"]}}'), ('.claude/settings.json', b'{"hooks": {"Stop": null}}'),
+    ('.claude/skills/wuwei/SKILL.md', b'\xff')])
+def test_cloud_names_a_file_it_cannot_read(folders, capsys, name, data):
     root, other = folders
-    path = root / '.claude/settings.json'
-    path.parent.mkdir()
-    path.write_text('{"hooks": {"Stop": ["x"]}}')
+    path = root / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
     refused(root, other, path, capsys, '--cloud')
+
+
+@pytest.mark.parametrize('name,data', [
+    ('goals.md', b'\xff'), ('state.json', b'[1]'), ('state.json', b'{"items": [1]}'), ('state.json', b'{"items": {"A": {"approved_as": 1}}}'),
+    ('lead.json', b'{"candidates": null}'), ('lead-2.json', b'{"candidates": 1}')])
+def test_upgrade_names_a_day_file_it_cannot_use(folders, capsys, name, data):
+    root, other = folders
+    path = root / ws.DIR / 'days/2026-01-01' / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    before = tree(other)
+    assert __main__.main(['init', str(root)]) == 2 and tree(other) == before
+    error = capsys.readouterr().err
+    assert len(error.splitlines()) == 1 and repr(str(path)) in error
+
+
+def test_upgrade_skips_an_empty_day_goals_file(folders):
+    root, _ = folders
+    for day, text in (('2026-01-01', 'Outcome: ours'), ('2026-01-02', ' ')):
+        path = root / ws.DIR / 'days' / day / 'goals.md'
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    setup.init(root)
+    assert (root / ws.DIR / 'goals.md').read_text() == 'Outcome: ours'
+
+
+def test_unused_files_do_not_stop_init(folders):
+    root, _ = folders
+    setup.init(root)
+    goals = root / ws.DIR / 'goals.md'
+    goals.write_text('Outcome: ours')
+    (root / ws.DIR / 'draft.toml').write_text('cap = ')
+    (root / ws.DIR / 'memory').mkdir()
+    (root / ws.DIR / 'memory/goals.md').write_bytes(b'\xff')
+    setup.init(root)
+    assert goals.read_text() == 'Outcome: ours'
 
 
 def test_plan_lock_link(folders, capsys):

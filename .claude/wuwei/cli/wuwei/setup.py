@@ -1,6 +1,6 @@
 """Set up workspace permissions and report the strength of each door."""
 
-import contextlib, hashlib, json, os, shlex, shutil, stat, sys, tomllib
+import contextlib, errno, hashlib, json, os, shlex, shutil, stat, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import gh, guards, ws
@@ -20,13 +20,6 @@ def _folder(root, name):
             raise ValueError(f'Cannot write folder {str(path)!r}')
     return path.resolve()
 
-@contextlib.contextmanager
-def _reading(path):
-    try:
-        yield
-    except (ValueError, AttributeError, TypeError, RecursionError) as exc:
-        raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
-
 def _write(root, path, data, mode=0o666):
     path = _folder(root, path.parent) / path.name
     if (path.is_symlink() and path.name != 'settings.json' or not path.is_file() or path.read_bytes() != data
@@ -38,7 +31,7 @@ def merge_settings(directory, cloud=False, check=False):
     path = _folder(root := Path(directory).resolve(), '.claude') / 'settings.json'
     if cloud and not path.resolve().is_relative_to(root):  # the owner's own settings would be copied into files to commit
         raise ValueError(f'{str(path)!r} leads outside the workspace')
-    with _reading(path):
+    with ws.reading(path):
         data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
         permissions = data.setdefault('permissions', {})
         for key, rules in (('allow', ALLOW), ('deny', DENY), ('ask', ASK)):
@@ -69,11 +62,13 @@ def vendor(directory, check=False):
     for folder in (plugin, claude / 'skills/wuwei'):  # both may be removed below, and a link is not WUWEI's to remove
         if folder.resolve() != folder.parent.resolve() / folder.name:
             raise ValueError(f'Cannot replace linked folder {str(folder)!r}')
+    with ws.reading(old := claude / 'skills/wuwei/SKILL.md'):
+        retired = old.is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8')
     if check:
         return
     if any(p not in files and p.name != '.gitignore' and (p.is_symlink() or not p.is_dir()) for p in plugin.rglob('*')):
         shutil.rmtree(plugin)
-    if (old := claude / 'skills/wuwei/SKILL.md').is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8'):
+    if retired:
         shutil.rmtree(old.parent)  # 2.0 renamed WUWEI's reference skill to wuwei-rules
     for target, source in files.items():
         _write(root, target, source.read_bytes(), 0o777 if source == ws.PLUGIN / 'bin/wuwei' else 0o666)
@@ -195,6 +190,47 @@ def _opencode(directory):
         raise ValueError(f'Cannot install {str(path)!r}.{hint} Check the path and move conflicting files aside before retrying.') from exc
     return advice.replace('<install>', _install(left, right)).rstrip()
 
+def _trusted(root):
+    with contextlib.suppress(OSError, ValueError, AttributeError, RuntimeError):
+        path = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
+        with open(path, 'rb', buffering=0, opener=lambda p, f: os.open(p, f | getattr(os, 'O_NONBLOCK', 0))) as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode) or len(data := file.read((1 << 20) + 1)) > 1 << 20:
+                return False
+        for name, entry in tomllib.loads(data.decode()).get('projects', {}).items():
+            with contextlib.suppress(OSError, ValueError):
+                if (isinstance(entry, dict) and entry.get('trust_level') == 'trusted'
+                        and Path(name).is_absolute() and root.samefile(name)):
+                    return True
+    return False
+
+def _diagnostics(root):
+    session = os.getenv('CODEX_THREAD_ID')
+    seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
+    under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
+    if isinstance(seen, (int, float)):
+        yield 'hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}'
+    else:
+        fix = '. Review and approve the five WUWEI hooks in /hooks' if session else ''
+        yield 'hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off' + fix
+    if not session:
+        return
+    if not _trusted(Path(root)):
+        yield 'codex', 'warn', 'Project trust not confirmed. After review, start Codex in this folder and accept the trust prompt'
+    guide = 'See https://taoq-ai.github.io/wuwei/concepts/codex/'
+    # _git strips its output: a second answer keeps the spaces a folder name ends with
+    if common := guards._git(root, 'rev-parse', '--git-common-dir', '--is-inside-work-tree').rpartition('\n')[0]:
+        folder = Path(root) / common
+        try:
+            info = folder.lstat()
+            if stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:  # no write through a link
+                with tempfile.NamedTemporaryFile(dir=folder):
+                    pass
+        except OSError as exc:
+            yield 'codex', 'warn', f'Git write check failed in {folder}: {exc.strerror}' if not isinstance(
+                exc, PermissionError) and exc.errno != errno.EROFS else f'Git write refused. To write Git metadata, add {folder} to sandbox_workspace_write.writable_roots. {guide}'
+    if os.getenv('CODEX_SANDBOX_NETWORK_DISABLED') == '1':
+        yield 'codex', 'warn', f'Network closed. To allow all outbound connections, set sandbox_workspace_write.network_access = true. {guide}'
+
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
     if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
@@ -210,19 +246,19 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     for path in (p for pattern in ('*', 'memory/*', 'days/*', 'days/*/*', 'days/*/decisions/*') for p in base.glob(pattern)):
         if path.exists() and not path.resolve().is_relative_to(directory):  # the upgrade copies what it reads here
             raise ValueError(f'{str(path)!r} leads outside the workspace')
-        if path.is_file() and (path.suffix == '.toml' or path.name in ('goals.md', 'standards.md')):
-            with _reading(path):
-                text = path.read_text(encoding='utf-8')
-                tomllib.loads(text if path.suffix == '.toml' else '')
     for path in (base / 'ledger').glob('*.jsonl'):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'Cannot append to {str(path)!r}')
-        with _reading(path):
-            path.read_text(encoding='utf-8')
+    from wuwei import plan, upgrade
+    text = lambda path: path.is_file() and path.read_text(encoding='utf-8')  # noqa: E731
+    for path, read in ((base / 'config.toml', lambda _: (ws.retired(directory), ws.config(directory))), (base / 'plan.json', lambda _: plan.items(directory)),
+                       (base / 'config.0x.toml', lambda path: tomllib.loads(text(path) or '')), (base / 'goals.md', text), (base / 'standards.md', text),
+                       (base / 'cache/clone', text), *((path, lambda path: ws._parse(text(path))) for path in ws._ledgers(directory))):
+        with ws.reading(path):
+            read(path)
     merge_settings(directory, cloud, check=True)
     advice = _opencode(directory) if opencode else None
     base.mkdir(exist_ok=True)
-    from wuwei import upgrade
     done = list(upgrade.run(directory))
     if fresh := not (base / 'config.toml').is_file():
         repo = guards.origin(str(directory))
@@ -236,7 +272,11 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
                 done.append('goals: .wuwei/goals.md (fill G-1, or let the first plan pass propose goals)')
     done.append(f'permissions: {merge_settings(directory, cloud)} (allow everyday work, deny the doors, ask for infrastructure)')
     if codex:
-        done.append(f'codex: role agents and door rules in {codex_files(directory)} (trust the WUWEI hooks once in Codex)')
+        done.append(f'codex: role agents and door rules in {codex_files(directory)}')
+        if os.getenv('CODEX_THREAD_ID'):
+            done.extend(f'codex: {line}' for _, status, line in _diagnostics(directory) if status == 'warn')
+        else:
+            done.append('Run wuwei doctor inside Codex to check hook trust, project trust, .git writes and network access')
     if cloud:
         done.append(f'cloud: the plugin copied into {vendor(directory)}; commit .claude/ so cloud sessions load it')
     if rulesets:
@@ -274,10 +314,7 @@ def doctor(root):
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
     missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
-    seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
-    under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
-    rows.append(('hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}') if isinstance(seen, (int, float))
-                else ('hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off'))
+    rows.extend(_diagnostics(root))
     for repo in repos:
         delegated = guards._delegated(root, repo)
         try:

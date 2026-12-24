@@ -79,6 +79,9 @@ def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
     print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
+OWNER_LOGIN = 'set WUWEI_OWNER to the owner login on GitHub'
+def _github_answers(root):
+    return ws.caller()[0] == 'codex' or guards.GITHUB(root)
 def cmd_ask(args):
     """Post and park. With --key, serialize lookup and posting so a retry returns the original URL."""
     root = _root()
@@ -99,8 +102,12 @@ def _ask(root, args):
     bound, owner, repo = cls in ('one-way:', 'trust:', 'owner review:'), os.environ.get('WUWEI_OWNER', '').strip(), item.get('repo') if item else args.repo or next(iter(ws.config(root)['repos']), '')
     if args.repo and args.repo not in ws.config(root)['repos']:
         raise ValueError(f'--repo {args.repo} is not in repos; nothing posted')
-    if not (guards.GITHUB(root) and owner and cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
-        raise ValueError(f'wuwei ask needs allow = ["owner-on-github"], WUWEI_OWNER (the owner login), an item in the plan or a configured repo, a question starting with one of '
+    if not _github_answers(root):
+        raise ValueError('wuwei ask needs allow = ["owner-on-github"]; nothing posted')
+    if not owner:
+        raise ValueError(OWNER_LOGIN + '; nothing posted')
+    if not (cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
+        raise ValueError(f'wuwei ask needs an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
     try:
         if not (pr := item and next((p for p in gh.open_prs(repo) if item['id'].lower() in board.names(root, p, repo)), None)) and bound:  # yes: an approval at its head
@@ -160,14 +167,16 @@ def _answered(root, questions=None, login=None):
             return fn(root, *args)
         writes.append(partial(fn, root, *args))
         return []
-    if not owner or not guards.GITHUB(root):
+    if not _github_answers(root) or not (questions := questions or [r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done]):
         return []
+    if not owner:
+        return [OWNER_LOGIN] if ws.caller()[0] == 'codex' else []
     if not login and not (me := _login()):
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
     edited = 'query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}'
-    for d in questions or [r['data'] for r in ws.rows(root, 'ask.posted')]:
+    for d in questions:
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
         if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
             continue
@@ -221,6 +230,8 @@ def _day(root):
             moved, end = True, ws.day_end(root)
     if not asked and not moved and end - datetime.timedelta(minutes=30) <= now < end:
         try:
+            if not guards.GITHUB(root):
+                raise ValueError('automatic notices need owner-on-github')
             cmd_ask(argparse.Namespace(item=f'{NOTICE}{end:%H:%M} on {today}. Close then, or extend?', question=None, repo=None, key=None,
                                        option=[f'Close at {end:%H:%M}', 'Extend 1h', 'Extend 3h'], recommend=f'Close at {end:%H:%M}'))
         except ValueError as exc:  # no owner channel: the session still hears it
@@ -289,7 +300,9 @@ def _due(root, deadline, tick, reads):
         return reads[key]
     for repo in repos:
         start(repo, listing, repo)
-    if pending and os.environ.get('WUWEI_OWNER', '').strip() and guards.GITHUB(root):
+    if pending and ws.caller()[0] == 'codex' and not os.environ.get('WUWEI_OWNER', '').strip():
+        reasons.append(OWNER_LOGIN)
+    elif pending and os.environ.get('WUWEI_OWNER', '').strip() and _github_answers(root):
         for key in pending.keys() - reads.keys():
             start(key, _answered, root, pending[key], start(None, _login))
     futures.wait(reads.values(), timeout=None if tick is None else max(0, tick - time.monotonic()))
@@ -486,7 +499,7 @@ def main(argv=None):
         return bool(broken)
     command('verify', verify, help='check the ledger hash chain')
     command('sent', cmd_sent, 'pr', 'link', help='record a review request (pr: owner/repo#number) posted outside the session, with its link')
-    p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (allow owner-on-github)')
+    p = command('ask', cmd_ask, help='post an owner question on GitHub and park its item (Codex or allow owner-on-github)')
     p.add_argument('item', help='the plan item, or the question when none (plan:, goal met)')
     p.add_argument('question', nargs='?', help='"<class: question>"')
     p.add_argument('--option', action='append', help='an exact answer label; repeat for each')

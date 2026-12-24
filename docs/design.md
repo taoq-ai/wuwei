@@ -26,10 +26,10 @@ the work was done, only whether its evidence exists.
    recorded.
 4. The owner decides only what matters: hard to undo and unsure, scope and goals, trust, owner
    reviews, exceptions. A process step never reaches the owner.
-5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first opt-in
-   exception is `wuwei ask`, opt-in by `allow = ["owner-on-github"]`: it posts an owner question as a
-   GitHub comment (creating one pinned workspace issue when needed) and parks the item, because the
-   owner answers on GitHub and never in a session. The second is `wuwei watch --shepherd`
+5. No wrappers: the model uses git, gh and the repository's tools; WUWEI reads and records. The first
+   exception is `wuwei ask`, available in Codex or with `allow = ["owner-on-github"]`. It posts an
+   owner question as a GitHub comment (creating one pinned workspace issue when needed) and parks
+   the item. The second is `wuwei watch --shepherd`
    in the planner session with `auto-merge` in `allow`. It requests a normal squash merge only
    for an open, ready board PR at the exact head with no gaps from `wuwei evidence`. That read
    includes owner-only paths and rename sources, strict attestations, all check pages, current
@@ -342,7 +342,9 @@ short option's glued value such as `-o.wuwei/plan.json`), or run in `.wuwei` or 
 `shasum`, `sha256sum`, `cd`, `pushd`), the words a wrapper's cut drops included, so a seat's
 `sed -n`, `git log`, `git ls-files`, a reader behind a wrapper (`sudo cat`) and a title or `-m`
 message naming a record are refused too; a command whose `eval` or `sh -c`
-bodies nest more than 64 deep; an owner question without a class.
+bodies nest more than 64 deep; an owner question without a class. WUWEI also refuses
+a Codex batch that repeats a question ID or that it cannot read in full, and an owner question sent through
+`request_user_input_async`. Use `wuwei ask` for the latter.
 An unreadable Bash command whose raw text names a door program (git and push; gh with
 pr, api or repo; wuwei followed by hook; `.wuwei/ledger`, `.wuwei/canary` or `.wuwei` itself; and from a seat,
 `.wuwei/config.toml`, `.wuwei/plan.json`, `.wuwei/goals.md`, or wuwei followed by config, plan or sync, also read with
@@ -396,12 +398,12 @@ and older items without a lane use
 check it again while holding the plan lock. A run with only a reason records evidence in any lane.
 
 A door that cannot read its evidence stays shut: an error while PreToolUse judges a door call (a builder or gate launch,
-including an unreadable plan, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
+including an unreadable plan, a Codex question to the owner, an edit tool in `guards.DOORS` or a Codex apply_patch, any MCP tool, or a shell command that names a door program
 or a network program in `guards.NETWORK`, or from a seat the config and plan door words, read with
 its quotes and backslashes removed) refuses
 it, names the error and records `hook.error`. Every other hook fails open and records `hook.error`.
 The launcher is the one exception: when the PreToolUse hook fails before it can judge (an import, its
-arguments, the version read), `bin/wuwei` exits 2 and refuses every PreToolUse call, not only door calls.
+arguments, input it cannot parse, the version read), `bin/wuwei` exits 2 and refuses every PreToolUse call, not only door calls.
 `bin/wuwei` (sh) and `bin/wuwei.cmd` (cmd.exe, Codex on Windows) run the first Python 3.11 or later among
 `WUWEI_PYTHON`, python3.15 down to python3.11, python3, `py -3` and python (the `.cmd`: `WUWEI_PYTHON`,
 `py -3`, python). With none, they exit 2 with one line naming each interpreter tried and its version.
@@ -426,7 +428,7 @@ flow.
 An owner answer and a seat stop count only when the harness wrote them (#962). The harness keeps
 each session's transcript under the projects folder (`.claude/projects` in the account's home,
 read from the password database on POSIX and from the logon profile in the registry on Windows,
-never from `HOME` or `USERPROFILE`). An answer counts when that transcript holds the
+never from `HOME` or `USERPROFILE`). A Claude Code answer counts when that transcript holds the
 AskUserQuestion tool_use with the payload's `tool_use_id` and, in the last `user` row holding a
 tool_result for it (never the `api-request-blob` copy Claude Code writes after it), the same answer
 to that question; each question in a batch counts on its own. Only the row's
@@ -476,7 +478,13 @@ The final assistant text ends with the verdict path. Both directions use the sam
 item, head, hash, rewrite and report checks. This direction records `source` as `claude`
 and returns the same masked note on failed proof.
 
-Codex owner answers, moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
+For `request_user_input`, Codex must record one `retained_context` row of type `verified_answer`
+for the call in the same root session and turn under the account's `.codex/sessions`.
+Each answer must match its question exactly, allowing the selected label and description
+on the next line. The question ID and selected label must each be unique in their
+respective batch and option list. A note stays with the pick and grants no approval.
+
+Moved transcript roots and an account with no password-database entry remain unconfirmed. A process that writes the
 transcript itself stays open (SECURITY.md).
 
 ## 9. Learning

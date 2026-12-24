@@ -439,6 +439,12 @@ def cache_get(root, name, max_age):
     with contextlib.suppress(OSError, ValueError):
         if (path := _cached(root, name)) and path.is_file() and now().timestamp() - path.stat().st_mtime <= max_age:
             return read_json(path)
+@contextlib.contextmanager
+def reading(path):  # names the file whose content the block cannot use
+    try:
+        yield
+    except (ValueError, AttributeError, TypeError, RecursionError) as exc:
+        raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth
     try:
         return json.loads(Path(path).read_text(encoding='utf-8'))
