@@ -36,6 +36,40 @@ A plan pass (`/wuwei-run`) adds, drops or re-ranks items in `.wuwei/plan.json`. 
 the day needs: in the morning, when the queue runs dry, when you add something, when priorities
 shift. The plan is a running queue that carries across days, not a daily document.
 
+A session with its own open work continues those items. Otherwise `wuwei close` and a successful
+`wuwei idle` list unclaimed items in the lane. They write `.wuwei/handover.md` locally when
+there is work to show. The note gives the next step for each item and who is waiting on
+whom. Sync leaves the file local. A successful idle check marks the session as stopped
+even when it has no items to list. It leaves the day and the report's checkpoint summary
+unchanged. Like any ledger entry, it renews the session's 24 hours of activity for watch.
+Another planner may therefore stop seeing a notice that an item needs a holder.
+
+Dated owner answers cover the whole lane, so they can refer to work outside the list.
+The note shows the last seven days of answers from your session and stopped sessions,
+each since its own last pass in the lane. Closing after an idle check keeps those answers.
+Other sessions' answers stay private while they work. If you change lanes before the
+answer is confirmed, it stays with the lane where the question was asked. The note skips
+unreadable timestamps and puts events in time order across time zones. Events at the
+same instant keep their ledger order.
+
+A new session sees the handover on its first `wuwei plan pass`. With no work of its own,
+the pass includes unclaimed items and work from **all stopped planners in the lane**.
+A session stops at close, idle or after more than four hours of silence. Work in any lane
+reopens it.
+
+The warning "last session did not close" concerns the most recently active of the other
+stopped sessions that held work, ran a pass or received an owner answer in this lane.
+A later clean close clears an older interruption. Once you run a pass in the lane,
+the same interruption won't appear again. A direct pass without a claim still counts
+for this history. On an empty plan it leaves the next session start unchanged.
+
+The first line names the highest scoring item in progress that can move, then falls back to
+an approved start. Running builders keep their work. If everything must wait, the note says so.
+A pass with a session ID claims **one item**, the one it takes over. A later pass that sees
+the claim leaves that item with the working planner. Other items remain available. Two passes
+at the same moment can pick the same item before either claim lands. A pass without a session
+ID can read the handover but never claims work.
+
 The lead does the thinking in a pass. It reads every source it can reach (issues, red checks,
 review threads, follow-ups, regressions), returns only ready candidates (a promise, acceptance
 scenarios, the repository and files), and red-teams the plan: it names the riskiest item and the

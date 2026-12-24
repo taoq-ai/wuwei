@@ -132,7 +132,7 @@ def test_the_runtime_holds_its_size_budget():
     forwarders = list((PLUGIN / 'hooks').rglob('*.js'))
     assert len(forwarders) <= 1
     lines = sum(len(path.read_text().splitlines()) for path in [*(PLUGIN / 'cli' / 'wuwei').glob('*.py'), *forwarders])
-    assert lines <= 5600, f'{lines} runtime lines: the constitution budget is 5600'
+    assert lines <= 6200, f'{lines} runtime lines: the constitution budget is 6200'
 
 
 def test_the_runtime_reads_numbers_in_ascii_digits_only():

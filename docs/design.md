@@ -91,6 +91,39 @@ role's lines of `.wuwei/standards.md`.
   Planners report only their own work. Replies stay shared in the lane. Status JSON stays global.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
+- Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
+  Every successful idle records `day.idle` even when there is nothing to list. It stops
+  the session for handover. The day stays open if it was open, and the report skips
+  `day.idle` in its checkpoint summary. Like any ledger entry, it renews the session's
+  24-hour activity window in `ws.active`. Another planner's watch can therefore stop
+  flagging that session's items as unheld, even in a different lane.
+  Sync leaves the note local. A plan pass rebuilds the note from the plan, board and ledger before
+  recording itself. A planner start previews just the heading. With no visible work there is
+  no handover. A new session sees its first handover on the pass. A direct pass only
+  registers a planner if it claims an item. An empty pass leaves startup unchanged.
+- A session with open claims in its lane sees those items. Otherwise a checkpoint includes
+  unclaimed items, and a pass or preview also includes items from every stopped holder in the
+  lane. A shell without a session ID follows the latter rules and never claims work.
+  A holder stops at close or idle, or after more than four hours of silence. Later work of any kind,
+  even in another lane, ends the stop. Stop reminders, day-end notices and the steward's
+  retro do not count as work.
+- For the missing-close warning, consider other stopped sessions that held an item, ran
+  a pass or received an owner answer in this lane. Use the one with the latest activity.
+  Warn only if it stopped without a checkpoint and the caller has yet to pass in this
+  lane since that activity. Even a pass without a claim counts here.
+- The note lists gaps and waits. Dated answers cover the whole lane, including decisions
+  about finished or unlisted work. Include answers from the caller and stopped sessions
+  in the last seven days, each since that session's last pass in the lane.
+  A pending answer keeps the lane of its question through confirmation at Stop. Older
+  pending records use the confirmation lane. The handover skips rows without a usable
+  timestamp and orders the rest by the instant they represent across time zones.
+  Equal instants keep ledger order. Each answer shows its recorded calendar date.
+  The note escapes nonprintable characters, keeps full IDs and marks cuts
+  after 120 title characters or 2,000 characters in a reason, question or answer.
+  Prefer the highest scoring actionable work in progress, then approved starts. Skip running
+  builders. A named pass taking over records one `claim` on `plan.pass`. Holder selection
+  and planner registration read it. Board freshness and WIP stay unchanged. A waiting
+  pass claims nothing. Overlapping passes can select the same item before either records its claim.
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
@@ -446,7 +479,7 @@ flow.
 |---|---|
 | SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, answers received here or in sessions silent for 24 hours, from the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; every session gets andons. Other sessions get no open count. |
 | PreToolUse | the doors, including the builder item and lane checks; an owner question answered in the last 7 days (same class and text, case and spacing aside) sent back with its answer and date, unless it is `plan:` and the plan has an unapproved item; the PR standard with a ready body once per session; a gate's verdict lint and attestation at its hand-back, the file masked for `guards.SECRETS` and the canary first, and the refused row masked too; outside auto mode a hand-back, which the harness refuses, is answered with the plain-text report rule so the seat ends instead of retrying; a note, never a refusal, on a launch that takes this session's live seats over the seat ceiling |
-| PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output starts with the CLI's `plan pass recorded` reply (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason. A Codex planner can attest a Claude gate on its Bash launch or a later transcript check |
+| PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output has the CLI's `plan pass recorded` reply first or after a handover (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason. A Codex planner can attest a Claude gate on its Bash launch or a later transcript check |
 | SubagentStop | seat stops with tokens and confidence; verdict lint and attestation of the file masked for `guards.SECRETS` and the canary, or a masked `verdict.missing` when a block can no longer reach the seat; all only when the session transcript shows the seat's launch, else `seat.unconfirmed`; outside auto mode a seat's report is kept for the planner, with `guards.SECRETS` and the canary masked, once per text, and given once on its next call or stop; one the seat's own task notification enqueued after it was kept gave (or its hand-back), and no cleared queue dropped, is a pointer on a call and never blocks a Stop |
 | Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order for this session (queued and dependent work stays out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close, and no other reminder past that end; never a loop |
 
@@ -547,7 +580,7 @@ local calendar day; DORA windows, an item's `added` date and goal dates use the 
 ## 11. Configuration and budgets
 
 Seven keys: `repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`. Runtime at
-most 5,600 lines combined across stdlib Python and exactly one JavaScript forwarder
+most 6,200 lines combined across stdlib Python and exactly one JavaScript forwarder
 under `hooks/` once added. A test enforces the cap. A change that breaks a budget deletes something
 first.
 

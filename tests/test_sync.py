@@ -606,7 +606,7 @@ def test_pull_takes_only_plain_synced_names(remote, tmp_path, folders, other):
 def test_pull_and_push_leave_local_names_alone(remote, tmp_path):
     a = clone(remote, tmp_path / 'a')
     git(a, 'switch', '-qc', 'wuwei/state')
-    names = ['cache/x', 'canary', 'plan.html', 'executable', 'traces.jsonl']
+    names = ['cache/x', 'canary', 'plan.html', 'handover.md', 'executable', 'traces.jsonl']
     (a / 'cache').mkdir()
     for name in names:
         (a / name).write_text('branch')

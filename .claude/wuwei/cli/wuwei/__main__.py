@@ -74,9 +74,11 @@ def cmd_plan(args):
             raise ValueError(f'{args.id} is not in the plan')
         print(json.dumps(item, indent=1))
     elif args.action == 'pass':
-        ws.record(root, 'plan.pass', {'note': args.reason or ''})
+        book, record = ws.ledger(root), {'note': args.reason or '', 'lane': plan.session_lane()}
+        print(board.handover(root, book, board.rows(root, book), claim=record).encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), end='')
+        ws.record(root, 'plan.pass', record)
         print('plan pass recorded; the day is open')
-        for name, date in view.goal_status(root)[0]:
+        for name, date in view.goal_status(root, book)[0]:
             print(f'goal {name} dated {date}: wuwei ask "goal: {name} met? <evidence>" --option Met --option "Not met" --recommend <label>'
                   if guards.GITHUB(root) else f"goal {name} dated {date}: ask the owner 'goal: {name} met? <evidence>'")
     else:
@@ -305,6 +307,8 @@ def cmd_idle(args):
         label = 'not idle' if why else 'unknown'
         print(label + ':\n' + '\n'.join('- ' + w for w in why + unmeasured))
         return 1 if why else 2
+    board.handover(root, book := ws.ledger(root), board.rows(root, book), checkpoint=True)
+    ws.record(root, 'day.idle', {'lane': plan.session_lane()})
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 def _watch_cache(root):
