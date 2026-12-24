@@ -193,7 +193,7 @@ def heredocs(command):
     return ''.join(out)
 
 OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
-SHAPE = re.compile(r'(?<![\w\v])(?:\v|\d\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
+SHAPE = re.compile(r'(?<![\w\v])(?:\v|[0-9]\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
 VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
 TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\(?!\\\n)[^\n]""")
 DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
