@@ -554,6 +554,7 @@ def main(argv=None):
     p.add_argument('--due', action='store_true', help='list reasons to run a pass')
     p.add_argument('--record', metavar='SUMMARY')
     p.add_argument('--ack', metavar='SUMMARY', help='record the observed pass silently')
+    command('digest', lambda args: board.digest(_root(), args.since), help='changes and waits since the last digest').add_argument('--since')
     command('idle', cmd_idle, help='exit 0 when no seat runs, nothing moves and the owner wrote nothing for 20 minutes')
     command('andon', cmd_andon, 'repo', '--reason', switches=('--clear',), help='pull the cord on one repository: no new builds there until cleared')
     p = command('agents', cmd_agents, help='check or build the role agents from the charters')

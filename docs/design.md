@@ -91,6 +91,9 @@ role's lines of `.wuwei/standards.md`.
   Planners report only their own work. Replies stay shared in the lane. Status JSON stays global.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
+- `wuwei digest [--since <time>]` prints new merges, run results, stale work and owner questions.
+  After four hours without an event, an approved, gap-free open PR shows `stalled: approved, no gaps, not merged`.
+  Drafts and waits for owner review or merge stay out of that count.
 - Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
   Every successful idle records `day.idle` even when there is nothing to list. It stops
   the session for handover. The day stays open if it was open, and the report skips

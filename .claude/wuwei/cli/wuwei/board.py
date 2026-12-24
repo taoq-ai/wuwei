@@ -125,7 +125,7 @@ def merge(root, repo, n):
     ws.record(root, 'merge.checked', {'pr': audit['pr'], 'auto': True, 'head': audit['head'], 'process': audit['process']})
     print(audit['pr'], 'merged at', audit['head'])
 
-def compute(root, everything=False, refs_only=False):
+def compute(root, everything=False, refs_only=False, digest=None):
     out, answers = [], replies(root)
     held = andons(root)
     def keep(repo, pr):
@@ -138,12 +138,17 @@ def compute(root, everything=False, refs_only=False):
         try:
             slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
             prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
-            merged = gh.merged_prs(repo, since, limit=1) if mine else []  # read fresh, one page: an item's PR may have just merged
+            merged = gh.merged_prs(repo, digest['since']) if digest else gh.merged_prs(repo, since, limit=1) if mine else []
+            if digest:
+                digest['merged'].extend((repo, p) for p in merged)
+                merged = [p for p in merged if when(p['mergedAt']) >= when(since)]
         except gh.GhError as exc:
+            if digest:
+                digest['waits']['offline'] = 'merges unknown'
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]} for i in mine]
             continue
         out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
-        if everything or not ws.session_key():
+        if everything or not digest and not ws.session_key():
             print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
@@ -166,12 +171,14 @@ def compute(root, everything=False, refs_only=False):
                 out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + evidence.uncounted(root, item['id'])})
             for pr in linked:
                 out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
-                            'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
+                            'approved': pr.get('approved'), 'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
     out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap('no repository named for this item')]} for i in open_items if not i.get('repo')]
     said, ignored = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, lambda d: evidence.gap(f'ignored answer {d["url"]} by {d["author"]}: {d["reason"]}', actionable=False, owner=True)  # noqa: E731
     skipped = [r['data'] for r in ws.rows(root, 'ask.ignored') if r['data'].get('id') not in said]  # replies the watch refused (gh-ask-in)
     out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'waiting on {why}', actionable=False, owner=True)] + [ignored(d) for d in skipped if d.get('ask') in why]}
             for i in plan.items(root) if i.get('status') == 'parked' and (why := str(i.get('reason') or '')).startswith('owner: ')]  # wuwei ask parked it
+    if digest and not ws.session_key():
+        digest['waits'].update({d['id']: f"owner: {d['url']} {d['question']}" for r in ws.rows(root, 'ask.posted') if not (d := r['data']).get('item') and d['id'] not in said})
     out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
     out = answers + flow(root, out)  # owed replies stay first
     busy, cap = queue(root, out, open_items)
@@ -229,7 +236,7 @@ def flow(root, out):
     rows, goals = plan.items(root), view.goals(root)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
-    last = {key.lower(): r.get('ts') for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
+    last = {key.lower(): (r.get('ts'), r.get('kind', '')) for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
     days = {row['item']: (ws.now() - start).days for row in sorted(out, key=lambda r: str(r.get('opened')), reverse=True)
             if (start := when(row.get('opened')))}  # the first PR's age is the last written
     for row in out:
@@ -241,15 +248,17 @@ def flow(root, out):
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
         row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']
-        seen = max(filter(None, map(when, (row.get('updated'), row.get('opened'), item.get('added'), last.get(row['item'].lower()),
-                                           last.get((row['pr'] or '').lower())))), default=None)
+        events = [(row.get('updated'), 'PR updated'), (row.get('opened'), 'PR opened'), (item.get('added'), 'added')]
+        seen, row['event'] = max(((t, kind) for stamp, kind in events + [last.get(k.lower(), (None, '')) for k in (row['item'], row['pr'] or '')] if (t := when(stamp))), default=(None, ''))
         row['last'] = seen and seen.isoformat(timespec='seconds')
         if waits := [a for a in item.get('after') or () if (found.get(a) or {}).get('status', 'open') == 'open']:
             row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False), *(dict(g, actionable=False) for g in row['gaps'])]
-        elif seen and ws.now() - seen >= datetime.timedelta(hours=STALE_HOURS) and (row['pr'] and row['item'].lower() not in live
-                                                                                   or not row['pr'] and item.get('host') == 'session' and item.get('session')):
-            row['stale'] = True  # a session builder with no PR: a dead session surfaces here (builder-host)
-            row['gaps'] = [evidence.gap(f'stale: no event since {row["last"][:16]}, ' + ('no live seat' if row['pr'] else f'no PR from builder session {item["session"]}')), *row['gaps']]
+        elif seen and ws.now() - seen >= datetime.timedelta(hours=STALE_HOURS) and not any(g['owner'] for g in row['gaps']):
+            stalled = row.get('approved') and not row['gaps']
+            if stalled or (row['item'].lower() not in live if row['pr'] else item.get('host') == 'session' and item.get('session')):
+                row['stale'] = True
+                why = 'no live seat' if row['pr'] else f'no PR from builder session {item["session"]}'
+                row['gaps'] = [evidence.gap('stalled: approved, no gaps, not merged' if stalled else f'stale: no event since {row["last"][:16]}, {why}'), *row['gaps']]
     return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
                                       r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
 
@@ -302,8 +311,6 @@ def handover(root, book, found, checkpoint=False, claim=None):
     history = [(n, ws.identity(r), r, stamp) for n, (stamp, r) in enumerate(timeline) if (r.get('kind') == 'plan.pass' or r.get('kind') == 'prompt' and r.get('data', {}).get('answers')) and r.get('data', {}).get('lane', 'default') == lane]
     passes = {who: n for n, who, r, _ in history if r['kind'] == 'plan.pass'}
     previous = max((last.get(who, -1) for who in (participants | {w for _, w, _, _ in history}) - active - {caller}), default=-1)
-    def clean(value, limit=2000):
-        return ''.join(c if c.isprintable() else repr(c)[1:-1] for c in str(value)[:limit]) + ' [cut]' * (len(str(value)) > limit)
     first = max((r for r in work if (not r['gaps'] or any(g['actionable'] for g in r['gaps'])) and (r['pr'] or items[r['item']].get('approved', True))
                  and r['item'].lower() not in live and (r.get('stale') or items[r['item']].get('host') != 'session' or not items[r['item']].get('session'))),
                 key=lambda r: (bool(r['pr'] or r.get('stale')), rank(r)), default=None)
@@ -320,3 +327,47 @@ def handover(root, book, found, checkpoint=False, claim=None):
     with contextlib.suppress(OSError):
         ws.atomic_write(Path(root) / ws.DIR / 'handover.md', note, root)
     return note
+
+def clean(value, limit=2000):
+    return ''.join(c if c.isprintable() else repr(c)[1:-1] for c in str(value)[:limit]) + ' [cut]' * (len(str(value)) > limit)
+
+def digest(root, since=None):
+    ws.require(path := ws._cached(root, 'digest', '.lock'), 'unsafe digest lock')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'a+', encoding='utf-8') as handle, ws._locked(handle):
+        now, book = ws.now().replace(microsecond=0), ws.ledger(root)
+        mine = scope(root, book)[0]
+        key = [*ws.masked(root), plan.session_lane()] if mine is not None else []
+        marks = [r['data'] for r in book if since is None and r.get('kind') == 'digest' and r.get('data', {}).get('scope') == key]
+        prev = marks[-1] if marks else {}
+        start = when(since) if since is not None else when(prev.get('start')) or now - datetime.timedelta(days=1)
+        ws.require(start, 'expected an ISO time')
+        host = {'since': prev.get('at', start.astimezone(datetime.UTC).isoformat()), 'merged': [], 'waits': {}}
+        rows = personal(root, compute(root, digest=host), book=book, mine=mine)
+        seen = {h for mark in marks for h in mark['sent']}
+        sent, waits = {}, host['waits']
+        for repo, pr in host['merged']:
+            ref = f'{repo}#{pr["number"]}'
+            if mine is None or ('unplanned', ref) in mine or names(root, pr, repo) & {str(i).lower() for i in mine}:
+                sent[ws._digest({'ref': ref})] = f'merged https://github.com/{repo}/pull/{pr["number"]} {pr["title"]}'
+        runs = {i['id'] for i in plan.items(root) if i.get('kind') == 'run'}
+        for r in book:
+            d, kind = r.get('data', {}), r.get('kind')
+            item = d.get('id') or d.get('item')
+            result = kind == 'item.run' or (kind == 'item.done' or kind == 'item.open' and d.get('work')) and item in runs
+            if result and (mine is None or item in mine) and when(r['ts']) >= start:
+                sent[r['hash']] = f'{item} run: {d.get("reason", "")}'
+        for r in rows:
+            reason = next((g['text'] for g in r['gaps'] if g['owner'] or g['text'].startswith(('stale:', 'stalled:'))), '')
+            if not reason and not r['pr'] and r.get('last') and now - when(r['last']) >= datetime.timedelta(hours=STALE_HOURS):
+                reason = 'stale: ' + r['gaps'][0]['text']
+            if reason:
+                event = f'{r.get("event", "")} {r.get("last") or ""}' if reason.startswith(('stale:', 'stalled:')) else ''
+                alert = ' '.join(filter(None, (r['item'], r['pr'] and 'https://github.com/' + r['pr'].replace('#', '/pull/'), event, reason)))
+                waits[ws._digest({'alert': alert})] = f'{alert} {r["title"]}'
+        lines = [v for k, v in waits.items() if k not in prev.get('waits', [])] + [v for k, v in sent.items() if k not in seen]
+        if lines:
+            note = '\n'.join(clean(guards.mask(line, ws.canary(root)), 280)[:300] for line in lines[:12])
+            print(note.encode(encoding := sys.stdout.encoding or 'utf-8', 'backslashreplace').decode(encoding) + (f'\n{len(lines)-12} left out' if len(lines) > 12 else ''), flush=True)
+        if since is None:
+            ws.record(root, 'digest', {'scope': key, 'start': start.isoformat(), 'at': host['since'] if 'offline' in waits else now.isoformat(), 'sent': sorted(sent.keys() - seen), 'waits': list(waits)})
