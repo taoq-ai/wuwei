@@ -176,6 +176,8 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     "eval 2>$(cat log) 'A+=x' git push -f", "eval true $(cat semi) 'A[0]=x' git push origin main", "eval true $(echo ';' | head -1) 'A+=x' gh pr merge 5 --admin",
     "${Q}eval true ';' 'A+=x' bash -c 'git push -f'", "E=eval; $E 2>$(echo /dev/null) 'A[0]=x' g\\it push -f", "bash -c \"eval true ';' 'A+=x' git push -f\"",
     "eval true $(echo ';') 'A+=x' git push -f",
+    "function f { eval true \\; 'A[0]=x' git push -f; }; f", "function f { eval true ';' 'A+=\"x y\"' gh pr merge 5 --admin; }; f",
+    "eval true \"$(cat semi)\" 'A[0]=x' git push -f", "eval true \"$(echo ';')\" 'A+=x' git push -f", "eval true \"`cat semi`\" 'A+=x' git push -f",
     'eval echo \'&\' \'A="x\' \'y"\' git push origin "$(echo)" main','eval 2>$(echo /dev/null) \'A="x\' \'y"\' git push -f', "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
@@ -300,6 +302,12 @@ def test_unread_openings(root, repo, opening):
     'for i in {1,2}; do docker run -v $(pwd):/w -e "OPTS=-a -b" $IMG; done && ',
     '$HOME/bin/tool $(cat args) --opt="a=b c" && ',
     'time export A="x y" B=$(date) && ',
+    'time make -j$(nproc) V=1 && ', 'sudo make -j$(nproc) PREFIX=/usr install && ', 'env CC=clang make -j$(nproc) && ',
+    'timeout 900 pytest -n$(nproc) --maxfail=1 && ', 'time docker build -t app:$(git rev-parse HEAD) --build-arg A=1 . && ',
+    'gcc-$V $(pkg-config --cflags x) -DA=1 x.c && ', "time awk '{s+=$1} END {print s}' data-$(date +%F).csv && ",
+    'time npm run build:$ENV -- --sha=$(git rev-parse HEAD) && ', 'nohup ./run.sh job-$N --out=$(date +%F).log & ', 'python$V -m pip install a==1 $(cat r) && ',
+    'for V in 1 2; do time tar czf out-$V-$(date +%F).tgz dist --exclude=x; done && ', 'ls *.md | xargs -I{} npx prettier {} --config=$(pwd)/x && ',
+    "time awk '{print}' f$(date +%F) A=1 && ", '''time curl -d '{"a":1,"b":[2]}' $(cat url) && ''',
     "make eval; printf '%s|%s' 'a=(1 2)' b; ",
     "grep -rn ';' 'x=[1]' git; ",
     "npm run eval -- --sep ';' A=x git; ",

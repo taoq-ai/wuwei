@@ -315,8 +315,9 @@ def _unwrap(tokens, depth, stdout, joined):
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
     var = program == 'alias' or any(re.match(r'(?!(' + EXECUTABLE + r')$)(`|\$(\(|$|(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])))', a) for a in (  # a program,
         argv if program in WRAPPERS else argv[:2] if program in ('git', 'gh', 'wuwei') else argv[:1]))  # or a door's subcommand, made by $x "$@" $( ) `..`, or an alias
-    cut += [ASSIGNED] * bool(joined and any(re.match(r'(?!(' + EXECUTABLE + r')$)(eval$|[^/=]*[$`{][^/]*$)', a) for a in (  # eval, or a word that may become it,
-        argv if program in WRAPPERS else argv[:1])))  # joins the rest of the line to its words: an assignment there is unread
+    joined = joined or program == 'eval' and any('$(' in a or '`' in a for a in argv) and any(SHAPE.search(a) for a in argv)  # a "$( )" is one word
+    cut += [ASSIGNED] * bool(joined and any(re.match(r'eval$|(e(v(al?)?)?)?([$`][^/]*|\{(?=[^/\s":]*(,|\.\.))[^/\s]*)$', a) for a in (  # eval, or a word that may become it,
+        argv if program in WRAPPERS else argv[3:4] if program == 'function' else argv[:1])))  # joins the rest of the line to its words: an assignment there is unread
     unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
