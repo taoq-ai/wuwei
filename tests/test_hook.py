@@ -1004,6 +1004,11 @@ def test_waiting_work_with_no_watch_armed_asks_once_to_arm_it(root, fake):
     reason = stop(root)['reason']
     assert 'arm /wuwei-watch' in reason
     assert 'nothing will wake this session for the waiting work unless a check-in or PR subscription is armed' in reason
+    with ws.calling(('codex', 'p2')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', {'id': 'I-1'})
+    reason = hook.handle(root, 'Stop', {'session_id': 'p2', 'turn_id': 't', 'cwd': str(root)})['reason']
+    assert 'codex exec resume' in reason and '/loop' not in reason
     assert stop(root) is None
 
 

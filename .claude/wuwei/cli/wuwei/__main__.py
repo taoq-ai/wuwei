@@ -252,6 +252,33 @@ def _day(root):
         out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
+def _codex_speech(session):
+    with contextlib.suppress(OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
+        ws.require(re.fullmatch(r'[\w-]+', session, re.ASCII))
+        path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{session}.jsonl')
+        ws.require(path.stat().st_size <= 16 * 1024 * 1024)
+        _, rows = hook.native_rows(hook.transcript_rows(path, '', ws.SESSIONS), session)
+        ws.require(rows)
+        said, launched = [], False
+        for row in rows:
+            if row['type'] != 'event_msg':
+                continue
+            event = row['payload']
+            if event['type'] in ('task_started', 'turn_started'):
+                launched = (event.get('turn_attribution') or {}).get('turn_trigger') == 'exec'
+            elif event['type'] == 'user_message' or event['type'] == 'item_completed' and event['item']['type'] == 'UserMessage':
+                ws.require(stamp := board.when(row['timestamp']))
+                if event['type'] == 'user_message':
+                    message = event['message']
+                    ws.require(isinstance(message, str))
+                else:
+                    parts = event['item']['content']
+                    ws.require(isinstance(parts, list))
+                    message = parts[0]['text'] if len(parts) == 1 and parts[0]['type'] == 'text' else None
+                if not launched or message != hook.WATCH_PASS:
+                    said.append(stamp)
+                launched = False
+        return said
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -259,13 +286,17 @@ def cmd_idle(args):
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
     if why and ws.session_key():
         why = ['work in progress']
-    sessions = {s for host, s in board.planners(ws.ledger(root)) if host == 'claude' and re.fullmatch(r'[\w-]+', s, re.A)}
+    book = ws.ledger(root)
+    sessions = {s for host, s in board.planners(book) if host == 'claude' and re.fullmatch(r'[\w-]+', s, re.A)}
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
     said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
             and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
+    speech = [_codex_speech(s) for host, s in board.planners(r for r in book if r.get('host') == 'codex')]
+    said.extend(t for times in speech for t in times or ())
     if said and now - max(said) < IDLE:
         why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
-    unmeasured = [] if found and ws.caller()[0] in ('cli', 'claude') else ['no planner session transcript readable: owner activity unmeasured']
+    measured = (found or speech and not sessions) and None not in speech and ws.caller()[0] in ('cli', *ws.NATIVE)
+    unmeasured = [] if measured else ['no planner session transcript readable: owner activity unmeasured']
     if why or unmeasured:
         label = 'not idle' if why else 'unknown'
         print(label + ':\n' + '\n'.join('- ' + w for w in why + unmeasured))
@@ -276,13 +307,20 @@ def _watch_cache(root):
     name = 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
     data = ws.cache_get(root, name, float('inf'))
     return name, data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
-def _jobs(root, mine, caller):
-    paths = {(Path(root) / i['job']).resolve(): i['id'] in mine for i in plan.items(root) if i.get('job')} if mine is not None else {}
+def _jobs(root, mine, caller, planned):
+    paths = {root / i['job']: mine is None or i['id'] in mine for i in planned if isinstance(i.get('job'), str) and i['job']}
     state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
-    return {f'job {p.stem} {status}': p.parent.parent.name for p in state.glob('*/jobs/*.json')
-            if p.is_file() and p.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(p), dict)
-            and (mine is None or paths.get(p.resolve(), caller == ('claude', job.get('sessionId'))))
-            and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled')}
+    finished = {}
+    for p in paths.keys() | state.glob('*/jobs/*.json'):
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            if not (p.is_relative_to(root) or p.is_relative_to(state)) or p.resolve() != p or not p.is_file():
+                continue
+            job = ws.read_json(p)
+            if not isinstance(job, dict) or (status := job.get('status')) not in ('completed', 'failed', 'canceled', 'cancelled'):
+                continue
+            if paths.get(p, job.get('workspaceRoot') == str(root) and (mine is None or caller == ('claude', job.get('sessionId')))):
+                finished[f'job {p.stem} {status}'] = p.parent.parent.name
+    return finished
 def _handoff(root, lost, wait=False, book=None):
     # Read after collecting answers: reopening an item starts a new handoff, without transferring it.
     book = (book if book is not None else ws.ledger(root)) if lost else ()
@@ -300,8 +338,9 @@ def _due(root, deadline, tick, reads):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
     seen, current, reasons = cache.get('seen', {}), {}, []
-    items = [i for i in plan.items(root) if i.get('status', 'open') == 'open' and (mine is None or i['id'] in mine)]
-    jobs = partial(_jobs, root, mine, ws.caller())
+    planned = plan.items(root)
+    items = [i for i in planned if i.get('status', 'open') == 'open' and (mine is None or i['id'] in mine)]
+    jobs = partial(_jobs, root, mine, ws.caller(), planned)
     repos = sorted({i['repo'] for i in items if i.get('repo')})
     pending = {}
     for d in _pending(root, mine, lost):
@@ -408,7 +447,7 @@ def cmd_watch(args):
         name, cache = _watch_cache(root)
         ws.record(root, 'watch.pass', {'summary': summary})
         if cache or args.record:
-            current = cache['current'] if cache else _jobs(root, mine, ws.caller())
+            current = cache['current'] if cache else _jobs(root, mine, ws.caller(), plan.items(root))
             ws.cache_put(root, name, dict(cache, current=current, seen=current, cursor=cache.get('latest')))
     if args.ack:
         return

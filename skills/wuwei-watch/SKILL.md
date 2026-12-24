@@ -7,6 +7,10 @@ description: One WUWEI watch pass over work in progress. Use on a schedule, when
 
 ## Scheduling
 
+Codex uses an outside timer for one `codex exec resume` pass. See the Codex guide.
+
+### Claude Code
+
 Use dynamic `/loop /wuwei-watch`. Run one `wuwei watch --wait` in the background.
 Start a pass when it returns, including at the one-hour heartbeat (`--max 1h`).
 Rearm after each pass unless the loop ended. In the cloud keep the hourly routine and PR subscriptions.

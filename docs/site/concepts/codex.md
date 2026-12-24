@@ -77,6 +77,26 @@ On Windows, workspace-write settings have no effect without the Windows
 sandbox. To enable it, add `windows.sandbox = "elevated"` above every table
 or set `sandbox = "elevated"` in an existing `[windows]` table.
 
+## Schedule a watch pass
+
+Codex has no in-session scheduler. WUWEI installs no timer. From the workspace
+root, use cron, a systemd user timer or launchd on macOS to resume the planner
+once per tick. Set `SESSION` to its thread ID and keep the single quotes so the
+shell passes the dollar sign through.
+
+```sh
+codex exec -s workspace-write resume "$SESSION" '$wuwei-watch Run one scheduled watch pass now. End with one line.'
+```
+
+The timer runs outside Codex. The pass needs workspace writes for its ledger
+and cache. A local check can run offline. Enable network access as above for
+GitHub and sync, and allow writes to the relevant Git directories for Git
+updates. Use the same account, lane and trusted hooks as the planner.
+
+Keep the prompt exact. Idle ignores it only on an `exec` turn. A changed
+prompt or missing attribution counts as owner activity for 20 minutes.
+Stop the timer when the day closes.
+
 ## Background builders
 
 On Linux and macOS, use a trusted Git worktree under the WUWEI workspace.
