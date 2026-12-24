@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import test_day_end
@@ -842,4 +843,16 @@ def test_cp1252_pass_keeps_utf8_note(day):
     assert result.returncode == 0, result.stderr
     assert r'Café \u6771\u4eac' in result.stdout
     assert 'Café 東京' in note(day).read_text(encoding='utf-8')
+    assert ws.rows(day, 'plan.pass')[-1]['data']['claim'] == 'WORK'
+
+
+def test_pass_prints_whole_note_without_stdout_encoding(day, monkeypatch):
+    write_plan(day, [item('WORK', title='Café 東京')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    output = []
+    monkeypatch.setattr(sys, 'stdout', SimpleNamespace(write=output.append, flush=lambda: None))
+    assert cli.main(['plan', 'pass']) == 0
+    saved = note(day).read_text(encoding='utf-8')
+    assert 'Café 東京' in saved
+    assert ''.join(output) == saved + 'plan pass recorded; the day is open\n'
     assert ws.rows(day, 'plan.pass')[-1]['data']['claim'] == 'WORK'
