@@ -152,3 +152,22 @@ def test_background_lock_unreadable(root, monkeypatch):
         raise OSError('lock unavailable')
     monkeypatch.setattr(ws.fcntl, 'flock', unavailable)
     assert board.job(root, 'job.json') == 'job state unreadable'
+
+
+@pytest.mark.parametrize('status, text, expected', [
+    ('running', '', 'job running'),
+    ('completed', 'See /work/HANDOFF.md', 'job completed, handoff /work/HANDOFF.md'),
+    ('failed', 'private diagnostic', 'job failed'),
+])
+def test_locked_companion_keeps_its_own_status(root, status, text, expected):
+    path = root / 'job.json'
+    path.write_text(json.dumps(dict(status=status, result=dict(rawOutput=text))))
+    with path.open() as handle, ws._locked(handle):
+        assert board.job(root, path) == expected
+
+
+def test_background_existing_path(workspace, root):
+    path = root / 'job.json'
+    path.write_text('keep')
+    assert subprocess.call(workspace) != 0
+    assert path.read_text() == 'keep' and not plan.find(root, 'I-1').get('job')

@@ -4,8 +4,10 @@ import contextlib, concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
 
 from wuwei import evidence, gh, plan, view, ws
+
 TTL, STALE_HOURS = 60, 4
 BOARD_EVENTS = ('item.', 'seat.', 'pr.', 'andon.', 'sent', 'reply.', 'plan.approved', 'ask.ignored', 'prompt', 'attest', 'ruling', 'auto.merge', 'merge.checked')
+
 def andons(root):
     """Repositories where a seat pulled the cord: no new builds there until it is cleared."""
     active = {}
@@ -22,6 +24,7 @@ def answered(root, prs, since):  # each PR has an unresolved review thread, each
         return all(gh.unanswered_threads(repo, n, (evidence.owner_login(root),), since) == 0 < gh.unanswered_threads(repo, n, ())
                    for repo, n in (p.split('#') for p in prs))
     return False
+
 def replies(root):
     out, now = [], ws.now().isoformat(timespec='seconds')
     for item in plan.items(root):
@@ -33,7 +36,9 @@ def replies(root):
             when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
             out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
     return out
+
 ADOPT_DAYS = 7
+
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
@@ -56,7 +61,8 @@ def running(root, hours=6, hosted=False, book=None):
     live = [dict(r['data'], host=host, session=session) for r in book if r.get('kind') == 'seat.started' and r.get('ts', '') >= since
             for host, session in [ws.identity(r)] if host in (None, *ws.NATIVE, 'opencode', 'cli') and session and isinstance(a := r['data'].get('agent'), str)
             and not any((h, session, a) in gone or not a.startswith('/') and (h, None, a) in gone for h in ws.compatible(host))]
-    return live + [{'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
+    return live + [
+        {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
@@ -95,6 +101,7 @@ def personal(root, rows, status=False, book=None):
     limits = [evidence.gap('over the WIP limit: finish before starting')] if status and any(
         'over the WIP limit' in g['text'] for r in rows if r['item'] == 'team' for g in r['gaps']) else []
     return team(root, out, live, limits, scoped=True)
+
 def shepherd(root):
     if 'auto-merge' in ws.config(root)['allow']:
         for ref in sorted({r['pr'] for r in personal(root, compute(root, refs_only=True)) if r['pr']}):
@@ -115,8 +122,10 @@ def merge(root, repo, n):
     ws.record(root, 'auto.merge', dict(audit, merged=True, sha=result.get('sha')))
     ws.record(root, 'merge.checked', {'pr': audit['pr'], 'auto': True, 'head': audit['head'], 'process': audit['process']})
     print(audit['pr'], 'merged at', audit['head'])
+
 def compute(root, everything=False, refs_only=False):
-    out, answers, held = [], replies(root), andons(root)
+    out, answers = [], replies(root)
+    held = andons(root)
     def keep(repo, pr):
         found = [] if refs_only else evidence.check(root, repo, pr['number'], pr)[0]
         return found if everything else evidence.visible(found)
@@ -165,10 +174,12 @@ def compute(root, everything=False, refs_only=False):
     out = answers + flow(root, out)  # owed replies stay first
     busy, cap = queue(root, out, open_items)
     return team(root, out, running(root, hosted=True), [evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap))
+
 def team(root, out, live, limits, scoped=False):
-    prs, ceiling = [r for r in out if r['pr']], limit(root, 'Seat ceiling', 8)
+    prs = [r for r in out if r['pr']]
     crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
                  for s in live for host in ws.compatible(s.get('host', 'claude'))), default=0)
+    ceiling = limit(root, 'Seat ceiling', 8)
     owed = any(any(evidence.GATES.search(g['text']) for g in r['gaps']) and not any(g['text'].startswith('CI failing') for g in r['gaps']) for r in prs)  # gates start at push (#1221)
     duties = [evidence.gap('orchestration: open PRs with no shepherd seat running')] * (len({r['pr'] for r in prs}) > 2 and 'shepherd' not in [s.get('role') for s in live]) + [
         evidence.gap('orchestration: gates owed with no gate seat running')] * (owed and not any(str(s.get('role')).startswith('sentinel-') for s in live)) + limits + [
@@ -184,11 +195,14 @@ def team(root, out, live, limits, scoped=False):
             duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}: check transcripts, prefix the session in the filename with claude. or codex.', actionable=False))
     return head * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
         evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
+
 def limit(root, name, default):  # the owner's last '<name>: <n>' line in .wuwei/standards.md, a date before it allowed, else the planner's default
-    text = ''
-    with contextlib.suppress(OSError):
+    try:
         text = (Path(root) / ws.DIR / 'standards.md').read_text(encoding='utf-8', errors='replace')
+    except OSError:  # missing or unreadable: the defaults hold
+        text = ''
     return int(([default] + re.findall(rf'(?im)^[-*\s]*(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ \t]+)?{name}:[ \t]*([0-9]{{1,4}})\b', text))[-1])
+
 def queue(root, out, items):
     """Open PRs, builder seats under STALE_HOURS and running jobs use WIP slots. Highest scores without PRs get free slots. Queue the rest."""
     cap, found = limit(root, 'WIP limit', 4), {i['id'].lower(): i for i in items}
@@ -200,10 +214,14 @@ def queue(root, out, items):
         row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False),
                        *(dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
+
 def when(text, local=False):  # ISO dates without an offset default to UTC except local reply deadlines
-    with contextlib.suppress(ValueError):
+    try:
         found = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
-        return found.astimezone() if local else found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return found.astimezone() if local else found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
+
 def flow(root, out):
     """By class, stale first (idle STALE_HOURS without a seat), then right to left, oldest first. Show open dependencies and ask nothing while blocked."""
     rows, goals = plan.items(root), view.goals(root)
@@ -232,7 +250,8 @@ def flow(root, out):
             row['gaps'] = [evidence.gap(f'stale: no event since {row["last"][:16]}, ' + ('no live seat' if row['pr'] else f'no PR from builder session {item["session"]}')), *row['gaps']]
     return sorted(out, key=lambda r: (plan.CLASSES.index(r.get('class', 'standard')), not r.get('stale'), r['stage'],
                                       r.get('opened') or (found.get(r['item']) or {}).get('added') or ''))
-def job(root, path):  # only the Codex job file the planner registered with plan run --job; no plugin folder is scanned (#1201)
+
+def job(root, path):  # read only the registered job. Recheck a released lock in case the worker just finished.
     found = next((d for _ in range(3) if isinstance(d := ws.read_json(os.path.join(root, path)), dict) or time.sleep(0.2)), {})  # mid-write: again (#1212)
     if found.get('wuwei') is True and found.get('status') == 'running' and os.name != 'nt':
         try:
@@ -241,16 +260,12 @@ def job(root, path):  # only the Codex job file the planner registered with plan
                 found = d if isinstance(d := ws.read_json(handle.name), dict) else {}
         except OSError as exc:
             return 'job running' if isinstance(exc, BlockingIOError) else 'job state unreadable'
-        if found.get('status') == 'running':
-            return 'job failed: worker stopped'
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
     if found.get('wuwei') is True:
         from wuwei import guards
         said = ' '.join(re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', guards.mask(said, ws.canary(root))).split())
-        if status == 'failed':
-            return 'job failed: ' + said[:200]
-        said = said[-200:]
+        status, said = {'failed': ('failed: ' + said[:200], ''), 'running': ('failed: worker stopped' if os.name != 'nt' else 'state unreadable', '')}.get(status, (status, said[-200:]))
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
 def rows(root, book=None):
     signature = next((r.get('hash', '') for r in reversed(book if book is not None else ws.ledger(root)) if r.get('kind', '').startswith(BOARD_EVENTS)), '')
