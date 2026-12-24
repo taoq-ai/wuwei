@@ -313,19 +313,27 @@ def _native_report(payload, supplied, root=None, cache=None):
             why = 'native launch item mismatch'
             item = task_item(root, args['task_name']) if encrypted else brief_item(launched)
             ws.require(item and item == seat['item'])
+            def fields(text, name):
+                return [line.strip().removeprefix(name + ':').strip() for line in text.splitlines() if re.match(rf'^\s*\**{name}:', line)]
             why = 'native brief token mismatch' if encrypted else 'native child brief mismatch'
             if encrypted:
                 ws.require([p['encrypted_content'] for p in delivered['payload']['content'] if p['type'] == 'encrypted_content'] == [launched])
             else:
-                ws.require(brief == launched and re.findall(r'^Role: (.*)$', brief, re.M) == [role])
+                ws.require(brief == launched and fields(brief, 'Role') == [role])
             why = 'native report item mismatch'
-            if encrypted or re.search(r'^Item:', found, re.M):
+            if encrypted or fields(found, 'Item'):
                 ws.require(brief_item(found, False) == item)
-            why = 'native report or brief head mismatch'
-            head, = re.findall(r'^Head: *(.*)$', found if encrypted else brief, re.M)
-            ws.require(re.fullmatch('[a-f0-9]{40}', head) and all(h == head for h in re.findall(r'^Head: *(.*)$', found, re.M)))
+            heads = [h.lower() for h in fields(found, 'Head')]
+            why = 'native report head missing'
+            ws.require(not task or heads)
+            why = 'native report head repeated' if encrypted else 'native brief head line missing or repeated'
+            head, = heads if encrypted else (h.lower() for h in fields(brief, 'Head'))
+            why = 'native report head not a full sha' if encrypted else 'native brief head not a full sha'
+            ws.require(re.fullmatch('[a-f0-9]{40}', head))
+            why = 'native report head differs'
+            ws.require(all(h == head for h in heads))
             why = 'native report role mismatch'
-            ws.require(all(r == role for r in re.findall(r'^Role: *(.*)$', found, re.M)))
+            ws.require(all(r == role for r in fields(found, 'Role')))
             payload['_native_gate'] = item, head
         return found, agent, _settings(own, final)
     except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration, MemoryError):

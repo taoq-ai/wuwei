@@ -224,6 +224,7 @@ def report(native, text, role=None, model=None):
     if role:
         payload['agent_type'] = child[0]['payload']['agent_role'] = role
         brief = f'Item: I-1\nRole: {role}\nHead: {HEAD}'
+        text = f'Head: {HEAD}\n{text}'
         args = dict(json.loads(parent[1]['payload']['arguments']), agent_type=role, message=brief)
         parent[1]['payload']['arguments'] = json.dumps(args)
         child.insert(1, dict(type='response_item', ordinal=100, payload=dict(type='agent_message', author='/root',

@@ -3,9 +3,12 @@ from pathlib import Path
 
 import pytest
 
+import test_native_evidence
 from conftest import HEAD, OLD, verdict_text
-from test_native_evidence import native, report
 from wuwei import board, evidence, hook, plan, ws
+
+native = test_native_evidence.native
+report = test_native_evidence.report
 
 
 def setup_seat(root, native, version, role='sentinel-quality', bad=''):
@@ -205,6 +208,8 @@ def test_evidence_edges(root, native, bad):
     else:
         assert not ws.rows(root, 'attest')
         reason = ws.rows(root, 'seat.unconfirmed')[-1]['data']['reason']
+        if bad == 'wrong head':
+            assert reason == 'native report head differs'
         if bad == 'over':
             assert '64 MiB' in reason
 
@@ -267,9 +272,13 @@ def test_mismatched_gate_releases_its_seat(root, native):
     assert not board.running(root)
 
 
-def code_spawn(root, native, version, mode, role='sentinel-quality', fault=''):
+def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', ending=''):
     stop, parent, child, save = native
     launch, _ = setup_seat(root, native, version, role, 'item' if fault == 'report' else '')
+    if fault == 'missing head':
+        report(native, stop['last_assistant_message'].replace('Head:', 'Old:'))
+    if ending:
+        padded_report(native, ending)
     cid = 'exec-301f0404-a011-421c-b3ab-480610120037'
     launch['tool_use_id'] = cid
     args = launch['tool_input']
@@ -411,3 +420,72 @@ def test_damaged_record_not_reparsed_on_retry(root, native, monkeypatch):
 def test_no_native_rows():
     with pytest.raises(ValueError, match='missing first native metadata'):
         hook.native_rows(None)
+
+
+def padded_report(native, ending):
+    report(native, f'Item: I-1{ending}\nHead: {HEAD}{ending}\nRole: sentinel-quality{ending}\nVerdict file: .wuwei/verdicts/I-1/quality.md')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('nested', [False, True])
+@pytest.mark.parametrize('ending', ['  ', '\r'])
+def test_report_line_endings(root, native, version, nested, ending):
+    if nested:
+        code_spawn(root, native, version, 'paginated', ending=ending)
+    else:
+        launch, result = setup_seat(root, native, version)
+        padded_report(native, ending)
+        hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+        hook.handle(root, 'SubagentStop', native[0])
+    assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+
+@pytest.mark.parametrize('version,lines,reason', [
+    (1, '', 'brief head line missing or repeated'),
+    (1, f'Head: {HEAD}\nHead: {HEAD}', 'brief head line missing or repeated'),
+    (1, 'Head: abc1234', 'brief head not a full sha'),
+    (1, f'Head: `{HEAD}`', 'brief head not a full sha'),
+    (1, f'  Head:\t{HEAD.upper()}  \r', ''),
+    (2, '', 'report head missing'),
+    (2, 'Head: abc1234', 'report head not a full sha'),
+    (2, f'Head: {HEAD} extra', 'report head not a full sha'),
+    (2, f'Head: {HEAD}\nHead: {OLD}', 'report head repeated'),
+    (2, f'Head: `{HEAD}`', 'report head not a full sha'),
+    (2, f'**Head:** {HEAD}', 'report head not a full sha'),
+    (2, f'Head: {HEAD}\nRole: `sentinel-quality`', 'report role mismatch'),
+    (2, f'Head: {HEAD}\n**Role:** builder', 'report role mismatch'),
+    (2, f'  Head:\t{HEAD.upper()}  \n  Role:\tsentinel-quality  ', ''),
+])
+def test_native_labels(root, native, version, lines, reason):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, version)
+    if version == 1:
+        args = launch['tool_input']
+        args['message'] = f'Item: I-1\n  Role:\tsentinel-quality  \n{lines}\n> works'
+        parent[1]['payload']['arguments'] = json.dumps(args)
+        child[1]['payload']['content'][0]['text'] = args['message']
+        save()
+    else:
+        report(native, stop['last_assistant_message'].replace(f'Head: {HEAD}', lines))
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    hook.handle(root, 'SubagentStop', stop)
+    if reason:
+        assert not ws.rows(root, 'attest')
+        assert ws.rows(root, 'seat.unconfirmed')[0]['data']['reason'] == 'native ' + reason
+    else:
+        assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+
+def test_nested_v2_needs_report_head(root, native):
+    code_spawn(root, native, 2, 'legacy', fault='missing head')
+    assert not ws.rows(root, 'attest')
+    assert ws.rows(root, 'seat.unconfirmed')[0]['data']['reason'] == 'native report head missing'
+
+
+def test_indented_wrong_item(root, native):
+    launch, result = setup_seat(root, native, 1)
+    report(native, native[0]['last_assistant_message'].replace('Item: I-1', '  Item: I-2'))
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    hook.handle(root, 'SubagentStop', native[0])
+    assert not ws.rows(root, 'attest')
+    assert ws.rows(root, 'seat.unconfirmed')[0]['data']['reason'] == 'native report item mismatch'
