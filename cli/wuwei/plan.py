@@ -93,7 +93,7 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
         row.setdefault('lane', 'default')
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
-    ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n')
+    ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n', root)
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
         return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
