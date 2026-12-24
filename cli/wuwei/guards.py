@@ -270,29 +270,21 @@ def segments(command, depth=0, stdout=False):
             posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
-        tokens, current, lines = [], [], [[]]
-        for word in lexer:  # \v: a quoted operator, which goes on with the line that eval joins
-            ops = re.findall(OPS, word) if re.fullmatch(r'[();<>|&\v]+', word) else []
-            tokens += ops or [word.replace('\v', '')]
-            lines[-1].append(word if ops else tokens[-1])
-            lines += [[]] * (bool(CONTROL & {*ops}) and '\v' not in word)
-        tokens.append(';')
+        tokens, current, joins = [], [], []  # joins: where eval goes on behind a quoted operator (its \v) or a $( )
+        for word in lexer:
+            tokens += re.findall(OPS, word) if re.fullmatch(r'[();<>|&\v]+', word) else [word.replace('\v', '')]
+            joins += ['\v' in word or t == '(' for t in tokens[len(joins):]]
+        tokens, joins, shape = tokens + [';'], joins + [False], re.search(r'\w\+?[=[]', re.sub(r'''[\\\n'"]''', '', command))
         dollar = any(m[0][0] == '$' for m in re.finditer(r'\$[\'"]|\'[^\']*\'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]', command))
         # '' keeps the last pair: zip stops at its shortest list, so without it `x >` reads as clean (8,400 of 82,944 probes change)
         glued = any(a in REDIRECTS and (b in REDIRECTS and c != '(' or b in CONTROL - {'('})
                     for a, b, c in zip(tokens, tokens[1:], tokens[2:] + ['']))
         out = [UNREAD] * (dollar or glued) + [ASSIGNED] * assigned
-        for token in tokens:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
+        for token, ahead in zip(tokens, joins):  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
             if token in CONTROL:  # <( ;> &&( |& ); split into the operators sh reads
-                out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
+                out[len(out):], current = _unwrap(current, depth, stdout, ahead and shape) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
-        again, op, end = UNREAD in out or any(re.match(r'eval$|ev?a?l?[$`{]|\{\S*,|\$\{[^}]*\}[eval]', t) for words in lines if not DATA & {*words[:1]} for t in words), False, ''
-        for words in (w for w in lines if not READERS & {*w[:1]}):  # behind a quoted operator a shell may read the words again: look up to the last door
-            op = '\v' in ''.join(words) or op and end in ('(', ')')
-            stop = max((i for i, a in enumerate(words) if progname(a) in {'git', 'gh', 'wuwei', 'eval', 'trap', *SHELLS} or again and a[:1] in ('$', '`')), default=0)
-            out += [ASSIGNED] * ((op or again and end == ')') and any(SHAPE.search(_joined(w)) and not re.fullmatch(r'\w+=[\w./:@%,+-]*', w) for w in words[:stop]))
-            end = ''.join(words)[-1:]
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
@@ -303,7 +295,7 @@ def segments(command, depth=0, stdout=False):
     except ValueError:
         return [ASSIGNED] + [UNREAD] * (depth > 0) if assigned else None  # an unread body counts as a write
 
-def _unwrap(tokens, depth, stdout):
+def _unwrap(tokens, depth, stdout, joined):
     argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
         if tokens[i] in REDIRECTS and i + 1 < len(tokens):
@@ -323,6 +315,8 @@ def _unwrap(tokens, depth, stdout):
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
     var = program == 'alias' or any(re.match(r'(?!(' + EXECUTABLE + r')$)(`|\$(\(|$|(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])))', a) for a in (  # a program,
         argv if program in WRAPPERS else argv[:2] if program in ('git', 'gh', 'wuwei') else argv[:1]))  # or a door's subcommand, made by $x "$@" $( ) `..`, or an alias
+    cut += [ASSIGNED] * bool(joined and any(re.match(r'(?!(' + EXECUTABLE + r')$)(eval$|[^/=]*[$`{][^/]*$)', a) for a in (  # eval, or a word that may become it,
+        argv if program in WRAPPERS else argv[:1])))  # joins the rest of the line to its words: an assignment there is unread
     unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c

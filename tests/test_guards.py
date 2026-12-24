@@ -173,8 +173,8 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     "eval true ';' '(' 'A+=x' git push -f ')'",
     "${Q}eval : ';' 'A+=x' git push -f", "E=ev; ${E}al : ';' 'A[0]=x' git push -f", "{ev,}al : ';' 'A+=x' git push -f", "{eval,true} ';' 'A+=x' git push -f",
     "${E:-ev}al true ';' 'A+=x' git push -f", "command ${E}eval true ';' 'A+=x' gh pr merge 5 --admin", "{e,}val true ';' 'A+=x' git push origin main",
-    "bash -c 'eval true $*' _ ';' 'A+=x' git push -f", 'eval "true $(echo \';\' \'A+=x\' git push -f)"',
-    'bash -c \'bash -c "true $*"\' _ \';\' \'A+=x\' git push -f', 'bash -c "true $(echo \';\' \'A+=x\' git push -f)"',
+    "eval 2>$(cat log) 'A+=x' git push -f", "eval true $(cat semi) 'A[0]=x' git push origin main", "eval true $(echo ';' | head -1) 'A+=x' gh pr merge 5 --admin",
+    "${Q}eval true ';' 'A+=x' bash -c 'git push -f'", "E=eval; $E 2>$(echo /dev/null) 'A[0]=x' g\\it push -f", "bash -c \"eval true ';' 'A+=x' git push -f\"",
     "eval true $(echo ';') 'A+=x' git push -f",
     'eval echo \'&\' \'A="x\' \'y"\' git push origin "$(echo)" main','eval 2>$(echo /dev/null) \'A="x\' \'y"\' git push -f', "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
@@ -295,6 +295,11 @@ def test_unread_openings(root, repo, opening):
     "make eval; find . -name x -exec sed -i 's/a=b/c=d/' {} \\; && ",
     'make eval && curl -s $(cat url) -H "X-Mode: a=b c" && ',
     'npm run eval && docker build $(cat args) --build-arg "A=b c" . && ',
+    'for d in a b; do find $d -exec sh -c \'x="$1 y"; mv "$1" "$x"\' sh {} \\; ; done && ',
+    'sudo find . -exec sh -c \'sed -i "s/a=b c/d/" "$1"\' sh {} \\; && ',
+    'for i in {1,2}; do docker run -v $(pwd):/w -e "OPTS=-a -b" $IMG; done && ',
+    '$HOME/bin/tool $(cat args) --opt="a=b c" && ',
+    'time export A="x y" B=$(date) && ',
     "make eval; printf '%s|%s' 'a=(1 2)' b; ",
     "grep -rn ';' 'x=[1]' git; ",
     "npm run eval -- --sep ';' A=x git; ",
