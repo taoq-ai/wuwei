@@ -10,9 +10,9 @@ export default { id: "wuwei", async setup(ctx) {
     const s = reply?.data ?? reply
     if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
     const key = JSON.stringify([sessionID, id]), [token, original] = calls.get(key) ?? []
-    if (kind === "after" && (token || input?.command?.startsWith("WUWEI_CALL="))) {
+    if (kind === "after" && token) {
       calls.delete(key)
-      if (!token || input.command !== `WUWEI_CALL=${token} ${original}`) throw Error()
+      if (input.command !== `export WUWEI_CALL=${token}; ${original}`) throw Error()
       input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
@@ -32,7 +32,7 @@ export default { id: "wuwei", async setup(ctx) {
     if ("token" in r) {
       if (kind !== "before" || tool !== "shell" || r.text || typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token)) throw Error()
       calls.set(key, [r.token, input.command])
-      input.command = `WUWEI_CALL=${r.token} ` + input.command
+      input.command = `export WUWEI_CALL=${r.token}; ` + input.command
     }
     return r.text
   }

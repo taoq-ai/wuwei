@@ -912,8 +912,8 @@ def opencode(root, e):
             if 'permissionDecision' in spec:
                 text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
             elif tool == 'Bash' and data.get('background', False) is False and re.fullmatch(
-                    r"""(?:[\w \t./:@%+=,-]|'[^']*'|"[^"$`\\]*")+""", data['command']):
-                exe, *argv = shlex.split(data['command']) or ['']
+                    r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
+                exe, *argv = shlex.split(data['command'])
                 if exe in ('wuwei', str(ws.PLUGIN / 'bin/wuwei')):
                     token = secrets.token_hex(16)
                     ws.cache_prune(root, 5, 'hook-seen-*')

@@ -55,8 +55,9 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
    `wuwei`. Never stamp compounds, wrappers, ambiguous input, children, denied
    calls or other programs. Require foreground execution except for the
    [seat start](#seats-and-stop). Refuse unsafe paths and write failures.
-   The [forwarder](../plan.md#forwarder) prefixes only that command with
-   `WUWEI_CALL=<token>` ([D6][d6]). Never set a session-wide variable.
+   The [forwarder](../plan.md#forwarder) sends `export WUWEI_CALL=<token>; <command>`
+   in that shell alone. The export keeps the original command visible to OpenCode
+   permission rules. Never set a session-wide variable.
 4. At entry pop the variable before starting children. Under the existing
    lock consume only its slot once. Require the exact token format, valid
    call ID, session and argv match and age 0 through 5 seconds. Never search

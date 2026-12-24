@@ -438,6 +438,7 @@ def test_stamp_decisions(root, parked, stamp, monkeypatch, cls):
 
 @pytest.mark.parametrize('writer', ['THE-OWNER', ''])
 def test_stamp_writer(root, parked, stamp, monkeypatch, writer, capsys):
+    monkeypatch.setenv('WUWEI_OWNER', ' the-owner ')
     monkeypatch.setattr(gh, 'login', lambda: writer)
     args = ['ask', 'A', 'scope: proceed?', '--option', 'Yes', '--recommend', 'Yes']
     stamp(*args)
@@ -447,6 +448,11 @@ def test_stamp_writer(root, parked, stamp, monkeypatch, writer, capsys):
     stamp('watch')
     assert cli.main(['watch']) == 0 and not ws.rows(root, 'prompt')
     assert 'GitHub App' in capsys.readouterr().out
+    for args in (['watch', '--due'], ['watch', '--wait', '--max', '1s']):
+        stamp(*args)
+        assert cli.main(args) == 0
+        out, err = capsys.readouterr()
+        assert 'GitHub App' in err and 'GitHub App' not in out and not ws.rows(root, 'prompt')
 
 
 @pytest.mark.parametrize('args', [[], ['--record', 'done'], ['--due'], ['--wait', '--max', '1s']])

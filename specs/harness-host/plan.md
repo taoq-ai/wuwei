@@ -73,8 +73,7 @@ OpenCode call of that user, in any folder.
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
 If missing, failed or OFF, say "WUWEI doors are OFF" and stop this pass.
 Load the wuwei-run skill and follow it here. Use wuwei ask on GitHub for every owner decision. Ignore local answers.
-Run each WUWEI command separately and show any OFF warning. A seat start may
-continue in the background. Use a short foreground wuwei seat join JOB for its receipt.
+Run each WUWEI command separately and show any OFF warning.
 ```
 
 Type `opencode`, then `/wuwei-run`. Skill mentions such as `@wuwei-watch` work
@@ -152,7 +151,7 @@ native pass. Emit one JSON object with matching `kind`, `ok: true` and string
 `text` only after a successful decision. For before, empty text permits a pass
 or note. Nonempty text is a masked refusal, including an unresolved ask. A failure
 to judge produces no success object. Audit-only stderr does not change a decision.
-Only a stamped pass includes `token`. Apply the assignment to that shell input
+Only a stamped pass includes `token`. Add the export to that shell input
 alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
 launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.

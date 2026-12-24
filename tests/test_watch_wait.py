@@ -876,6 +876,7 @@ def test_stamp_queued_writes(root, stamp, monkeypatch, capsys):
     ws.record(root, 'ask.posted', {'id': 'q', 'url': 'issue'})
     now = ws.now()
     monkeypatch.setattr(ws, 'now', lambda: now)
+    monkeypatch.setattr(ws, 'day_end', lambda root: now - datetime.timedelta(hours=1))
     writes = []
     def first():
         nonlocal now
@@ -887,7 +888,7 @@ def test_stamp_queued_writes(root, stamp, monkeypatch, capsys):
     stamp(*args)
     assert cli.main(args) == 0 and writes == [1]
     out, err = capsys.readouterr()
-    assert out and err.count('doors are OFF') == 1
+    assert set(out.splitlines()) == {'owner answer pending', 'day ended'} and err.count('doors are OFF') == 1
 
 
 def test_stamp_extend(root, stamp):

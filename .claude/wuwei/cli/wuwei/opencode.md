@@ -1,11 +1,11 @@
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
 If missing, failed or OFF, say "WUWEI doors are OFF" and stop this pass.
 Load the wuwei-run skill and follow it here. Use wuwei ask on GitHub for every owner decision. Ignore local answers.
-Run each WUWEI command separately and show any OFF warning. A seat start may
-continue in the background. Use a short foreground wuwei seat join JOB for its receipt.
+Run each WUWEI command separately and show any OFF warning.
 
 Start OpenCode and run /wuwei-run. Check the doctor OpenCode hooks line after each start.
-If missing, failed or OFF, stop. A session can still switch the forwarder off with either install.
+If the command is missing or OFF, ask the session to run the installed doctor directly.
+Stop if its hooks line is missing, failed or OFF. A session can still switch the forwarder off with either install.
 For GitHub decisions enable owner-on-github in allow and set WUWEI_OWNER. Use a distinct
 authenticated writer for PRs. With one login keep it for the owner and use a GitHub App
 as writer. Set WUWEI_BOT_LOGIN to its actual login if discovery fails.

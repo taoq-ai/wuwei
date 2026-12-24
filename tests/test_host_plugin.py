@@ -17,6 +17,7 @@ def test_opencode_forwarder(tmp_path):
     subprocess.run(['node', '--input-type=module'], cwd=tmp_path, check=True, timeout=15, encoding='utf-8', input=r"""
 import plugin from './plugin.mjs'
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import {writeFileSync, readFileSync} from 'node:fs'
 const directory = process.cwd() + '/workspace'
 const hooks = {}, session = {id:'root',location:{directory}}
@@ -35,7 +36,7 @@ async function blocked() {
 await blocked()
 const good = {kind:'before',ok:true,text:''}
 function stub(body) {
-  writeFileSync('stub', '#!/bin/sh\ntest "$*" = "hook OpenCode" || exit 1\ncat > request\n'+body,{mode:0o755})
+  writeFileSync('stub', '#!/bin/sh\ntest "$*" = "hook OpenCode" || exit 1\ncat > request\n'+body,{mode:0o755,encoding:'utf-8'})
 }
 const answer = r => "echo '"+JSON.stringify(r)+"'"
 for (const body of ['exit 1', 'exit 0', 'trap "" TERM\nexec sleep 60', 'sleep 1; '+answer(good), 'echo bad', 'echo "{\"ok\":"',
@@ -61,9 +62,9 @@ console.warn = warn
 assert.deepEqual(warned,['WUWEI audit unavailable'])
 stub('echo diagnostic >&2\n'+answer(good))
 await before()
-assert.deepEqual(JSON.parse(readFileSync('workspace/request')),{...event,kind:'before',directory,parentID:null})
+assert.deepEqual(JSON.parse(readFileSync('workspace/request','utf-8')),{...event,kind:'before',directory,parentID:null})
 await after()
-assert.equal(JSON.parse(readFileSync('workspace/request')).kind,'after')
+assert.equal(JSON.parse(readFileSync('workspace/request','utf-8')).kind,'after')
 // no workspace: a session or folder never judged passes, one judged before is refused, a second plugin instance included
 const none = answer({...good,workspace:false})
 stub(none)
@@ -88,12 +89,26 @@ await assert.rejects(before)
 assert.equal(event.input.command,command)
 stub(answer({...good,token}))
 await before()
-assert.equal(event.input.command,'WUWEI_CALL='+token+' '+command)
+assert.equal(event.input.command,'export WUWEI_CALL='+token+'; '+command)
+for (const shell of ['bash','sh']) {
+  const run = text => spawnSync(shell,['-c','wuwei() { echo "$1"; echo note >&2; return 7; }; '+text],{encoding:'utf-8'})
+  for (const result of [run(command),run(event.input.command)])
+    assert.deepEqual([result.status,result.stdout,result.stderr],[7,'doctor\n','note\n'])
+}
 stub(answer({kind:'after',ok:true,text:''}))
 await after()
-const read = () => JSON.parse(readFileSync('workspace/request','utf8'))
+const read = () => JSON.parse(readFileSync('workspace/request','utf-8'))
 assert.equal(read().input.command,command)
 assert.equal(read().token,token)
+assert.equal(event.input.command,command)
+await after()
+assert.equal(read().token,undefined)
+stub(answer({kind:'after',ok:true,text:'',token}))
+console.warn = text => warned.push(text)
+warned.length=0
+await after()
+console.warn = warn
+assert.deepEqual(warned,['WUWEI audit unavailable'])
 event.input.command = command
 stub(answer({...good,token}))
 await before()
@@ -101,14 +116,19 @@ event.input.command = event.input.command.replace(token,'b'.repeat(32))
 const prior = read()
 await after()
 assert.deepEqual(read(),prior)
-await after() // a repeated after has no saved prefix
-assert.deepEqual(read(),prior)
+for (const prefix of ['WUWEI_CALL='+token+' ', 'export WUWEI_CALL='+token+'; ']) {
+  event.input.command=prefix+command
+  await after()
+  assert.equal(read().input.command,event.input.command)
+  assert.equal(read().token,undefined)
+}
 event.input.command=command
 stub(answer({...good,token}))
 await before()
+const last = read()
 event.input.command+=' --help'
 await after()
-assert.deepEqual(read(),prior)
+assert.deepEqual(read(),last)
 for (const bad of [token+'0', 'a'.repeat(31), 'A'.repeat(32), [token]]) {
   stub(answer({...good,token:bad}))
   await assert.rejects(before)

@@ -324,13 +324,15 @@ def _due(root, deadline, tick, reads, checked):
             start(key, _answered, root, pending[key], start(None, _login))
     futures.wait(reads.values(), timeout=None if tick is None else max(0, tick - time.monotonic()))
     ready = {k: reads.pop(k).result() for k in list(reads) if reads[k].done()}
-    for key in pending.keys() & ready.keys():
-        for write in ready[key]:
-            if checked is not True and not (checked and hook.fresh(checked)):
-                if checked:
-                    print(OFF, file=sys.stderr)
-                return ['owner answer pending']
-            write()
+    if None in ready and not ready[None] and ws.caller()[0] == 'opencode':
+        print(WRITER, file=sys.stderr)
+    for write in (fn for key in pending.keys() & ready.keys() for fn in ready[key]):
+        if checked is not True and not (checked and hook.fresh(checked)):
+            if checked:
+                print(OFF, file=sys.stderr)
+            reasons.append('owner answer pending')
+            break
+        write()
     ledger, cursor = ws.ledger(root), cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
     for row in reversed(ledger):
