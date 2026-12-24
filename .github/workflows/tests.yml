@@ -6,7 +6,8 @@ on:
   pull_request:
 
 concurrency:
-  group: tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Keep re-runs of older commits from displacing the current PR head.
+  group: tests-${{ github.event_name }}-${{ github.run_attempt == 1 && github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
