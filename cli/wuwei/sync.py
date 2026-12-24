@@ -4,7 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import errno, hashlib, ntpath, os, shutil, subprocess, sys, tempfile
+import errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -71,6 +71,44 @@ def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
 def _theirs(root, name):
     return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
+TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
+def _spelled(word, more=''):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
+    odd = r'\0-\x08\x0b\x0c\x0e-\x1f\x7f\udc80-\udcff'  # no TOML holds these: a repair drops them, wherever they stand in the word or its escapes
+    stray = f'[{more}{odd}]*+'
+    join = rf'{stray}(?:\\(?!{stray}[xuU])[ \t{odd}]*+(?:\r\n?|\n)[ \t\r\n{odd}]*+)*+'  # a line that ends in a backslash goes on
+    text = join.join(rf'(?:{re.escape(c)}|\\{stray}(?:x|u{stray}(?:0{stray}){{2}}|U{stray}(?:0{stray}){{6}}){stray}(?i:{stray.join(f"{ord(c):02x}")}))' for c in word)
+    return text, rf"""(?:"{{3}}(?:\r\n?|\n)?{join}{text}{join}"{{3}}|"{text}"|'{{3}}(?:\r\n?|\n)?{word}'{{3}}|'{word}')"""
+ENTRY = _spelled('repo-settings')[1]
+KEY = rf'[ \t]*(?:allow|{_spelled("allow")[1]})[ \t]*'
+ANY = re.compile(rf'(?<![\w\\-]){_spelled("repo-settings", chr(9) + chr(13))[0]}(?![\w-]|\\[xuU])')
+def _restore_config(data):
+    """The branch's config.toml without repo-settings in its top-level allow list: only this clone's owner can give it.
+    In a file this Python cannot read, or over 16 KB, no list is certain, and a later repair would bring the word back: there an underscore replaces it everywhere."""
+    text, out, i, line, key, depth, ours, gone = data.decode('utf-8', 'surrogateescape'), [], 0, 0, None, 0, False, False
+    try:  # as every other reader takes it: UTF-8, with the newlines of read_text. A long key costs tomllib its square, so a big file is not read
+        sure = len(data) <= 16384 and tomllib.loads(re.sub('\r\n?', '\n', data.decode('utf-8'))) is not None
+    except (ValueError, RecursionError, MemoryError):
+        sure = False
+    if not sure:
+        kept = ANY.sub('_', text)
+        return kept.encode('utf-8', 'surrogateescape'), '; left out repo-settings' * (kept != text)
+    for m in TOML.finditer(text):
+        t, drop = m[0], False
+        if depth == 1 and ours and (re.fullmatch(ENTRY, t) or t == ',' and gone):  # its comma goes too
+            drop, gone = True, t != ','
+        elif not depth and t in '\r\n':
+            line, key = m.end(), None
+        elif not depth and t == '=':
+            key = text[line:m.start()]
+        elif not depth and t in '[{':
+            if key is None:  # a table: no top-level key follows
+                break
+            ours, gone = t == '[' and bool(re.fullmatch(KEY, key)), False
+        depth += (t in '[{') - (t in ']}')
+        if drop:
+            out.append(text[i:m.start()])
+            i = m.end()
+    return (''.join(out) + text[i:]).encode('utf-8', 'surrogateescape'), '; left out repo-settings' * bool(out)
 def pull(root):
     """Bring the state branch into .wuwei/."""
     state = ws.state_branch()
@@ -80,7 +118,7 @@ def pull(root):
         return f'no {state} branch yet'
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch, skipped = files(root), [], [], {}, set()
-    base = Path(root) / ws.DIR
+    base, omitted = Path(root) / ws.DIR, ''
     for name, blob in _tree(top, commit):
         if not blob or not _plain(name) or name not in here and not name.endswith('.tmp') and os.path.lexists(base / name):
             old = next((n for n in here if n.lower() == name), None) if blob and name in OWNER else None
@@ -100,6 +138,8 @@ def pull(root):
         if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
             continue
+        if name == 'config.toml':
+            data, omitted = _restore_config(data)
         try:  # no link a seat planted is followed: the pull stops there and names the file
             ws.atomic_write(base / name, data, base)  # bytes: a binary artifact pulls as it is
         except OSError as exc:
@@ -113,8 +153,7 @@ def pull(root):
     note = f'; kept local {_names(sorted(kept, key=lambda n: n != "config.toml"))} (changed here and on the branch; the next push sends it unless it holds a token or the canary)' if kept else ''
     note += f'; took the branch copy of {_names(took)} (an owner file changed on the branch wins)' if took else ''
     note += f'; skipped {_names(sorted(skipped))}' if skipped else ''
-    return f'pulled {state} at {commit[:7]}{note}'
-
+    return f'pulled {state} at {commit[:7]}{omitted}{note}'
 def push(root):
     """Commit .wuwei/ onto the state branch, beside the working branch, and push it."""
     state = ws.state_branch()
@@ -156,14 +195,12 @@ def push(root):
     skipped &= {*OWNER, 'config.toml'}
     ws.cache_put(root, 'sync', {**want, **_digests(here), **{name: prior.get(name) for name in skipped}})  # a skipped file keeps its last synced digest, so the next pull names a local edit
     return f'pushed .wuwei/ to {state}{note}' + (f'; skipped {_names(sorted(skipped))}' if skipped else '')
-
 def restore(cwd):
     """At a cloud session's start: the workspace, rebuilt from the state branch when the clone has none."""
     root = ws.find(cwd)
     if not (top := root or _top(cwd or os.getcwd())):
         return None
-    base = Path(top) / ws.DIR
-    stray = base.is_dir()
+    stray = (base := Path(top) / ws.DIR).is_dir()
     base.mkdir(exist_ok=True)
     try:
         if '; ' in (note := pull(top)):

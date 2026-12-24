@@ -2,6 +2,8 @@ import datetime
 import errno
 import json
 import os
+import random
+import tomllib
 import re
 import subprocess
 import sys
@@ -960,11 +962,277 @@ def test_sync_keeps_the_configured_identity(remote, tmp_path, monkeypatch):
     assert git(remote, 'log', '-1', '--format=%an%n%ae%n%cn%n%ce', 'wuwei/state').splitlines() == identity * 2
 
 
-def test_settings_sync_preserves_config(remote, tmp_path):
+@pytest.mark.parametrize('mode', ['WUWEI_SYNC', 'CLAUDE_CODE_REMOTE'])
+@pytest.mark.parametrize('entries, expected', [
+    ('"repo-settings"', []),
+    ("'repo-settings', 'auto-approve'", ['auto-approve']),
+    ('"a", "repo-settings", "b"', ['a', 'b']),
+    ('"a", "repo-settings"', ['a']),
+    ('"""repo-settings""", "a", "repo-settings",', ['a']),
+    ('"""\r\nrepo-settings""", "a"', ['a']),
+    ('"repo-settings" # keep this\r\n, "a"', ['a']),
+    (r'"repo-\u0073ettings", "a"', ['a']),
+    ('"repo-settings-extra", "a"', ['repo-settings-extra', 'a']),
+])
+def test_session_start_restores_only_shared_settings(remote, tmp_path, monkeypatch, capsys, mode, entries, expected):
     a = workspace(clone(remote, tmp_path / 'a'))
-    config = 'allow = ["repo-settings"]\n[merge]\nowner_paths = ["docs/𐐀/*"]\nnever_auto_paths = ["ops/*"]\n'
-    (a / ws.DIR / 'config.toml').write_text(config, encoding='utf-8')
-    assert sync.push(a).startswith('pushed')
+    before = b'# allow = ["repo-settings"]\r\nlabel = \'\'\'\r\nallow = ["repo-settings"]\r\n\'\'\'\r\n'
+    after = '] # keep "repo-settings"\r\n[merge]\r\nowner_paths = ["docs/𐐀/*"]\r\nnever_auto_paths = ["ops/*"]\r\n'.encode()
+    data = before + f'allow = [{entries}'.encode() + after
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1' if mode == 'WUWEI_SYNC' else '0')
+    monkeypatch.setenv('CLAUDE_CODE_REMOTE', 'true' if mode == 'CLAUDE_CODE_REMOTE' else 'false')
+    writes, write = [], ws.atomic_write
+
+    def record(path, data, *args):
+        if path == b / ws.DIR / 'config.toml':
+            writes.append(data)
+        return write(path, data, *args)
+
+    monkeypatch.setattr(ws, 'atomic_write', record)
+    assert hook_run(monkeypatch, 'SessionStart', b) == 0
+    restored = (b / ws.DIR / 'config.toml').read_bytes()
+    assert writes == [restored]
+    assert parsed(restored)['allow'] == expected
+    check_restore(data, restored, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize('entry', ['repo-settings', 'auto-approve'])
+@pytest.mark.parametrize('newline', [b'\n', b'\r'])
+def test_restored_config_settles_and_local_choice_stays(remote, tmp_path, entry, newline):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'config.toml').write_bytes(b'telemetry = false' + newline + f'allow = ["{entry}"]'.encode() + newline)
+    sync.push(a)
     b = clone(remote, tmp_path / 'b')
     assert sync.restore(b) == b
-    assert (b / ws.DIR / 'config.toml').read_text(encoding='utf-8') == config
+    sync.push(b)
+    expected = b'telemetry = false' + newline + (b'allow = []' if entry == 'repo-settings' else b'allow = ["auto-approve"]') + newline
+    assert sync._git(remote, 'show', 'wuwei/state:config.toml') == (b / ws.DIR / 'config.toml').read_bytes() == expected
+    for _ in range(2):
+        assert ';' not in sync.pull(b)
+        assert sync.push(b) == 'state already pushed'
+        sync.pull(a)
+        sync.push(a)
+        assert ws.config(a)['allow'] == [entry]
+
+
+@pytest.mark.parametrize('data', [b'', b'\xff', b'x=' + b'[' * 600 + b']' * 600, b'allow = ["a"\n', b'allow = []\nallow = ["a"]\n'])
+def test_restore_preserves_empty_or_invalid_config(remote, tmp_path, data):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    assert sync.restore(b) == b
+    assert (b / ws.DIR / 'config.toml').read_bytes() == data
+
+
+def parsed(data):
+    return tomllib.loads(data.decode().replace('\r\n', '\n').replace('\r', '\n'))
+
+
+def check_restore(data, restored, note):
+    wanted = parsed(data)
+    allow = wanted.get('allow')
+    changed = isinstance(allow, list) and 'repo-settings' in allow
+    if changed:
+        wanted['allow'] = [v for v in allow if v != 'repo-settings']
+    else:
+        assert data == restored
+    assert repr(parsed(restored)) == repr(wanted)  # nan is not equal to itself
+    assert note.count('left out repo-settings') == int(changed)
+
+
+@pytest.mark.parametrize('text', [
+    'allow = [\n "a", "repo-settings", "b"\n]',
+    r'allow = ["repo-\u0073ettings"]',
+    '"allow" = ["repo-settings"]',
+    'repos = 5\nallow = ["repo-settings"]',
+    'allow = ["repo-settings"]\n[merge]\nowner_paths = 5',
+    'allow = ["repo-settings"] # was C:\\old\nowner_paths = ["infra/*", "auth/*"]',
+    'allow = ["repo-settings"]\n[merge] # C:\\old\nnever_auto_paths = ["ops/*"]',
+    'allow = ["repo-settings"] # C:\\old\n[old]\nnames = ["x", "auto-approve"]',
+    'allow = "repo-settings"',
+    'allow = ["repo-settings", "a"]\ntracker = "repo-settings"\nrepos = ["repo-settings"]\n[t]\nallow = ["repo-settings"]',
+    'allow = ["repo-settings"]\nn = -nan\nf = 1.0\nd = 2026-01-01T07:32:00Z\ni = inf',
+    'allow = [["repo-settings"], {a = "repo-settings"}, "repo-settings", 1.0, 2026-01-01]',
+    'allow = ["repo-settings"]\ntracker = "repo-settings"\n' + 'a.' * 300 + 'b = 1',
+    'label = """\nallow = ["repo-settings"]\n"""\n"\\u0061llow" = ["repo-settings"]',
+    'label = """\n' + 'allow = ["x"]\n' * 30 + '"""\nallow = ["repo-settings"]',
+    'allow = ["repo-settings", """a"""", \'\'\'repo-settings\'\'\', "repo-settings-extra"] # """',
+    'allow = ["repo-settings"]\nx = {allow = "repo-settings", b = ["repo-settings"]}\ny = ["repo-settings"]',
+    'allow = {allow = "repo-settings"}\n"a=b" = ["repo-settings"]',
+])
+def test_session_restores_branch_values(remote, tmp_path, monkeypatch, capsys, text):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    data = text.encode()
+    (a / ws.DIR / 'config.toml').write_bytes(data)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    restored = (b / ws.DIR / 'config.toml').read_bytes()
+    check_restore(data, restored, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize('data', [
+    b'allow = ["repo-settings"]\ntracker = "a\\\\b"\n' + b'#' * 40 + b'\n# owner settings\n' + b'#' * 40,
+    b'allow = ["repo-settings" ' + b'#' * 40 + b'\n]',
+    b'allow = [' + b'"repo-settings",' * 800 + b']',
+], ids=['banner', 'comment', 'copies'])
+def test_restore_time(data):
+    code = """
+import sys, time
+from wuwei import sync
+data = sys.stdin.buffer.read()
+start = time.monotonic()
+restored, note = sync._restore_config(data)
+assert time.monotonic() - start < 1
+sys.stdout.buffer.write(restored)
+print(note, file=sys.stderr)
+"""
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data,
+                         capture_output=True, check=True, timeout=5)
+    check_restore(data, run.stdout, run.stderr.decode())
+
+
+def generated_configs(n):
+    pick = random.Random(1418).choice
+    for _ in range(n):
+        key = pick(['allow', '"allow"', 'other'])
+        comment = pick(['', ' # C:\\old', ' # "repo-settings"', " # 'x' \\"])
+        values = [pick(['"repo-settings"', "'repo-settings'", r'"repo-\u0073ettings"', '"x"', '42'])
+                  for _ in range(pick(range(5)))]
+        entries = pick([', ', ',' + comment + '\n']).join(values)
+        table = pick(['[t]\nallow = ["repo-settings", "b"]', '[merge]\nowner_paths = ["docs/*"]'])
+        text = f'{key} = [\n{entries}]{comment}\n"odd.key" = "𐐀"\n{table}'
+        yield text.replace('\n', pick(['\n', '\r', '\r\n'])).encode()
+
+
+def test_generated_restores():
+    for data in generated_configs(400):
+        check_restore(data, *sync._restore_config(data))
+
+
+def test_restore_keeps_plain_comments():
+    data = b'allow = ["repo-settings", "a"] # keep "repo-settings"\r\n'
+    restored, note = sync._restore_config(data)
+    check_restore(data, restored, note)
+    assert restored.endswith(b'"a"] # keep "repo-settings"\r\n')
+
+
+REST = {'lists': 'x = ' + '[' * 3000 + ']' * 3000, 'digits': 'x = ' + '9' * 5000, 'key': 'a.' * 9000 + 'b = 1', 'broken': 'x = "a'}
+
+
+@pytest.mark.parametrize('rest', REST.values(), ids=REST)
+@pytest.mark.parametrize('before, after', [
+    ('allow = ["repo-settings", "repo-settings-extra"]', 'allow = ["_", "repo-settings-extra"]'),
+    ('allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old', 'allow = ["my-repo-settings", "repo-settings-extra"] # C:\\old'),
+], ids=['opt-in', 'none'])
+def test_a_config_this_reader_cannot_read_loses_only_the_word(remote, tmp_path, monkeypatch, capsys, rest, before, after):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    (a / ws.DIR / 'config.toml').write_bytes(f'{before}\n{rest}\n'.encode())
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    hook_run(monkeypatch, 'SessionStart', b)
+    assert (b / ws.DIR / 'config.toml').read_bytes() == f'{after}\n{rest}\n'.encode()
+    assert capsys.readouterr().err.count('left out repo-settings') == (before != after)
+
+
+@pytest.mark.parametrize('text, left', [
+    ('x = [1, 2\nallow = ["repo-settings"]', 'x = [1, 2\nallow = ["_"]'),  # any of these is one repair away from an opt-in
+    ('x = """\nallow = ["repo-settings"]', 'x = """\nallow = ["_"]'),
+    ('x = """\nallow = ["repo-settings"]\ny = """z"""', 'x = """\nallow = ["_"]\ny = """z"""'),
+    ('[t\nallow = ["repo-settings", "a"', '[t\nallow = ["_", "a"'),
+    ('allow = ["repo-settings]', 'allow = ["_]'),
+    ('allow = repo-settings"]', 'allow = _"]'),
+    ('allow = "repo-settings"]', 'allow = "_"]'),
+    ('allow = ["repo-settings" "keep", "last"]', 'allow = ["_" "keep", "last"]'),
+    ('x = [\n# "repo-settings"  , keep', 'x = [\n# "_"  , keep'),
+    ('allow = ["repo-"repo-settings"settings", "a"]', 'allow = ["repo-"_"settings", "a"]'),  # its place joins nothing
+    ('allow = ["""repo-\\\nrepo-settings\\\nsettings"""', 'allow = ["""repo-\\\n_\\\nsettings"""'),
+    ('allow = ["repo-settings"]\n# \udcff', 'allow = ["_"]\n# \udcff'),  # not UTF-8, which every other reader refuses
+    ('x = {\n b = "repo-settings", c = 1 }\nallow = [r', 'x = {\n b = "_", c = 1 }\nallow = [r'),
+    ('allow = ["repo-\\x73ettings", \'repo-settings\', """\\\n  repo-\\\n settings"""]\nx', 'allow = ["_", \'_\', """\\\n  _"""]\nx'),
+    ('\ufeffallow = ["repo-settings"]', '\ufeffallow = ["_"]'),
+])
+def test_no_repair_of_a_broken_config_brings_the_opt_in_back(text, left):
+    assert sync._restore_config(text.encode('utf-8', 'surrogateescape')) == (left.encode('utf-8', 'surrogateescape'), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('data', [
+    b'bad\n# repo-\\\n\xc2\xa0settings', b'bad\n"a\\\\x72epo-settings"', b'bad\nallow = ["my-repo-settings"]',
+    b'allow = ["""repo-\\\n\xc2\xa0settings"""]\n', *[b'bad\nallow = ["repo-settings\\' + e + b'extra"]' for e in (b'x2d', b'u002D', b'U0000002d')]])
+def test_another_word_stays(data):
+    assert sync._restore_config(data) == (data, '')
+
+
+@pytest.mark.parametrize('end', [b'\r', b'\t'])
+def test_white_space_inside_the_word_is_another_word_in_a_config_that_can_be_read(end):
+    data = b'allow = ["""repo-' + end + b'settings"""]\n'
+    assert sync._restore_config(data) == (data, '')
+
+
+@pytest.mark.parametrize('data, left', [
+    (b'allow = ["a", "repo-\xffsettings"]', b'allow = ["a", "_"]'), (b'allow = ["repo-settings\xff"]', b'allow = ["_\xff"]'), (b'allow = ["r\0epo-settings"]', b'allow = ["_"]'),
+    *[('allow = ["repo-settings"]'.encode(code), 'allow = ["'.encode(code) + tail + '"]'.encode(code[:6] + '-le' if code == 'utf-16' else code))
+      for code, tail in (('utf-16', b'_\0'), ('utf-16-be', b'\0_'))],
+    ('allow = ["\\u0072epo-settings"]'.encode('utf-16-le'), 'allow = ["'.encode('utf-16-le') + b'_\0' + '"]'.encode('utf-16-le')),
+    *[(b'allow = ["""repo-' + joined + b'settings"""]', b'allow = ["""_"""]') for joined in (b'\\\xff\n', b'\\ \0\r\n \xff ', b'\xff\\\n\0\\\n', b'\\\x01\n')],
+    *[(b'allow = ["' + first + b'epo-settings"]', b'allow = ["_"]')
+      for first in (b'\\\xffx72', b'\\x\xff72', b'\\x7\xff2', b'\\u0\xff072', b'\\u007\x002', b'\\U000\xff00072', b'\\U0000007\x012', b'\\U\xff00000072', b'r\x01')],
+    *[(b'bad\nallow = ["repo-' + bytes([n]) + b'settings"]', b'bad\nallow = ["_"]') for n in range(256) if n < 32 and n != 10 or n > 126]])
+def test_no_repair_of_unreadable_bytes_brings_the_opt_in_back(data, left):
+    assert sync._restore_config(data) == (left, '; left out repo-settings')
+
+
+@pytest.mark.parametrize('error', [ValueError, RecursionError, MemoryError])
+def test_a_config_the_parser_gives_up_on_loses_the_word_everywhere(monkeypatch, error):
+    monkeypatch.setattr(sync.tomllib, 'loads', lambda text: (_ for _ in ()).throw(error))
+    assert sync._restore_config(b'x = "repo-settings"\n') == (b'x = "_"\n', '; left out repo-settings')
+
+
+@pytest.mark.parametrize('rest', ['# {}', 'x = "{}"', 'x = [1.5, 2.5] # {}'])
+@pytest.mark.parametrize('size, left', [(16384, 'tracker = "repo-settings"\nallow = ["a"]\n'), (16385, 'tracker = "_"\nallow = ["_","a"]\n')])
+def test_only_a_config_up_to_16_kb_is_read(rest, size, left):
+    text = 'tracker = "repo-settings"\nallow = ["repo-settings","a"]\n'
+    rest = rest.format('.' * (size - len(text + rest) + 2))
+    assert len(text + rest) == size
+    assert sync._restore_config((text + rest).encode()) == ((left + rest).encode(), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('entry', [r'"\x72epo-settings"', r'"repo\x2Dsettings"', r'"repo\u002dsettings"', r'"\U00000072epo-settings"',
+                                   '"""\r\nrepo-settings"""', "\'\'\'\rrepo-settings\'\'\'", '"""\\\n\n  repo-\\ \n settings\\\n """'])
+@pytest.mark.parametrize('key', ['allow', "'allow'", r'"\x61llow"', r'"\u0061llow"'])
+def test_every_toml_spelling_of_the_opt_in_goes(key, entry):
+    data = f'{key} = [{entry}, "a"]\n'.encode()
+    try:
+        tomllib.loads(data.decode().replace('\r\n', '\n').replace('\r', '\n'))
+        left = f'{key} = [ "a"]\n'
+    except ValueError:  # a spelling of TOML 1.1 that this Python does not read
+        ends = '"""\\\n\n  ', '\\\n """', '"""\r\n', '"""', "'''\r", "'''", '"'
+        begin = next(e for e in ends if entry.startswith(e))
+        left = f'{key} = [{begin}_{next(e for e in ends if entry.endswith(e))}, "a"]\n'
+    assert sync._restore_config(data) == (left.encode(), '; left out repo-settings')
+
+
+@pytest.mark.parametrize('data', [b'allow = [' + b'"repo-settings",' * 30000, b'x = "' + b'\\"' * 100000, b'"repo-' * 3000 + b'settings"' * 3000,
+                                  b'x = "' + b'\\\n' * 100000, b'allow = ["repo-settings"' + b' #' * 100000, b'r\\ ' * 100000,
+                                  b'.'.join([b'a'] * 8000) + b' = 1\nallow = ["repo-settings"]\n',
+                                  b'allow = ["repo-settings"]\n' + b''.join(b'[' + b'a.' * 500 + b'b%d]\n' % i for i in range(180)), b'"""\n\\"' * 50000 + b'allow = ["repo-settings"]\n'],
+                         ids=['copies', 'escapes', 'nested', 'joins', 'comments', 'letters', 'long key', 'deep tables', 'open strings'])
+def test_a_broken_config_restores_in_time(data):
+    code = 'import sys\nfrom wuwei import sync\nsys.stdout.buffer.write(sync._restore_config(sys.stdin.buffer.read())[0])'
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', input=data, capture_output=True, check=True, timeout=20)
+    assert b'"repo-settings"' not in run.stdout
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='an address space limit')
+def test_a_long_string_restores_in_little_memory():
+    code = ('import resource, sys\nfrom wuwei import sync\nresource.setrlimit(resource.RLIMIT_AS, (800 << 20,) * 2)\n'
+            'kept, note = sync._restore_config(b\'allow = ["repo-settings"]\\nx = "\' + b"\\\\\\\\" * 5_000_000 + b\'"\\n\')\n'
+            'assert note and len(kept) == 10_000_021, len(kept)')
+    run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr[-500:]
