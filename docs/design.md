@@ -98,6 +98,15 @@ role's lines of `.wuwei/standards.md`.
   and waits. Owner answers run from the previous close, idle check or pass. Work since the last
   checkpoint starts a fresh note saying the last session did not close. With no visible work
   there is no handover. A planner start includes just the heading alongside its board and answers.
+- A session with its own open work keeps that work and its own decisions. Otherwise a plan
+  pass can resume the most recently stopped planner in the same lane. A close or idle checkpoint
+  stands until that planner works again. Without one, four hours with no ledger row from that
+  planner qualify it for recovery. Use the planner's host and session ID together. Older records
+  without a lane belong to the default lane. Include the selected planner's items and answers
+  and unclaimed items. Older planners retain their claims. A pass records the chosen item on
+  `plan.pass`, which transfers its claim immediately under the usual live builder precedence.
+  A waiting handover claims nothing. SessionStart can preview the heading for a planner and
+  never claims work. A new session sees its first handover on the pass.
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked

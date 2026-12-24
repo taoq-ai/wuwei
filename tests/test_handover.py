@@ -163,3 +163,138 @@ def test_recovery_starts_a_new_decision_window(day, capsys):
     answer(day, 'later')
     out = resume(capsys)
     assert 'later' in out and 'earlier' not in out
+
+
+def planner_work(root, session, key, checkpoint='day.closed', host='claude', lane='default'):
+    with ws.calling((host, session)):
+        ws.record(root, 'plan.session', {'session': session})
+        ws.record(root, 'item.added', {'id': key, 'lane': lane})
+        ws.record(root, 'prompt', {'answers': {'scope: ship?': 'choice-' + key}, 'lane': lane})
+        if checkpoint:
+            ws.record(root, checkpoint, {'lane': lane})
+
+
+def test_new_planner_claims_on_first_pass(day, monkeypatch, capsys):
+    from test_hook import opened
+    write_plan(day, [item('WORK'), item('FREE', 0)])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
+    planned(day)
+    claude_record(day, 'plan.session', {'session': 's1'})
+    answer(day, 'approved yesterday')
+    report.close(day)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's2')
+    assert 'Handover:' not in opened(day, 's2')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue WORK\n') and 'approved yesterday' in out
+    assert 'continue WORK' in opened(day, 's2')
+    assert 'continue WORK' in resume(capsys)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's3')
+    assert 'WORK' not in resume(capsys)
+
+
+def test_quiet_codex_planner_and_active_peer(day, monkeypatch, capsys):
+    import datetime
+
+    from test_hook import opened
+    from wuwei import board
+    write_plan(day, [item('LOST'), item('ACTIVE', 50), item('FREE', 0)])
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=board.STALE_HOURS + 1))
+    planner_work(day, 's1', 'LOST', None, 'codex')
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    planner_work(day, 'active', 'ACTIVE', None)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's2')
+    claude_record(day, 'plan.session', {'session': 's2'})
+    assert 'continue LOST (last session did not close)' in opened(day, 's2')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue LOST (last session did not close)')
+    assert 'choice-LOST' in out and 'FREE' in out and 'ACTIVE' not in out
+
+
+def test_latest_idle_in_lane_and_own_work_first(day, monkeypatch, capsys):
+    write_plan(day, [item('OLDER', 8), item('LAST'), item('RED', lane='red'), item('FREE', 0)])
+    planner_work(day, 'old', 'OLDER')
+    planner_work(day, 'last', 'LAST', 'day.idle')
+    planner_work(day, 'red', 'RED', lane='red')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'next')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue LAST\n') and 'choice-LAST' in out and 'FREE' in out
+    assert 'OLDER' not in out and 'RED' not in out
+    planner_work(day, 'old', 'OLDER')
+    out = resume(capsys)
+    assert 'continue LAST' in out and 'choice-LAST' not in out and 'OLDER' not in out
+
+
+def test_active_or_reopened_planner_never_hands_over(day, monkeypatch, capsys):
+    write_plan(day, [item('BUSY'), item('FREE')])
+    planner_work(day, 'busy', 'BUSY', None)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'next')
+    assert resume(capsys).startswith('plan pass recorded')
+    claude_record(day, 'day.closed', {'session': 'busy'})
+    claude_record(day, 'item.updated', {'id': 'BUSY', 'session': 'busy'})
+    assert resume(capsys).startswith('plan pass recorded')
+
+
+def test_legacy_close_and_unclaimed_item(day, monkeypatch, capsys):
+    write_plan(day, [item('OLD'), item('FREE', 3)])
+    with ws.calling(('claude', 'old')):
+        ws.record(day, 'item.added', {'id': 'OLD'})
+        ws.record(day, 'plan.session', {'session': 'old'})
+        answer(day, 'legacy')
+        ws.record(day, 'day.closed', {})
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue FREE\n') and 'legacy' in out
+
+
+def test_recent_heartbeat_and_nonplanner_are_private(day, monkeypatch, capsys):
+    import datetime
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=5))
+    write_plan(day, [item('BUSY'), item('READY')])
+    planner_work(day, 'busy', 'BUSY', None)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    claude_record(day, 'watch.pass', {'session': 'busy'})
+    claude_record(day, 'day.closed', {'session': 'other'})
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert resume(capsys).startswith('plan pass recorded')
+
+
+def test_same_id_on_different_hosts_and_no_claim_when_waiting(day, monkeypatch, capsys):
+    write_plan(day, [item('WAIT', approved=False)])
+    planner_work(day, 'same', 'WAIT')
+    monkeypatch.setenv('CODEX_THREAD_ID', 'same')
+    assert resume(capsys).startswith('Handover: waiting\n')
+    assert 'item' not in ws.ledger(day)[-1]['data']
+
+
+def test_older_claims_stay_with_their_planner(day, monkeypatch, capsys):
+    write_plan(day, [item('FIRST', 9), item('SECOND')])
+    planner_work(day, 'one', 'FIRST')
+    planner_work(day, 'two', 'SECOND')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'three')
+    assert 'continue SECOND' in resume(capsys)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'four')
+    assert resume(capsys).startswith('plan pass recorded')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    assert 'continue FIRST' in resume(capsys)
+
+
+def test_stale_planner_with_only_unclaimed_work(day, monkeypatch, capsys):
+    import datetime
+    write_plan(day, [item('FREE')])
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=6))
+    claude_record(day, 'plan.session', {'session': 'old'})
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert resume(capsys).startswith('Handover: continue FREE (last session did not close)')
+
+
+def test_checkpoint_cannot_take_over_or_include_a_foreign_decision(day, monkeypatch, capsys):
+    write_plan(day, [item('WORK')])
+    planner_work(day, 'old', 'WORK')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    report.close(day)
+    assert not note(day).exists()
+    assert 'choice-WORK' in resume(capsys)

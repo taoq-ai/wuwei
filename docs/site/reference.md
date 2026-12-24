@@ -16,7 +16,7 @@
 | `wuwei plan run <id> --reason "<what ran, what it showed>"` | Record run evidence for an operations item; refused without `--reason` or `--job` |
 | `wuwei plan run <id> --job <job file>` | Register a Codex companion job file; the board shows its state (running, completed with the HANDOFF path, failed, asked a question, or `job state unreadable`) |
 | `wuwei plan session <id> <session id>` | Record the builder session of an open `--host session` item; while the item is open the board counts it as a live builder seat and names the session, and with no PR and no event for four hours shows the row stale; refused for an item with host `agent` or a done, parked or dropped item |
-| `wuwei plan pass --reason "..."` | Show the handover first when work is open, record the pass and reopen the day |
+| `wuwei plan pass --reason "..."` | Show the handover first, claim the item resumed from a stopped planner in this lane and reopen the day |
 | `wuwei plan view [--html]` | The plan as a view: writes `.wuwei/plan.html`, prints a summary and the question line (`--html` prints the page). Beside the build hours it shows an AI estimate: open size points times this workspace's seat wall-clock per size point (builders and gates of items merged in the last 28 days), unmeasured below 5 items |
 | `wuwei status [--json]` | Text shows your items in this lane. `--json` and shells without a session ID keep the whole board. Use `--all` to include process gaps. Past the WIP limit, an approved item with no PR shows `queued` |
 | `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |

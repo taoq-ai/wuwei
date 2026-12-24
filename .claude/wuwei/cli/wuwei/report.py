@@ -145,7 +145,7 @@ def close(root):
     """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
     path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)
     ws.atomic_write(path, day(root, date, found := board.compute(root)))
-    board.handover(root, checkpoint=True, found=found)
+    board.handover(root, ws.ledger(root), checkpoint=True, found=found)
     ws.record(root, 'day.closed', {'report': str(path.relative_to(root)), 'lane': plan.session_lane()})
     return path
 

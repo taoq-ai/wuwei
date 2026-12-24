@@ -565,7 +565,7 @@ def post_tool(root, payload):
     if tool == 'Bash' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
                            or reply.startswith('Handover: ') and '\nplan pass recorded; the day is open' in reply
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
-        ws.record(root, 'plan.session', {'session': payload.get('session_id')})  # the CLI cannot see the session id; its reply covers $W plan pass
+        ws.record(root, 'plan.session', {'session': payload.get('session_id'), 'lane': plan.session_lane()})  # the CLI cannot see the session id; its reply covers $W plan pass
     if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
         if match := re.search(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)', json.dumps(payload.get('tool_response'))):
@@ -768,8 +768,8 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
         book = ws.ledger(root)
-        found = board.personal(root, board.rows(root, book), book=book) if (is_planner := planner(root, book)) else []
-        if found and (note := board.handover(root, found=found, book=book)):
+        found = board.personal(root, raw := board.rows(root, book), book=book) if (is_planner := planner(root, book)) else []
+        if is_planner and (note := board.handover(root, book, found=raw)):
             parts.append(note.partition('\n')[0])
         said, cut = ws.answers(root, personal=True, book=book)[1], 0
         if said:

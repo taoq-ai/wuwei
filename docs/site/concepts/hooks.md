@@ -61,6 +61,9 @@ without a stop does not count), the same set of gaps does not block twice,
 waits (CI, the owner, plan approval, an andon) never count, a closed day is quiet, and a turn already
 continued by a Stop hook always passes.
 
+SessionStart previews a handover without claiming work. A new session first sees the note
+on `wuwei plan pass`. The pass records the item it takes over so subsequent sessions see the claim.
+
 Open items reach only a planner session: one that ran `wuwei plan pass` (the hook records its
 session id as a `plan.session` row, read from the command or from the CLI's `plan pass recorded`
 reply, so `$W plan pass` counts too) or launched a seat for an item.

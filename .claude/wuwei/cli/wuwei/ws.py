@@ -232,10 +232,10 @@ def _ledgers(root):
     return [path for path in (base / 'ledger.jsonl', *sorted((base / 'ledger').glob('*.jsonl'))) if path.is_file()]
 def _parse(text):
     """The well-formed rows: JSON objects whose ts and kind, where present, are strings and data an object."""
-    rows = []
+    rows, decode, malformed = [], json.JSONDecoder().decode, contextlib.suppress(ValueError)
     for line in text.splitlines():
-        with contextlib.suppress(ValueError):
-            row = json.loads(line)
+        with malformed:
+            row = decode(line)
             if isinstance(row, dict) and isinstance(row.get('ts', ''), str) and isinstance(row.get('kind', ''), str) and (
                     isinstance(row.get('data', {}), dict) and isinstance(row.get('host', ''), str)):
                 rows.append(row)
@@ -395,8 +395,8 @@ def settler(book):
             newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
     return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
-def active(book):  # Any ledger entry renews a session for a day, including overnight.
-    since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
+def active(book, hours=24):  # Any ledger entry renews a session for a day, including overnight.
+    since = (now() - datetime.timedelta(hours=hours)).isoformat(timespec='seconds')
     return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
 
 def answers(root, days=7, personal=False, book=None):

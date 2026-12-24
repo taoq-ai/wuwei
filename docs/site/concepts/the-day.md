@@ -42,9 +42,15 @@ previous checkpoint or pass. The next `wuwei plan pass` opens with that handover
 scoring item in progress that can move, then falls back to approved work that can start.
 If everything must wait, the first line says so.
 
-The planner rebuilds the note from the current session's board, lane and ledger. If work continued
-without a checkpoint, it says the last session did not close. You can resume without telling the
-planner where you stopped.
+A session with its own items continues those items. A new session sees the note on its first
+plan pass. If it holds no work, the pass looks for the last planner in the same lane that closed
+or went idle and did no more work. A planner that stopped without a checkpoint also qualifies
+after four hours of ledger silence. The note then says the last session did not close.
+
+The pass rebuilds the note from that planner's decisions and board, including unclaimed items.
+It claims the item it names immediately. A later pass in another session cannot take that item
+while you work. Older planners keep their items. If the only planner is still working, there
+is no handover.
 
 The lead does the thinking in a pass. It reads every source it can reach (issues, red checks,
 review threads, follow-ups, regressions), returns only ready candidates (a promise, acceptance
