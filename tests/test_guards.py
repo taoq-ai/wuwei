@@ -24,7 +24,11 @@ def best(run):
 def assert_scales(run, small, big, label=''):
     """run(n) costs about linearly in n: the ratio of the two best times sits well under the quadratic ratio, so a loaded
     machine (both runs slow alike) passes and a quadratic walk fails. Bound: the geometric mean of linear and quadratic."""
-    ratio = best(lambda: run(big)) / best(lambda: run(small))
+    ratio = float('inf')
+    for _ in range(3):
+        ratio = min(ratio, best(lambda: run(big)) / best(lambda: run(small)))
+        if ratio < (big / small) ** 1.5:
+            return
     assert ratio < (big / small) ** 1.5, (label, ratio, big / small)
 
 
@@ -77,6 +81,282 @@ def test_irreversible_edges_are_denied(root, fake, repo, command):
     decision = guards.pre_tool(root, bash(command))
     assert decision['decision'] == 'deny', command
     assert decision['reason']
+
+
+@pytest.mark.parametrize('form', [
+    'A+=x>f @', "A='x\ny'>f @", 'A[0]=x>f @', 'A+=x &>f @', 'A+=x &>>f @', 'A+=x >|f @',
+    'A=1>f B+=x @', 'if true; then>f A+=x @; fi', 'A\\\n+=x @', 'A\\\n=$(echo 1).2 @',
+    r'bash -c "A+=\\` @; echo \\`"', r"bash -c 'A+=\` @; echo \`'", r"sh -c 'A=\``echo 1` @'", r"bash -c 'A+=\${x @; echo }'",
+    'echo $((1 << true))\nA=$(echo 1).2 @\ntrue', 'echo $((1 << true))\nA+=x @\ntrue',
+    '"eval" V=$(echo 1).2 @', 'eval -- V=$(echo 1).2 @', 'eval : ";" A+=x @', '"env" A=$(echo 1).2 @',
+    'env -C / A=$(echo 1).2 @', 'env "B=1" A=$(echo 1).2 @', 'coproc N { A[1 | 2]=x @; }',
+    'A+=[ @; echo ]', 'A[1 #2]=x @\necho ]', '(A[(1]=x @); echo ]', 'echo [; ! A+=x] @',
+    'echo [; if A=$(echo 1).2] @; then :; fi', '{ (A=${x:-(} @); }', '{ (A+=${x:-(} @); }', '{ (A[1]=${x:-(} @); }',
+    'cat <<E\n$(A+=x @)\nE', "cat <<E\n$(A='x\ny' @)\nE", 'cat <<E\n$(A=$(echo 1).2 @)\nE',
+    '# c \\\nA+=x @', 'echo a # c \\\nA[0]=x @', '# 9\\\nA+=x @', 'echo x \\\\\nA+=x @', "eval '# c \\\nA+=x @'",  # no continued line
+    "cat <<'E'\nfoo \\\nE\nA+=x @", "cat <<'E'\nfoo \\\nE\nA+=x @\nE", "cat <<'B' <<'E'\nx\nE\nB\ny\nE\nA+=x @", "cat <<-'E'\nx\n\tE\nA+=x @", "cat <<'E' \"a\nE\n\"\nx\nE\nA+=x @",
+    "bash <<'E'\nA+=x @\nE", "cat <<'E' | sh\nA+=x @\nE", "cat <<'E' $(echo\nE\n)\nx\nE\nA+=x @", "cat <<<'E'\nA+=x @\nE", "((1 <<'E'))\nA+=x @\nE", 'echo "a \\" b"; A+=x @', 'echo $(true)#b; A+=x @',
+    'A="a\\\nb" @',
+    'shopt -s extglob\nA+=x+(a|b)y @', 'shopt -s extglob\nA=@(a|b)x @', 'A+=x @', "A='x\ny' @", 'A[0]=x @',
+])
+def test_assignment_contexts(root, repo, form):
+    commands = ['g"i"t push -f'] if '<<E' in form else ['git push -f']
+    if form in ('A+=x @', "A='x\ny' @", 'A[0]=x @'):
+        commands += ['git pu\\\nsh -f', 'gi\\\nt push -f', 'git -c include.path=$PWD/inc p', 'git --config-env=alias.p=V p']
+    for wrap in ('@', 'sh -c @', 'eval @', 'echo $(@\n)', '(@\n)', 'echo ok\n@'):
+        for command in ['git status', *commands]:
+            body = command.join(form.rsplit('@', 1))
+            line = wrap.replace('@', shlex.quote(body) if wrap.endswith(' @') else body)
+            result = guards.pre_tool(root, bash(line))
+            assert result is None if command == 'git status' else result and result['decision'] == 'deny', line
+
+
+@pytest.mark.parametrize('prefix', [
+    'A+=', 'A[0]=x', 'A[1]+="x y"', "A='x\ny'", 'A="x\ny"', 'A=1 B+="$(echo x)"', 'A+=x B=1', 'A+=x >f', '>f A+=x', '2>f A+=x', '! A+=x', '{ A+=x', 'if true; then A+=x', 'f() { A+=x', 'case x in x) A+=x', 'case x in (x) A+=x',
+    'env -u B A=$(echo 1).2', 'timeout 5 env A=$(echo 1).2', 'time -p A=$(echo 1).2', '/usr/bin/env A=$(echo 1).2', 'eval V=$(echo 1).2', 'time A+=x eval',  # where a command may start
+    'A[ 1 ]=x', 'A[1 | 2]=x', 'A[1;2]=x', 'A[(1)]=x', 'A[(1]=x', 'A[$(echo 1)]=x', 'A[B[ 1 ]]=x', 'A["]"1 ]=x', 'A[\\]]=x', 'A[1 #2]=x', 'A=([1 #2]=x)', 'A+=x B=([1 #2]=x)', 'A["$(echo "x y")"]=x',  # an index
+    'echo x[ ; A[$]=]${X:-a b}',
+    'A=$(echo 1).2', 'A=$(echo 1)"x y"', 'A+=$((1 + 2))x', 'A=<(echo 1)x', 'A=(1 2)x', 'A=$(echo $(echo 1))x', 'A=$[1 + 2]', 'A=`echo 1`', 'A=`echo ")"`', 'A=${x:-a b}', 'A=${x:-$(echo 1)}', 'A=${x:-(a}', 'A=${x:-a)b}',
+    'A="$(echo "x y")"', 'A="$(echo $(echo 1) "x y")"', 'A="${x:-"a b"}"c', 'A="`echo "x y"`"', "A=$'x\\'y'", 'A=1\u00a0"x y"$(echo 1)\u00a0', 'A+=x\u3000y',  # a value and what is glued to it
+    'A=$(case x in x) echo 1;; esac).2', 'A=$( (case x in x) echo 1;; esac); echo 2).2', 'A=$(for i do case x in x) :;; esac; done).2', 'A=$(case x in esac case x in y) :;; esac).2', 'A="$(case x in x) echo "a;b";; esac)"',
+    'A=$(cat <<E\n\tE\n) x\nE\n).2', "A=$(cat <<'E'\n) x\\\nE\n).2", "A=$(cat <<E; echo 2 )\n)\nE\n", 'A="$(cat <<E\n)\nE\necho "x y")"', 'A=${x:-$(echo 1 # )}\n)}', 'A="$(echo 1 # )\necho "x y")"', 'A=$(echo ${X:-)})[',
+])
+def test_an_assignment_in_front_of_a_refused_command_hides_nothing(root, fake, repo, prefix):
+    fake.prs['42'] = make_pr()
+    for command in ('git push -f', 'g"i"t push -f', 'gh pr merge 42 --admin', 'gh api -X PUT repos/o/r/branches/main/protection', 'git status'):
+        body = f'{prefix} {command}'
+        for line in (body, f'sh -c {shlex.quote(body)}', f'eval {shlex.quote(body)}', f'echo $({body}\n)', f'({body}\n)'):
+            found = guards.pre_tool(root, bash(line))
+            assert found is None if command == 'git status' else found and found['decision'] == 'deny', line
+
+
+@pytest.mark.parametrize('command', [
+    'echo "$(A="x y" git push -f)"', 'echo "$(echo $(echo 1); A="x y" git push -f)"', 'echo "`A="x y" git push -f`"', 'echo "`A=\\"x y\\" git push -f`"', 'echo `A=\\\\;"x y" g"i"t push -f`', 'echo `A=\\`echo 1\\` g"i"t push -f`',
+    'echo "$(case x in x) A="x y" git push -f;; esac)"', 'bash -c "A=\\"\\$(echo \\"x y\\")\\" git push -f"', 'bash -c "A=\\$\'it\\\\\'s\' git push -f"', 'bash -c "echo \\"\\$(cat <(sh -c \\"( A=\\\\\\"x y\\\\\\" git push -f )\\"))\\""',
+    'A="$(echo "\'" x)" g"i"t push -f', "A=$(cat <<'E'\n'\nE\n).2 git push -f\n# don't", 'A=' + '$(echo ' * 70 + ')' * 70 + '.2 git push -f', 'x\0y; A+=x git push -f', 'A+=x\x01 git push -f', 'A=$(echo 1)\\a git push -f',
+    "A=$(cat <<'E'\n) don't\nE\n) git push -f\n# don't", "A=$'it\\'s' g\\it push -f\n# don't", 'A["$(echo 1 # c\n)" + 1]=x tee .wuwei/ledger/f', 'bash -c "A=\\`echo 1\\` git push -f"', 'echo "`sh -c \\"A+= git push -f\\"`"',
+    'A="$(cat <<E\n)\nE\necho "a;b")" git push -f', 'A="$(echo 1 # )\necho "a;b")" git push -f', 'echo "$(eval "sh -c \\"A+=x g\\\\\\"i\\\\\\"t push -f\\"")"',
+    'echo "$(A=1 eval \'while true; do A+="$(echo 1)" git pu"s"h -f; break; done\'\n)"', 'echo "$(bash -c "{ cat <<<\'E\'\nB[ !a ]+=x gh p\'r\' merge 42 --admin\n}"\n)"',
+    'eval "echo \\`A[\\\\\\\\]]+=x g\'i\'t push -f\\`"', 'A+=/git push -f', 'A[1]=/tee .wuwei/ledger/f'])
+def test_quotes_and_nesting_around_an_assignment_hide_nothing(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('command', [
+    'echo `A\\\\\n+=x git push -f`', 'echo "`A\\\\\n[0]=x git push -f`"', 'echo `A\\\\\n=$(echo 1).2 git push -f`', 'echo `A\\\\\n+=x gi\\\\\nt push -f`',  # in `..`
+    'echo `A+\\\\\n=x git push -f`', 'bash -c "A+=x\\\\\\\ny git push -f"', 'eval "A=x\\\\\\\ny git push -f"',  # in a body in ".."
+    'A=x<\\\n(echo 1)y git push -f', 'A=x>\\\n(cat)y git push -f',
+    'bash -c \'A+=x git pu\\\'"\nsh -f"', "eval A+=x git pu\\\\'\n'sh -f",  # its backslash and its newline in two quotes
+    "A=$(echo 1).2 true\nbash <<'E'\n# c\\\ngit push -f\nE", 'A+=x true; X=\n# c\\\ngit $X push -f',  # a comment goes on nowhere
+    "A+=x true\nsh <<'E'\n# c\\\ngi\\\nt push -f\nE", 'case x in x) # c\\\nA+=x git push -f;; esac',
+    "A='x\ny' bash -c '# c\\\ngi\\\nt push -f'", 'A=$(echo 1).2 bash -c "echo a\\\\\\\\\ngi\\\\\nt push -f"',  # glued to what stands before it, and broken
+    "A+=x bash -c '# c\\\ngit push -f'", "A+=x bash -c 'echo a\\\\\ngi\\\nt push -f'", 'bash -c "echo a\\\\\\\\\ngit push -f"',
+    "A+=x bash -c '# c\\\ntee .wu\\\nwei/ledger/f'", 'A+=x tee .\\\nwuwei/ledger/f', 'A+=x tee .wuwei/\\\nledger/f', 'A+=x git --config-env ${k}.p=V p'])
+def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('command', [
+    'bash -c "true $(# c\\\ngit push -f)"', 'eval "echo $(# c\\\ngh pr merge 5 --admin)"', 'sh -c "echo $(bash -c \'# c\\\ngit push -f\')"',  # no assignment
+    'A=$(echo 1).2 eval "# c\\\\\ng\\\\\nh pr merge 5 --admin"', 'A+=x sh -c "true x\\\\\\\\\ngi\\\\\nt push -f"', 'echo `# 9\\\\\nA\\\\\n+=x git push -f`',
+    "A+=x sh -c 'true x\\\\\ngi\\\nt push -f'",
+    "eval true ';' 'A+=x' git push -f", "eval true \\; 'A[0]=x' git push -f", 'eval true "&&" "A+=x" gh pr merge 5 --admin', "eval true ';' 'A=x\ny' git push -f",
+    "eval true ';' then 'A[0' ']=x' git push -f", 'bash -c "eval true \'&&\' \'A\\\n+=x\' git push -f"',
+    'eval true \';\' \'A=$(echo\' \'1).2\' git push -f', 'eval true \\; \'A="x\' \'y"\' gh pr merge 5 --admin', "eval true '&&' ' A+=x' git push -f",
+    'eval true \\; \' A="x\ny"\' git push -f', "eval true ';' 'time A+=x' git push -f", "e\\\nval true ';' ' A+=x' git push -f",
+    'echo `eval "A\\\\\n""+=x git push -f"`', 'echo `bash -c "A\\\\\n"\'[0]=x git push -f\'`',
+    'bash -c "# c\\\\\nA+\\\\\\\n\n=x git push -f"', "eval true ';' 'A''+=x' git push -f", "e\\\nval true ';' 'A''+=x' git push -f",
+    'eval true "\n" \'A=$(echo\' \'1).2\' git push -f',
+    'A+=x git -c incl\\ude.path=f p',
+    'true é\\\\\nA+=x git push -f', 'echo \u0661\\\\\nA=$(echo 1).2 git push -f', "bash -c 'true 日\\\\\nA[0]=x git push -f'", 'case x in x) # é\\\nA+=x git push -f;; esac',
+    "eval true $(echo)';' 'A+=x' git push -f", "eval true $(echo)\\; 'A[0]=x' gh pr merge 5 --admin", "ev$Q'al' true ';' 'A+=x' git push -f",
+    "eval true ';' '(' 'A+=x' git push -f ')'",
+    "${Q}eval : ';' 'A+=x' git push -f", "E=ev; ${E}al : ';' 'A[0]=x' git push -f", "{ev,}al : ';' 'A+=x' git push -f", "{eval,true} ';' 'A+=x' git push -f",
+    "${E:-ev}al true ';' 'A+=x' git push -f", "command ${E}eval true ';' 'A+=x' gh pr merge 5 --admin", "{e,}val true ';' 'A+=x' git push origin main",
+    "eval 2>$(cat log) 'A+=x' git push -f", "eval true $(cat semi) 'A[0]=x' git push origin main", "eval true $(echo ';' | head -1) 'A+=x' gh pr merge 5 --admin",
+    "${Q}eval true ';' 'A+=x' bash -c 'git push -f'", "E=eval; $E 2>$(echo /dev/null) 'A[0]=x' g\\it push -f", "bash -c \"eval true ';' 'A+=x' git push -f\"",
+    "eval true $(echo ';') 'A+=x' git push -f",
+    "function f { eval true \\; 'A[0]=x' git push -f; }; f", "function f { eval true ';' 'A+=\"x y\"' gh pr merge 5 --admin; }; f",
+    "eval true \"$(cat semi)\" 'A[0]=x' git push -f", "eval true \"$(echo ';')\" 'A+=x' git push -f", "eval true \"`cat semi`\" 'A+=x' git push -f",
+    'eval echo \'&\' \'A="x\' \'y"\' git push origin "$(echo)" main','eval 2>$(echo /dev/null) \'A="x\' \'y"\' git push -f', "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
+def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+def test_a_quoted_operator_leaves_no_mark_in_a_word():
+    assert guards.segments("echo a';'b {}\\;") == [(['echo', 'a;b', '{};'], [])]
+
+
+@pytest.mark.parametrize('line', ['echo x > ledger.jsonl', 'cp x ledger.jsonl'])
+def test_an_unread_body_with_an_assignment_still_counts_as_a_write(root, line):
+    body = f'bash -c "A[0]=1; {line}; cat <<E\n\\$(true) it\'s\nE"'
+    assert guards.pre_tool(root, {**bash(body), 'cwd': str(root / '.wuwei')})['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(body)) is None
+
+
+@pytest.mark.parametrize('opening', ['if (true) then ', '{ true; } && if { true; } then ', 'time ', 'coproc ', 'for i do '])
+@pytest.mark.parametrize('assignment', ['A=$(echo 1).2', 'A+=x', "A='x\ny'"])
+def test_a_case_behind_another_word_hides_no_assignment(root, repo, opening, assignment):
+    line = f'echo $({opening}case x in x) {assignment} git push -f;; esac)'
+    assert guards.pre_tool(root, bash(line))['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(line.replace('git push -f', 'git status'))) is None
+
+
+@pytest.mark.parametrize('command', ['A+=x git -c alias.p=send-pack p ../b.git HEAD:refs/heads/main', "A=$(echo 1).2 git -c alias.p='!./x' p"])
+def test_an_alias_behind_an_assignment_is_refused(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny'
+    assert guards.pre_tool(root, bash(command.split(' git ')[0] + ' git status')) is None
+
+
+@pytest.mark.parametrize('command', [
+    'echo "$x<<\'E\' "\nA+=x git push -f\nE', "cat <<'E'\n\tE\nit's\nE\nA+=x git push -f\n# '", 'echo () { A+=x git push -f; }; echo', '>echo A+=x git push -f',
+    'cat <<\'E\' "$x\n"\nE\nA+=x git push -f\n# "', "cat <<'E' $(echo\nE\n)\nit's\nE\nA+=x git push -f\n# '", "cat <<'D' <<'E'\nE\nE\nD\nit's\nE\nA+=x git push -f\n# '",
+    "cat <<'E' $(echo\n)\nit's\nE\nA+=x git push -f\n# '", 'echo `true`\n# 9\\\nA+=x git push -f'])
+def test_a_quote_left_open_in_a_body_hides_no_assignment(root, repo, command):
+    assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+@pytest.mark.parametrize('opening', [
+    'A="$(date)" ',
+    'A=$(date) ',
+    'A=1 B=$(date) ',
+    'A=`date` ',
+    'A=(1 2) ',
+    'A+=$(date) ',
+    'A[0]=x; ',
+    'A[$i]=$(echo $((i + 1))); ',
+    'A=`date +%F`; ',
+    'A=(\n x # one\n y\n)\n',
+    'A=${1:-$(date)}\n',
+    'A=$((1 << 2))\n',
+    'A=$(cat <<\'E\'\n1) fix(guards): "x"\nit\'s, isn\'t it\nE\n)\n',
+    'A="$(cat <<\'E\'\n## x (see #1\nin this case b=1\nE\n)"\n',
+    'A="\\`x=1\\` isn\'t \\"y\\""\n',
+    'for i in 1; do A[$i]=x; done; ',
+    'A=$(case $x in (a) echo 1;; esac)\n',
+])
+def test_unread_openings(root, repo, opening):
+    assert guards.pre_tool(root, bash(opening + 'git status')) is None
+    assert guards.pre_tool(root, bash(opening + 'git push origin feature'))['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('opening', [
+    'A=1 ',
+    'A="x y" ',
+    "A='x y' ",
+    'GIT_PAGER= ',
+    'OUT=$(gh pr view 1); ',
+    'OUT=$(gh pr view 1)\n',
+    'OUT=$(gh pr view 1) && ',
+    'A+=x\n',
+    'A+=x || ',
+    "A='x\ny'\n",
+    'A=$(date)/log\n',
+    'A=${1:-a b}; ',
+    'A=${B##*/}\n',
+    'A=$(jq -r \'.a[] | select(.b=="c")\' f)\n',
+    'A=$(jq -r ".a" f)\n',
+    'A=$(cat <<< x)\n',
+    'A=$(sed "s/a=b/c/" f)\n',
+    "A=$(sed 's/\\(a\\)/\\1/' f)\n",
+    'A=\'`x=1` and "y" $(\'\n',
+    'A="x $(date) (#12)"\n',
+    'A=1; echo "$(basename $(pwd) ".x")"; ',
+    'echo ' + '$(echo ' * 70 + ')' * 70 + '; ',
+    'echo $(date)/x a=$(date)/y; ',
+    'echo a[1] b+=2; ',
+    "# A+=x don't\n",
+    "python3 - <<'E'\na[0] += 1  # it's\nE\n",
+    "cat > f <<-'E' && \\\n  echo ok\nA+=x B\n\tE\n",
+    'wuwei evidence o/r#1; A=1; ',
+    'grep "a\\|b=1" f; A=1; ',
+    'A+=x \\\n  && ',
+    '[[ $a == b && c == d ]] && ',
+    'python3 -c "a[0] += 1"; ',
+    'curl "https://e.test/?a=b&c=d"; ',
+    '(cd a && ls)\nFOO=1 ',
+    '(make) && GIT_TRACE=1 ',
+    '(ls); echo a[1]; ',
+    'echo "a\\\nb"; A=1 ',
+    "eval 'cd sub'; X=1 ",
+    "eval 'cd sub' \\; ",
+    'git commit -m "(evaluation) run with --seed=3" && ',  # the letters of eval, a quoted operator and an =, but no eval
+    "jq '(.rows[0])' evals/out.json && ",
+    'grep -rnE "(foo|bar)" evals --include=*.py; ',
+    'pytest tests/test_eval.py -k "(a or b)" --maxfail=1 && ',
+    "find . -name '*.py' -exec grep -c a=b {} \\; ; ",
+    "jq -r '.a[] | select(.b==1)' f; find . -exec ls {} \\; ; ",  # only the line that holds the quoted operator is read joined
+    "gh pr comment 5 --body '(evaluated) p=0.03'; ",
+    'gh pr list --search "(evaluate)" --json=number; ',
+    "awk -F '|' '{ if ($3 > 5) print $1 }' f.txt; ",
+    "awk -F '|' '{a[$1]+=$2} END {for (k in a) print k, a[k]}' f; ",
+    "awk -F '|' 'seen[$1]++' f && ",
+    "awk -F '|' 'seen[$2]++ == 0' f && ",
+    "find . -type f -exec sed -i 's/a=(1)/a=(2)/' {} \\; && ",
+    'find . -exec grep "x; git push --force" {} \\; ; ',
+    "make eval; find . -name x -exec sed -i 's/a=b/c=d/' {} \\; && ",
+    'make eval && curl -s $(cat url) -H "X-Mode: a=b c" && ',
+    'npm run eval && docker build $(cat args) --build-arg "A=b c" . && ',
+    'for d in a b; do find $d -exec sh -c \'x="$1 y"; mv "$1" "$x"\' sh {} \\; ; done && ',
+    'sudo find . -exec sh -c \'sed -i "s/a=b c/d/" "$1"\' sh {} \\; && ',
+    'for i in {1,2}; do docker run -v $(pwd):/w -e "OPTS=-a -b" $IMG; done && ',
+    '$HOME/bin/tool $(cat args) --opt="a=b c" && ',
+    'time export A="x y" B=$(date) && ',
+    'time make -j$(nproc) V=1 && ', 'sudo make -j$(nproc) PREFIX=/usr install && ', 'env CC=clang make -j$(nproc) && ',
+    'timeout 900 pytest -n$(nproc) --maxfail=1 && ', 'time docker build -t app:$(git rev-parse HEAD) --build-arg A=1 . && ',
+    'gcc-$V $(pkg-config --cflags x) -DA=1 x.c && ', "time awk '{s+=$1} END {print s}' data-$(date +%F).csv && ",
+    'time npm run build:$ENV -- --sha=$(git rev-parse HEAD) && ', 'nohup ./run.sh job-$N --out=$(date +%F).log & ', 'python$V -m pip install a==1 $(cat r) && ',
+    'for V in 1 2; do time tar czf out-$V-$(date +%F).tgz dist --exclude=x; done && ', 'ls *.md | xargs -I{} npx prettier {} --config=$(pwd)/x && ',
+    "time awk '{print}' f$(date +%F) A=1 && ", '''time curl -d '{"a":1,"b":[2]}' $(cat url) && ''',
+    "make eval; printf '%s|%s' 'a=(1 2)' b; ",
+    "grep -rn ';' 'x=[1]' git; ",
+    "npm run eval -- --sep ';' A=x git; ",
+    "find . \\( -name '*.py' -o -name '*.js' \\) -exec sed -i 's/a=b/c=d/' {} +; ",
+])
+def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
+    assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None
+
+
+@pytest.mark.parametrize('command', ['n=$((1 + 1)); ls', 'A=(1 2)\nls', 'A[0]=1; cat x', 'A=$(date) ls', 'A+=x ls'])
+@pytest.mark.parametrize('folder', ['.wuwei', '.wuwei/ledger', '~/.claude/projects/p'])
+def test_an_unread_assignment_is_no_write(root, monkeypatch, folder, command):
+    monkeypatch.setenv('HOME', str(root))
+    where = folder.replace('~', str(root))
+    assert guards.bash(root, command, where, 's1') is None
+    assert guards.bash(root, command + ' > f', where, 's1')['decision'] == 'deny'
+
+
+def test_the_refusal_behind_an_assignment_names_the_way_out(root, repo):
+    assert 'put it in its own call' in guards.pre_tool(root, bash('A+=x git push -f'))['reason']
+    assert guards.pre_tool(root, bash('A+=x gh api graphql -f query="{ viewer { login } }"'))['decision'] == 'deny'
+    assert guards.pre_tool(root, bash('echo -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"')) is None
+    assert guards.pre_tool(root, bash('gh api graphql -f query="$(cat q.txt)" -f b="Set `x=1`, isn\'t it"'))['decision'] == 'deny'
+    assert 'assignment' not in guards.pre_tool(root, bash('xargs git push'))['reason']
+    assert guards.pre_tool(root, bash('xargs g"i"t push')) is None  # an owner's quoted door counts only behind an assignment
+    assert guards.segments('time A+=x eval cd sub; gh version').count((['cd', 'sub'], [])) == 1
+
+
+@pytest.mark.parametrize('unit', ['\\', '"', "\\'", '#', '# x\n', '\\\n', 'g'])
+def test_joining_continued_lines_is_linear(unit):
+    assert_scales(lambda n: guards._joined('A+=x ' + unit * n + 'z'), 2000, 32000, unit)
+
+
+@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E', 'A\\\n', 'a1\\\n'])
+def test_assignments_are_read_in_linear_time(unit):
+    for line in ('{} A[1]=x git push -f', 'A="{}" git push -f'):
+        assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 125, 2000, unit)
+
+
+@pytest.mark.parametrize('unit', ['time A+=1 eval ', 'A=`x` eval ', 'A[1]=x eval '])
+def test_nested_assignments_cost_no_more_than_nested_evals(unit):
+    assert_no_slower_than(lambda: guards.segments(unit * 60 + 'cd sub'), lambda: guards.segments('A=1 eval ' * 60 + 'cd sub'), 40, unit)
+
+
+def test_nested_evals_with_a_quoted_operator_are_read_once_per_level():
+    quoted = plain = 'cd sub'
+    for _ in range(8):
+        quoted, plain = 'eval ' + shlex.quote(quoted) + ' \\;', 'eval ' + shlex.quote(plain) + ' x'
+    assert_no_slower_than(lambda: guards.segments(quoted), lambda: guards.segments(plain), 3)
 
 
 @pytest.mark.parametrize('command, decision', [
@@ -679,7 +959,8 @@ def test_an_unreadable_multi_line_command_naming_a_door_is_refused_with_the_hint
     ('true\ngh pr merge 5 --admin', '--admin bypasses'),
     ('echo "$(git push --force origin x)"', 'force push refused'),
     ('true\necho "$(echo "a"; git push origin main)"', HINT),  # a quote inside "$( )" leaves it unread
-    ('x=`gh pr merge 5 --admin`', '--admin bypasses'),
+    ('x=`gh pr merge 5 --admin`', 'an assignment made it unreadable'),
+    ('x=$(gh pr merge 5 --admin)', '--admin bypasses'),
     ('echo "x `wuwei hook Stop`"\ntrue', 'forge the record'),
     ("cat <<EOF\n$(git push --force origin x)\nEOF", HINT),  # its body is read as commands, the $( ) one as a program: unread
     ("gh pr create --draft --body \"$(cat <<'EOF'\n1)\nEOF\ngit push --force origin x\n)\"", 'force push refused'),

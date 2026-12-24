@@ -25,7 +25,7 @@ NETWORK = {'gh', 'curl', 'wget', 'nc', 'ssh', 'scp', 'http', 'https'}
 WRITERS, FIND = {'tee', 'truncate', 'rm', 'mv', 'cp', 'dd', 'chmod', 'ln', 'shred'}, {'-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'}
 READERS = {'cat', 'head', 'tail', 'grep', 'rg', 'find', 'du', 'jq', 'wc', 'diff', 'cmp', 'ls', 'stat', 'test', '[', 'shasum', 'sha256sum', 'cd', 'pushd'}  # a seat's only programs on records
 READ = {'git', 'gh', 'wuwei', 'sed', 'find', 'eval', 'trap', 'alias'} | SHELLS | set(INFRA) | NETWORK | WRITERS  # the programs a door reads
-UNREAD = ([], ['<an unreadable sh -c body>'])  # the segment an unreadable body leaves for the raw-text rule
+UNREAD, ASSIGNED = ([], ['<an unreadable sh -c body>']), ([], ['<an unreadable assignment>'])  # the segment each leaves for the raw-text rule
 def nonblank(value):
     return isinstance(value, str) and value.strip()
 def files(value):
@@ -160,6 +160,9 @@ EXECUTABLE = r'\$\(cat [\w./-]*\.wuwei/executable\)|`cat [\w./-]*\.wuwei/executa
 HEREDOC = re.compile(r'''<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([\w.@%+:/-]+))(?=[\s;&|()<>]|$)''')  # its whole delimiter
 SHELL_TEXT = re.compile(r'''(?P<word>'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|<<<|[^'"\\#<`()\n${}]+)|(?P<other>[\s\S])''')
 
+def _body_end(dash, delim, text, i):
+    return re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(text, i)
+
 def heredocs(command):
     """sh's comments dropped and each here-document outside quotes, ( ) and backticks made a here-string: its body is the stdin
     of the command on its line, never commands (#1068, #1117). From a delimiter line that never comes, the rest stays as text."""
@@ -181,7 +184,7 @@ def heredocs(command):
         i = m.end()
         if m[0] == '\n' and not depth:  # a body starts after the newline that ends its line, outside $( ), <( ) and backticks
             for slot, dash, delim, expands in pending:  # each body in turn, up to its delimiter line (tabs dropped after <<-)
-                end = re.compile('^' + r'\t*' * bool(dash) + re.escape(delim) + r'$\n?', re.M).search(command, i)
+                end = _body_end(dash, delim, command, i)
                 if not end or expands and re.search(r'\$\(|`', command[i:end.start()]):  # no end, or an unquoted EOF's $( ) runs:
                     lost = True  # WUWEI reads the rest as commands
                     break
@@ -189,29 +192,97 @@ def heredocs(command):
             pending = []
     return ''.join(out)
 
+OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
+SHAPE = re.compile(r'(?<![\w\v])(?:\v|[^\WA-Za-z_]\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
+VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
+TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\(?!\\\n)[^\n]""")
+DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
+ALONE = re.compile(r'(?:[ \t]|\\\n)*+(?:\n|;|&&|\|\||\))')
+DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
+
+def _joined(text):
+    """text with a \\v for each line end behind a backslash, and for the quotes there: a word goes on over it, or starts behind it."""
+    return re.sub(r"""(?<![\\'"])(?=['"]*\\)[\\'"]++\n[\\'"\n]*+""", '\v', text)
+
+def unread_assignment(text):
+    """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
+    text, stack, docs, i, start, head, quoted, odd, inner = text + '\n', [], [], 0, None, None, False, False, False  # inner: in a $( ) in ".."
+    while i < len(text):
+        if start is None and text[i] == '#':
+            i = text.index('\n', i)
+        if start is None and text.startswith('\\\n', i) and text[i - 1:i] in ' \t\n':  # inside a word or an operator it stops the reader
+            i += 2
+            continue
+        doc = None if quoted or stack else HEREDOC.match(text, i)
+        if doc and (doc[2] or doc[3]):  # a quoted delimiter: its body is plain text
+            docs.append((doc[1], doc[2] or doc[3]))
+        else:
+            doc = None
+        if not (m := doc or (DOUBLE if quoted else TOKEN).match(text, i)) or (t := '<<' if doc else m[0]) == '(' and not quoted and (start is not None or head is not None):
+            break
+        if start is not None and t in ('<', '>') and text.startswith('\\\n', m.end()):  # it may join to <( ), a part of the word
+            break
+        if stack and quoted and '\\' in t or inner and t[0] in "'\"" and head not in DATA:  # segments() may cut such a body short
+            break
+        if quoted or t[0] not in ' \t\n;&|()<>':
+            start, quoted = i if start is None else start, quoted ^ (t == '"')
+            odd |= '\n' in t or '\\' in t and (quoted or t[0] == '\\') or t.startswith('${') and ' ' in t or bool(stack and t[0] in "'\"")
+        elif start is not None:
+            if head not in DATA and (a := SHAPE.match(text, start)):
+                if a[0].endswith('[') or (odd or a[0].endswith('+=')) and not ALONE.match(text, i):
+                    return True
+            word = '' if odd else text[start:i]
+            if head not in DATA and word in ('case', '[['):  # a ) in it may close nothing
+                break
+            head = word if head is None and not re.fullmatch(OPENS, word) else head
+            start, odd = None, False
+        if t == '$(' or not quoted and t == '(':
+            stack.append((start, head, quoted, inner))
+            start, head, quoted, odd, inner = None, None, False, False, inner or quoted
+        elif not quoted and t == ')':
+            if not stack:
+                break
+            start, head, quoted, inner = stack.pop()
+            odd = start is not None  # a subshell's ) ends no word
+        elif not quoted and (t in CONTROL or t == '\n' or t in REDIRECTS):
+            head = (head or '') if t in REDIRECTS else None
+        i = m.end()
+        if t == '\n' and not quoted:
+            while docs and not stack and (end := _body_end(*docs[0], text, i)):
+                i = end.end()
+                docs.pop(0)
+            if docs:
+                break
+    rest = text[next((s for s, *_ in stack if s is not None), i if start is None else start):]
+    return bool(SHAPE.search(rest := _joined(rest)) or SHAPE.search(re.sub(r'''[\\'"]''', '', rest)))
+
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
     if depth > 64:  # eval or sh -c nested 65 deep: bash() refuses it, rather than reading it slowly or overflowing Python's stack
         raise RecursionError('nested too deep')
-    command = heredocs(command)
+    assigned, command = unread_assignment(command), heredocs(command)
     if stdout:  # Advice reads non-stdout redirects as inputs in each shell body.
         command = re.sub(r"""'[^']*'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]|(?<![^\s;&|()<>])((?!1>)[0-9]+>(?:[>&|])?|(?:1)?>&(?=[0-9-]))""",
                          lambda m: '<' if m[2] else m[0], command)
     try:
         lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
+            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0] + '\v' * bool(re.fullmatch(r'''['"\\][();<>|&]+['"]?''', m[0]))), command),
             posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
-        tokens, current = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';'], []
+        tokens, current, joins = [], [], []  # joins: where eval goes on behind a quoted operator (its \v) or a $( )
+        for word in lexer:
+            tokens += re.findall(OPS, word) if re.fullmatch(r'[();<>|&\v]+', word) else [word.replace('\v', '')]
+            joins += ['\v' in word or t == '(' for t in tokens[len(joins):]]
+        tokens, joins, shape = tokens + [';'], joins + [False], re.search(r'\w\+?[=[]', re.sub(r'''[\\\n'"]''', '', command))
         dollar = any(m[0][0] == '$' for m in re.finditer(r'\$[\'"]|\'[^\']*\'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]', command))
         # '' keeps the last pair: zip stops at its shortest list, so without it `x >` reads as clean (8,400 of 82,944 probes change)
         glued = any(a in REDIRECTS and (b in REDIRECTS and c != '(' or b in CONTROL - {'('})
                     for a, b, c in zip(tokens, tokens[1:], tokens[2:] + ['']))
-        out = [UNREAD] if dollar or glued else []
-        for token in tokens:  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
+        out = [UNREAD] * (dollar or glued) + [ASSIGNED] * assigned
+        for token, ahead in zip(tokens, joins):  # $'..', $".." or a redirect with no word after it (<(x) is one) is unread; its segments are still read
             if token in CONTROL:  # <( ;> &&( |& ); split into the operators sh reads
-                out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
+                out[len(out):], current = _unwrap(current, depth, stdout, ahead and shape) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
@@ -222,9 +293,9 @@ def segments(command, depth=0, stdout=False):
                 out += n if s is not None and (n := segments(s, depth + 1, stdout)) is not None else [UNREAD]
         return out
     except ValueError:
-        return None
+        return [ASSIGNED] + [UNREAD] * (depth > 0) if assigned else None  # an unread body counts as a write
 
-def _unwrap(tokens, depth, stdout):
+def _unwrap(tokens, depth, stdout, joined):
     argv, targets, fed, i = [], [], [], 0
     while i < len(tokens):
         if tokens[i] in REDIRECTS and i + 1 < len(tokens):
@@ -233,8 +304,7 @@ def _unwrap(tokens, depth, stdout):
         else:
             argv.append(tokens[i])
         i += 1
-    while argv and re.fullmatch(r'[A-Za-z_]\w*=.*|do|then|else|elif|if|while|until|!|\{', argv[0]):  # a body opens
-        argv = argv[1:]
+    argv = argv[next((i for i, a in enumerate(argv) if not re.fullmatch(r'[A-Za-z_]\w*=.*|' + OPENS, a)), len(argv)):]
     if full := argv and progname(argv[0]) in WRAPPERS and argv:  # a wrapper's options hide nothing: the command is the first program read
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
@@ -245,11 +315,16 @@ def _unwrap(tokens, depth, stdout):
     python = fed and program.startswith('python')  # its stdin is its code, read as python -c's: a door it names as a program is unread
     var = program == 'alias' or any(re.match(r'(?!(' + EXECUTABLE + r')$)(`|\$(\(|$|(\w+|\{[^}]*(\}|$)|[@*])(?![\w/])))', a) for a in (  # a program,
         argv if program in WRAPPERS else argv[:2] if program in ('git', 'gh', 'wuwei') else argv[:1]))  # or a door's subcommand, made by $x "$@" $( ) `..`, or an alias
+    joined = joined or program == 'eval' and any('$(' in a or '`' in a for a in argv) and any(SHAPE.search(a) for a in argv)  # a "$( )" is one word
+    cut += [ASSIGNED] * bool(joined and any(re.match(r'eval$|(e(v(al?)?)?)?([$`][^/]*|\{(?=[^/\s":]*(,|\.\.))[^/\s]*)$', a) for a in (  # eval, or a word that may become it,
+        argv if program in WRAPPERS else argv[3:4] if program == 'function' else argv[:1])))  # joins the rest of the line to its words: an assignment there is unread
     unread = [UNREAD] * bool(xargs or var or (re.search(r'''['"][^'"\n]*?\b(git|gh)['"]?[\s,]*['"]?\s*(push|pr|api|repo)\b|''' + DOOR_WORDS[2][0], code, re.I)
                                        if python else fed and program not in READERS | {'tee', 'gh', 'git'}))  # others' stdin is data
     body = next((i for i, a in enumerate(argv) if i and not a.startswith('-')), 0)  # bash -c, -lc, -e -c
     if body and (program in ('eval', 'trap') or program in SHELLS and any(re.fullmatch(r'-\w*c\w*', a) for a in argv[1:body])):
-        return cut + (n if (n := segments(' '.join(argv[body:]) if program == 'eval' else argv[body], depth + 1, stdout)) is not None else [UNREAD]) + (
+        text = ' '.join(argv[body:]) if program == 'eval' else argv[body]
+        cut += [ASSIGNED] * ('\\\n' in text and unread_assignment(text.replace('\\\n', '')))  # a line that ".." joined before the shell reads it
+        return cut + (n if (n := segments(text, depth + 1, stdout)) is not None else [UNREAD]) + (
             [([], targets)] if targets else []) + unread  # eval runs its words joined, sh -c its body, and later trap its action
     return cut + [(argv + fed * bool(python), targets)] + ([UNREAD] if program in SHELLS | {'source'} or argv[:1] == ['.'] else unread)  # its
     # commands come from stdin or a file
@@ -670,17 +745,20 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    opencode = ws.caller()[0] == 'opencode'
-    own, text = OWNED * seat, command + ' ' + unquoted(command) * seat  # a seat's text unquoted and decoded too
-    doors = DOOR_WORDS + SEAT_WORDS * seat
+    if assigned := ASSIGNED in (parts or ()):  # it writes nothing: only the raw text is searched for it
+        parts = [p for p in parts if p != ASSIGNED]
+    raw = (joined := _joined(command)) + ' ' + joined.replace('\v', '') if assigned else command
+    own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat) + ' ' + re.sub(r'''\\|\$?['"]''', '', raw) * assigned  # incl\ude decodes to another word
+    doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\b(include\w*+|alias)\.|--config-env'),) * assigned
     doors += ((r'\bgit\b', r'\bcommit\b'), (r'\bgh\b', r'\bissue\b')) * ("$'" in command)
-    doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * opencode
-    if (parts is None or UNREAD in parts or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
+    doors += ((r'\.opencode|opencode[/.]|\.config/opencode',),) * (opencode := ws.caller()[0] == 'opencode')
+    doors = [[re.sub('(?<=[a-z])(?=[a-z])', r'\\v*', w) for w in d] for d in doors] if assigned else doors  # a word may go on over a break
+    if (parts is None or UNREAD in parts or assigned or '\r' in command or _staged(parts) or 'BASH_ENV' in unquoted(command)) and (found := [' '.join(re.sub(r'[\s\\\'"]+', ' ', re.search(
             w, text, re.I)[0]).strip()[:40] for w in d) for d in doors if all(re.search(w, text, re.I) for w in d)]):
         return deny("an unreadable command (an unclosed quote, $'..', a carriage return, xargs, a shell or script fed its commands, or a file "
                     f'it writes and then runs or hands a door) naming a door program (found: {", ".join(found)}) is refused; in it a door name '
                     'anywhere in the text counts, a heredoc body or quoted prose included: run the door command in its own one-line Bash call, '
-                    'and pass long text by --body-file, -F or a file written with the Write tool.' + OWNER_ONLY * any(
+                    'and pass long text by --body-file, -F or a file written with the Write tool.' + ' Here an assignment made it unreadable: put it in its own call.' * assigned + OWNER_ONLY * any(
                         all(re.search(w, text, re.I) for w in d) for d in SEAT_WORDS * seat))  # #1117
     wd = {*re.findall(r'''(?:-C|--chdir|-D)[=\s]*['"]?([^\s'"]+)''', command)}  # env -C, sudo -D
     inside, held = records(cwd, None) or any(records(w, None, 64) for w in wd), harness(cwd) or any(harness(w, 64) for w in wd)
