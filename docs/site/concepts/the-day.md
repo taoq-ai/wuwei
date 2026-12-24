@@ -36,6 +36,16 @@ A plan pass (`/wuwei-run`) adds, drops or re-ranks items in `.wuwei/plan.json`. 
 the day needs: in the morning, when the queue runs dry, when you add something, when priorities
 shift. The plan is a running queue that carries across days, not a daily document.
 
+When work is open, `wuwei close` and a successful `wuwei idle` write `.wuwei/handover.md`.
+It lists the next step for each item, who is waiting on whom and the owner's answers since the
+previous checkpoint or pass. The next `wuwei plan pass` opens with that handover. It names the highest
+scoring item in progress that can move, then falls back to approved work that can start.
+If everything must wait, the first line says so.
+
+The planner rebuilds the note from the current session's board, lane and ledger. If work continued
+without a checkpoint, it says the last session did not close. You can resume without telling the
+planner where you stopped.
+
 The lead does the thinking in a pass. It reads every source it can reach (issues, red checks,
 review threads, follow-ups, regressions), returns only ready candidates (a promise, acceptance
 scenarios, the repository and files), and red-teams the plan: it names the riskiest item and the

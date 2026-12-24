@@ -58,7 +58,8 @@ def cmd_plan(args):
             raise ValueError(f'{args.id} is not in the plan')
         print(json.dumps(item, indent=1))
     elif args.action == 'pass':
-        ws.record(root, 'plan.pass', {'note': args.reason or ''})
+        print(board.handover(root), end='')
+        ws.record(root, 'plan.pass', {'note': args.reason or '', 'lane': plan.session_lane()})
         print('plan pass recorded; the day is open')
         for name, date in view.goal_status(root)[0]:
             print(f'goal {name} dated {date}: wuwei ask "goal: {name} met? <evidence>" --option Met --option "Not met" --recommend <label>'
@@ -254,6 +255,8 @@ def cmd_idle(args):
         label = 'not idle' if why else 'unknown'
         print(label + ':\n' + '\n'.join('- ' + w for w in why + unmeasured))
         return 1 if why else 2
+    if board.handover(root, checkpoint=True):
+        ws.record(root, 'day.idle', {'lane': plan.session_lane()})
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 def _watch_cache(root):

@@ -399,9 +399,9 @@ def active(book):  # Any ledger entry renews a session for a day, including over
     since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
     return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
 
-def answers(root, days=7, personal=False):
+def answers(root, days=7, personal=False, book=None):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
-    found, left, done, refused, book = {}, [], set(), [], ledger(root)
+    found, left, done, refused, book = {}, [], set(), [], ledger(root) if book is None else book
     settled, private = settler(book), active(book) if personal else set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):

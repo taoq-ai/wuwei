@@ -85,9 +85,9 @@ def scope(root, book):
     mine.update(key for key, r in holders.items() if r is None or ws.owns(root, r))
     active = ws.active(book)
     return mine, {key for key, r in holders.items() if key not in mine and ws.identity(r) not in active} if ws.masked(root) in eligible else set()
-def personal(root, rows, status=False, book=None):
+def personal(root, rows, status=False, book=None, fallback=None):
     book = ws.ledger(root) if book is None else book
-    mine, _ = scope(root, book)
+    mine = scope(root, book)[0] if ws.session_key() else fallback
     if mine is None:
         return rows
     def private(g):
@@ -274,3 +274,41 @@ def text(found, root=None):
         gaps = '; '.join(g['text'] + ('' if g['actionable'] else ' [waiting]') for g in row['gaps']) or 'ready to merge'
         lines.append(f'- {head}{plan.lane_label(row)}: {gaps}')
     return '\n'.join(lines)
+
+def handover(root, checkpoint=False, found=None, book=None):
+    """Rebuild even on read: a shared file cannot establish this caller's scope."""
+    book = ws.ledger(root) if book is None else book
+    lane, (host, session) = plan.session_lane(), ws.masked(root)
+    items = {i['id']: i for i in plan.items(root) if i['lane'] == lane}
+    if not items:
+        return ''
+    if checkpoint or found is None:
+        found = personal(root, rows(root, book) if found is None else found, book=book, fallback=items.keys())
+    work = [r for r in found if r['item'] in items]
+    if not work:
+        return ''
+    history = [r for r in book if r.get('data', {}).get('lane', 'default') == lane
+               and (not session or (who := ws.identity(r))[1] == session and host in ws.compatible(who[0]))]
+    marks = [n for n, r in enumerate(history) if r.get('kind') in ('day.closed', 'day.idle', 'plan.pass')]
+    since = marks[-1] + 1 if marks else 0
+    interrupted = not checkpoint and (not marks or history[since - 1]['kind'] == 'plan.pass' or any(r.get('kind', '').startswith(BOARD_EVENTS) for r in history[since:]))
+    if not checkpoint and not interrupted:
+        since = marks[-2] + 1 if len(marks) > 1 else 0
+    def clean(value):
+        return ' '.join(str(value).split())[:120]
+    ready = [r for r in work if (not r['gaps'] or any(g['actionable'] for g in r['gaps']))
+             and (r['pr'] or r.get('stale') or not any('running in session ' in g['text'] for g in r['gaps']))]
+    first = max((r for r in ready if r['pr'] or items[r['item']].get('session')), key=rank, default=None)
+    first = first or max((r for r in ready if items[r['item']].get('approved', True)), key=rank, default=None)
+    lines = ['Handover: ' + ('continue ' + clean(first['item']) if first else 'waiting')]
+    if interrupted:
+        lines[0] += ' (last session did not close)'
+    for r in work:
+        gaps = [('[owner] ' if g['owner'] else '' if g['actionable'] else '[waiting] ') + clean(g['text']) for g in r['gaps']]
+        lines.append(f'- {clean(r["item"])} {clean(r["title"])} {clean(r["pr"] or "")}: ' + ('; '.join(gaps) or 'ready to merge'))
+    lines += [f'Owner: {clean(q)} -> {clean(a)}' for r in history[since:] if r.get('kind') == 'prompt'
+              and isinstance(given := r.get('data', {}).get('answers'), dict) for q, a in given.items() if a]
+    note = '\n'.join(lines) + '\n'
+    with contextlib.suppress(OSError):
+        ws.atomic_write(Path(root) / ws.DIR / 'handover.md', note, root)
+    return note

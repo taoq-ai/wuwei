@@ -562,7 +562,8 @@ def post_tool(root, payload):
         if landed and (named := sorted(evidence.refs(json.dumps(data)))):  # True: a receipt; None: no receipt, read it back; False: it failed
             ws.record(root, 'sent', {'tool': tool, 'refs': named})
         return _replied(root, tool, json.dumps(data), landed)
-    if tool == 'Bash' and (str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '').startswith('plan pass recorded')
+    if tool == 'Bash' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
+                           or reply.startswith('Handover: ') and '\nplan pass recorded; the day is open' in reply
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id')})  # the CLI cannot see the session id; its reply covers $W plan pass
     if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
@@ -683,6 +684,7 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
 def _answers(root, kept):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
     ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
+                               **({'lane': plan.session_lane()} if plan.session_lane() != 'default' else {}),
                                **{k: kept[k] for k in ('url', 'author', 'head') if k in kept}})  # a GitHub answer's comment or review (gh-ask-in)
     notes = []
     for question in questions:
@@ -765,8 +767,11 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
                      '`Item: <id>` from `wuwei plan`, each ops step a `wuwei plan run <id>` record, each owner `one-way:` answer an ADR.')
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
-        found = board.personal(root, board.rows(root)) if (is_planner := planner(root)) else []
-        said, cut = ws.answers(root, personal=True)[1], 0
+        book = ws.ledger(root)
+        found = board.personal(root, board.rows(root, book), book=book) if (is_planner := planner(root, book)) else []
+        if found and (note := board.handover(root, found=found, book=book)):
+            parts.append(note.partition('\n')[0])
+        said, cut = ws.answers(root, personal=True, book=book)[1], 0
         if said:
             more = [f'{len(said) - 12} older left out.'] * (len(said) > 12)
             parts.append('Owner answers, last 7 days (act on them; never ask again):\n' + '\n'.join(said[:12] + more))
