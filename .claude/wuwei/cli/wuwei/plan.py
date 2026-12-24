@@ -135,7 +135,7 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
             item = {'id': item_id, **fields, 'lane': lane or session_lane(), 'status': 'open', 'added': ws.today(), 'approved': False}
             rows.append(item)
         save(root, rows)
-        ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')})
+        ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')} | {'lane': session_lane()})
         return item
 
 def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
@@ -161,7 +161,7 @@ def mark(root, item_id, status, reason='', **fields):
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
         save(root, rows)
-        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason, **({'work': True} if 'session' in fields or 'kind' in fields or 'job' in fields else {})})
+        ws.record(root, f'item.{status}', {'id': item['id'], 'reason': reason, **({'work': True, 'lane': session_lane()} if fields.keys() & {'session', 'kind', 'job'} else {})})
         return item
 def _fresh(prefix, rows):  # a random number not in the plan, never the next free one: two clones never pick one id before a sync (#1353)
     return next(i for i in iter(lambda: f'{prefix}-{random.randrange(1, 10 ** 6)}', None) if i not in {row['id'] for row in rows})

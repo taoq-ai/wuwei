@@ -397,3 +397,9 @@ def test_codex_fallback_does_not_opt_in_to_automatic_github_notices(root, posted
     monkeypatch.setattr(ws, 'now', lambda: at(18, 35))
     assert cli.main(['watch']) == 0 and not posted
     assert '19:00' in capsys.readouterr().out
+
+
+def test_personal_idle_names_recent_speech(day, capsys):
+    turns(day, [(1, 'hello', HUMAN)])
+    with ws.calling(('claude', 'p1')):
+        assert 'owner wrote' in idle(capsys)[1]

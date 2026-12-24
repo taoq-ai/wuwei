@@ -385,7 +385,7 @@ def settler(book):
             newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
     return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
-def answers(root, days=7):
+def answers(root, days=7, show=None):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
     settled = settler(book)
@@ -395,7 +395,7 @@ def answers(root, days=7):
         if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
             continue
         who, tid, given = identity(row), _batch(d.get('id')), d['answers'] if isinstance(d.get('answers'), dict) else {}
-        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row
+        found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt' and (not show or show(row, f'{q} {a}'))} | found  # a ruling repeats its prompt row
         questions = [q for q in d['questions'] if isinstance(q, str)] if isinstance(d.get('questions'), list) else []
         if kind == 'answer.unconfirmed':
             refused += [(tid, q, given.get(q)) for q in questions]
@@ -410,7 +410,7 @@ def answers(root, days=7):
                      [q for q in questions if not any(t == tid and name == q for t, name, _ in refused)])
             if not asked and (given or questions):
                 continue
-        still = [q for q in asked if not settled(who, tid, q, given.get(q))]
+        still = [q for q in asked if not settled(who, tid, q, given.get(q)) and (not show or show(row, f'{q} {d.get("reason", "")}'))]
         if asked and not still:
             continue
         left.append(f'{ts[:10]} unrecorded, ask again: {still or d.get("questions")!s:.100} ({d.get("reason", "pending")!s:.100})')

@@ -378,6 +378,7 @@ def test_refusal_only_holds_one_pr_and_head(root, merges, pr, head):
 
 def test_private_shepherd_only_merges_held_pr(root, merges):
     with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
         ws.record(root, 'item.added', {'id': 'I-1'})
     with ws.calling(('claude', 'b')):
         shepherd()

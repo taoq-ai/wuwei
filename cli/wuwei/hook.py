@@ -103,14 +103,14 @@ def advise(root, data, note='', check=False):  # Model advice after the ceiling 
                    f"brief (asked: {model} {effort}" + ''.join(f'; the row also allows {s} {when}' for s, when in allowed[1:]) + ').' + (
                        " Haiku 5.5 never runs a gate on risky, owner or contract paths, and neither a reason nor a models row "
                        "covers that: it is an exception: for the owner." if floor else ''))
-def closed(root):
-    return next((r['kind'] for r in reversed(ws.ledger(root)) if r.get('kind') in ('day.closed', 'plan.pass')
+def closed(root, book=None):
+    return next((r['kind'] for r in reversed(ws.ledger(root) if book is None else book) if r.get('kind') in ('day.closed', 'plan.pass')
                  and ws.day_of(r.get('ts')) == ws.local_day()), None) == 'day.closed'
-def planner(root):  # a session that ran a plan pass or launched a seat for an item; open items reach only it (#1276)
-    return any(ws.owns(root, r) and (r.get('kind') == 'plan.session' or (r.get('data') or {}).get('item'))
-                                 for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
+def planner(root, book=None):  # a plan pass or a seat launched for an item (#1276)
+    return ws.masked(root) in board.planners(ws.ledger(root) if book is None else book)
 def stop(root, payload):
-    if payload.get('stop_hook_active') or not planner(root) or any(ws.owns(root, s) for s in board.running(root)):
+    book = ws.ledger(root)
+    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
@@ -118,17 +118,18 @@ def stop(root, payload):
         ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
         return {'decision': 'block', 'reason': f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
                 'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
-    if closed(root):
+    if closed(root, book):
         return None
-    rows = [r for r in board.personal(root, board.rows(root)) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
+    cached, items = board.rows(root), [i for i in plan.items(root) if i.get('status', 'open') == 'open']
+    board.queue(root, cached, items, book)
+    rows = [r for r in board.personal(root, cached, book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
-    if not open_work and any(r['gaps'] for r in rows) and not any(ws.owns(root, r) and r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
+    if not open_work and any(r['gaps'] for r in rows) and not any(r.get('kind') == 'watch.pass' and r['ts'] >= recent and ws.owns(root, r) for r in book):
         open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
-    elif not rows and (Path(root) / ws.DIR / 'goals.md').is_file() and not any(
-            i.get('status', 'open') == 'open' and not plan.lane_problem(i) for i in plan.items(root)):
+    elif not rows and not items and (Path(root) / ws.DIR / 'goals.md').is_file():
         open_work = ['the queue is empty: run a plan pass from the goals (/wuwei-run)']
     if not open_work:
         return None
@@ -387,7 +388,7 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and not ws.owns(root, seat):
+        if str(seat.get('item') or '').lower() == item.lower() and seat.get('lane', plan.session_lane()) == plan.session_lane() and not ws.owns(root, seat):
             return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
@@ -555,7 +556,7 @@ def post_tool(root, payload):
             departed = advise(root, data, check=True)
         except Exception:  # a corrupt plan or models row: the seat row is still written, its departure unmeasured
             departed = 'unmeasured'
-        seat = {'role': seat_role(data), 'description': guards.mask(str(data.get('description', '')), canary)[:120],
+        seat = {'role': seat_role(data), 'lane': plan.session_lane(), 'description': guards.mask(str(data.get('description', '')), canary)[:120],
                 'session': payload.get('session_id'), 'agent': seat_identity(response['agentId'], canary), 'model': str(response.get('resolvedModel') or 'unmeasured'),
                 'asked': str(requested({**data, 'prompt': prompt}) or 'unrecorded'), 'effort': effort or 'unrecorded', 'reason': reason, 'item': item, 'departed': departed,
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
@@ -587,7 +588,7 @@ def post_tool(root, payload):
     if tool == 'Bash' and (str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '').startswith('plan pass recorded')
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id')})  # the CLI cannot see the session id; its reply covers $W plan pass
-    if tool == 'Bash' and any(argv[:1] == ['gh'] and argv[1:3] == ['pr', 'create']
+    if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
         if match := re.search(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)', json.dumps(payload.get('tool_response'))):
             gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2]), created=True))
@@ -789,17 +790,20 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
                      '`Item: <id>` from `wuwei plan`, each ops step a `wuwei plan run <id>` record, each owner `one-way:` answer an ADR.')
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
-        found, cut, said = board.rows(root), 0, ws.answers(root)[1]
-        if is_planner := planner(root):
-            own = board.personal(root, found)
-            hidden = {key for r in found for key in (r['item'], r['pr']) if key} - {key for r in own for key in (r['item'], r['pr'])}
-            said = [line for line in said if not any(re.search(rf'(?<![\w.-]){re.escape(key)}(?![\w.-])', line, re.I) for key in hidden)]
-            found = own
+        found = board.personal(root, board.rows(root)) if (is_planner := planner(root)) else []
+        known, prs = {i['id'].lower() for i in plan.items(root)}, {r['pr'].lower() for r in found if r['pr']}
+        held = {r['item'].lower() for r in found}
+        def show(row, text):
+            ids = known.intersection(w.strip('.') for w in re.findall(r'[\w.-]+', text.lower()))
+            return (ws.owns(root, row) or ids & held or evidence.refs(text) & prs or
+                    any(p.endswith(n) for n in re.findall(r'(?<![\w.-])#[0-9]+', text) for p in prs) or
+                    not ids and not re.search(r'(?:#|/pull/|/issues/)[0-9]+|\bplan:', text, re.I))
+        said, cut = ws.answers(root, show=show)[1], 0
         if said:
             more = [f'{len(said) - 12} older left out.'] * (len(said) > 12)
             parts.append('Owner answers, last 7 days (act on them; never ask again):\n' + '\n'.join(said[:12] + more))
-        lines, items = (board.text(found, root).split('\n'), tuple(f'- {row["item"]} ' for row in found)) if is_planner \
-            else (board.text([], root).rsplit('\n', 1)[:-1] + [f'{len(found)} open item{"s" * (len(found) != 1)}; wuwei status lists them.'], ())
+        lines = board.text(found, root).split('\n') if is_planner else board.text([], root).split('\n')[:-1]
+        items = tuple(f'- {row["item"]} ' for row in found)
         while len('\n\n'.join(parts + ['\n'.join(lines + left(cut))])) >= SESSION_CAP and (at := [n for n, x in enumerate(lines) if x.startswith(items)]):
             lines, cut = lines[:at[-1]], cut + 1  # the last item goes whole, with the lines its title's newlines make
         parts.append('\n'.join(lines + left(cut)))

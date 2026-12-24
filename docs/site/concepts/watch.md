@@ -5,7 +5,7 @@ a question in a Slack thread, a stale branch. WUWEI does this with a watch pass 
 
 ## The watch pass
 
-`/wuwei-watch` is one pass over everything in flight:
+`/wuwei-watch` checks the work you hold in this lane. Report only your items, never another session's.
 
 1. Owed replies, oldest due first, answered in their own thread.
 2. New asks from the connected chat and tracker tools, recorded as owed replies.
@@ -53,8 +53,12 @@ The plugin runs no background process; Claude Code's own scheduling does:
 Hooks cannot wake an idle session: they fire only on events inside a running one. They still do
 their part: in a planner session the Stop hook does not let a turn end while someone waits on a
 reply, and a send closes the reply it answers. A watch session is a planner session once it runs a
-plan pass or launches a seat for an item; until then it sees the board through `wuwei status`, which
-the watch runs, and its Stop stays quiet (see [hooks](hooks.md)).
+plan pass or launches a seat for an item. Until then its Stop stays quiet (see [hooks](hooks.md)).
+
+A planner can collect an answer for a parked item in its lane once the holder goes silent.
+The watch reopens the item and includes it in the same handoff as other unheld work.
+Start a seat or job or raise a PR to take an item. Use `plan run --reason` only for operations
+work because it changes the item to a run.
 
 ## Owed replies
 

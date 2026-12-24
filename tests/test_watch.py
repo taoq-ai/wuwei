@@ -724,6 +724,7 @@ def test_hosted_builder_ceiling(root, fake):
 def test_only_own_seats_can_cover_own_team_duties(root, fake):
     open_prs(root, fake)
     conftest.planned(root)
+    conftest.claude_record(root, 'plan.session', dict(session='s1'))
     conftest.claude_record(root, 'seat.started', dict(session='peer', role='shepherd', agent='other'))
     with ws.calling(('claude', 's1')):
         assert 'no shepherd' in board.text(board.personal(root, board.rows(root)))

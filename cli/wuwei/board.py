@@ -8,8 +8,14 @@ from wuwei import evidence, gh, plan, view, ws
 TTL, STALE_HOURS, HOLD_HOURS = 60, 4, 24
 
 def andons(root):
-    last = {r['data']['repo']: r for r in ws.ledger(root) if r.get('kind') in ('andon.raised', 'andon.cleared')}
-    return {repo: r['data'].get('reason', '') for repo, r in last.items() if r['kind'] == 'andon.raised'}
+    """Repositories where a seat pulled the cord: no new builds there until it is cleared."""
+    active = {}
+    for row in ws.ledger(root):
+        if row.get('kind') == 'andon.raised':
+            active[row['data']['repo']] = row['data'].get('reason', '')
+        elif row.get('kind') == 'andon.cleared':
+            active.pop(row['data']['repo'], None)
+    return active
 def andon(root, repo, reason='', clear=False):
     ws.record(root, 'andon.cleared' if clear else 'andon.raised', {'repo': repo, 'reason': reason})
     ws.cache_put(root, 'board', None)
@@ -47,17 +53,15 @@ def adopted(root, repo, prs, keep):
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
-def running(root, hours=6, hosted=False):
-    gone = {(h, session, a) for kind in ('seat.stopped', 'seat.unconfirmed') for r in ws.rows(root, kind)
+def running(root, hours=6, hosted=False, book=None):
+    """Sessionless stops close only non-path legacy IDs. Hosted builders count on the board but stay out of the launch check."""
+    book = ws.ledger(root) if book is None else book
+    gone = {(h, session, a) for r in book if r.get('kind') in ('seat.stopped', 'seat.unconfirmed')
             if isinstance(a := r['data'].get('agent'), str) for host, session in [ws.identity(r)] for h in ws.compatible(host)}
     since = (ws.now() - datetime.timedelta(hours=hours)).isoformat(timespec='seconds')
-    live = []
-    for r in ws.rows(root, 'seat.started'):
-        host, session = ws.identity(r)
-        if host not in (None, *ws.NATIVE, 'opencode', 'cli') or not session or r.get('ts', '') < since or not isinstance(a := r['data'].get('agent'), str):
-            continue
-        if not any((h, session, a) in gone or not a.startswith('/') and (h, None, a) in gone for h in ws.compatible(host)):
-            live.append(dict(r['data'], host=host, session=session))
+    live = [dict(r['data'], host=host, session=session) for r in book if r.get('kind') == 'seat.started' and r.get('ts', '') >= since
+            for host, session in [ws.identity(r)] if host in (None, *ws.NATIVE, 'opencode', 'cli') and session and isinstance(a := r['data'].get('agent'), str)
+            and not any((h, session, a) in gone or not a.startswith('/') and (h, None, a) in gone for h in ws.compatible(host))]
     return live + [
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
@@ -65,45 +69,48 @@ def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
-def scope(root):
-    # Planning, launches, recorded runs and PRs transfer work except from a registered builder.
-    # Any entry renews the holder for a day so overnight pauses survive. Reads and verdicts never transfer work.
+def planners(book):
+    return {(h, sid) for r in book if r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and r.get('data', {}).get('item')
+            for host, sid in [ws.identity(r)] if sid for h in ws.compatible(host)}
+def scope(root, book):
+    # A live seat wins. Otherwise only planners transfer work. Any ledger entry renews the holder for a day, including overnight.
     if not ws.session_key():
         return None, {}
-    items = {i['id'].lower(): i for i in plan.items(root) if not plan.lane_problem(i)}
+    eligible, lane = planners(book), plan.session_lane()
+    can_take = ws.masked(root) in eligible
     work, reported, mine, lost = {}, {}, set(), {}
-    book = ws.ledger(root)
     since = (ws.now() - datetime.timedelta(hours=HOLD_HOURS)).isoformat(timespec='seconds')
     active = {ws.identity(r) for r in book if r.get('ts', '') >= since and ws.identity(r)[1]}
     for r in book:
         kind, d = r.get('kind'), r.get('data', {})
-        key = str(d.get('item') or d.get('id')).lower()
-        if kind == 'watch.unheld':
-            reported.update(d.get('claims', {}))
-        elif kind == 'pr.raised' and not d.get('item') and d.get('lane') == plan.session_lane() and ws.owns(root, r):
-            mine.add(('unplanned', str(d.get('pr'))))
-        elif key in items and (sid := ws.identity(r)[1]) and (kind in ('item.added', 'item.updated') or kind == 'item.open' and d.get('work')
-                or kind in ('seat.started', 'pr.raised') and (items[key].get('host') != 'session' or sid != items[key].get('session'))):
-            work[key] = r
-    for i in sorted(items.values(), key=rank, reverse=True):
+        if kind == 'watch.unheld' and isinstance(d.get('claims'), dict):
+            reported.update(d['claims'])
+        elif d.get('lane', lane) == lane and ws.identity(r) in eligible:
+            if kind == 'pr.raised' and not d.get('item') and ws.owns(root, r):
+                mine.add(('unplanned', str(d.get('pr'))))
+            elif kind in ('item.added', 'item.updated', 'seat.started', 'pr.raised') or kind == 'item.open' and d.get('work'):
+                work[str(d.get('item') or d.get('id')).lower()] = r
+    work.update((str(s.get('item')).lower(), s) for s in running(root, book=book) if s.get('lane', lane) == lane)
+    for i in (i for i in plan.items(root) if not plan.lane_problem(i)):
         r = work.get(i['id'].lower(), {})
         if i.get('kind') == 'reply' or ws.owns(root, r):
             mine.add(i['id'])
-        elif i.get('status', 'open') == 'open' and ws.identity(r) not in active and reported.get(i['id']) != r.get('hash', ''):
-            lost[i['id']] = r.get('hash', '')
+        elif can_take and ws.identity(r) not in active:
+            lost[i['id']] = None if reported.get(i['id']) == r.get('hash', '') else r.get('hash', '')
     return mine, lost
-def personal(root, rows, status=False):
-    mine, _ = scope(root)
+def personal(root, rows, status=False, book=None):
+    book = ws.ledger(root) if book is None else book
+    mine, _ = scope(root, book)
     if mine is None:
         return rows
-    out = [dict(r, gaps=list(r['gaps'])) for r in rows if r['item'] in mine or (r['item'], r['pr']) in mine]
-    for r in out:
-        for g in r['gaps'][:1]:
-            if g['text'].startswith('queued:'):
-                r['gaps'][0] = dict(g, text='queued: WIP limit')
-            elif g['text'].startswith('waiting on ') and not g['owner'] and not set(g['text'].removeprefix('waiting on ').split(', ')) <= mine:
-                r['gaps'][0] = dict(g, text='waiting on a dependency')
-    live = [s for s in running(root, hosted=True) if ws.owns(root, s) or 'host' not in s and s['item'] in mine]
+    def private(g):
+        if g['text'].startswith('queued:'):
+            return dict(g, text='queued: WIP limit')
+        if g['text'].startswith('waiting on ') and not g['owner'] and not set(g['text'].removeprefix('waiting on ').split(', ')) <= mine:
+            return dict(g, text='waiting on a dependency')
+        return g
+    out = [dict(r, gaps=list(map(private, r['gaps']))) for r in rows if r['item'] in mine or (r['item'], r['pr']) in mine]
+    live = [s for s in running(root, hosted=True, book=book) if ws.owns(root, s) or 'host' not in s and s['item'] in mine]
     limits = [evidence.gap('over the WIP limit: finish before starting')] if status and any(
         'over the WIP limit' in g['text'] for r in rows if r['item'] == 'team' for g in r['gaps']) else []
     return team(root, out, live, limits, scoped=True)
@@ -209,25 +216,30 @@ def limit(root, name, default):  # the owner's last '<name>: <n>' line in .wuwei
         text = ''
     return int(([default] + re.findall(rf'(?im)^[-*\s]*(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ \t]+)?{name}:[ \t]*([0-9]{{1,4}})\b', text))[-1])
 
-def queue(root, out, items):
+def queue(root, out, items, book=None):
+    """Finish before starting: an open item is in progress with an open PR, a live builder seat under STALE_HOURS or a running
+    Codex job. Free slots under the WIP limit go to the highest-score items with no PR; the rest wait, queued."""
     cap, found = limit(root, 'WIP limit', 4), {i['id'].lower(): i for i in items}
     busy = found.keys() & ({r['item'].lower() for r in out if r['pr']}
-                           | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True) if s.get('role') == 'builder'}
+                           | {str(s.get('item')).lower() for s in running(root, STALE_HOURS, hosted=True, book=book) if s.get('role') == 'builder'}
                            | {k for k, i in found.items() if i.get('job') and job(root, i['job']).startswith('job running')})
-    fresh = [r for r in out if r['item'].lower() not in busy and r['gaps'] and r['gaps'][0]['text'] == 'no pull request yet']
-    for row in sorted(fresh, key=rank, reverse=True)[max(0, cap - len(busy)):]:
-        row['gaps'] = [evidence.gap(f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False),
-                       *(dict(g, actionable=False) for g in row['gaps'][1:])]
+    fresh = [r for r in out if r['item'].lower() not in busy and r['gaps'] and r['gaps'][0]['text'].startswith(('no pull request yet', 'queued:'))]
+    for n, row in enumerate(sorted(fresh, key=rank, reverse=True), len(busy)):
+        first = evidence.gap('no pull request yet') if n < cap else evidence.gap(
+            f'queued: {len(busy)} items in progress, WIP limit {cap}: finish one first', actionable=False)
+        row['gaps'] = [first, *(g if n < cap else dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
 
-def when(text):  # an ISO time or date as UTC; None when it is not one
+def when(text, local=False):  # ISO dates without an offset default to UTC except local reply deadlines
     try:
         found = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
     except ValueError:
         return None
-    return found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
+    return found.astimezone() if local else found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
 
 def flow(root, out):
+    """Kanban flow policy: class of service, stale first in its class, then right to left, then age (oldest first).
+    A row waiting on an open item says so and asks nothing; one idle STALE_HOURS with no live seat on its item says stale."""
     rows, goals = plan.items(root), view.goals(root)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}

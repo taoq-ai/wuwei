@@ -99,7 +99,7 @@ def test_in_progress_work_idle_four_hours_with_no_live_seat_shows_stale_at_the_t
     assert 'last event 5h ago' in board.text(board.compute(root), root)
     ws.cache_put(root, 'board', None)
     with pytest.MonkeyPatch.context() as patch:  # a seat started on I-1 more than 4 hours ago, still running
-        patch.setattr(board, 'running', lambda root, hours=6, hosted=False: [{'role': 'builder', 'agent': 'b1', 'session': 's2', 'item': 'i-1'}])
+        patch.setattr(board, 'running', lambda root, hours=6, hosted=False, book=None: [{'role': 'builder', 'agent': 'b1', 'session': 's2', 'item': 'i-1'}])
         assert not any(g['text'].startswith('stale') for row in board.compute(root) for g in row['gaps'])
         assert order(root) == ['I-2', 'I-1']
     ws.record(root, 'seat.started', {'role': 'builder', 'agent': 'b1', 'session': 's9', 'item': 'i-1'})  # an event
@@ -266,6 +266,8 @@ def test_private_status_and_full_status(root, fake, monkeypatch, capsys):
     from wuwei.__main__ import main
     monkeypatch.chdir(root)
     items(root, 'ONE', 'TWO', 'THREE', THREE=dict(lane='away'))
+    for session in ('a', 'b'):
+        claude_record(root, 'plan.session', dict(session=session))
     for i in ('ONE', 'TWO', 'THREE'):
         claude_record(root, 'item.added', dict(id=i, session='a' if i != 'TWO' else 'b'))
     with ws.calling(('claude', 'a')):
@@ -296,8 +298,47 @@ def test_private_dependency_and_queue_counts(root, fake):
     fake.prs['42'] = pr(42, 'HIDDEN')
     (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
     planned(root)
+    claude_record(root, 'plan.session', dict(session='peer'))
     claude_record(root, 'item.updated', dict(session='peer', id='HIDDEN'))
     claude_record(root, 'plan.session', dict(session='s1'))
     text = hook.handle(root, 'SessionStart', dict(session_id='s1'))['hookSpecificOutput']['additionalContext']
     assert 'WAIT' in text and 'NEXT' in text
     assert 'HIDDEN' not in text and '1 items in progress' not in text
+
+
+@pytest.mark.parametrize('source', ['seat', 'job'])
+def test_warm_stop_rechecks_capacity(root, fake, source):
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9), BUSY=dict(score=1, promise='ready', acceptance=['works']))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'plan.session', dict(session='peer'))
+    assert 'no pull request yet' in str(board.rows(root))
+    with ws.calling(('claude', 'peer')):
+        if source == 'seat':
+            ws.record(root, 'seat.started', dict(role='builder', item='BUSY', agent='child'))
+        else:
+            (root / 'job.json').write_text('{"status":"running"}')
+            plan.mark(root, 'BUSY', 'open', job='job.json')
+    assert stop(root) is None
+
+
+def test_status_json_stays_whole(root, fake, monkeypatch, capsys):
+    import json
+    from wuwei.__main__ import main
+    monkeypatch.chdir(root)
+    items(root, 'ONE', 'TWO', 'THREE', THREE=dict(lane='away'))
+    planned(root)
+    claude_record(root, 'plan.session', dict(session='s1'))
+    with ws.calling(('claude', 's1')):
+        assert main(['status', '--json']) == 0
+        assert json.loads(capsys.readouterr().out) == board.compute(root)
+
+
+def test_warm_stop_releases_a_freed_slot(root, fake):
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9), BUSY=dict(score=1))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    claude_record(root, 'seat.started', dict(session='peer', item='BUSY', agent='agent', role='builder'))
+    assert 'queued:' in str(board.rows(root))
+    claude_record(root, 'seat.stopped', dict(session='peer', agent='agent'))
+    assert 'NEXT' in stop(root)['reason']

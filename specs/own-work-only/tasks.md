@@ -3,4 +3,6 @@
 - [x] T001 Exercise competing sessions, lanes, work transfers, waiting and recovery.
 - [x] T002 Scope the board, reminders and watch, retaining the full view.
 - [x] T003 Update instructions, rebuild copies and check the tests and routes.
-- [x] T004 Check overnight ownership, batch recovery, job identity and hosted builders. Keep runtime within 5,402 lines.
+- [x] T004 Check overnight ownership, batch recovery, job identity and hosted builders.
+- [x] T005 Reproduce both gate reports through hooks and CLI. Check live seats, lane changes, child PRs and repository flags.
+- [x] T006 Check current capacity, answer visibility, host-specific jobs, complete handoffs and parked answers. Preserve status JSON.

@@ -98,7 +98,7 @@ Codex, cloud sessions and several repositories: see [getting started](https://ta
 
 | Command | What it does |
 | --- | --- |
-| `status` | Your board. Use `status --all` for every lane and session |
+| `status` | Your board. `status --json` keeps every lane and session. `status --all` also includes process gaps |
 | `evidence` | The gaps of one PR; `--record` saves it as a replay case |
 | `plan` | `show`, `add`, `park`, `drop`, `done`, `pass` |
 | `report` | The day report; `--dora` for the DORA keys |

@@ -1,9 +1,11 @@
 # Plan
 
-Read host and session from ledger events in order. Apply ownership after the shared board read and before counting duties. Use the same selection for watch inputs, with separate watch cursors and one ledger record for the whole reported batch. Preserve the workspace limit.
+Use one ledger snapshot to identify planners by host and session. A plan pass or a seat launch for an item qualifies. A live seat wins for six hours. Otherwise the newest planner claim in the item's lane wins. Claims include planning, rescoring, launching a seat, registering a job or builder session, recording a run and raising a PR. Rows without lane data remain eligible.
 
-## Assumptions
+Apply the selection after reading the shared board. Stop rechecks the workspace limit with four-hour builder activity. Filter each owner answer before truncation. Show received answers, references to held items or PRs, and general answers with no plan question, known item, PR or issue.
 
-Plain status follows the caller when identifiable. A standalone shell retains the workspace view. Owed replies stay shared in their lane because anyone can deliver them. A missing holder needs a watch handoff. Concurrent passes can both announce one item.
+# Watch
 
-A day of silence lets a holder pause overnight. A registered builder can open the PR or start a seat while its planner keeps the item. Watch matches jobs by session ID or by the job path on a held item. A wait only wakes the session. A pass records the batch and shows how to claim an item with `wuwei plan run <id> --reason "..."`.
+Keep separate observations by host, session and lane. Registered jobs follow their item. Unregistered jobs use the launching session on the host that wrote the file. Owed replies remain shared in their lane.
+
+A day of silence allows overnight pauses. Collect answers on parked items that have no active holder in this lane. After restoring work, report every unheld ID in one line and record one ledger entry. A wait only wakes the session. Concurrent passes can both name one handoff. A seat, job or PR can take the item. A reason-only run still records operations work.
