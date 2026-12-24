@@ -293,7 +293,14 @@ runtime measures 4,897 lines. Two features outside this plan (#1400 and #1405)
 had used the reserve. The open changes #1403, #1411 and #1412 add 154 and the steps
 still to build are priced at 390, so the estimate is 5,441 with 159 left.
 
-The checkout enforces 5,600. Keep the limit consistent across
+The owner raised the combined cap to **6,200** on 2026-12-24. The size test
+counted 5,502 lines on main at `1ee7b17b`. The approved plan puts the total
+at 5,600 with #1428 and #1429. It estimates another 390 lines for OpenCode,
+120 for Codex and 45 for two safety fixes. That leaves about 45 lines after
+the estimated 6,155. The plan reports that two audits found no more lines
+to remove without losing a check.
+
+The checkout enforces 6,200. Keep the limit consistent across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
 design §§6-8 before enabling. Recount each build and stop before overrun.
 Never remove boundary checks to fit. Roll back by disabling the profile and
