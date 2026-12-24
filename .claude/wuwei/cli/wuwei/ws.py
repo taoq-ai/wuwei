@@ -392,14 +392,18 @@ def settler(book):
             newest |= {q: max(newest.get(q, 0), date(tid, q, i)) for q in map(key, given)}
     return lambda who, tid, q, a: date(tid, key(q), len(book)) < newest.get(key(q), 0) or any(
         by == who or q in given and given[q] == a for by, given in tid and told.get(tid) or ())
-def answers(root, days=7):
+def active(book):  # Any ledger entry renews a session for a day, including overnight.
+    since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
+    return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
+
+def answers(root, days=7, personal=False):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
     found, left, done, refused, book = {}, [], set(), [], ledger(root)
-    settled = settler(book)
+    settled, private = settler(book), active(book) if personal else set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
         kind, d, ts = row.get('kind'), row.get('data') or {}, row.get('ts', '')
-        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt'):
+        if ts < since or kind not in ('answer.pending', 'answer.unconfirmed', 'prompt') or private and identity(row) in private and not owns(root, row):
             continue
         who, tid, given = identity(row), _batch(d.get('id')), d['answers'] if isinstance(d.get('answers'), dict) else {}
         found = {' '.join(q.casefold().split()): (ts, q, str(a)) for q, a in given.items() if a and kind == 'prompt'} | found  # a ruling repeats its prompt row

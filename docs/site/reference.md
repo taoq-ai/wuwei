@@ -18,7 +18,7 @@
 | `wuwei plan session <id> <session id>` | Record the builder session of an open `--host session` item; while the item is open the board counts it as a live builder seat and names the session, and with no PR and no event for four hours shows the row stale; refused for an item with host `agent` or a done, parked or dropped item |
 | `wuwei plan pass --reason "..."` | Record a plan pass; reopens a closed day |
 | `wuwei plan view [--html]` | The plan as a view: writes `.wuwei/plan.html`, prints a summary and the question line (`--html` prints the page). Beside the build hours it shows an AI estimate: open size points times this workspace's seat wall-clock per size point (builders and gates of items merged in the last 28 days), unmeasured below 5 items |
-| `wuwei status [--json]` | The board: what each open item lacks; past the WIP limit, an approved item with no PR shows `queued` |
+| `wuwei status [--json]` | Text shows your items in this lane. `--json` and shells without a session ID keep the whole board. Use `--all` to include process gaps. Past the WIP limit, an approved item with no PR shows `queued` |
 | `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |
 | `wuwei evidence owner/repo#n [--json] [--record DIR]` | One PR's gaps; exit 1 when there are gaps |
 | `wuwei report [--day YYYY-MM-DD]` | The day report |
@@ -30,9 +30,9 @@
 | `wuwei owe <thread link> "<what>" --who <name> [--within 4h \| --due <ISO>]` | Record a reply someone is waiting for |
 | `wuwei watch [--record "<summary>"]` | The last watch pass and replies owed; record a pass. In Codex or with `owner-on-github`, it first reads the replies to each open `wuwei ask` question and records one as the owner's answer, like a widget answer with its URL, author and head, and restores the item, only when it is by `WUWEI_OWNER` (never the login gh writes as), created after the question, never edited, and exactly `<label> <question id>` once quoted lines (starting with `>`) and blank lines are dropped, so a quote reply counts; `one-way:`, `trust:` and `owner review:` take only the owner's approving review at the asked head. A head-bound question whose PR moved is asked again. Other replies show on the board as ignored answers with their reason; no reply text is kept. `WUWEI_ANSWERER_PLAN`, `_GOAL` (goal met) and `_SCOPE` (an item on an open goal) may name one more login for that class. gh's own login is read once per pass, from `WUWEI_BOT_LOGIN` where an App token is refused `GET /user`; with neither, no answer is read |
 | `wuwei watch --wait [--max 1h]` | Wait for a job, seat, owner answer, reply deadline, planned PR change, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d. |
-| `wuwei watch --due` | Check once and list pending reasons. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
+| `wuwei watch --due` | Check once and list pending reasons. A planner sees every unheld ID in its lane once, in score order. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
 | `wuwei watch --ack "<summary>"` | Record the scheduled pass silently and acknowledge the last observation. Run plain watch during an active pass to handle day-end notices and extensions. |
-| `wuwei status --all` | The board with process fit too (for the watch) |
+| `wuwei status --all` | Every lane and session, including process fit. Plain status and watch show your own work. |
 | `wuwei idle` | Exit 0 when no seat runs, no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
 | `wuwei watch --extend 1h\|3h --source "<where>"` | The owner said keep going: move the day end (`WUWEI_DAY_END`, else 17:00) once today. With `WUWEI_DAY_END`, `wuwei watch` also posts one notice in the last 30 minutes, reads an owner Extend answer to it, and past the end says to start no new seats. A seat is refused `wuwei watch` |
 | `wuwei config [key value]` | Show, or set one of the seven keys; setting runs in your own session only, a seat is refused |
@@ -83,7 +83,7 @@ To queue work for another session, include `--lane b` in `wuwei plan add`.
 With `--from`, this flag overrides each candidate's optional string `lane`. Updating an
 item without specifying a lane keeps its current lane.
 
-`wuwei plan` and `wuwei status` show all items and label named lanes. Only the owning lane can launch
+`wuwei plan` and `wuwei status --all` show all items and label named lanes. Only the owning lane can launch
 a builder, register a job with `wuwei plan run <id> --job`,
 or record a hosted builder with `wuwei plan session`.
 

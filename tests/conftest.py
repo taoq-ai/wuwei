@@ -116,6 +116,12 @@ def claude_record(root, kind, data):
         return ws.record(root, kind, data)
 
 
+def planned(root, session='s1'):
+    from wuwei import plan
+    for item in plan.items(root):
+        claude_record(root, 'item.added', {'id': item['id'], 'session': session})
+
+
 class FakeGh:
     """Answers gh calls the way GitHub's REST API would, from a table of PR data; records every call.
     graphql = False plays a cloud session, where GraphQL is refused and the CCR thread route answers."""
