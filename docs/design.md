@@ -249,13 +249,17 @@ records its run evidence (`wuwei plan run <id> --reason`); the board shows that 
 missing PR, and `wuwei plan done` closes it with the final evidence. On Linux and macOS a Codex planner registers
 a fresh job with `wuwei background job.json --item <id>` before requesting approval for
 `wuwei background job.json < brief.md` outside its sandbox. A refused launch leaves the
-initial failure visible. A detached worker holds the running file locked until it records
-the result. Loss of that lock without a result means failure. The board masks and limits
-the error to 200 characters. A Claude planner registers a companion job with
+initial failure visible. The supervisor reads one pipe and overwrites a fixed 50,000-byte
+record with the last 8 KiB of combined output, dropping a partial first word.
+For a marked job, a held lock means running. With the lock free, running means the
+supervisor stopped without recording a result. The builder may still finish.
+Unrecognized states are unreadable. The board masks the error before showing
+its last 200 characters and takes a handoff path from the whole retained answer. A Claude planner registers a companion job with
 `wuwei plan run <id> --job <job file>`. The board reads that one file, never another
 plugin's folders, and shows the job running, queued, completed (with the `HANDOFF.md` path it
 names), failed, cancelled or asked a question (its last answer ends in a question). A file it
-cannot read shows `job state unreadable`, never done.
+cannot read shows `job state unreadable`, never done. When the repository cannot be read,
+the board still shows the registered job, including a companion job.
 
 Builder host: an item added with `--host session` (the default is `agent`) has its builder started
 with `create_session` from the default branch (the item's branch once it exists), pushing to the

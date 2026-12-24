@@ -16,6 +16,18 @@ def _ref(text):
     if not repo or not (number.isascii() and number.isdigit()):
         raise SystemExit('wuwei: name the PR as owner/repo#number')
     return repo, int(number)
+def launch(args, seed="escalation refused or launch not run"):
+    ws.require(os.name != 'nt', 'background needs Linux or macOS')
+    with open(os.open(args.path, os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT | os.O_EXCL if args.item is not None else 0), 0o600), 'r+b') as job, ws._locked(job, False):
+        if args.item is not None:
+            plan.mark(_root(), args.item, 'open', kind='run', job=os.path.abspath(args.path))
+            return background.save(job.fileno(), 'failed', seed)
+        ws.require(job.read(50001) == json.dumps(dict(wuwei=True, status='failed', result=dict(rawOutput=seed))).encode().ljust(50000), 'prepare a fresh job with --item')
+        background.save(job.fileno(), 'running', '')
+        try:
+            subprocess.Popen([sys.executable, '-IS', background.__file__], start_new_session=True, stdout=job, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            background.save(job.fileno(), 'failed', str(exc))
 def cmd_plan(args):
     root = _root()
     auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
@@ -497,7 +509,7 @@ def main(argv=None):
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
     p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
     command('sync', cmd_sync, help='pull, then push .wuwei/ on the wuwei/state branch')
-    command('background', background.launch, 'path', '--item', help='register a Codex builder job with --item, then launch it from stdin')
+    command('background', launch, 'path', '--item', help='register a Codex builder job with --item, then launch it from stdin')
     command('doctor', cmd_doctor, help='install, workspace and the strength of each door')
     def config(args):
         root = _root()

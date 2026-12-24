@@ -3,7 +3,7 @@
 import contextlib, concurrent.futures, datetime, os, re, sys, time
 from pathlib import Path
 
-from wuwei import evidence, gh, plan, view, ws
+from wuwei import evidence, gh, guards, plan, view, ws
 
 TTL, STALE_HOURS = 60, 4
 BOARD_EVENTS = ('item.', 'seat.', 'pr.', 'andon.', 'sent', 'reply.', 'plan.approved', 'ask.ignored', 'prompt', 'attest', 'ruling', 'auto.merge', 'merge.checked')
@@ -253,19 +253,17 @@ def flow(root, out):
 
 def job(root, path):  # read only the registered job. Recheck a released lock in case the worker just finished.
     found = next((d for _ in range(3) if isinstance(d := ws.read_json(os.path.join(root, path)), dict) or time.sleep(0.2)), {})  # mid-write: again (#1212)
-    if found.get('wuwei') is True and found.get('status') == 'running' and os.name != 'nt':
+    if marked := found.get('wuwei') is True:
         try:
-            with open(os.path.join(root, path), 'rb') as handle:
-                ws.fcntl.flock(handle, ws.fcntl.LOCK_SH | ws.fcntl.LOCK_NB)
+            with open(os.path.join(root, path), 'rb') as handle, ws._locked(handle, wait=False, shared=True):
                 found = d if isinstance(d := ws.read_json(handle.name), dict) else {}
         except OSError as exc:
             return 'job running' if isinstance(exc, BlockingIOError) else 'job state unreadable'
     said = (o.rstrip() if isinstance(o := r.get('rawOutput'), str) else '') if isinstance(r := found.get('result'), dict) else ''
     status = 'asked a question' if (s := found.get('status')) == 'completed' and said.endswith('?') else s if isinstance(s, str) and s else 'state unreadable'
-    if found.get('wuwei') is True:
-        from wuwei import guards
+    if marked:
         said = ' '.join(re.sub(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', ' ', guards.mask(said, ws.canary(root))).split())
-        status, said = {'failed': ('failed: ' + said[:200], ''), 'running': ('failed: worker stopped' if os.name != 'nt' else 'state unreadable', '')}.get(status, (status, said[-200:]))
+        status, said = (status, said) if s == 'completed' else ({'failed': 'failed: ' + said[-200:], 'running': 'failed: worker stopped'}.get(status, 'state unreadable'), '')
     return f'job {status}' + ''.join(f', handoff {w}' for w in [w for w in (w.strip('`\'"<>[]*,.:;') for w in said.replace('(', ' ').replace(')', ' ').split()) if w.endswith('HANDOFF.md')][-1:])
 def rows(root, book=None):
     signature = next((r.get('hash', '') for r in reversed(book if book is not None else ws.ledger(root)) if r.get('kind', '').startswith(BOARD_EVENTS)), '')

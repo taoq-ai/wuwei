@@ -108,12 +108,18 @@ WUWEI changes no settings and grants no permissions. Check the project
 access above if the task needs Git writes or network access.
 
 Run `wuwei status --all` even after the planner exits. Until launch, the
-job says escalation was refused or the launch never ran. A running job
-holds a lock. If the worker dies without a result the board reports failure.
-Otherwise it shows the handoff, completion, question or a short failure
-reason. Read `result.rawOutput` in the private job file for the last 8 KiB
-of the answer or first 8 KiB of the error. Treat it as sensitive.
-Use a fresh filename for a retry.
+job says escalation was refused or the launch never ran. Leave the private
+job file alone while the job runs. The supervisor holds a lock until it
+records a result. If only the supervisor dies, the board says the worker
+stopped even though the builder may still finish. Check the worktree
+before retrying with a fresh filename.
+
+The board shows completion, the handoff path, a question or the last
+200 characters of the masked error. Even when GitHub is unreachable,
+the board includes the registered job, including a companion job.
+The file's `result.rawOutput` holds up to the last 8 KiB of combined
+progress, errors and answer. A cut at the start drops the incomplete
+word. Treat the file as sensitive.
 
 On Windows use a native builder while the session stays open. The detached
 launcher is unavailable. Existing Claude Code companion jobs still work
