@@ -770,3 +770,63 @@ def test_nonplanner_cannot_consume_handoff(root, watch):
     with ws.calling(('claude', 'parent')):
         ws.record(root, 'plan.session', {})
         assert 'UNHELD' in str(watch('--due'))
+
+
+@pytest.mark.parametrize('change', ['move', 'restore'])
+def test_handoff_after_new_event(root, watch, monkeypatch, capsys, change):
+    add = 'plan add TASK work --value 1 --time 1 --risk 1 --size 1 --lane'.split()
+    with ws.calling(('claude', 'a')):
+        assert cli.main([*add, 'blue']) == 0
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        ws.record(root, 'plan.session', {})
+        capsys.readouterr()
+        assert 'TASK' in str(watch('--due'))
+        assert watch('--due') == []
+        if change == 'move':
+            monkeypatch.delenv('WUWEI_LANE')
+            assert cli.main([*add, 'green']) == 0
+            monkeypatch.setenv('WUWEI_LANE', 'green')
+        else:
+            assert cli.main(['plan', 'park', 'TASK', '--reason', 'later']) == 0
+            assert cli.main(['plan', 'restore', 'TASK']) == 0
+        capsys.readouterr()
+        assert 'TASK' in str(watch('--due'))
+        assert watch('--due') == []
+
+
+@pytest.mark.parametrize('role', ['builder', 'sentinel-arch'])
+def test_live_seat_across_lanes(root, watch, monkeypatch, capsys, role):
+    from wuwei import hook
+    add = 'plan add TASK work --value 1 --time 1 --risk 1 --size 1 --promise ready --accept works'.split()
+    with ws.calling(('claude', 'a')):
+        assert cli.main(add) == 0
+        event = dict(session_id='a', tool_name='Agent', tool_input=dict(subagent_type=role, prompt='Item: TASK'))
+        hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        assert board.running(root)
+        assert cli.main([*add, '--lane', 'blue']) == 0
+    with ws.calling(('claude', 'b')):
+        monkeypatch.setenv('WUWEI_LANE', 'blue')
+        ws.record(root, 'plan.session', {})
+        capsys.readouterr()
+        assert watch('--due') == []
+        assert 'held by session a' in str(hook.handle(root, 'PreToolUse', dict(event, session_id='b')))
+
+
+def test_peer_words_stay_out_of_updates(root, watch, capsys, fake):
+    from test_hook import plan_pass
+    write_plan(root, [dict(id='PRIVATE TASK', title='secret', repo='acme/app')])
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'seat.started', dict(item='PRIVATE TASK', role='builder', agent='private'))
+        ws.record(root, 'seat.stopped', dict(agent='private'))
+        ws.record(root, 'prompt', dict(answers={'scope: general?': 'secret'}))
+        ws.record(root, 'watch.pass', dict(summary='secret'))
+        ws.record(root, 'seat.started', dict(item='PRIVATE TASK', role='builder', agent='second'))
+    with ws.calling(('claude', 'b')):
+        assert plan_pass(root, 'b') is None
+        assert watch('--due') == []
+        assert watch() == ['last pass: never; replies owed: 0 (0 overdue)']
+        assert cli.main(['idle']) == 1
+        text = capsys.readouterr().out
+        assert 'work in progress' in text and 'PRIVATE' not in text and 'secret' not in text

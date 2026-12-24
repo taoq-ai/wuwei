@@ -184,7 +184,6 @@ def approve(root, answer, line='', goals=(), shown=None):
         if ids or not line:
             save(root, rows)
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
-            ws.cache_put(root, 'board', None)
         return ids
 
 def owe(root, where, what, who, within='4h', due=None):

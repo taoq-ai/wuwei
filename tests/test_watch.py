@@ -730,3 +730,11 @@ def test_only_own_seats_can_cover_own_team_duties(root, fake):
         assert 'no shepherd' in board.text(board.personal(root, board.rows(root)))
         ws.record(root, 'seat.started', dict(role='shepherd', agent='local'))
         assert 'no shepherd' not in board.text(board.personal(root, board.rows(root)))
+
+
+def test_receipt_closes_other_lane_without_naming_it(root, monkeypatch):
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    item = plan.owe(root, THREAD, 'question', 'reader')
+    monkeypatch.delenv('WUWEI_LANE')
+    assert _post(root, {'ok': True}) is None
+    assert plan.find(root, item['id'])['status'] == 'done'

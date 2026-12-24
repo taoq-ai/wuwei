@@ -1007,14 +1007,13 @@ def test_waiting_work_with_no_watch_armed_asks_once_to_arm_it(root, fake):
     assert stop(root) is None
 
 
-def test_an_empty_queue_with_goals_asks_once_for_a_plan_pass(root, fake):
+def test_an_empty_queue_with_goals_stays_quiet(root, fake):
     assert stop(root) is None
     (root / ws.DIR / 'goals.md').write_text('G-1: ship the grant flow\n')
-    assert 'run a plan pass from the goals (/wuwei-run)' in stop(root, session='s2')['reason']
     assert stop(root, session='s2') is None
 
 
-def test_an_unreadable_login_keeps_the_empty_queue_nudge_without_a_count(root, fake, monkeypatch):
+def test_an_unreadable_login_keeps_the_empty_queue_quiet(root, fake, monkeypatch):
     def run(args, timeout=30):  # GET /user and the GraphQL viewer refused, as for a GitHub App token (#1332)
         if args[:2] == ['api', 'user'] or 'query={viewer{login}}' in args:
             raise board.gh.GhError('HTTP 403: Resource not accessible by integration')
@@ -1022,8 +1021,7 @@ def test_an_unreadable_login_keeps_the_empty_queue_nudge_without_a_count(root, f
     monkeypatch.setattr(board.gh, 'run', run)
     (root / ws.DIR / 'goals.md').write_text('G-1: ship the grant flow\n')
     assert 'open items;' not in opened(root, 'other')
-    reason = stop(root)['reason']
-    assert 'run a plan pass from the goals (/wuwei-run)' in reason and 'Left out' not in reason
+    assert stop(root) is None
 
 
 def test_an_unreadable_command_after_it_ran_is_no_hook_error(root):
@@ -4227,7 +4225,7 @@ def test_mixed_pending_reminder(root, pending_first):
     confirmed = installed(ASK, ASK_FLOW)
     for payload in ((batch, confirmed) if pending_first else (confirmed, batch)):
         hook.handle(root, 'PostToolUse', payload)
-    reminder, = [line for line in opened(root, 'reader').splitlines() if 'ask again:' in line]
+    reminder, = [line for line in opened(root, 'second').splitlines() if 'ask again:' in line]
     assert REAL_Q not in reminder and 'Colour?' in reminder
     installed(second, late_rows(REAL_ID, questions, both))
     planner_read(root, 'second')
@@ -4657,36 +4655,31 @@ def test_other_lane_never_means_empty(root, fake):
 
 
 @pytest.mark.parametrize('who', ['mine', 'idle', 'fresh'])
-@pytest.mark.parametrize('ref', ['SECRET-99.', 'SECRET-99?', '#71', 'acme/app#71', 'https://github.com/acme/app/pull/71',
-                                 'https://github.com/acme/app/issues/71', 'plan: approve?'])
-def test_orientation_allow_list(root, fake, who, ref):
-    write_plan(root, [dict(id=i, title='change', repo='acme/app') for i in ('LOCAL', 'SECRET-99')])
-    fake.prs['71'] = make_pr(71, body='WUWEI-Item: SECRET-99')
+@pytest.mark.parametrize('kind', ['prompt', 'answer.pending', 'answer.unconfirmed'])
+def test_answers_follow_receiver_until_silent(root, fake, who, kind, monkeypatch):
+    plan_one(root)
     plan_pass(root, 'mine')
+    planned(root, 'mine')
     plan_pass(root, 'idle')
-    plan_pass(root, 'peer')
-    claude_record(root, 'item.added', dict(id='LOCAL', session='mine'))
-    claude_record(root, 'item.added', dict(id='SECRET-99', session='peer'))
-    q = ref if ref.startswith('plan:') else 'scope: ' + ref
-    claude_record(root, 'prompt', dict(session='peer', answers={q: 'private-choice', 'scope: general?': 'shared-choice'}))
-    for kind in ('answer.pending', 'answer.unconfirmed'):
-        claude_record(root, kind, dict(session='peer', id=kind, questions=[q + ' private-detail']))
+    questions = ['scope: I-1 or SECRET-99?', 'scope: PR # 71', 'scope: PRIVATE TASK?', 'scope: general?',
+                 'scope: https://api.github.com/repos/acme/app/pulls/71']
+    data = dict(id='batch', questions=questions, answers={q: 'private' for q in questions})
+    claude_record(root, kind, dict(session='peer', **data))
     for source in ('startup', 'compact', 'resume'):
         text = opened(root, who, source)
-        assert 'shared-choice' in text and 'private-' not in text and 'open items;' not in text
-    assert 'private-choice' in opened(root, 'peer')
+        assert not any(q in text for q in questions) and 'open items;' not in text
+    assert questions[0] in opened(root, 'peer')
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=25))
+    assert questions[0] in opened(root, who)
 
 
-def test_owned_references_and_received_answers(root, fake):
-    plan_one(root)
-    fake.prs['42'] = make_pr()
-    plan_pass(root)
-    planned(root)
-    claude_record(root, 'prompt', dict(session='other', answers={'scope: I-1.': 'local-item', 'review #42': 'local-pr',
-                'see https://github.com/acme/app/pull/42': 'local-url', 'other/lib#42': 'foreign-repo'}))
-    claude_record(root, 'prompt', dict(session='s1', answers={'plan: continue?': 'received'}))
+def test_orientation_keeps_legacy_and_host_identity(root):
+    ws.record(root, 'prompt', dict(answers={'scope: #71?': 'legacy'}))
+    with ws.calling(('codex', 's1')):
+        ws.record(root, 'prompt', dict(answers={'scope: general?': 'other-host'}))
     text = opened(root)
-    assert all(x in text for x in ('local-item', 'local-pr', 'local-url', 'received')) and 'foreign-repo' not in text
+    assert 'legacy' in text and 'other-host' not in text
 
 
 def test_cord_order_after_reopening(root, fake):
@@ -4742,7 +4735,7 @@ def test_mixed_orientation_answers_show_only_allowed_questions(root):
     questions = ['scope: see #91?', 'scope: colour?']
     claude_record(root, 'answer.pending', dict(session='peer', id='batch', questions=questions))
     text = opened(root)
-    assert 'colour?' in text and '#91' not in text
+    assert 'colour?' not in text and '#91' not in text
 
 
 def test_warm_stop_reuses_ledger(root, fake, monkeypatch):

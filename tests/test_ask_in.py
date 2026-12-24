@@ -384,13 +384,18 @@ def test_silent_parked_question_recovers(root, parked, monkeypatch, capsys, mode
     with ws.calling(('claude', 'a')):
         ws.record(root, 'plan.session', {})
         ws.record(root, 'item.added', dict(id='A'))
+    monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=25))
+    with ws.calling(('claude', 'b')):
+        ws.record(root, 'plan.session', {})
+        assert cli.main(['watch', *mode]) == 0 and 'unheld' in capsys.readouterr().out
+    with ws.calling(('claude', 'a')):
         ask(root, parked, 'scope: proceed?')
     parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
     with ws.calling(('claude', 'b')):
         ws.record(root, 'plan.session', {})
         assert cli.main(['watch', *mode]) == 0 and plan.find(root, 'A')['status'] == 'parked'
         capsys.readouterr()
-        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=25))
+        monkeypatch.setattr(ws, 'now', lambda: now + datetime.timedelta(hours=50))
         assert cli.main(['watch', *mode]) == 0 and plan.find(root, 'A')['status'] == 'open'
         assert 'unheld' in capsys.readouterr().out
         assert cli.main(['watch']) == 0 and 'unheld' not in capsys.readouterr().out

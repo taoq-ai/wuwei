@@ -56,7 +56,8 @@ reply, and a send closes the reply it answers. A watch session is a planner sess
 plan pass or launches a seat for an item. Until then its Stop stays quiet (see [hooks](hooks.md)).
 
 A planner can collect an answer for a parked item in its lane once the holder goes silent.
-The watch reopens the item and includes it in the same handoff as other unheld work.
+The watch reopens the item and names it alongside other unheld work in score order.
+A move or restoration also allows a fresh handoff. The handoff itself never claims the item.
 Start a seat or job or raise a PR to take an item. Use `plan run --reason` only for operations
 work because it changes the item to a run.
 

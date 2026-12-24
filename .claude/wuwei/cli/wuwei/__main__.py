@@ -276,9 +276,14 @@ def _jobs(root, mine, caller):
             if p.is_file() and p.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(p), dict)
             and (mine is None or paths.get(p.resolve(), caller == ('claude', job.get('sessionId'))))
             and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled')}
-def _handoff(root, lost, wait=False):
-    lost = {i['id']: lost[i['id']] for i in sorted(plan.items(root), key=board.rank, reverse=True)
-            if lost.get(i['id']) is not None and i.get('status', 'open') == 'open'} if lost else {}
+def _handoff(root, lost, wait=False, book=None):
+    # Read after collecting answers: reopening an item starts a new handoff, without transferring it.
+    book = (book if book is not None else ws.ledger(root)) if lost else ()
+    reported = {k: v for r in book if r.get('kind') == 'watch.unheld' and isinstance(c := r.get('data', {}).get('claims'), dict) for k, v in c.items()}
+    last = {key.lower(): r.get('hash', '') for r in book if r.get('kind') != 'watch.unheld' for d in [r.get('data', {})]
+            for key in (d.get('id'), d.get('item'), *(d['items'] if isinstance(d.get('items'), list) else ())) if isinstance(key, str)}
+    lost = {i['id']: stamp for i in sorted(plan.items(root), key=board.rank, reverse=True) if i['id'] in lost
+            and i.get('status', 'open') == 'open' and reported.get(i['id']) != (stamp := last.get(i['id'].lower(), ''))} if lost else {}
     if not lost or wait:
         return ['work needs a holder'] if lost else []
     ws.record(root, 'watch.unheld', {'claims': lost})
@@ -358,13 +363,14 @@ def _due(root, deadline, tick, reads):
                     seen[key] = current[key]
                 elif old.get(key) != current[key]:
                     ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
-        if old != snapshot(current):
+        if snapshot(cache.get('current', {})) != snapshot(current):
             ws.cache_put(root, evidence.pr_key(repo), None)
+            ws.record(root, 'pr.changed', {'repo': repo})
         reasons.extend(sorted(old.keys() - current.keys()))
     current.update(jobs())
     if cache.get('current') != current or cache.get('latest') != latest:
         ws.cache_put(root, name, {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
-    return _handoff(root, lost, tick is not None) + reasons + [k for k in current if current[k] != seen.get(k)]
+    return _handoff(root, lost, tick is not None, ledger) + reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
     if args.extend and (args.wait or args.due or args.ack):
@@ -426,7 +432,6 @@ def cmd_evidence(args):
 def cmd_sent(args):
     root = _root()
     ws.record(root, 'sent', {'tool': 'outside the session', 'refs': [args.pr.lower()], 'link': args.link})
-    ws.cache_put(root, 'board', None)
     print(f'recorded: {args.pr} was posted at {args.link}')
 
 def cmd_sync(args):

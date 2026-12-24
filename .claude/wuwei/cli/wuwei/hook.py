@@ -120,17 +120,13 @@ def stop(root, payload):
                 'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
     if closed(root, book):
         return None
-    cached, items = board.rows(root), [i for i in plan.items(root) if i.get('status', 'open') == 'open']
-    board.queue(root, cached, items, book)
-    rows = [r for r in board.personal(root, cached, book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
+    rows = [r for r in board.personal(root, board.rows(root, book), book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
     if not open_work and any(r['gaps'] for r in rows) and not any(r.get('kind') == 'watch.pass' and r['ts'] >= recent and ws.owns(root, r) for r in book):
         open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
-    elif not rows and not items and (Path(root) / ws.DIR / 'goals.md').is_file():
-        open_work = ['the queue is empty: run a plan pass from the goals (/wuwei-run)']
     if not open_work:
         return None
     name = 'stop-' + ws.session_key()
@@ -388,7 +384,7 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and seat.get('lane', plan.session_lane()) == plan.session_lane() and not ws.owns(root, seat):
+        if str(seat.get('item') or '').lower() == item.lower() and not ws.owns(root, seat):
             return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
@@ -591,8 +587,8 @@ def post_tool(root, payload):
     if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
         if match := re.search(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([0-9]+)', json.dumps(payload.get('tool_response'))):
+            ws.cache_put(root, evidence.pr_key(match[1]), None)
             gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2]), created=True))
-            ws.cache_put(root, 'board', None)
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 def _replied(root, tool, sent, landed):  # Close matching replies and flag missing receipts for readback.
@@ -605,10 +601,10 @@ def _replied(root, tool, sent, landed):  # Close matching replies and flag missi
         if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
             plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
             landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
-            closed.append(item['id'])
-    if closed or landed:  # a receipt's 'sent' row may close an owe keyed to a PR it names (board.replies)
-        ws.cache_put(root, 'board', None)
-        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.') if closed else None
+            if not plan.lane_problem(item):
+                closed.append(item['id'])
+    if closed:
+        return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.')
 def _verified(kept):
     if (rows := transcript_rows(kept['path'], '', ws.SESSIONS)) is None:
         return {}, 'not a transcript under .codex/sessions'
@@ -791,14 +787,7 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
     left = lambda cut: [f'{cut} more item{"s" if cut > 1 else ""} left out; `wuwei status` lists them all.'] * (cut > 0)  # noqa: E731
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
         found = board.personal(root, board.rows(root)) if (is_planner := planner(root)) else []
-        known, prs = {i['id'].lower() for i in plan.items(root)}, {r['pr'].lower() for r in found if r['pr']}
-        held = {r['item'].lower() for r in found}
-        def show(row, text):
-            ids = known.intersection(w.strip('.') for w in re.findall(r'[\w.-]+', text.lower()))
-            return (ws.owns(root, row) or ids & held or evidence.refs(text) & prs or
-                    any(p.endswith(n) for n in re.findall(r'(?<![\w.-])#[0-9]+', text) for p in prs) or
-                    not ids and not re.search(r'(?:#|/pull/|/issues/)[0-9]+|\bplan:', text, re.I))
-        said, cut = ws.answers(root, show=show)[1], 0
+        said, cut = ws.answers(root, personal=True)[1], 0
         if said:
             more = [f'{len(said) - 12} older left out.'] * (len(said) > 12)
             parts.append('Owner answers, last 7 days (act on them; never ask again):\n' + '\n'.join(said[:12] + more))

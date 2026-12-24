@@ -342,3 +342,67 @@ def test_warm_stop_releases_a_freed_slot(root, fake):
     assert 'queued:' in str(board.rows(root))
     claude_record(root, 'seat.stopped', dict(session='peer', agent='agent'))
     assert 'NEXT' in stop(root)['reason']
+
+
+@pytest.mark.parametrize('change', ['seat', 'job', 'gh -R acme/app pr create', 'gh pr create -R acme/app',
+                                    'watch', 'own job', 'park'])
+def test_warm_stop_matches_fresh_board(root, fake, change, monkeypatch, capsys):
+    from test_hook import plan_pass
+    from wuwei import __main__ as cli, evidence
+    monkeypatch.chdir(root)
+    ready = dict(promise='ready', acceptance=['works'])
+    items(root, 'NEXT', 'BUSY', NEXT=dict(score=9, **ready), BUSY=dict(score=1, **ready))
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    planned(root)
+    plan_pass(root)
+    plan_pass(root, 'peer')
+    claude_record(root, 'item.updated', dict(session='peer', id='BUSY'))
+    assert 'no pull request yet' in str(board.rows(root))
+    with ws.calling(('claude', 's1' if change in ('own job', 'park') else 'peer')):
+        if change == 'seat':
+            event = dict(session_id='peer', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: BUSY'))
+            hook.handle(root, 'PostToolUse', dict(event, tool_response=dict(agentId='one')))
+        elif change.endswith('job'):
+            job = root / 'job.json'
+            job.write_text('{"status":"running"}')
+            assert cli.main(['plan', 'run', 'NEXT' if change == 'own job' else 'BUSY', '--job', str(job)]) == 0
+        elif change == 'park':
+            assert cli.main(['plan', 'park', 'NEXT', '--reason', 'later']) == 0
+        else:
+            if change == 'watch':
+                assert cli.main(['watch', '--record', 'baseline']) == 0
+            fake.prs['71'] = pr(71, 'BUSY')
+            if change == 'watch':
+                assert cli.main(['watch', '--due']) == 0 and '#71' in capsys.readouterr().out
+            else:
+                plan_pass(root, 'peer', change, 'https://github.com/acme/app/pull/71')
+                assert ws.rows(root, 'pr.raised')
+    actual = stop(root)
+    warm = board.rows(root)
+    ws.cache_put(root, evidence.pr_key('acme/app'), None)
+    fresh = board.compute(root)
+    monkeypatch.setattr(board, 'rows', lambda *args, **kwargs: fresh)
+    with ws.calling(('claude', 's1')):
+        ws.cache_put(root, 'stop-' + ws.session_key(), None)
+    assert actual == stop(root)
+    assert warm == fresh
+
+
+def test_board_signature_precedes_compute(root, fake, monkeypatch):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    compute = board.compute
+    calls = []
+
+    def during(root):
+        rows = compute(root)
+        calls.append(True)
+        if len(calls) == 1:
+            assert cli.main(['owe', 'thread', 'question', '--who', 'reader']) == 0
+        return rows
+
+    monkeypatch.setattr(board, 'compute', during)
+    assert not board.rows(root)
+    assert 'reply owed' in stop(root)['reason']
+    assert stop(root) is None
+    assert len(calls) == 2
