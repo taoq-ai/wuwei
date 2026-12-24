@@ -107,6 +107,7 @@ def test_short_pass_and_dynamic_schedule():
     assert not any(word in codex for word in ('/loop', 'CronCreate', 'CronDelete', 'ScheduleWakeup'))
     assert 'Claude Code' in claude.split('On exit 0')[1].split('CronDelete')[0]
     assert 'owner stops the outside timer' in skill
+    assert "Never mention another session's work." in skill
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
     assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status') and 'status --all' not in skill
