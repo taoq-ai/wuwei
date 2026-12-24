@@ -259,7 +259,7 @@ def _codex_speech(session):
         ws.require(re.fullmatch(r'[\w-]+', session, re.ASCII))
         path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{session}.jsonl')
         ws.require(path.is_file() and path.resolve().is_relative_to(ws.SESSIONS.resolve()))
-        if (info := path.stat()).st_mtime < (ws.now() - IDLE).timestamp():
+        if (info := path.stat()).st_mtime < (ws.now() - IDLE - datetime.timedelta(minutes=1)).timestamp():  # allow for coarse file clocks
             return []
         if info.st_size > 16 * 1024 * 1024:
             return 'Codex planner rollout over 16 MiB'
@@ -338,10 +338,10 @@ def _jobs(root, mine, caller, planned):
                 continue
             if base == state:
                 folder = Path(job.get('workspaceRoot'))
-                if folder.is_absolute() and folder.resolve().is_relative_to(root) and (owned if registration else mine is None or caller == ('claude', job.get('sessionId'))):
+                if folder.is_absolute() and ws.find(folder) == root and (owned if registration else mine is None or caller == ('claude', job.get('sessionId'))):
                     finished[f'job {p.stem} {status}'] = p.parent.parent.name
-            elif owned and job.get('wuwei') is True:
-                finished[f'job {relative.with_suffix("").as_posix()} {status}'] = p.parent.parent.name
+            elif owned and job.get('wuwei') is True and ws.find(p.parent) == root:
+                finished[f'job {relative.as_posix()} {status}'] = p.parent.parent.name
     return finished
 def _handoff(root, lost, wait=False, book=None):
     # Read after collecting answers: reopening an item starts a new handoff, without transferring it.

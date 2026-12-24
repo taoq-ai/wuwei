@@ -101,8 +101,9 @@ idle exit 0.
 If idle reports an unknown Codex rollout, check the planner account's
 default session storage. Restore missing or damaged files from backup
 and check read access. For a file over 16 MiB, leave the session quiet
-for 20 minutes and retry. Idle skips files whose last write predates
-the quiet window. Resuming the session updates that time. If a file
+for more than 21 minutes and retry. Idle allows a minute for file clock
+rounding before skipping older files. The owner quiet period remains
+20 minutes. Resuming the session updates the file time. If a file
 stays unavailable, use the host's own quiet time and check for running
 work before closing manually.
 

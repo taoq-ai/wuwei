@@ -533,3 +533,20 @@ def test_codex_old_rollout_and_resume(day, capsys):
         path.unlink()
         code, out = idle(capsys)
         assert code == 2 and 'missing' in out and '16 MiB' not in out
+
+
+@pytest.mark.parametrize('age,mtime_age,expected', [(1199.75, 1200.5, 1), (1199, 1201, 1), (1200, 1201, 0),
+                                                   (1199, 1260, 1), (1261, 1261, 0)])
+def test_codex_file_clock_margin(day, capsys, monkeypatch, age, mtime_age, expected):
+    import os
+    now = ws.now().replace(microsecond=500000)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    with ws.calling(('codex', 'planner')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'planner', 'keep working', ago=age / 60)
+        if mtime_age > 1260:
+            path.write_text('{', encoding='utf-8')  # only files beyond the margin skip parsing
+        modified = now.timestamp() - mtime_age
+        os.utime(path, (modified, modified))
+        assert idle(capsys)[0] == expected
+        assert bool(ws.rows(day, 'day.idle')) == (expected == 0)

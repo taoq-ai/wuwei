@@ -887,13 +887,13 @@ def test_workspace_jobs_and_registration(root, watch, projects):
     for path in [job, outside]:
         path.write_text(json.dumps({'wuwei': True, 'status': 'completed'}), encoding='utf-8')
     write_plan(root, [{'id': 'J', 'job': job.name}, {'id': 'X', 'job': str(outside), 'status': 'done'}])
-    assert set(watch('--due')) == {'job local completed', 'job builder completed'}
+    assert set(watch('--due')) == {'job local completed', 'job builder.json completed'}
     watch('--ack', 'read')
     assert watch('--due') == []
     with ws.calling(('claude', 'a')):
         ws.record(root, 'plan.session', {})
         ws.record(root, 'item.added', {'id': 'J'})
-        assert set(watch('--due')) == {'job local completed', 'job builder completed'}
+        assert set(watch('--due')) == {'job local completed', 'job builder.json completed'}
 
 
 def test_registered_link_is_ignored(root, watch):
@@ -925,13 +925,15 @@ def test_registered_workspace_roots(root, projects, watch):
         assert set(watch('--due')) == expected
 
 
-def test_background_job_identity(root, watch):
-    for folder in ('first', 'other'):
-        path = root / folder / 'job.json'
-        path.parent.mkdir()
-        path.write_text('{"wuwei":true,"status":"completed"}', encoding='utf-8')
-        write_plan(root, [{'id': folder, 'job': str(path)}])
-        assert watch('--due') == [f'job {folder}/job completed']
+@pytest.mark.parametrize('names,status', [(('first/job.json', 'other/job.json'), 'completed'),
+                                          (('job.1', 'job.2'), 'completed'), (('build.a', 'build.b'), 'failed')])
+def test_background_job_identity(root, watch, names, status):
+    for name in names:
+        path = root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({'wuwei': True, 'status': status}), encoding='utf-8')
+        write_plan(root, [{'id': 'J', 'job': str(path)}])
+        assert watch('--due') == [f'job {name} {status}']
         watch('--ack', 'read')
         assert watch('--due') == []
 
@@ -952,4 +954,44 @@ def test_workspace_alias(root, projects, watch):
         (folder / f'{name}.json').write_text(json.dumps({'status': 'completed', 'wuwei': name != 'plain'}), encoding='utf-8')
     write_plan(root, [{'id': name, 'job': str(alias / sub / f'{name}.json')} for name, sub in
                       [('ok', 'jobs'), ('linked', 'link'), ('plain', 'jobs')]])
-    assert set(watch('--due')) == {'job gate completed', 'job jobs/ok completed'}
+    assert set(watch('--due')) == {'job gate completed', 'job jobs/ok.json completed'}
+
+
+@pytest.mark.parametrize('kind', ['companion', 'registered', 'background'])
+def test_jobs_follow_workspace_boundaries(root, projects, watch, kind, tmp_path_factory):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    checkout, independent, linked = (root / name for name in ('checkout', 'independent', 'linked'))
+    (checkout / '.git').mkdir(parents=True)
+    elsewhere = tmp_path_factory.mktemp('elsewhere')
+    for folder in (independent, elsewhere):
+        (folder / ws.DIR).mkdir(parents=True)
+        (folder / ws.DIR / 'config.toml').write_text('', encoding='utf-8')
+    gitdir = elsewhere / '.git/worktrees/linked'
+    gitdir.mkdir(parents=True)
+    linked.mkdir()
+    (linked / '.git').write_text(f'gitdir: {gitdir}\n', encoding='utf-8')
+    (gitdir / 'commondir').write_text('../..\n', encoding='utf-8')
+    assert ws.find(linked) == elsewhere
+    items = []
+    for folder in (checkout, independent, linked, root / 'removed'):
+        path = folder / 'task.json' if kind == 'background' else jobs / f'{folder.name}.json'
+        if path.parent.exists():
+            record = {'wuwei': True} if kind == 'background' else {'workspaceRoot': str(folder)}
+            path.write_text(json.dumps({**record, 'status': 'completed'}), encoding='utf-8')
+        if kind != 'companion':
+            items.append({'id': folder.name, 'job': str(path)})
+    write_plan(root, items)
+    expected = {'job checkout/task.json completed'} if kind == 'background' else {'job checkout completed', 'job removed completed'}
+    assert set(watch('--due')) == expected
+
+
+def test_owned_registration_with_parent_step(root, projects, watch):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    (jobs / 'ours.json').write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
+    write_plan(root, [{'id': 'J', 'job': str(jobs / '../jobs/ours.json')}])
+    with ws.calling(('codex', 'planner')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', {'id': 'J'})
+        assert watch('--due') == ['job ours completed']
