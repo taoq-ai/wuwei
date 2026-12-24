@@ -349,6 +349,7 @@ def upgraded(root, request):
 @pytest.fixture
 def stamp(root, monkeypatch):
     import shlex
+
     from test_hook import oc
     from wuwei import hook
     monkeypatch.chdir(root)

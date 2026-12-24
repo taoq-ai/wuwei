@@ -388,9 +388,11 @@ def test_private_shepherd_only_merges_held_pr(root, merges):
         assert len(merges) == 1
 
 
-def test_stamp_shepherd(root, merges, stamp, capsys):
+def test_stamp_shepherd(root, merges, stamp, capsys, monkeypatch):
     ws.record(root, 'item.added', {'id': 'I-1'})
     args = ['watch', '--shepherd']
     assert cli.main(args) == 2 and not merges and capsys.readouterr().err.count('doors are OFF') == 1
-    stamp(*args)
+    token = stamp(*args)
     assert cli.main(args) == 0 and merges
+    monkeypatch.setenv('WUWEI_CALL', token)
+    assert cli.main(args) == 2 and capsys.readouterr().err.count('doors are OFF') == 1

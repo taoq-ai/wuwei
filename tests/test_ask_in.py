@@ -426,7 +426,7 @@ def test_stamp_decisions(root, parked, stamp, monkeypatch, cls):
     stamp('watch')
     assert cli.main(['watch']) == 0 and not ws.rows(root, 'prompt')
     if cls in ('one-way:', 'trust:', 'owner review:'):
-        parked.prs['42']['reviews'] = [dict(author={'login': 'the-owner'}, state='APPROVED', commit=HEAD, at=LATER, url='review')]
+        parked.prs['42']['reviews'] = [{'author': {'login': 'the-owner'}, 'state': 'APPROVED', 'commit': HEAD, 'at': LATER, 'url': 'review'}]
     else:
         parked.issue_comments['42'].append(comment(102, 'the-owner', 'Approve ' + d['id']))
     for _ in range(2):
@@ -446,6 +446,7 @@ def test_stamp_writer(root, parked, stamp, monkeypatch, writer, capsys):
     parked.issue_comments['42'].append(comment(101, 'the-owner', 'Approve q1'))
     stamp('watch')
     assert cli.main(['watch']) == 0 and not ws.rows(root, 'prompt')
+    assert 'GitHub App' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize('args', [[], ['--record', 'done'], ['--due'], ['--wait', '--max', '1s']])

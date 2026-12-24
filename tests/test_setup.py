@@ -758,6 +758,7 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
 @pytest.mark.parametrize('age', [-1, 0, 5, 6])
 def test_stamp_age(root, stamp, monkeypatch, capsys, age):
     import datetime
+
     from wuwei import __main__ as cli
     now = ws.now()
     monkeypatch.setattr(ws, 'now', lambda: now)
@@ -766,6 +767,7 @@ def test_stamp_age(root, stamp, monkeypatch, capsys, age):
     cli.main(['doctor'])
     out, err = capsys.readouterr()
     assert ('OpenCode doors checked for this call' in out) == (0 <= age <= 5)
+    assert ('ok    hooks:' in out) == (0 <= age <= 5)
     assert err.count('doors are OFF') == int(age not in (0, 5))
     assert token not in out + err and 'WUWEI_CALL' not in os.environ
 
@@ -788,7 +790,8 @@ def test_stamp_overlap(root, stamp, capsys, monkeypatch, reverse):
 @pytest.mark.parametrize('bad', ['args', 'session', 'empty', 'token', 'format', 'record', 'call', 'link', 'after', 'different-call'])
 def test_stamp_binding(root, stamp, monkeypatch, capsys, bad):
     from test_hook import oc
-    from wuwei import __main__ as cli, hook
+    from wuwei import __main__ as cli
+    from wuwei import hook
     token = stamp('plan', '--json')
     path, = (root / ws.DIR / 'cache').glob('hook-seen-*.json')
     if bad in ('session', 'empty'):
@@ -815,6 +818,7 @@ def test_stamp_init(root, stamp, monkeypatch, capsys):
 
 def test_stamp_parallel(root, stamp):
     from concurrent.futures import ThreadPoolExecutor
+
     from wuwei import hook
     first, second = stamp('doctor'), stamp('doctor', call='second')
     with ThreadPoolExecutor(4) as pool:
@@ -822,7 +826,7 @@ def test_stamp_parallel(root, stamp):
     assert sorted(s['id'] for s in results if s) == ['call', 'second']
 
 
-def test_stamp_pruning_and_unsafe_cache(root, stamp, monkeypatch):
+def test_stamp_pruning_and_unsafe_cache(root, stamp):
     from test_hook import oc
     from wuwei import hook
     stamp('doctor')

@@ -861,7 +861,7 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
 def _slot(session, token):
-    return 'hook-seen-' + ws._digest(dict(session=session, token=token))
+    return 'hook-seen-' + ws._digest({'session': session, 'token': token})
 def fresh(stamp):
     return 0 <= ws.now().timestamp() - stamp['issued'] <= 5
 def consume(root, session, token, argv=None, call=None):
@@ -871,7 +871,7 @@ def consume(root, session, token, argv=None, call=None):
             stamp = ws.cache_get(root, slot, float('inf'))
             if isinstance(stamp, dict) and (call is None or stamp['id'] == call):
                 ws.take(root, ws._cached(root, slot))
-                if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest(dict(argv=argv)) and fresh(stamp):
+                if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
 def opencode(root, e):
     if not isinstance(e, dict):
@@ -918,9 +918,9 @@ def opencode(root, e):
                     token = secrets.token_hex(16)
                     ws.cache_prune(root, 5, 'hook-seen-*')
                     if path := ws._cached(root, _slot(e['sessionID'], token)):
-                        stamp = dict(id=e['id'], issued=ws.now().timestamp(), argv=ws._digest(dict(argv=argv)))
+                        stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
                         ws.atomic_write(path, json.dumps(stamp), root)
-                        return dict(kind=kind, ok=True, text='', token=token)
+                        return {'kind': kind, 'ok': True, 'text': '', 'token': token}
                     return refused
         elif e.get('status') == 'completed' and isinstance(result := e.get('result'), dict):
             if tool == 'Bash':
