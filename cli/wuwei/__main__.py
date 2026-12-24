@@ -163,17 +163,17 @@ def _accept(root, d, item, label, url, who, head):
                                      'url': url, 'author': who, **({'head': head} if head else {})})
         item and plan.mark(root, item['id'], 'open', f'owner answered {label} at {url}')
         return notes + [f'{d.get("item") or d["class"]} answered {label} by {who} at {url}']
-def _answered(root, questions=None, login=None):
-    """Record authorized replies and restore parked items. Keep the decision and provenance only, never reply text."""
-    owner, done, out, read, writes = os.environ.get('WUWEI_OWNER', '').strip(), {r['data'].get('id') for r in ws.rows(root, 'prompt')}, [], {}, []
+def _pending(root, mine):
+    done = {r['data'].get('id') for r in ws.rows(root, 'prompt')}
+    return [d for r in ws.rows(root, 'ask.posted') if (d := r['data']).get('id') not in done and (mine is None or not d.get('item') or d['item'] in mine)]
+def _answered(root, questions, login=None):
+    owner, out, read, writes = os.environ.get('WUWEI_OWNER', '').strip(), [], {}, []
     def save(fn, *args):  # background reads leave ledger and plan writes to the watch thread
         if not login:
             return fn(root, *args)
         writes.append(partial(fn, root, *args))
         return []
-    mine = None if questions else board.scope(root)
-    if not _github_answers(root) or not (questions := questions or [r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done
-                                                                  and (mine is None or not r['data'].get('item') or r['data']['item'] in mine)]):
+    if not questions or not _github_answers(root):
         return []
     if not owner:
         return [OWNER_LOGIN] if ws.caller()[0] == 'codex' else []
@@ -184,7 +184,7 @@ def _answered(root, questions=None, login=None):
     edited = 'query($id:ID!){node(id:$id){... on IssueComment{lastEditedAt}}}'
     for d in questions:
         item, at = d.get('item') and plan.find(root, d['item']), re.search(r'/(pull|issues)/([0-9]+)#issuecomment-([0-9]+)$', str(d.get('url')))
-        if d.get('id') in done or not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
+        if not at or d.get('item') and not (item and item.get('status') == 'parked' and d['url'] in str(item.get('reason'))):
             continue
         q, cls, repo, qid, n, bound = d['question'], d['class'], d['repo'], d['id'], at[2], d.get('head')
         key = {'plan:': 'PLAN', 'goal:': 'GOAL' * bool(re.match(r'\s*goal: *G-[0-9]+ met\?', q, re.I)), 'scope:': 'SCOPE' * bool(
@@ -247,12 +247,9 @@ def _day(root):
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
 def cmd_idle(args):
-    """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
     why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
-    if why and ws.session_key():
-        why = ['work in progress']
     sessions = {s for r in ws.ledger(root) for host, s in [ws.identity(r)] if ('host' not in r or host == 'claude') and s and re.fullmatch(r'[\w-]+', s, re.A)
                 and (r.get('kind') == 'plan.session' or r.get('kind') == 'seat.started' and (r.get('data') or {}).get('item'))}
     found = [rows for s in sessions for p in ws.PROJECTS.glob(f'*/{s}.jsonl') if (rows := hook.transcript_rows(p, 'human')) is not None]
@@ -261,41 +258,40 @@ def cmd_idle(args):
     if said and now - max(said) < IDLE:
         why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
     unmeasured = [] if found and ws.caller()[0] in ('cli', 'claude') else ['no planner session transcript readable: owner activity unmeasured']
-    if why:
-        print('not idle:\n' + '\n'.join('- ' + w for w in why + unmeasured))
-        return 1
-    if unmeasured:  # neither idle nor busy: a host falls back to its own quiet minutes (weft-idle-stop)
-        print('unknown:\n- ' + unmeasured[0])
-        return 2
+    if why or unmeasured:
+        label = 'not idle' if why else 'unknown'
+        print(label + ':\n' + '\n'.join('- ' + w for w in (['work in progress'] if why and ws.session_key() else why) + unmeasured))
+        return 1 if why else 2
     full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
-def _watch_key():
-    return 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
 def _watch_cache(root):
-    data = ws.cache_get(root, _watch_key(), float('inf'))
-    return data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
-def _jobs(paths):
-    jobs = {}
+    name = 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
+    data = ws.cache_get(root, name, float('inf'))
+    return name, data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
+def _jobs(paths, session):
     state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
-    for path in state.glob('*/jobs/*.json'):
-        if (paths is None or path.resolve() in paths) and path.is_file() and path.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(path), dict):
-            if (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled'):
-                jobs[f'job {path.stem} {status}'] = path.parent.parent.name
-    return jobs
+    return {f'job {p.stem} {status}': p.parent.parent.name for p in state.glob('*/jobs/*.json')
+            if p.is_file() and p.resolve().is_relative_to(state.resolve()) and isinstance(job := ws.read_json(p), dict)
+            and (paths is None or job.get('sessionId') == session or p.resolve() in paths)
+            and (status := job.get('status')) in ('completed', 'failed', 'canceled', 'cancelled')}
+def _handoff(root, lost, wait=False):
+    if not lost or wait:
+        return ['work needs a holder'] if lost else []
+    ws.record(root, 'watch.unheld', {'claims': lost})
+    more = f' and {len(lost) - 10} more' if len(lost) > 10 else ''
+    return [f'{len(lost)} unheld (session silent or unknown): {", ".join(list(lost)[:10])}{more}. Take one with wuwei plan run <id> --reason "..."']
 def _due(root, deadline, tick, reads):
-    cache = _watch_cache(root)
+    name, cache = _watch_cache(root)
+    mine, lost = board.scope(root)
     seen, current, reasons = cache.get('seen', {}), {}, []
-    mine = board.scope(root, reasons, tick is not None)
     items = [i for i in plan.items(root) if i.get('status', 'open') == 'open' and (mine is None or i['id'] in mine)]
-    paths = None if mine is None else {(Path(root) / i['job']).resolve() for i in items if i.get('job')}
+    jobs = partial(_jobs, None if mine is None else {(Path(root) / i['job']).resolve() for i in items if i.get('job')}, ws.caller()[1])
     repos = sorted({i['repo'] for i in items if i.get('repo')})
-    done, pending = {r['data'].get('id') for r in ws.rows(root, 'prompt')}, {}
-    for d in (r['data'] for r in ws.rows(root, 'ask.posted') if r['data'].get('id') not in done):
-        if mine is not None and d.get('item') and d['item'] not in mine:
-            continue
+    pending = {}
+    for d in _pending(root, mine):
         pending.setdefault(('answers', str(d.get('url')).split('#')[0]), []).append(d)
     def remaining():
-        return 0 if any(seen.get(k) != v for k, v in _jobs(paths).items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
+        return 0 if any(seen.get(k) != v for k, v in jobs().items()) else 30 if tick is None else min(75, deadline - time.monotonic())  # retry a stall on the third tick
     def listing(repo):
         args = ['pr', 'list', '-R', repo, '--limit', '100', '--json', 'number,body,headRefName,headRefOid,isDraft,statusCheckRollup,reviews']
         with contextlib.suppress(gh.GhError):
@@ -329,7 +325,7 @@ def _due(root, deadline, tick, reads):
     for row in reversed(ledger):
         if cursor is not None and row.get('hash') == cursor:
             break
-        if mine is not None and not ws.owns(root, row):
+        if row.get('kind') not in ('watch.pass', 'seat.stopped', 'prompt') or mine is not None and not ws.owns(root, row):
             continue
         if cursor is None and row.get('kind') == 'watch.pass':
             break
@@ -340,36 +336,32 @@ def _due(root, deadline, tick, reads):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
-    for item in items:
-        with contextlib.suppress(ValueError):
-            if item.get('kind') == 'reply' and datetime.datetime.fromisoformat(item['due']).astimezone() <= now:
-                current[f'reply {item["id"]} due'] = item['due']
-    links = cache.get('links', {})
+    current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and (due := board.when(i['due'])) and due <= now})
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
-        def previous(values):
-            return {k: v for k, v in values.items() if k.startswith(repo + '#') and (mine is None or ids.intersection(links.get(k, ())))}
-        old = previous(seen)
+        def snapshot(values):
+            return {k: v for k, v in values.items() if k.startswith(repo + '#') and (mine is None or isinstance(v, list) and v and isinstance(v[0], list) and ids.intersection(v[0]))}
+        old = snapshot(seen)
         baseline, prs = ready.get(repo) or (False, None)
         if not isinstance(prs, list) or not all(isinstance(pr, dict) and 'number' in pr for pr in prs):
-            current.update(previous(cache.get('current', {})))
+            current.update(snapshot(cache.get('current', {})))
             prs = []
         for pr in prs:
             if matched := ids & board.names(root, pr, repo):
                 key = f'{repo}#{pr["number"]} changed'
-                links[key] = sorted(matched)
-                current[key] = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
+                digest = hashlib.sha256(json.dumps(pr, sort_keys=True).encode()).hexdigest()
+                current[key] = digest if mine is None else [sorted(matched), digest]
                 if baseline:  # the first listing can finish several polls later
                     seen[key] = current[key]
                 elif old.get(key) != current[key]:
                     ws.cache_put(root, evidence.pr_key(repo, pr['number']), None)
-        if old != {k: v for k, v in current.items() if k.startswith(repo + '#')}:
+        if old != snapshot(current):
             ws.cache_put(root, evidence.pr_key(repo), None)
         reasons.extend(sorted(old.keys() - current.keys()))
-    current.update(_jobs(paths))
+    current.update(jobs())
     if cache.get('current') != current or cache.get('latest') != latest:
-        ws.cache_put(root, _watch_key(), {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest, 'links': links})
-    return reasons + [k for k in current if current[k] != seen.get(k)]
+        ws.cache_put(root, name, {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
+    return _handoff(root, lost, tick is not None) + reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
     if args.extend and (args.wait or args.due or args.ack):
@@ -394,21 +386,16 @@ def cmd_watch(args):
     if args.extend and not args.source:
         raise ValueError('watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
-    if not args.ack and (said := _answered(root) + _day(root)):
-        print('\n'.join(said))
     if summary := args.record or args.ack:
-        cache = _watch_cache(root)
+        name, cache = _watch_cache(root)
         ws.record(root, 'watch.pass', {'summary': summary})
-        if cache:
-            ws.cache_put(root, _watch_key(), dict(cache, seen=cache['current'], cursor=cache.get('latest')))
-        elif args.record:
-            jobs = _jobs(None) if not ws.session_key() else {}
-            ws.cache_put(root, _watch_key(), dict(seen=jobs, current=jobs))
+        if cache or args.record:
+            current = cache.get('current', {}) if cache or ws.session_key() else _jobs(None, None)
+            ws.cache_put(root, name, dict(cache, current=current, seen=current, cursor=cache.get('latest')))
     if args.ack:
         return
-    lost = []
-    mine = board.scope(root, lost)
-    for line in lost:
+    mine, lost = board.scope(root)
+    for line in _answered(root, _pending(root, mine)) + _day(root) + _handoff(root, lost):
         print(line)
     passes = [r for r in ws.rows(root, 'watch.pass') if mine is None or ws.owns(root, r)]
     open_replies = [r for r in board.replies(root) if mine is None or r['item'] in mine]
@@ -493,7 +480,7 @@ def main(argv=None):
     for name in ('value', 'time', 'risk', 'size', 'reach', 'impact', 'confidence', 'effort'):
         p.add_argument(f'--{name}', type=float)
     p = command('status', cmd_status, switches=('--json',), help='the board: what each open item still lacks')
-    p.add_argument('--all', action='store_true', help='include process gaps (for the watch)')
+    p.add_argument('--all', action='store_true', help='include all lanes, sessions and process gaps')
     from wuwei import review
     command('review', review.shadow, help='judge a PR snapshot offline').add_argument('--shadow', required=True, action='store_true')
     p = command('evidence', cmd_evidence, 'pr', switches=('--json',), help='the gaps of one PR, owner/repo#number')

@@ -85,8 +85,8 @@ role's lines of `.wuwei/standards.md`.
   (no stop, started within 4 hours, in any session) or a Codex job reading running. Free slots under
   the WIP limit (4, or the last `WIP limit: <n>` line in `.wuwei/standards.md`) go to the highest
   scores; every other approved item with no PR shows `queued` as waiting, so the Stop leaves it out.
-  Planners report only their own lane's items they hold, never another session's work. Watch names an
-  unheld item once after session end or six hours of silence. Replies stay shared in their lane.
+  Planners report only their own lane's items they hold, never another session's work. Watch reports
+  unheld items once as a group after 24 hours of silence. Replies stay shared in their lane.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so

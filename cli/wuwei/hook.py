@@ -104,9 +104,8 @@ def advise(root, data, note='', check=False):  # Model advice after the ceiling 
                        " Haiku 5.5 never runs a gate on risky, owner or contract paths, and neither a reason nor a models row "
                        "covers that: it is an exception: for the owner." if floor else ''))
 def closed(root):
-    marks = [row['kind'] for row in ws.ledger(root)
-             if row.get('kind') in ('day.closed', 'plan.pass') and ws.day_of(row.get('ts')) == ws.local_day()]
-    return bool(marks) and marks[-1] == 'day.closed'
+    return next((r['kind'] for r in reversed(ws.ledger(root)) if r.get('kind') in ('day.closed', 'plan.pass')
+                 and ws.day_of(r.get('ts')) == ws.local_day()), None) == 'day.closed'
 def planner(root):  # a session that ran a plan pass or launched a seat for an item; open items reach only it (#1276)
     return any(ws.owns(root, r) and (r.get('kind') == 'plan.session' or (r.get('data') or {}).get('item'))
                                  for r in ws.ledger(root) if r.get('kind') in ('plan.session', 'seat.started'))
@@ -124,9 +123,8 @@ def stop(root, payload):
     rows = [r for r in board.personal(root, board.rows(root)) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
-    waiting = any(not g['actionable'] for r in rows for g in r['gaps'])
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
-    if not open_work and waiting and not any(ws.owns(root, r) and r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
+    if not open_work and any(r['gaps'] for r in rows) and not any(ws.owns(root, r) and r['ts'] >= recent for r in ws.rows(root, 'watch.pass')):
         open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
     elif not rows and (Path(root) / ws.DIR / 'goals.md').is_file() and not any(
@@ -793,7 +791,6 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
     try:  # the owner's answers, the latest 12 (a bounded share: the board's items give way to them); then the board to the cap
         found, cut, said = board.rows(root), 0, ws.answers(root)[1]
         if is_planner := planner(root):
-            ws.record(root, 'session.started', {})
             own = board.personal(root, found)
             hidden = {key for r in found for key in (r['item'], r['pr']) if key} - {key for r in own for key in (r['item'], r['pr'])}
             said = [line for line in said if not any(re.search(rf'(?<![\w.-]){re.escape(key)}(?![\w.-])', line, re.I) for key in hidden)]
@@ -810,7 +807,7 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
         parts.append(f'Answers or board unreadable: {exc}')
     return context('SessionStart', '\n\n'.join(parts)[:SESSION_CAP])  # only a board with no item left to drop reaches the cut
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
-            'SessionStart': session_start, 'SessionEnd': lambda root, payload: ws.record(root, 'session.ended', {}) and None}
+            'SessionStart': session_start}
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
 def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to guard inputs.
     tool, data = payload.get('tool_name'), payload.get('tool_input') or {}

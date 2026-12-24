@@ -38,7 +38,6 @@ def payloads():
     stop = {'stop_hook_active': False}
     return {
         'SessionStart': {'source': 'startup'},
-        'SessionEnd': {'reason': 'logout'},
         'PreToolUse': tool,
         'PostToolUse': {**tool, 'tool_response': {'stdout': 'diff --git a/README.md b/README.md\n',
                                                  'stderr': '', 'interrupted': False}},
@@ -97,8 +96,6 @@ def summarize(rounds):
 
 
 def regressions(current, baseline):
-    if 'SessionEnd' not in baseline and 'Stop' in baseline:  # use the turn-end budget until the pinned checkout measures session end
-        baseline = dict(baseline, SessionEnd=baseline['Stop'])
     failures = []
     for event, stats in current.items():
         if event not in baseline:

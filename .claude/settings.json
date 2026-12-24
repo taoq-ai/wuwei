@@ -83,16 +83,6 @@
           }
         ]
       }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/wuwei/bin/wuwei hook SessionEnd"
-          }
-        ]
-      }
     ]
   }
 }

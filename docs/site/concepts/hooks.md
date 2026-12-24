@@ -16,7 +16,6 @@ on the spot, and is strict where it matters. WUWEI's hooks play that role.
 | Hook | Role |
 | --- | --- |
 | SessionStart | orientation within Claude Code's 10,000-character cap on hook context: the CLI path, the way of working, `_common.md` Decisions and Done, the paths of the planner charter, goals and `.wuwei/standards.md`, your answers of the last 7 days (those not recorded first, with their reason), the board with how many items it left out; at every start, compaction included. After a compaction the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. A session that is not a planner session gets any andon lines and one line instead of the board: how many items are open, and that `wuwei status` lists them. |
-| SessionEnd | Releases this session's items for the next watch in their lane. Hosts without this event use six hours of silence. |
 | PreToolUse | the doors; the PR standard once per session before `gh pr create`; owner questions without a class sent back, and a question you answered in the last 7 days sent back with your answer; a seat launch for an item another live session holds sent back, naming that session |
 | PostToolUse | a trace per call; a `wuwei plan pass` (its command, or the CLI's `plan pass recorded` reply) marks the session a planner session (`plan.session`); what a new PR lacks; owner answers kept as `answer.pending`, then recorded as prompts, rulings, exceptions once the session transcript shows them (on the planner's next call, before its doors, since Claude Code writes the answer after the hook) |
 | SubagentStop | every seat's stop recorded with its tokens and confidence; a sentinel's verdict linted and attested, masked for secrets and the canary first; only when the session transcript shows the seat's launch |
@@ -76,8 +75,11 @@ see, and asks it to arm `/wuwei-watch` on a schedule; when the lane is empty and
 set, it asks for a plan pass from the goals.
 
 The WIP limit covers the workspace. The last session to plan, launch, record a run or open a PR
-holds the item in its lane. After session end or six hours of silence, watch names it once in that
-lane. Owed replies stay shared in the lane and a receipt from any session can close one. A launch whose
+holds the item in its lane. A registered builder keeps the planner as holder when it opens a PR or
+starts a seat. After 24 hours without a ledger entry, watch reports unheld items once in that lane.
+It gives the count and up to ten IDs by score. Take one with `wuwei plan run <id> --reason "..."`.
+Watch checks jobs you started and jobs registered on your items. Owed replies stay shared in the
+lane and a receipt from any session can close one. A launch whose
 brief names an item another live session holds is sent back. Builders need a plain `Item: <id>`
 line. Gates use that line when present and otherwise take the full ID after the first
 inline `Item:` through the end of the line. Other seats use the first `Item:` line

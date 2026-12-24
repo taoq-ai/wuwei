@@ -103,7 +103,7 @@ def test_a_closed_day_stops_quietly_until_the_next_plan_pass(root, fake):
     plan_one(root)
     planned(root, 's2')
     ws.record(root, 'day.closed', {})
-    assert stop(root) is None
+    assert stop(root, session='s2') is None
     ws.record(root, 'plan.pass', {})
     assert stop(root, session='s2')['decision'] == 'block'
 
