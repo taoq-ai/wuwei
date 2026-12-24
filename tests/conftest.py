@@ -353,6 +353,7 @@ def stamp(root, monkeypatch):
     from wuwei import hook
     monkeypatch.chdir(root)
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'root')
+    ws.record(root, 'plan.session', {})
 
     def issue(*argv, call='call'):
         reply = hook.handle(root, 'OpenCode', oc(root, data={'command': shlex.join(['wuwei', *argv])}, id=call))

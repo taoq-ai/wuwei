@@ -438,7 +438,7 @@ def test_stamp_decisions(root, parked, stamp, monkeypatch, cls):
 
 @pytest.mark.parametrize('writer', ['THE-OWNER', ''])
 def test_stamp_writer(root, parked, stamp, monkeypatch, writer, capsys):
-    monkeypatch.setattr(cli, '_login', lambda: writer)
+    monkeypatch.setattr(gh, 'login', lambda: writer)
     args = ['ask', 'A', 'scope: proceed?', '--option', 'Yes', '--recommend', 'Yes']
     stamp(*args)
     assert cli.main(args) == 2 and 'GitHub App' in capsys.readouterr().err and not ws.rows(root, 'ask.posted')

@@ -1,6 +1,6 @@
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
 If missing, failed or OFF, say "WUWEI doors are OFF" and stop this pass.
-Load the wuwei-run skill and follow it here. Use GitHub for owner decisions.
+Load the wuwei-run skill and follow it here. Use wuwei ask on GitHub for every owner decision. Ignore local answers.
 Run each WUWEI command separately and show any OFF warning. A seat start may
 continue in the background. Use a short foreground wuwei seat join JOB for its receipt.
 

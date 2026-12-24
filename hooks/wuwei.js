@@ -9,12 +9,11 @@ export default { id: "wuwei", async setup(ctx) {
       new Promise((_, reject) => { timer = setTimeout(reject, 30000) })]).finally(() => clearTimeout(timer))
     const s = reply?.data ?? reply
     if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
-    const key = JSON.stringify([sessionID, id]), token = calls.get(key)
-    if (kind === "after" && token) {
+    const key = JSON.stringify([sessionID, id]), [token, original] = calls.get(key) ?? []
+    if (kind === "after" && (token || input?.command?.startsWith("WUWEI_CALL="))) {
       calls.delete(key)
-      const prefix = `WUWEI_CALL=${token} `
-      if (!input.command.startsWith(prefix)) throw Error()
-      input.command = input.command.slice(prefix.length)
+      if (!token || input.command !== `WUWEI_CALL=${token} ${original}`) throw Error()
+      input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
       result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
@@ -32,7 +31,7 @@ export default { id: "wuwei", async setup(ctx) {
     else if (known.some(k => judged.has(k))) return "WUWEI doors are OFF. This session's workspace is gone. Restore .wuwei/config.toml or restart OpenCode."
     if ("token" in r) {
       if (kind !== "before" || tool !== "shell" || r.text || typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token)) throw Error()
-      calls.set(key, r.token)
+      calls.set(key, [r.token, input.command])
       input.command = `WUWEI_CALL=${r.token} ` + input.command
     }
     return r.text

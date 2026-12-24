@@ -101,6 +101,22 @@ event.input.command = event.input.command.replace(token,'b'.repeat(32))
 const prior = read()
 await after()
 assert.deepEqual(read(),prior)
+await after() // a repeated after has no saved prefix
+assert.deepEqual(read(),prior)
+event.input.command=command
+stub(answer({...good,token}))
+await before()
+event.input.command+=' --help'
+await after()
+assert.deepEqual(read(),prior)
+for (const bad of [token+'0', 'a'.repeat(31), 'A'.repeat(32), [token]]) {
+  stub(answer({...good,token:bad}))
+  await assert.rejects(before)
+}
+event.tool='read'
+stub(answer({...good,token}))
+await assert.rejects(before)
+event.tool='shell'
 event.input.command='pwd'
 session.id='other'
 await blocked()

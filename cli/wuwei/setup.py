@@ -195,7 +195,10 @@ def _trusted(root):
                     return True
     return False
 
-def _diagnostics(root):
+def _diagnostics(root, checked=None):
+    if ws.caller()[0] == 'opencode':
+        yield 'hooks', 'ok' if checked else 'warn', 'OpenCode doors checked for this call' if checked else 'OpenCode call unchecked'
+        return
     session = os.getenv('CODEX_THREAD_ID')
     seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
     under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
@@ -277,7 +280,7 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
         done.append(advice)
     return done
 
-def doctor(root):
+def doctor(root, checked=None):
     rows = [('python', 'ok' if sys.version_info >= (3, 11) else 'fail', f'{sys.version.split()[0]} at {sys.executable}')]
     repos = (config := ws.config(root) if root else ws.DEFAULTS)['repos']
     try:  # a REST read, as WUWEI reads: in a cloud session the proxy's token fails auth status (#1062)
@@ -304,7 +307,7 @@ def doctor(root):
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
     missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
-    rows.extend(_diagnostics(root))
+    rows.extend(_diagnostics(root, checked))
     for repo in repos:
         delegated = guards._delegated(root, repo)
         try:

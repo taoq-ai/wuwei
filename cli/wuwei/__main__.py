@@ -18,7 +18,7 @@ def _ref(text):
     return repo, int(number)
 def cmd_plan(args):
     root = _root()
-    auto = args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
+    auto = args.checked and args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
     if args.action == 'add':
         if args.source:
             added = plan.add_from(root, args.source, args.lane)
@@ -81,6 +81,7 @@ def cmd_status(args):
         return print(json.dumps(rows, indent=1) if args.json else board.text(rows, root))
     print(board.text(board.personal(root, rows, status=True), root), 'Use wuwei status --all for every lane and session.', sep='\n')
 OWNER_LOGIN = 'set WUWEI_OWNER to the owner login on GitHub'
+WRITER = 'Keep the owner login for the owner. Use a separate GitHub App to post questions and open PRs. Set WUWEI_BOT_LOGIN to its actual login if discovery fails. Decision pending.'
 def _github_answers(root):
     return ws.caller()[0] == 'codex' or guards.GITHUB(root)
 def cmd_ask(args):
@@ -102,6 +103,8 @@ def _ask(root, args):
     ws.require(not args.repo or args.repo in ws.config(root)['repos'], f'--repo {args.repo} is not in repos; nothing posted')
     ws.require(_github_answers(root), 'wuwei ask needs allow = ["owner-on-github"]; nothing posted')
     ws.require(owner, OWNER_LOGIN + '; nothing posted')
+    if ws.caller()[0] == 'opencode':
+        ws.require(_login(), WRITER)
     if not (cls and repo and (bound or args.option) and args.recommend in (args.option or [args.recommend])) or item_id and not item:
         raise ValueError(f'wuwei ask needs an item in the plan or a configured repo, a question starting with one of '
                          f'{", ".join(guards.OWNER_CLASSES)}, and --option labels (one-way:, trust: and owner review: may omit them) with --recommend naming one; nothing posted')
@@ -142,9 +145,11 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
 def _login():
+    login = os.environ.get('WUWEI_BOT_LOGIN', '').strip()
     with contextlib.suppress(gh.GhError):  # an App token can be refused both GET /user and GraphQL viewer
-        return gh.login()
-    return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+        login = gh.login()
+    if ws.caller()[0] != 'opencode' or login and login.casefold() != os.getenv('WUWEI_OWNER', '').strip().casefold():
+        return login
 def _accept(root, d, item, label, url, who, head):
     with plan.lock(root) as rows:  # hold through the nested mark so a newer decision wins
         if (item and item not in rows) or any(r['data'].get('id') == d['id'] for r in ws.rows(root, 'prompt')):
@@ -170,6 +175,8 @@ def _answered(root, questions, login=None):
     if not owner:
         return [OWNER_LOGIN] if ws.caller()[0] == 'codex' else []
     if not login and not (me := _login()):
+        if ws.caller()[0] == 'opencode':
+            return [WRITER]
         return ["gh's own login is unreadable (an App token is refused GET /user): set WUWEI_BOT_LOGIN; no answer read this pass"]
     seen = {(r['data'].get('url'), r['data'].get('reason')) for r in ws.rows(root, 'ask.ignored')}
     tip = lambda repo, n: gh.run(['api', f'repos/{repo}/pulls/{n}'])['head']['sha']  # noqa: E731
@@ -280,7 +287,7 @@ def _handoff(root, lost, wait=False, book=None):
         return ['work needs a holder'] if lost else []
     ws.record(root, 'watch.unheld', {'claims': lost})
     return [f'{len(lost)} unheld (session silent or unknown): {", ".join(lost)}. Start a seat or job or raise a pull request to take an item.']
-def _due(root, deadline, tick, reads):
+def _due(root, deadline, tick, reads, checked):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
     seen, current, reasons = cache.get('seen', {}), {}, []
@@ -319,6 +326,10 @@ def _due(root, deadline, tick, reads):
     ready = {k: reads.pop(k).result() for k in list(reads) if reads[k].done()}
     for key in pending.keys() & ready.keys():
         for write in ready[key]:
+            if checked is not True and not (checked and hook.fresh(checked)):
+                if checked:
+                    print(OFF, file=sys.stderr)
+                return ['owner answer pending']
             write()
     ledger, cursor = ws.ledger(root), cache.get('cursor')
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
@@ -368,7 +379,10 @@ def cmd_watch(args):
     ws.require(not args.extend or not (args.wait or args.due or args.ack), '--extend cannot be combined with --wait, --due or --ack')
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
+    ws.require(not args.extend or ws.caller()[0] != 'opencode', 'Use wuwei ask for an extension on GitHub.')
     if args.shepherd:
+        if not args.checked:
+            return 2
         ws.require(not (args.extend or args.source), '--shepherd cannot extend the day')
         return board.shepherd(root)
     if args.wait or args.due:
@@ -376,7 +390,7 @@ def cmd_watch(args):
         reads = {}
         while time.monotonic() < deadline:
             tick = min(deadline, time.monotonic() + 30) if args.wait else None
-            if reasons := _due(root, deadline, tick, reads):
+            if reasons := _due(root, deadline, tick, reads, args.checked):
                 return print(*reasons, sep='\n')
             if args.due:
                 return
@@ -386,7 +400,7 @@ def cmd_watch(args):
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     if not args.ack:
         mine, lost = board.scope(root, ws.ledger(root))
-        for line in _answered(root, _pending(root, mine, lost)) + _day(root) + _handoff(root, lost):
+        for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:
         name, cache = _watch_cache(root)
@@ -434,7 +448,7 @@ def cmd_sync(args):
         return 1
 
 def cmd_doctor(args):
-    rows = setup.doctor(ws.find())
+    rows = setup.doctor(ws.find(), args.checked)
     for name, status, detail in rows:
         print(f'{status:<5} {name}: {detail}')
     return 2 if any(s == 'fail' for _, s, _ in rows) else 1 if any(s == 'warn' for _, s, _ in rows) else 0
@@ -445,8 +459,15 @@ def cmd_agents(args):
     print('agents match the charters' if not stale else 'stale: ' + ', '.join(stale))
     return 1 if stale else 0
 
+OFF = 'WUWEI doors are OFF. No gate credit, auto-approval, GitHub intake or WUWEI merge. Check /plugins and rerun /wuwei-run.'
 def main(argv=None):
-    if (sys.argv[1:] if argv is None else argv)[:1] == ['--version']:
+    argv = sys.argv[1:] if argv is None else argv
+    token = os.environ.pop('WUWEI_CALL', '')
+    host, session = ws.caller()
+    checked = host != 'opencode' or argv[:1] == ['hook'] or hook.consume(ws.find(), session, token, argv)
+    if not checked:
+        print(OFF, file=sys.stderr)
+    if argv[:1] == ['--version']:
         print(ws.version())
         return 0
     parser = argparse.ArgumentParser(prog='wuwei', description=f'WUWEI {ws.version()}')
@@ -538,7 +559,9 @@ def main(argv=None):
     p = command('agents', cmd_agents, help='check or build the role agents from the charters')
     p.add_argument('action', nargs='?', default='check', choices=('check', 'build'))
     command('hook', lambda args: hook.main(args.event), 'event', help='called by the harness only')
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=argparse.Namespace(checked=checked))
+    if not checked and args.command == 'init':
+        return 2
     try:
         with ws.calling(ws.caller()):
             return args.func(args) or 0  # a command that returns nothing succeeded

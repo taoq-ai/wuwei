@@ -811,3 +811,40 @@ def test_stamp_init(root, stamp, monkeypatch, capsys):
     from wuwei import __main__ as cli
     monkeypatch.setattr(setup, 'init', lambda *a, **k: pytest.fail('import'))
     assert cli.main(['init']) == 2 and capsys.readouterr().err.count('doors are OFF') == 1
+
+
+def test_stamp_parallel(root, stamp):
+    from concurrent.futures import ThreadPoolExecutor
+    from wuwei import hook
+    first, second = stamp('doctor'), stamp('doctor', call='second')
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda token: hook.consume(root, 'root', token, ['doctor']), [first, second] * 2))
+    assert sorted(s['id'] for s in results if s) == ['call', 'second']
+
+
+def test_stamp_pruning_and_unsafe_cache(root, stamp, monkeypatch):
+    from test_hook import oc
+    from wuwei import hook
+    stamp('doctor')
+    folder = root / ws.DIR / 'cache'
+    path, = folder.glob('hook-seen-*.json')
+    os.utime(path, (1, 1))
+    stamp('plan')
+    assert not path.exists()
+    folder.rename(root / 'outside')
+    folder.symlink_to(root / 'outside', target_is_directory=True)
+    assert hook.handle(root, 'OpenCode', oc(root, data={'command': 'wuwei doctor'}))['text']
+
+
+def test_stamp_not_in_children(root, stamp, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    token = stamp('doctor')
+    def child(*a, **k):
+        assert 'WUWEI_CALL' not in os.environ
+        return 'main'
+    monkeypatch.setattr(cli.gh, 'default_branch', child)
+    cli.main(['doctor'])
+    assert token not in str(capsys.readouterr())
+    for file in (root / ws.DIR).rglob('*'):
+        if file.is_file():
+            assert token not in file.read_text(encoding='utf-8')
