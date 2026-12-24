@@ -246,8 +246,13 @@ after the merge as an escape.
 
 Operations items: an item done by a run, not a change (a backfill, a re-drive, an operator step),
 records its run evidence (`wuwei plan run <id> --reason`); the board shows that evidence, not a
-missing PR, and `wuwei plan done` closes it with the final evidence. A Codex background job is
-registered with `wuwei plan run <id> --job <job file>`: the board reads that one file, never another
+missing PR, and `wuwei plan done` closes it with the final evidence. On Linux and macOS a Codex planner registers
+a fresh job with `wuwei background job.json --item <id>` before requesting approval for
+`wuwei background job.json < brief.md` outside its sandbox. A refused launch leaves the
+initial failure visible. A detached worker holds the running file locked until it records
+the result. Loss of that lock without a result means failure. The board masks and limits
+the error to 200 characters. A Claude planner registers a companion job with
+`wuwei plan run <id> --job <job file>`. The board reads that one file, never another
 plugin's folders, and shows the job running, queued, completed (with the `HANDOFF.md` path it
 names), failed, cancelled or asked a question (its last answer ends in a question). A file it
 cannot read shows `job state unreadable`, never done.
@@ -266,7 +271,7 @@ after each green step, so a restart loses at most one step.
 ## 7. The doors
 
 Check the plan on an Agent builder launch with an `Item:` line and before recording
-`wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
+`wuwei background <file> --item <id>` or `wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
 acceptance line, refuse with the item and repair command on one line. Record no job.
 Bash text never triggers this check. Refuse an Agent gate brief missing any plan acceptance
 line quoted verbatim with `> `. An unreadable plan or a hook error while checking a launch

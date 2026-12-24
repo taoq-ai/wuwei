@@ -44,12 +44,11 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    states the one path. Before launching a builder, write the promise and measurable acceptance
    lines into the plan yourself. In every gate
    brief quote each acceptance line verbatim on its own line prefixed with `> `.
-   When a builder runs as a Codex background job (one that outlives this session), record it on
-   its item at once: `wuwei plan run <id> --reason "Codex builder in <worktree>" --job <job
-   file>`, the companion's `jobs/<job id>.json` beside the `Log:` path it prints. The board
-   reads that file and shows the job running, completed with its `HANDOFF.md` path, failed, or
-   asked a question, until the PR opens, so a new session starts no duplicate builder. Answer a
-   question or read the handoff when the board shows it; `job state unreadable` is never done.
+   On Codex (Linux/macOS), follow the Codex guide: `wuwei background job.json --item <id>`,
+   then escalate only `wuwei background job.json < brief.md`. On Claude Code register a
+   companion builder with `wuwei plan run <id> --job <job file>` (the `jobs/<job id>.json`
+   beside its `Log:`). Check the board before launching again. Read the `HANDOFF.md`, answer
+   questions or check failures. `job state unreadable` is never done.
    In a reviewed wuwei source checkout, use examples/box/import_bundle.py only on released bundles
    (see examples/box/README.md). Recheck the assignment. Use --publish with the checked commit and
    bound old tip only on a qualified local bare origin. Confirm the remote head before the draft.

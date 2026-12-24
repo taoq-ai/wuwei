@@ -5,7 +5,7 @@ from concurrent import futures
 from functools import partial
 from pathlib import Path
 
-from wuwei import agents, board, evidence, gh, guards, hook, plan, report, setup, view, ws
+from wuwei import agents, background, board, evidence, gh, guards, hook, plan, report, setup, view, ws
 
 def _root():
     if (root := ws.find()) is None:
@@ -497,6 +497,7 @@ def main(argv=None):
     p.add_argument('--codex', action='store_true', help='also write the role agents and door rules into .codex/')
     p.add_argument('--rulesets', action='store_true', help='create missing GitHub default-branch rulesets')
     command('sync', cmd_sync, help='pull, then push .wuwei/ on the wuwei/state branch')
+    command('background', background.launch, 'path', '--item', help='register a Codex builder job with --item, then launch it from stdin')
     command('doctor', cmd_doctor, help='install, workspace and the strength of each door')
     def config(args):
         root = _root()

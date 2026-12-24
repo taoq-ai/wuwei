@@ -27,6 +27,7 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    when safe as usual. Check finished jobs and
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
+   For background builders use `wuwei background` on Codex (Linux/macOS) or the Claude Code companion, as in the planner charter.
 4. Past day end start no new work. Let workers finish and run `/wuwei-close` if due.
    If nothing started, run `wuwei idle`. On exit 0 stop the loop (CronDelete or no
    next ScheduleWakeup), then run `wuwei close` and `wuwei sync`, or `/wuwei-close`
