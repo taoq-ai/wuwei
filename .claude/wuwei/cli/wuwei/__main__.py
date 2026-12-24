@@ -148,10 +148,9 @@ def _label(body, labels, qid):  # the offered label a reply names with its quest
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
     return next((o for o in labels if re.fullmatch(r'\s*' + r'\s+'.join(map(re.escape, f'{o} {qid}'.split())) + r'\s*', body, re.I | re.A)), None)
 def _login():
-    try:
+    with contextlib.suppress(gh.GhError):  # an App token can be refused both GET /user and GraphQL viewer
         return gh.login()
-    except gh.GhError:  # an App token can be refused both GET /user and GraphQL viewer
-        return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
+    return os.environ.get('WUWEI_BOT_LOGIN', '').strip()
 def _accept(root, d, item, label, url, who, head):
     with plan.lock(root) as rows:  # hold through the nested mark so a newer decision wins
         if (item and item not in rows) or any(r['data'].get('id') == d['id'] for r in ws.rows(root, 'prompt')):

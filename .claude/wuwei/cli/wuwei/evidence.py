@@ -1,6 +1,6 @@
 """What a pull request still lacks. One pure reading of the artifacts: it never asks how the work was done."""
 
-import ast, datetime, fnmatch, hashlib, json, os, posixpath, re
+import ast, contextlib, datetime, fnmatch, hashlib, json, os, posixpath, re
 from pathlib import Path
 
 from wuwei import gh, plan, ws
@@ -119,12 +119,10 @@ def release(repo, pr):
     files, allowed = pr.get('files') or (), {'.release-please-manifest.json'}
     if (pr.get('author') or {}).get('login') not in RELEASE_BOTS or not (pr.get('headRefName') or '').startswith('release-please--'):
         return False
-    try:
+    with contextlib.suppress(Exception):  # anything unreadable, malformed or nested too deep counts only the manifest
         packages = json.loads(gh.file(repo, 'release-please-config.json', pr['baseRefName']))['packages'].items()
         allowed |= {posixpath.normpath(posixpath.join(where, e if isinstance(e, str) else e['path'])).lstrip('/')
                     for where, package in packages for e in [] + package.get('extra-files', [])}  # [] + refuses a string
-    except Exception:  # anything unreadable, malformed or nested too deep counts only the manifest
-        pass
     def bumped(f):  # every +/- line, split on \n only as git does, is a whole "key": "<semver>" line; key "version" bar the manifest
         return isinstance(f.get('patch'), str) and f['patch'] != '' and all((m := VERSION_LINE.fullmatch(x)) and (
             m[1] == 'version' or f['path'] == '.release-please-manifest.json') for x in f['patch'].split('\n') if x[:1] in ('+', '-'))
@@ -149,10 +147,8 @@ def template_sections(root, repo):
     """The headings of the repository's PR template, which every PR body keeps."""
     def read():
         for path in TEMPLATES:
-            try:
+            with contextlib.suppress(gh.GhError):
                 return re.findall(r'^#+\s+(.+?)\s*$', gh.file(repo, path), re.M)
-            except gh.GhError:
-                continue
         return []
     return _cached(root, 'template-' + repo.replace('/', '__'), read)
 
@@ -245,10 +241,9 @@ def budget(root, repo, fresh=False):
     return {**found, 'raised': found['cfr'] is not None and found['merged'] >= 5 and found['cfr'] > BUDGET}
 
 def owner_login(root):  # WUWEI_OWNER on a host whose gh is a machine identity (gh-ask-in), else gh's own login
-    try:
+    with contextlib.suppress(gh.GhError):  # unknown login (#1332): a name no GitHub login can match, so no review or reply counts as the owner's
         return os.environ.get('WUWEI_OWNER', '').strip() or _cached(root, 'login', gh.login)
-    except gh.GhError:  # unknown login (#1332): a name no GitHub login can match, so no review or reply counts as the owner's
-        return '(unknown)'
+    return '(unknown)'
 
 def verdicts(root, item_id, repo, ref='', strict=False):
     """Attested, well-formed verdicts for an item (or its PR) in this repository, oldest first (#1268: another repository's
@@ -300,12 +295,10 @@ def changed(f):  # a patch's changed lines and hunk headers, and context lines o
 def rose(repo, pr, files):
     """A function's decision nodes (summed by name, ast) rise to MCCABE or more from base to head; an unread head is a rise."""
     def count(path, ref, found):  # '(' never parses: a ref that is no sha is never read (no default branch stands in)
-        try:
+        with contextlib.suppress(gh.GhError, SyntaxError, ValueError, RecursionError):
             for f in [n for n in ast.walk(ast.parse(gh.file(repo, path, ref) if SHA.fullmatch(ref or '') else '(')) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
                 found[f.name] = found.get(f.name, 0) + sum(isinstance(n, DECIDE) for n in ast.walk(f))
             return found
-        except (gh.GhError, SyntaxError, ValueError, RecursionError):
-            return None
     return any(now is None or any(n >= MCCABE and n > (was or {}).get(k, 0) for k, n in now.items()) for path in [f['path'] for f in files
                if f['path'].endswith('.py') and f.get('additions') and not TEST.search(f['path'])]
                for was, now in [(count(path, pr.get('baseRefOid'), {}), count(path, pr.get('headRefOid'), {}))])

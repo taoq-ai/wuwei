@@ -6,7 +6,7 @@ from stat import S_ISREG
 from wuwei import agents, board, evidence, guards, plan, sync, verdict, view, ws
 def transcript(payload):  # Last report, tokens, hand-back status and all reports.
     found, total, ended, said = '', None, False, []
-    try:
+    with contextlib.suppress(OSError, TypeError, ValueError, AttributeError):
         for row in transcript_rows(payload.get('agent_transcript_path'), '', ws.PROJECTS) or ():
             if usage := row.get('message', {}).get('usage') or {}:
                 total = (total or 0) + usage.get('input_tokens', 0) + usage.get('output_tokens', 0)
@@ -20,8 +20,6 @@ def transcript(payload):  # Last report, tokens, hand-back status and all report
                 elif part.get('type') == 'tool_use' and isinstance(part.get('input', {}).get('message'), str):
                     found, ended = part['input']['message'], part.get('name') == 'SubagentHandback' and (part.get('id') or True)
                 said.append(found)
-    except (OSError, TypeError, ValueError, AttributeError):
-        pass
     return found, total, bool(ended), said
 def context(event, text):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
@@ -143,12 +141,10 @@ def stop(root, payload):
     return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more +
             '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.'}
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
-    try:  # split on newlines only: a JSON string may hold U+2028 and kin raw, and str.splitlines() splits there
+    with contextlib.suppress(OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError for a non-string key. Split bytes since str.splitlines() splits raw U+2028 in JSON.
         real = Path(path).resolve(strict=True)
         return [json.loads(line) for line in real.read_bytes().splitlines() if key.encode() in line] if any(
             real.is_relative_to(root.resolve()) for root in roots or (ws.PROJECTS, ws.SESSIONS)) and real.is_file() else None
-    except (OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError: a key that is no string
-        return None
 def parts(rows, kind):
     return [p for r in rows for p in (r.get('message') or {}).get('content') or () if isinstance(p, dict) and p.get('type') == kind]
 def native_rows(rows, root_id=None):
@@ -171,7 +167,7 @@ def _settings(rows, final, *fallbacks):
     turn = next((r['payload'] for r in reversed(rows) if r['type'] == 'turn_context' and r['ordinal'] < final['ordinal']), {})
     return {f'recorded_{k}': next((v for data in (turn, *fallbacks) if isinstance(v := data.get(k), str) and v.strip()), 'unmeasured') for k in ('model', 'effort')}
 def _native_report(payload, supplied):
-    try:
+    with contextlib.suppress(OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         if any(not Path(payload[k]).resolve().is_relative_to(ws.SESSIONS.resolve()) for k in ('transcript_path', 'agent_transcript_path')):
             return None
         before, launches = native_rows(transcript_rows(payload.get('transcript_path'), ''))
@@ -196,8 +192,6 @@ def _native_report(payload, supplied):
         done = [r for r in own if r['payload'].get('type') == 'task_complete' and r['ordinal'] > final['ordinal']]
         if found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done):
             return found, meta['agent_path'], _settings(own, final)
-    except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-        pass
 def seat_identity(value, canary=''):
     return 'sha256-' + hashlib.sha256(value.encode()).hexdigest() if guards.SECRETS.search(value) or canary and canary in value else value
 def _report(root, payload, text):  # read the launched seat's last report (#962), retrying while the harness writes it
@@ -306,11 +300,10 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
         return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
     path, verdicts, canary = Path(root) / match[1], Path(root) / ws.DIR / 'verdicts', ws.canary(root)
     def free(p):  # the next <stem>-N.md beside p that no file or link holds, the folder listed once
-        try:
+        with contextlib.suppress(OSError, StopIteration):
             return next(n for held in [{q.name for q in p.parent.iterdir()}] for i in range(2, 999)
                         if (n := re.sub(r'(?<=[0-9a-f]{7})-[0-9]+$', '', p.stem) + f'-{i}.md') not in held) + ' beside it (the next free number)'
-        except (OSError, StopIteration):
-            return f'a new name of your own beside it (none of -2 to -998 is free, or {p.parent} cannot be listed)'
+        return f'a new name of your own beside it (none of -2 to -998 is free, or {p.parent} cannot be listed)'
     try:
         verdicts, path = verdicts.resolve(), path.resolve()  # a loop raises RuntimeError on 3.11 and 3.12
         if not path.is_relative_to(verdicts) and '/.wuwei/verdicts/' in path.as_posix():  # written in a worktree: copied in
@@ -460,7 +453,7 @@ def _external_gate(root, payload, launch, job):
     source = 'companion' if launch.re is READ else 'claude'
     canary, session, role, writes = ws.canary(root), payload.get('session_id'), None, []
     why = 'check the standalone claude -p launch, wuwei: agent, workspace root, session, brief and final answer, then run the test -s transcript check'
-    try:
+    with contextlib.suppress(OSError, RuntimeError, KeyError, StopIteration, IndexError, TypeError, ValueError, AttributeError):
         if source == 'claude':
             if not Path(payload['transcript_path']).resolve().is_relative_to(ws.SESSIONS.resolve()):
                 return None
@@ -522,8 +515,6 @@ def _external_gate(root, payload, launch, job):
         settings = {k: guards.mask(v, canary) for k, v in settings.items()}
         if not (why := _verdict_problem(root, {**seat, **settings}, role, last, item, source=source)):
             return _keep_report(root, seat, role, report)
-    except (OSError, RuntimeError, KeyError, StopIteration, IndexError, TypeError, ValueError, AttributeError):
-        pass
     reason = ' '.join(guards.mask(why, canary).split())[:300]
     ws.record(root, 'seat.unconfirmed', dict(source=source, agent=job, session=session, role=role, reason=reason))
     return context('PostToolUse', f'WUWEI: {job} unconfirmed. {reason}')
@@ -644,10 +635,9 @@ def _verified(kept):
     return same, '; '.join(dict.fromkeys(why)) if kept['questions'] else 'no payload question'
 def _shown(kept):  # (the answers the transcript shows for this AskUserQuestion id, why the rest are not), or None before its tool_result
     if ws.caller()[0] == 'codex':
-        try:
+        with contextlib.suppress(KeyError, TypeError, AttributeError):  # an expired or planted entry: claimed and named, so later answers go on
             return _verified(kept)
-        except (KeyError, TypeError, AttributeError):  # an expired or planted entry: claimed and named, so later answers go on
-            return {}, 'unreadable pending answer'
+        return {}, 'unreadable pending answer'
     if (rows := transcript_rows(kept.get('path'), tid := str(kept.get('id') or '\0'))) is None:
         return {}, f'{kept.get("path")} is not a transcript under {ws.PROJECTS}'
     if not any(p.get('id') == tid and p.get('name') == 'AskUserQuestion' for p in parts(rows, 'tool_use')):
@@ -667,10 +657,9 @@ def _unconfirmed(root, kept, why, same=()):
 def _confirm(root, final):  # Claim each pending answer once. Only Stop waits for the transcript.
     notes, end, folder = [], time.monotonic() + WAIT * final, Path(root) / ws.DIR / 'cache'
     def arrival(path):
-        try:
+        with contextlib.suppress(OSError):  # another hook may have claimed it
             return path.stat(follow_symlinks=False).st_mtime_ns, path.name
-        except OSError:  # another hook may have claimed it
-            return 0, path.name
+        return 0, path.name
     for path in sorted(_files(root, folder, 'answer-{}--*.json'), key=arrival):
         if ws._cached(root, path.stem) != path:  # a linked cache folder or entry: never read or deleted through
             continue
@@ -834,14 +823,13 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
                 'codex_unread': unread, 'codex_repeated': repeated, 'codex_options': {q['question']: q['options'] for q in questions if isinstance(q.get('options'), list)}}
     return payload
 def _native_told(path, agent, text, at, canary=''):
-    try:
+    with contextlib.suppress(OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
         meta, rows = native_rows(transcript_rows(path, ''))
         return any(r['type'] == 'response_item' and r['payload'].get('type') == 'agent_message' and isinstance(author := r['payload'].get('author'), str)
                    and ((identity := seat_identity(author, canary)) == agent or hashlib.sha256(identity.encode()).hexdigest() == agent)
                    and r['payload'].get('recipient') == meta.get('agent_path', '/root') and datetime.datetime.fromisoformat(r['timestamp']) >= datetime.datetime.fromisoformat(at)
                    and guards.mask(native_text(r), canary) == guards.mask(f'Message Type: FINAL_ANSWER\nTask name: {meta.get("agent_path", "/root")}\nSender: {author}\nPayload:\n' + text, canary) for r in rows)
-    except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-        return False
+    return False
 def deliver(root, event, payload, out, said):  # Deliver kept reports and answer notes once (#1160).
     spec, data = (out or {}).get('hookSpecificOutput', {}), payload.get('tool_input') or {}
     if said and 'permissionDecisionReason' in spec:  # a refused call still carries the notes of the answers recorded on it
@@ -958,10 +946,8 @@ def _handle(root, event, payload):
 def _failed(root, event, exc):  # fail open: work goes on, the audit records why
     message = f'{type(exc).__name__}: {exc}'[:300]
     print(f'wuwei hook {event}: {message}', file=sys.stderr)
-    try:
+    with contextlib.suppress(Exception):
         ws.record(root, 'hook.error', {'event': event, 'error': message})
-    except Exception:
-        pass
     return message
 def door(payload):  # Calls that must stay shut if the hook fails before a decision.
     tool, data = str(payload.get('tool_name') or ''), payload.get('tool_input')

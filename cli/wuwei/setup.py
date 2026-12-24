@@ -129,7 +129,7 @@ def _stamped(body, js):
     return body + marker % hashlib.sha256(body).hexdigest().encode()
 
 def _install(left, right):
-    try:
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         try:
             MANAGED.lstat()
         except FileNotFoundError:
@@ -141,8 +141,6 @@ def _install(left, right):
                 body = left + json.dumps(exe).encode() + right
                 if isinstance(exe, str) and exe.startswith('/') and index in (body, _stamped(body, True)):
                     return 'OpenCode: root-owned plugin folder configured. Verify all four parts.'
-    except (OSError, ValueError, RecursionError):
-        pass
     return f'OpenCode: cannot tell which install. Check {MANAGED} and its plugin folder.'
 
 def _existing(root, path):

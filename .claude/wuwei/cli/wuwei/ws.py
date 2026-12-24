@@ -57,10 +57,9 @@ def today():
 def local_day():  # the day-end calendar day: the end is local time, so is its day
     return now().astimezone().date().isoformat()
 def day_of(ts):  # the local day of an ISO time: the day key of a report, a checkpoint and the day end ('' when it is no time)
-    try:
+    with contextlib.suppress(ValueError, OverflowError):  # a time at the calendar edge has no local day
         return datetime.datetime.fromisoformat(str(ts).replace('Z', '+00:00')).astimezone().date().isoformat()
-    except (ValueError, OverflowError):  # a time at the calendar edge has no local day
-        return ''
+    return ''
 
 def day_end(root, default=''):
     """Today's local day end (day-end): WUWEI_DAY_END=HH:MM, else default, moved once by today's day.extended row; None when neither reads."""
@@ -464,10 +463,8 @@ def reading(path):  # names the file whose content the block cannot use
     except (ValueError, AttributeError, TypeError, RecursionError) as exc:
         raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth
-    try:
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         return json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError):
-        return None
 
 def cache_prune(root, max_age, *patterns):
     for path in (p for pattern in patterns for p in (Path(root) / DIR / 'cache').glob(f'{pattern}.json')):

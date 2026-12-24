@@ -78,12 +78,11 @@ def cost(item, rows, days=None):
         if row.get('framework', 'wsjf') == 'wsjf' and found.get('time') in FIB:
             found['time'] = FIB[min(FIB.index(found['time']) + step, len(FIB) - 1)]
         return found
-    try:
+    with contextlib.suppress(ValueError, KeyError, TypeError):
         waiting = sum(delay(r.get('framework', 'wsjf'), aged(r)) for r in rows
                       if r.get('status') == 'open' and item['id'].lower() in {str(a).lower() for a in r.get('after') or ()})
         return score(item.get('framework', 'wsjf'), aged(item), waiting)
-    except (ValueError, KeyError, TypeError):
-        return item.get('score', 0)
+    return item.get('score', 0)
 
 def save(root, rows):
     old = {o.get('id'): o for o in items(root, strict=True)}
