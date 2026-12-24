@@ -170,7 +170,7 @@ the join CLI and shared verdict publication. H7c alone consumes the proof.
 |---|---|---:|---:|---:|
 | H1 | Init, flag, command, skills and printed advice | 24 | 0 | 24 |
 | H2 | Caller identity, ledger tags and session keys | 15 | 0 | 15 |
-| H3a | Call stamps, expiry and doctor (17), command and brief digests, early callbacks (8) | 25 | 0 | 25 |
+| H3a | Call stamps, expiry, doctor and argv digest. Seat work owns brief digests and early callbacks | 25 | 0 | 25 |
 | H3b | Guard immediate and deferred CLI effects | 10 | 0 | 10 |
 | H4 | Forwarder and strict event dispatch | 15 | 36 | 51 |
 | H5 | Payload mapping, config protection and decisions | 34 | 0 | 34 |

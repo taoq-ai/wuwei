@@ -30,6 +30,11 @@ outbound secrets, ledger and verdict integrity, and gates before ready or review
 An empty repository can take a single non-force root commit to its default branch. The first
 push checks emptiness live. Run setup after that push.
 
+OpenCode checks a one-use call stamp at CLI entry. Plugin loss leaves direct shell calls
+unchecked. A user who controls the session can forge local stamps or remove host markers
+([ADR 0003](docs/adr/0003-opencode-guards-against-mistakes.md)). Only verified GitHub
+answers count in OpenCode. Keep the writer separate from the owner.
+
 The Bash guards read a one-line command with `shlex`. They read the body of a loop, an if or a
 brace group, a `bash -c` body after combined flags (`-lc`, `-e -c`), the words `eval` runs
 (joined, as sh joins them, also behind `command`, `builtin`, `time` and the other wrappers), and the

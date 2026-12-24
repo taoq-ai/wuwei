@@ -424,6 +424,12 @@ flow.
 
 ## 8. Hooks
 
+OpenCode stamps one permitted, direct foreground WUWEI command at the workspace root.
+The CLI consumes the stamp once for that session, call and argv within five seconds.
+Without it, the CLI warns on stderr and withholds init, auto-approval, GitHub answer
+intake and shepherd merges. Reads and ordinary planning continue. Only queued answer
+writes recheck expiry. Use `wuwei ask` for every owner decision.
+
 | Hook | Role |
 |---|---|
 | SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, answers received here or in sessions silent for 24 hours, from the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; every session gets andons. Other sessions get no open count. |
