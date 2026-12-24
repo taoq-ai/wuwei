@@ -256,29 +256,33 @@ def _codex_speech(session):
     with contextlib.suppress(OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, IndexError):
         ws.require(re.fullmatch(r'[\w-]+', session, re.ASCII))
         path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{session}.jsonl')
-        ws.require(path.stat().st_size <= 16 * 1024 * 1024)
+        ws.require(path.is_file() and path.resolve().is_relative_to(ws.SESSIONS.resolve()))
+        if (info := path.stat()).st_mtime < (ws.now() - IDLE).timestamp():
+            return []
+        if info.st_size > 16 * 1024 * 1024:
+            return 'Codex planner rollout over 16 MiB'
         _, rows = hook.native_rows(hook.transcript_rows(path, '', ws.SESSIONS), session)
         ws.require(rows)
         said, launched = [], False
-        for row in rows:
-            if row['type'] != 'event_msg':
-                continue
+        for row in (r for r in rows if r['type'] == 'event_msg'):
             event = row['payload']
             if event['type'] in ('task_started', 'turn_started'):
                 launched = (event.get('turn_attribution') or {}).get('turn_trigger') == 'exec'
+            elif event['type'] in ('turn_aborted', 'task_complete', 'turn_complete'):
+                launched = False
             elif event['type'] == 'user_message' or event['type'] == 'item_completed' and event['item']['type'] == 'UserMessage':
                 ws.require(stamp := board.when(row['timestamp']))
                 if event['type'] == 'user_message':
-                    message = event['message']
-                    ws.require(isinstance(message, str))
+                    ws.require(isinstance(message := event['message'], str))
+                    launched = launched and not any(event[k] for k in event.keys() - {'type', 'message', 'client_id'})
                 else:
-                    parts = event['item']['content']
-                    ws.require(isinstance(parts, list))
+                    ws.require(isinstance(parts := event['item']['content'], list))
                     message = parts[0]['text'] if len(parts) == 1 and parts[0]['type'] == 'text' else None
                 if not launched or message != hook.WATCH_PASS:
                     said.append(stamp)
                 launched = False
         return said
+    return 'Codex planner rollout missing, unreadable or invalid'
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
@@ -292,11 +296,11 @@ def cmd_idle(args):
     said = [t for rows in found for r in rows if isinstance(r, dict) and r.get('type') == 'user' and isinstance(o := r.get('origin'), dict)
             and o.get('kind') == 'human' and (t := board.when(r.get('timestamp')))]  # a loop wake-up, task notification or hand-back is no owner message
     speech = [_codex_speech(s) for host, s in board.planners(r for r in book if r.get('host') == 'codex')]
-    said.extend(t for times in speech for t in times or ())
+    said.extend(t for times in speech if isinstance(times, list) for t in times)
     if said and now - max(said) < IDLE:
         why.append(f'the owner wrote at {max(said):%H:%M} UTC, under 20 minutes ago')
-    measured = (found or speech and not sessions) and None not in speech and ws.caller()[0] in ('cli', *ws.NATIVE)
-    unmeasured = [] if measured else ['no planner session transcript readable: owner activity unmeasured']
+    measured = (found or speech and not sessions) and ws.caller()[0] in ('cli', *ws.NATIVE)
+    unmeasured = sorted({error for error in speech if isinstance(error, str)}) if measured else ['no planner session transcript readable: owner activity unmeasured']
     if why or unmeasured:
         label = 'not idle' if why else 'unknown'
         print(label + ':\n' + '\n'.join('- ' + w for w in why + unmeasured))
@@ -308,18 +312,32 @@ def _watch_cache(root):
     data = ws.cache_get(root, name, float('inf'))
     return name, data if isinstance(data, dict) and all(isinstance(data.get(k), dict) for k in ('seen', 'current')) else {}
 def _jobs(root, mine, caller, planned):
-    paths = {root / i['job']: mine is None or i['id'] in mine for i in planned if isinstance(i.get('job'), str) and i['job']}
-    state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
+    state = (ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state').resolve()
+    paths = dict.fromkeys(state.glob('*/jobs/*.json'))
+    for i in planned:
+        if isinstance(i.get('job'), str) and i['job']:
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                raw = root / i['job']
+                paths[raw.resolve()] = Path(os.path.abspath(raw)), mine is None or i['id'] in mine
     finished = {}
-    for p in paths.keys() | state.glob('*/jobs/*.json'):
-        with contextlib.suppress(OSError, RuntimeError, ValueError):
-            if not (p.is_relative_to(root) or p.is_relative_to(state)) or p.resolve() != p or not p.is_file():
+    for p, registration in paths.items():
+        with contextlib.suppress(OSError, RuntimeError, ValueError, StopIteration, TypeError):
+            raw, owned = registration or (p, None)
+            base = state if p.is_relative_to(state) else root
+            relative = p.relative_to(base)
+            if not raw.is_relative_to(base):  # allow an alias for the root, never a link below it
+                raw = base / raw.relative_to(next(parent for parent in raw.parents if parent.resolve() == base))
+            if raw != p or p.resolve() != p or not p.is_file():
                 continue
             job = ws.read_json(p)
             if not isinstance(job, dict) or (status := job.get('status')) not in ('completed', 'failed', 'canceled', 'cancelled'):
                 continue
-            if paths.get(p, job.get('workspaceRoot') == str(root) and (mine is None or caller == ('claude', job.get('sessionId')))):
-                finished[f'job {p.stem} {status}'] = p.parent.parent.name
+            if base == state:
+                folder = Path(job.get('workspaceRoot'))
+                if folder.is_absolute() and folder.resolve().is_relative_to(root) and (owned if registration else mine is None or caller == ('claude', job.get('sessionId'))):
+                    finished[f'job {p.stem} {status}'] = p.parent.parent.name
+            elif owned and job.get('wuwei') is True:
+                finished[f'job {relative.with_suffix("").as_posix()} {status}'] = p.parent.parent.name
     return finished
 def _handoff(root, lost, wait=False, book=None):
     # Read after collecting answers: reopening an item starts a new handoff, without transferring it.

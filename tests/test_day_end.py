@@ -499,3 +499,37 @@ def test_codex_damaged_user_event(day, capsys):
         ws.record(day, 'plan.session', {})
         rollout(day, 'one', None, ago=30)
         assert idle(capsys)[0] == 2
+
+
+@pytest.mark.parametrize('extra', ['images', 'local_images', 'audio', 'file_ids', 'task_complete', 'turn_complete', 'turn_aborted'])
+def test_codex_timer_needs_bare_text_in_live_turn(day, capsys, extra):
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'one')
+        rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+        if extra.endswith(('complete', 'aborted')):
+            rows.insert(3, {'type': 'event_msg', 'payload': {'type': extra}})
+        else:
+            rows[3]['payload'][extra] = ['attachment']
+        path.write_text(''.join(json.dumps(dict(row, ordinal=i)) + '\n' for i, row in enumerate(rows)), encoding='utf-8')
+        assert idle(capsys)[0] == 1
+
+
+def test_codex_old_rollout_and_resume(day, capsys):
+    import os
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'one', 'old', ago=60)
+        with path.open('a', encoding='utf-8') as file:
+            file.write(' ' * (17 * 1024 * 1024))
+        os.utime(path, (1, 1))
+        assert idle(capsys)[0] == 0
+        with path.open('a', encoding='utf-8') as file:
+            file.write('\n')
+        code, out = idle(capsys)
+        assert code == 2 and '16 MiB' in out and 'missing' not in out
+        rollout(day, 'one', 'resumed')
+        assert idle(capsys)[0] == 1
+        path.unlink()
+        code, out = idle(capsys)
+        assert code == 2 and 'missing' in out and '16 MiB' not in out

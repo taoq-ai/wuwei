@@ -93,9 +93,18 @@ and cache. A local check can run offline. Enable network access as above for
 GitHub and sync, and allow writes to the relevant Git directories for Git
 updates. Use the same account, lane and trusted hooks as the planner.
 
-Keep the prompt exact. Idle ignores it only on an `exec` turn. A changed
-prompt or missing attribution counts as owner activity for 20 minutes.
-Stop the timer when the day closes.
+Keep the prompt exact. Idle ignores only that text alone during a live
+`exec` turn. Attachments, a changed prompt or missing attribution count
+as owner activity for 20 minutes. The owner stops the outside timer on
+idle exit 0.
+
+If idle reports an unknown Codex rollout, check the planner account's
+default session storage. Restore missing or damaged files from backup
+and check read access. For a file over 16 MiB, leave the session quiet
+for 20 minutes and retry. Idle skips files whose last write predates
+the quiet window. Resuming the session updates that time. If a file
+stays unavailable, use the host's own quiet time and check for running
+work before closing manually.
 
 ## Background builders
 

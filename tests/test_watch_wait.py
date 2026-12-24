@@ -102,7 +102,11 @@ def test_local_events_once(root, watch, monkeypatch):
 def test_short_pass_and_dynamic_schedule():
     skill = (ws.PLUGIN / 'skills/wuwei-watch/SKILL.md').read_text(encoding='utf-8')
     rules = (ws.PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text(encoding='utf-8')
-    assert 'codex exec resume' in skill and 'outside timer' in skill
+    codex, claude = skill.split('### Claude Code')
+    assert 'codex exec resume' in codex and 'outside timer' in codex
+    assert not any(word in codex for word in ('/loop', 'CronCreate', 'CronDelete', 'ScheduleWakeup'))
+    assert 'Claude Code' in claude.split('On exit 0')[1].split('CronDelete')[0]
+    assert 'owner stops the outside timer' in skill
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
     assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status') and 'status --all' not in skill
@@ -715,7 +719,7 @@ def test_job_registration_overrides_session_id(root, projects, watch, host):
     state.mkdir(parents=True)
     for job in ['AWAY-99', 'gate', 'OTHER']:
         (state / f'{job}.json').write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed', 'sessionId': 'a'}), encoding='utf-8')
-    write_plan(root, [dict(id=i, lane=lane, job=str(state / f'{i}.json')) for i, lane in [('AWAY-99', 'blue'), ('OTHER', 'default')]])
+    write_plan(root, [dict(id=i, lane=lane, job=str(state / '../jobs' / f'{i}.json')) for i, lane in [('AWAY-99', 'blue'), ('OTHER', 'default')]])
     with ws.calling(('claude', 'peer')):
         ws.record(root, 'plan.session', {})
         ws.record(root, 'item.added', dict(id='OTHER'))
@@ -900,3 +904,51 @@ def test_registered_link_is_ignored(root, watch):
         pytest.skip('no links')
     write_plan(root, [{'id': 'L', 'job': 'link.json'}])
     assert watch('--due') == []
+
+
+def test_registered_workspace_roots(root, projects, watch):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    records = {'nested': root / 'worktrees/codex-123', 'sibling': root.with_name(root.name + '-other'),
+               'outside': root.parent, 'local': root, 'missing': None}
+    for name, folder in records.items():
+        (jobs / f'{name}.json').write_text(json.dumps({'workspaceRoot': str(folder) if folder else None,
+                                                       'status': 'completed', 'wuwei': True}), encoding='utf-8')
+    write_plan(root, [{'id': name, 'job': str(jobs / f'{name}.json')} for name in records])
+    expected = {'job nested completed', 'job local completed'}
+    assert set(watch('--due')) == expected
+    with ws.calling(('codex', 'planner')):
+        ws.record(root, 'plan.session', {})
+        for name in records:
+            ws.record(root, 'item.added', {'id': name})
+        assert set(watch('--due')) == expected
+
+
+def test_background_job_identity(root, watch):
+    for folder in ('first', 'other'):
+        path = root / folder / 'job.json'
+        path.parent.mkdir()
+        path.write_text('{"wuwei":true,"status":"completed"}', encoding='utf-8')
+        write_plan(root, [{'id': folder, 'job': str(path)}])
+        assert watch('--due') == [f'job {folder}/job completed']
+        watch('--ack', 'read')
+        assert watch('--due') == []
+
+
+def test_workspace_alias(root, projects, watch):
+    alias = root.with_name('alias')
+    folder = root / 'jobs'
+    folder.mkdir()
+    try:
+        alias.symlink_to(root, target_is_directory=True)
+        (root / 'link').symlink_to(folder, target_is_directory=True)
+    except OSError:
+        pytest.skip('no directory links')
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    (jobs / 'gate.json').write_text(json.dumps({'workspaceRoot': str(alias), 'status': 'completed'}), encoding='utf-8')
+    for name in ('ok', 'linked', 'plain'):
+        (folder / f'{name}.json').write_text(json.dumps({'status': 'completed', 'wuwei': name != 'plain'}), encoding='utf-8')
+    write_plan(root, [{'id': name, 'job': str(alias / sub / f'{name}.json')} for name, sub in
+                      [('ok', 'jobs'), ('linked', 'link'), ('plain', 'jobs')]])
+    assert set(watch('--due')) == {'job gate completed', 'job jobs/ok completed'}
