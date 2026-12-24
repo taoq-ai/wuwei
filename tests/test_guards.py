@@ -167,9 +167,16 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     'echo `eval "A\\\\\n""+=x git push -f"`', 'echo `bash -c "A\\\\\n"\'[0]=x git push -f\'`',
     'bash -c "# c\\\\\nA+\\\\\\\n\n=x git push -f"', "eval true ';' 'A''+=x' git push -f", "e\\\nval true ';' 'A''+=x' git push -f",
     'eval true "\n" \'A=$(echo\' \'1).2\' git push -f',
-    'A+=x git -c incl\\ude.path=f p'])
+    'A+=x git -c incl\\ude.path=f p',
+    'true é\\\\\nA+=x git push -f', 'echo \u0661\\\\\nA=$(echo 1).2 git push -f', "bash -c 'true 日\\\\\nA[0]=x git push -f'", 'case x in x) # é\\\nA+=x git push -f;; esac',
+    "eval true $(echo)';' 'A+=x' git push -f", "eval true $(echo)\\; 'A[0]=x' gh pr merge 5 --admin", "ev$Q'al' true ';' 'A+=x' git push -f",
+    "eval true ';' '(' 'A+=x' git push -f ')'", "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
+
+
+def test_a_quoted_operator_leaves_no_mark_in_a_word():
+    assert guards.segments("echo a';'b {}\\;") == [(['echo', 'a;b', '{};'], [])]
 
 
 @pytest.mark.parametrize('line', ['echo x > ledger.jsonl', 'cp x ledger.jsonl'])
@@ -265,6 +272,14 @@ def test_unread_openings(root, repo, opening):
     'echo "a\\\nb"; A=1 ',
     "eval 'cd sub'; X=1 ",
     "eval 'cd sub' \\; ",
+    'git commit -m "(evaluation) run with --seed=3" && ',  # the letters of eval, a quoted operator and an =, but no eval
+    "jq '(.rows[0])' evals/out.json && ",
+    'grep -rnE "(foo|bar)" evals --include=*.py; ',
+    'pytest tests/test_eval.py -k "(a or b)" --maxfail=1 && ',
+    "find . -name '*.py' -exec grep -c a=b {} \\; ; ",
+    "jq -r '.a[] | select(.b==1)' f; find . -exec ls {} \\; ; ",  # only the line that holds the quoted operator is read joined
+    "gh pr comment 5 --body '(evaluated) p=0.03'; ",
+    'gh pr list --search "(evaluate)" --json=number; ',
 ])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None

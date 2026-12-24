@@ -193,7 +193,7 @@ def heredocs(command):
     return ''.join(out)
 
 OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
-SHAPE = re.compile(r'(?<![\w\v])(?:\v|[0-9]\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
+SHAPE = re.compile(r'(?<![\w\v])(?:\v|[^\WA-Za-z_]\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
 VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
 TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\(?!\\\n)[^\n]""")
 DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
@@ -254,7 +254,7 @@ def unread_assignment(text):
             if docs:
                 break
     rest = text[next((s for s, *_ in stack if s is not None), i if start is None else start):]
-    return bool(SHAPE.search(_joined(rest)))
+    return bool(SHAPE.search(rest := _joined(rest)) or SHAPE.search(re.sub(r'''[\\'"]''', '', rest)))
 
 def segments(command, depth=0, stdout=False):
     """Each simple command as (argv, redirect targets), with sh -c bodies and wrappers unwrapped."""
@@ -266,11 +266,17 @@ def segments(command, depth=0, stdout=False):
                          lambda m: '<' if m[2] else m[0], command)
     try:
         lexer = shlex.shlex(re.sub(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|\n|(?<![^\s;&|()<>])(?<![<>]&)([0-9]+|\{[A-Za-z_]\w*\})(?=[<>])|" + EXECUTABLE,
-            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0]), command),
+            lambda m: {'\n': ' ; ', '\\\n': ''}.get(m[0], '' if m[0][0] in '{0123456789' else f'"{m[0]}"' if m[0][0] in '$`' else m[0] + '\v' * bool(re.fullmatch(r'''['"\\][();<>|&]+['"]?''', m[0]))), command),
             posix=True, punctuation_chars=True)  # $(cat .wuwei/executable) is one word, as "$( )" is: the program WUWEI wrote
         lexer.whitespace_split = True  # sh's lines: an unquoted newline ends a command; the 2 of 2>&1 and {fd} of {fd}>x are a redirect, not a word
         lexer.commenters = ''  # '#' inside a word is literal in sh: owner/repo#42 must not hide the rest (#1038)
-        tokens, current = [t for word in lexer for t in (re.findall(OPS, word) if re.fullmatch(r'[();<>|&]+', word) else [word])] + [';'], []
+        tokens, current, lines = [], [], [[]]
+        for word in lexer:  # \v: a quoted operator, which goes on with the line that eval joins
+            ops = re.findall(OPS, word) if re.fullmatch(r'[();<>|&\v]+', word) else []
+            tokens += ops or [word.replace('\v', '')]
+            lines[-1].append(word if ops else tokens[-1])
+            lines += [[]] * (bool(CONTROL & {*ops}) and '\v' not in word)
+        tokens.append(';')
         dollar = any(m[0][0] == '$' for m in re.finditer(r'\$[\'"]|\'[^\']*\'|"(\\[\s\S]|[^"\\])*"|\\[\s\S]', command))
         # '' keeps the last pair: zip stops at its shortest list, so without it `x >` reads as clean (8,400 of 82,944 probes change)
         glued = any(a in REDIRECTS and (b in REDIRECTS and c != '(' or b in CONTROL - {'('})
@@ -281,6 +287,8 @@ def segments(command, depth=0, stdout=False):
                 out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
+        for words in (w for w in lines if '\v' in ''.join(w)):
+            out += segments(' '.join(words).replace('\v', ''), depth + 1, stdout) or []
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
@@ -305,6 +313,7 @@ def _unwrap(tokens, depth, stdout):
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
     cut = [(full[:len(full) - len(argv)], [])] if full and full != argv else []  # the words before the cut, for a seat's records check
+    cut += [ASSIGNED] * (len(argv) > 1 and bool(SHAPE.match(_joined(argv[0]))))  # quoted, behind eval's quoted operator
     program, code = progname(argv[0]) if argv else '', '\n'.join(fed)
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
@@ -736,10 +745,8 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    bare = re.sub(r'''[\\'"]''', '', _joined(command))  # eval joins its words: a quoted operator there may put an assignment behind it
-    if assigned := ASSIGNED in (parts or ()) or bool(re.search(r'e\v*v\v*a\v*l', bare) and SHAPE.search(bare) and re.search(
-            r'''(?<!\S)['"\\]+[;&|()]''', command)):  # it writes nothing: only the raw text is searched for it
-        parts = parts and [p for p in parts if p != ASSIGNED]
+    if assigned := ASSIGNED in (parts or ()):  # it writes nothing: only the raw text is searched for it
+        parts = [p for p in parts if p != ASSIGNED]
     raw = (joined := _joined(command)) + ' ' + joined.replace('\v', '') if assigned else command
     own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat) + ' ' + re.sub(r'''\\|\$?['"]''', '', raw) * assigned  # incl\ude decodes to another word
     doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\b(include\w*+|alias)\.|--config-env'),) * assigned
