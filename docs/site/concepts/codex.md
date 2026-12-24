@@ -205,7 +205,10 @@ WUWEI policy, with delivery outcomes still unmeasured.
 A gate counts only when WUWEI attests its verdict. Claude Agent seats use hand-back or SubagentStop.
 Native Codex gates count only with protected parent/child proof from the account's default
 `.codex/sessions` root. WUWEI checks the child's first metadata, parent, role and
-UUID against the stop and pairs the parent's spawn call and result by call ID.
+UUID against the stop. Direct calls need the matching call and result in the parent
+record. Code mode needs both spawn hooks with the same nested call ID and the
+child's opening brief. WUWEI checks the parent's corresponding spawn event
+except in legacy v1 history, where Codex drops that event.
 V1 returns the child ID. V2 returns its canonical task path. WUWEI excludes inherited
 history and compares the delivered brief or encrypted token to the launch. Only the child's last own assistant `final_answer` report counts. The real
 SubagentStop supplies completion; any later available `task_complete` must agree. A missing or

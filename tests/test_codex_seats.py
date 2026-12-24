@@ -265,3 +265,149 @@ def test_mismatched_gate_releases_its_seat(root, native):
     hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
     hook.handle(root, 'SubagentStop', native[0])
     assert not board.running(root)
+
+
+def code_spawn(root, native, version, mode, role='sentinel-quality', fault=''):
+    stop, parent, child, save = native
+    launch, _ = setup_seat(root, native, version, role, 'item' if fault == 'report' else '')
+    cid = 'exec-301f0404-a011-421c-b3ab-480610120037'
+    launch['tool_use_id'] = cid
+    args = launch['tool_input']
+    parent[0]['payload']['history_mode'] = mode
+    parent[1]['payload'] = dict(type='custom_tool_call', name='exec', call_id='outer', input='spawn_agent({})')
+    parent[2]['payload'] = dict(type='custom_tool_call_output', call_id='outer', output='spawn_agent')
+    agent = stop['agent_id']
+    if version == 1:
+        result = dict(agent_id=agent, nickname='North')
+        item = dict(type='CollabAgentToolCall', id=cid, tool='spawn_agent', status='completed',
+                    sender_thread_id=stop['session_id'], receiver_thread_ids=[agent], prompt=args['message'],
+                    receiver_agents=[dict(thread_id=agent, agent_role=role)])
+    else:
+        task = child[0]['payload']['agent_path']
+        result = dict(task_name=task)
+        args.update(message=f'Role: {role}\nItem: I-1\nHead: {HEAD}\n> works', fork_turns='all')
+        child[1]['payload']['content'] = [dict(type='input_text', text=f'Message Type: NEW_TASK\nTask name: {task}\nSender: /root\nPayload:\n' + args['message'])]
+        item = dict(type='SubAgentActivity', id=cid, kind='started', agent_thread_id=agent, agent_path=task)
+    if mode == 'paginated':
+        event = dict(type='item_completed', thread_id=stop['session_id'], item=item)
+    elif version == 2:
+        event = dict(item, type='sub_agent_activity', event_id=item.pop('id'))
+    else:
+        event = None
+    if fault == 'sender': item['sender_thread_id'] = 'another'
+    if fault == 'prompt': item['prompt'] = 'other'
+    if fault == 'status': item['status'] = 'failed'
+    if fault == 'receiver': item['receiver_thread_ids'] = ['other']
+    if fault == 'receiver role': item['receiver_agents'][0]['agent_role'] = 'builder'
+    if fault == 'outer': event['thread_id'] = 'another'
+    if fault == 'call id': item['id'] = 'other'
+    if fault == 'kind': item['kind'] = 'interacted'
+    if fault == 'path': item['agent_path'] = '/root/different'
+    if fault == 'uuid': item['agent_thread_id'] = 'other'
+    if event and fault != 'script only':
+        parent.insert(2, dict(type='event_msg', ordinal=87, payload=event))
+        if fault == 'duplicate event':
+            parent.insert(3, dict(type='event_msg', ordinal=88, payload=event))
+    if fault == 'late brief':
+        child.insert(1, dict(type='response_item', ordinal=90, payload=dict(type='message', role='user',
+                      content=[dict(type='input_text', text='an earlier task')])))
+    if fault == 'child':
+        child[1]['payload']['content'][0]['text'] += '\nchanged'
+    if fault == 'fork': args['fork_context'] = True
+    if fault == 'unmarked': child[0]['payload'].pop('subagent_history_start_ordinal')
+    save()
+    if fault != 'pre':
+        hook.handle(root, 'PreToolUse', launch)
+    if fault == 'session': launch['session_id'] = 'second-session'
+    if fault == 'different id': launch['tool_use_id'] = cid[:-1] + '9'
+    if fault == 'different brief': args['message'] += '\nchanged'
+    if fault == 'agent': result['agent_id'] = 'other'
+    if fault != 'post':
+        hook.handle(root, 'PostToolUse', dict(launch, tool_response=json.dumps(result)))
+    hook.handle(root, 'SubagentStop', stop)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('mode', ['legacy', 'paginated'])
+@pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
+def test_nested_spawn(root, native, version, mode, role):
+    code_spawn(root, native, version, mode, role)
+    assert not ws.rows(root, 'seat.unconfirmed')
+    assert ws.rows(root, 'seat.stopped')[0]['data']['agent'] == ws.rows(root, 'seat.started')[0]['data']['agent']
+    assert '> works' not in json.dumps(ws.ledger(root))
+    if role != 'builder':
+        assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+
+@pytest.mark.parametrize('version,mode,fault', [
+    *((1, 'legacy', f) for f in ('pre', 'post', 'different id', 'different brief', 'child', 'agent', 'session', 'fork', 'report', 'late brief')),
+    *((1, 'paginated', f) for f in ('sender', 'prompt', 'status', 'receiver', 'receiver role', 'outer', 'call id', 'script only', 'duplicate event')),
+    *((2, 'paginated', f) for f in ('kind', 'path', 'uuid', 'script only', 'post', 'pre', 'child', 'unmarked')),
+    (2, 'legacy', 'script only')])
+def test_nested_refusal(root, native, version, mode, fault):
+    code_spawn(root, native, version, mode, fault=fault)
+    assert not ws.rows(root, 'attest')
+    reason = ws.rows(root, 'seat.unconfirmed')[-1]['data']['reason']
+    assert 'missing or ambiguous' not in reason
+    if fault == 'report':
+        assert 'report item' in reason
+
+
+@pytest.mark.parametrize('reason', ['namespace', 'fork boundary', 'task name', 'result JSON', 'missing spawn call', 'duplicate result'])
+def test_direct_diagnostic(root, native, reason):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, 2)
+    if reason == 'namespace': parent[1]['payload']['namespace'] = 'other'
+    if reason == 'fork boundary': child[0]['payload'].pop('subagent_history_start_ordinal')
+    if reason == 'task name': parent[1]['payload']['arguments'] = json.dumps(dict(launch['tool_input'], task_name='other'))
+    if reason == 'result JSON': parent[2]['payload']['output'] = '{'
+    if reason == 'missing spawn call': parent.pop(1)
+    if reason == 'duplicate result': parent.append(dict(parent[-1], ordinal=90))
+    save()
+    hook.handle(root, 'SubagentStop', stop)
+    assert reason in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+
+
+def test_retry_reads_only_changed_rollout(root, native, monkeypatch):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, 2)
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    path = Path(stop['transcript_path'])
+    complete = path.read_text(encoding='utf-8')
+    path.write_text(complete[:complete.rfind('\n', 0, -1)] + '\n', encoding='utf-8')
+    reads, original = [], hook.native_rows
+    def read(*args, **kwargs):
+        reads.append(True)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(hook, 'native_rows', read)
+    monkeypatch.setattr(hook.time, 'sleep', lambda _: path.write_text(complete, encoding='utf-8'))
+    hook.handle(root, 'SubagentStop', stop)
+    assert ws.rows(root, 'attest') and len(reads) == 3
+
+
+def test_native_retry_deadline(root, native, monkeypatch):
+    launch, result = setup_seat(root, native, 1, bad='early')
+    monkeypatch.setattr(hook.time, 'monotonic', iter([0, 3]).__next__)
+    monkeypatch.setattr(hook.time, 'sleep', lambda _: pytest.fail('retry after deadline'))
+    hook.handle(root, 'SubagentStop', native[0])
+    assert 'result' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+
+
+def test_damaged_record_not_reparsed_on_retry(root, native, monkeypatch):
+    stop = native[0]
+    path = Path(stop['agent_transcript_path'])
+    path.write_text('{', encoding='utf-8')
+    reads, original = [], Path.open
+    def track(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original(file, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', track)
+    hook.handle(root, 'SubagentStop', stop)
+    assert len(reads) == 1
+    assert 'damaged' in ws.rows(root, 'seat.unconfirmed')[0]['data']['reason']
+
+
+def test_no_native_rows():
+    with pytest.raises(ValueError, match='missing first native metadata'):
+        hook.native_rows(None)

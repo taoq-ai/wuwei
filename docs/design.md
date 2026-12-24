@@ -509,9 +509,22 @@ hand-back and its stop, counts only as that seat transcript holds it: the payloa
 transcript's last report (an earlier one is a replay), else the transcript's last report (a PreToolUse payload names no seat transcript,
 so the hook reads the one beside the session's). Else `seat.unconfirmed`, with no attestation. Native Codex stops can count from account-derived
 `.codex/sessions`. Match the first child metadata to the stop's parent, role and UUID.
-Exclude inherited rows. Pair the parent's spawn call and result by call ID, using
-the v1 child ID or the v2 canonical task path. A gate needs one matching start in
-that session. Check the delivered brief against the launch. For readable briefs
+Exclude inherited rows. For a direct call, pair the parent's spawn and result by
+call ID using the v1 child ID or the v2 canonical task path.
+
+Code mode gives a nested spawn its own `exec-` UUID. Require exactly one admitted
+PreToolUse followed by one PostToolUse for that ID in this session. The two
+`spawn.hook` rows bind the fork choice and a digest of role, task name, item and
+brief. The second names the returned child. Check the child's opening input
+against the digest. For paginated history also require the parent's completed
+collaboration item (v1) or start activity (v2) for that ID and child. Legacy
+history keeps the v2 start activity and drops the v1 spawn event. Only legacy v1
+relies on hooks alone on the parent side. The script can choose the instructions
+and print an invented result. Neither its text nor its output supplies a hook,
+a child record or a start event. As with other hooks, a process with the owner's
+access can forge local files or invoke the hook program itself.
+
+A gate needs one matching start in that session. For readable briefs
 use the item, role and full head there. For encrypted v2 launches, resolve the
 task name suffix after `__` to one plan ID (lowercase, punctuation becomes
 underscores). Use it for the same seat checks and advice as a readable item.
