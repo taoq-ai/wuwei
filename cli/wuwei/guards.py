@@ -287,8 +287,9 @@ def segments(command, depth=0, stdout=False):
                 out[len(out):], current = _unwrap(current, depth, stdout) if current else [], []  # in place: a copy per token is quadratic
             else:
                 current.append(token)
-        for words in (w for w in lines if '\v' in ''.join(w)):
-            out += segments(' '.join(words).replace('\v', ''), depth + 1, stdout) or []
+        if any(re.match(r'eval$|ev?a?l?[$`{]|\{(\S*,)?eval[,}]', t) for words in lines if not DATA & {*words[:1]} for t in words):
+            out += [ASSIGNED] * any(SHAPE.search(_joined(w)) and not re.fullmatch(r'\w+=[\w./:@%,+-]*', w) for last, words in pairwise([[], *lines])
+                                    if '\v' in ''.join(words) or ''.join(last)[-1:] == ')' for w in words[:-1])  # eval may join it to the next word
         for m in re.finditer(r"'[^']*'|\"(\\[\s\S]|[^\"\\])*\"|\\[\s\S]|`[^`]*`?", command):  # $( ) in "..", and `..`: commands sh runs
             t = re.sub(r'\\[\s\S]', '', m[0])  # \` and \$ in ".." are literal
             subs = [t[1:-1] if t[-1:] == '`' and t[1:] else None] if t[:1] == '`' else re.findall(r'`([^`]*)`', t) + [
@@ -313,7 +314,6 @@ def _unwrap(tokens, depth, stdout):
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
     cut = [(full[:len(full) - len(argv)], [])] if full and full != argv else []  # the words before the cut, for a seat's records check
-    cut += [ASSIGNED] * (len(argv) > 1 and bool(SHAPE.match(_joined(argv[0]))))  # quoted, behind eval's quoted operator
     program, code = progname(argv[0]) if argv else '', '\n'.join(fed)
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread

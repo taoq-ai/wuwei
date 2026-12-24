@@ -170,7 +170,8 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     'A+=x git -c incl\\ude.path=f p',
     'true é\\\\\nA+=x git push -f', 'echo \u0661\\\\\nA=$(echo 1).2 git push -f', "bash -c 'true 日\\\\\nA[0]=x git push -f'", 'case x in x) # é\\\nA+=x git push -f;; esac',
     "eval true $(echo)';' 'A+=x' git push -f", "eval true $(echo)\\; 'A[0]=x' gh pr merge 5 --admin", "ev$Q'al' true ';' 'A+=x' git push -f",
-    "eval true ';' '(' 'A+=x' git push -f ')'", "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
+    "eval true ';' '(' 'A+=x' git push -f ')'",
+    'eval echo \'&\' \'A="x\' \'y"\' git push origin "$(echo)" main','eval 2>$(echo /dev/null) \'A="x\' \'y"\' git push -f', "echo `eval A'=x\\\\ y' git push -f`", "echo `bash -c A'=x\\\\ y git push -f'`"])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
 
@@ -280,6 +281,13 @@ def test_unread_openings(root, repo, opening):
     "jq -r '.a[] | select(.b==1)' f; find . -exec ls {} \\; ; ",  # only the line that holds the quoted operator is read joined
     "gh pr comment 5 --body '(evaluated) p=0.03'; ",
     'gh pr list --search "(evaluate)" --json=number; ',
+    "awk -F '|' '{ if ($3 > 5) print $1 }' f.txt; ",
+    "awk -F '|' '{a[$1]+=$2} END {for (k in a) print k, a[k]}' f; ",
+    "awk -F '|' 'seen[$1]++' f && ",
+    "awk -F '|' 'seen[$2]++ == 0' f && ",
+    "find . -type f -exec sed -i 's/a=(1)/a=(2)/' {} \\; && ",
+    'find . -exec grep "x; git push --force" {} \\; ; ',
+    "find . \\( -name '*.py' -o -name '*.js' \\) -exec sed -i 's/a=b/c=d/' {} +; ",
 ])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None
@@ -318,6 +326,13 @@ def test_assignments_are_read_in_linear_time(unit):
 @pytest.mark.parametrize('unit', ['time A+=1 eval ', 'A=`x` eval ', 'A[1]=x eval '])
 def test_nested_assignments_cost_no_more_than_nested_evals(unit):
     assert_no_slower_than(lambda: guards.segments(unit * 60 + 'cd sub'), lambda: guards.segments('A=1 eval ' * 60 + 'cd sub'), 40, unit)
+
+
+def test_nested_evals_with_a_quoted_operator_are_read_once_per_level():
+    quoted = plain = 'cd sub'
+    for _ in range(6):
+        quoted, plain = 'eval ' + shlex.quote(quoted) + ' \\;', 'eval ' + shlex.quote(plain) + ' x'
+    assert_no_slower_than(lambda: guards.segments(quoted), lambda: guards.segments(plain), 3)
 
 
 @pytest.mark.parametrize('command, decision', [
