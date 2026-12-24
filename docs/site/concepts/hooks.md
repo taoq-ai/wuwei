@@ -62,7 +62,7 @@ waits (CI, the owner, plan approval, an andon) never count, a closed day is quie
 continued by a Stop hook always passes.
 
 SessionStart previews a handover without claiming work. A new session first sees the note
-on `wuwei plan pass`. The pass records the item it takes over so subsequent sessions see the claim.
+on `wuwei plan pass`. A pass with a session ID claims one item on takeover.
 
 Open items reach only a planner session: one that ran `wuwei plan pass` (the hook records its
 session id as a `plan.session` row, read from the command or from the CLI's `plan pass recorded`

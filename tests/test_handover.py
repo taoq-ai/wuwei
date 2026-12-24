@@ -1,7 +1,10 @@
+import datetime
+
+import pytest
 import test_day_end
 from conftest import claude_record, footer, make_pr, planned, write_plan
 from test_day_end import HUMAN, idle, turns
-from test_hook import start
+from test_hook import opened, start
 from wuwei import __main__ as cli
 from wuwei import report, ws
 
@@ -34,15 +37,15 @@ def test_close_and_pass(day, fake, capsys):
     report.close(day)
     saved = note(day).read_text()
     assert saved.startswith('Handover: continue HIGH\n')
-    assert all(t in saved for t in ('LOW', 'acme/app#42', 'acme/app#43', 'ASK', '[owner] waiting on owner: choose now', 'first choice'))
+    assert all(t in saved for t in ('LOW', 'acme/app#42', 'acme/app#43', 'ASK', r'[owner] waiting on owner: choose\nnow', r'first\nchoice'))
     assert 'x' * 200 not in saved and ': no pull request yet' in saved
     assert resume(capsys).startswith(saved)
     answer(day, 'second')
     report.close(day)
-    assert 'second' in note(day).read_text() and 'first choice' not in note(day).read_text()
+    assert 'second' in note(day).read_text() and r'first\nchoice' not in note(day).read_text()
 
 
-def test_idle_and_interrupted_pass(day, capsys):
+def test_idle_and_same_session_pass(day, capsys):
     write_plan(day, [item('A'), item('B', 5), item('BLOCK', 10, after=['A']), item('OTHER', 20, lane='red')])
     turns(day, [(30, 'work', HUMAN)])
     assert idle(capsys)[0] == 0
@@ -51,7 +54,7 @@ def test_idle_and_interrupted_pass(day, capsys):
     assert resume(capsys).startswith(saved)
     answer(day, 'ship')
     out = resume(capsys)
-    assert 'last session did not close' in out and 'ship' in out
+    assert 'last session did not close' not in out and 'ship' in out
 
 
 def test_start_scope_and_empty(day, monkeypatch, capsys):
@@ -63,7 +66,7 @@ def test_start_scope_and_empty(day, monkeypatch, capsys):
     claude_record(day, 'plan.session', {'session': 'other'})
     claude_record(day, 'item.added', {'session': 'other', 'id': 'THEIRS'})
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
-    assert 'last session did not close' in start(day)
+    assert 'last session did not close' not in start(day)
     for text in (note(day).read_text(), resume(capsys)):
         assert 'continue MINE' in text and 'THEIRS' not in text and 'ELSEWHERE' not in text
 
@@ -84,6 +87,7 @@ def test_upgrade_damage_and_link(day, capsys):
 
 
 def test_lane_decisions_and_second_close(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
     monkeypatch.setenv('WUWEI_LANE', 'blue')
     write_plan(day, [item('BLUE', lane='blue'), item('RED', lane='red')])
     ws.record(day, 'prompt', {'lane': 'red', 'answers': {'secret': 'private'}})
@@ -106,7 +110,7 @@ def test_work_after_close_and_unwritable_file(day, capsys):
     note(day).unlink()
     note(day).mkdir()
     text = resume(capsys)
-    assert text.startswith('Handover: continue GO') and 'last session did not close' in text
+    assert text.startswith('Handover: continue GO') and 'last session did not close' not in text
 
 
 def test_active_builder_and_ready_pr(day, fake, capsys):
@@ -175,7 +179,6 @@ def planner_work(root, session, key, checkpoint='day.closed', host='claude', lan
 
 
 def test_new_planner_claims_on_first_pass(day, monkeypatch, capsys):
-    from test_hook import opened
     write_plan(day, [item('WORK'), item('FREE', 0)])
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
     planned(day)
@@ -193,9 +196,7 @@ def test_new_planner_claims_on_first_pass(day, monkeypatch, capsys):
 
 
 def test_quiet_codex_planner_and_active_peer(day, monkeypatch, capsys):
-    import datetime
 
-    from test_hook import opened
     from wuwei import board
     write_plan(day, [item('LOST'), item('ACTIVE', 50), item('FREE', 0)])
     now = ws.now()
@@ -211,22 +212,21 @@ def test_quiet_codex_planner_and_active_peer(day, monkeypatch, capsys):
     assert 'choice-LOST' in out and 'FREE' in out and 'ACTIVE' not in out
 
 
-def test_latest_idle_in_lane_and_own_work_first(day, monkeypatch, capsys):
+def test_all_stopped_holders_and_own_work_first(day, monkeypatch, capsys):
     write_plan(day, [item('OLDER', 8), item('LAST'), item('RED', lane='red'), item('FREE', 0)])
     planner_work(day, 'old', 'OLDER')
     planner_work(day, 'last', 'LAST', 'day.idle')
     planner_work(day, 'red', 'RED', lane='red')
     monkeypatch.setenv('CODEX_THREAD_ID', 'next')
     out = resume(capsys)
-    assert out.startswith('Handover: continue LAST\n') and 'choice-LAST' in out and 'FREE' in out
-    assert 'OLDER' not in out and 'RED' not in out
-    planner_work(day, 'old', 'OLDER')
+    assert out.startswith('Handover: continue OLDER\n') and 'choice-LAST' in out and 'FREE' in out
+    assert 'choice-OLDER' in out and 'RED' not in out
     out = resume(capsys)
-    assert 'continue LAST' in out and 'choice-LAST' not in out and 'OLDER' not in out
+    assert 'continue OLDER' in out and 'choice-OLDER' not in out and 'LAST' not in out
 
 
 def test_active_or_reopened_planner_never_hands_over(day, monkeypatch, capsys):
-    write_plan(day, [item('BUSY'), item('FREE')])
+    write_plan(day, [item('BUSY')])
     planner_work(day, 'busy', 'BUSY', None)
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'next')
     assert resume(capsys).startswith('plan pass recorded')
@@ -248,7 +248,6 @@ def test_legacy_close_and_unclaimed_item(day, monkeypatch, capsys):
 
 
 def test_recent_heartbeat_and_nonplanner_are_private(day, monkeypatch, capsys):
-    import datetime
     now = ws.now()
     monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=5))
     write_plan(day, [item('BUSY'), item('READY')])
@@ -257,7 +256,8 @@ def test_recent_heartbeat_and_nonplanner_are_private(day, monkeypatch, capsys):
     claude_record(day, 'watch.pass', {'session': 'busy'})
     claude_record(day, 'day.closed', {'session': 'other'})
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
-    assert resume(capsys).startswith('plan pass recorded')
+    out = resume(capsys)
+    assert 'continue READY' in out and 'BUSY' not in out
 
 
 def test_same_id_on_different_hosts_and_no_claim_when_waiting(day, monkeypatch, capsys):
@@ -265,30 +265,18 @@ def test_same_id_on_different_hosts_and_no_claim_when_waiting(day, monkeypatch, 
     planner_work(day, 'same', 'WAIT')
     monkeypatch.setenv('CODEX_THREAD_ID', 'same')
     assert resume(capsys).startswith('Handover: waiting\n')
-    assert 'item' not in ws.ledger(day)[-1]['data']
+    assert 'claim' not in ws.ledger(day)[-1]['data']
 
 
-def test_older_claims_stay_with_their_planner(day, monkeypatch, capsys):
+def test_one_claim_per_pass(day, monkeypatch, capsys):
     write_plan(day, [item('FIRST', 9), item('SECOND')])
     planner_work(day, 'one', 'FIRST')
     planner_work(day, 'two', 'SECOND')
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'three')
-    assert 'continue SECOND' in resume(capsys)
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'four')
+    for session, key in [('three', 'FIRST'), ('four', 'SECOND')]:
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', session)
+        assert 'continue ' + key in resume(capsys)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'five')
     assert resume(capsys).startswith('plan pass recorded')
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
-    assert 'continue FIRST' in resume(capsys)
-
-
-def test_stale_planner_with_only_unclaimed_work(day, monkeypatch, capsys):
-    import datetime
-    write_plan(day, [item('FREE')])
-    now = ws.now()
-    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=6))
-    claude_record(day, 'plan.session', {'session': 'old'})
-    monkeypatch.setattr(ws, 'now', lambda: now)
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
-    assert resume(capsys).startswith('Handover: continue FREE (last session did not close)')
 
 
 def test_checkpoint_cannot_take_over_or_include_a_foreign_decision(day, monkeypatch, capsys):
@@ -298,3 +286,208 @@ def test_checkpoint_cannot_take_over_or_include_a_foreign_decision(day, monkeypa
     report.close(day)
     assert not note(day).exists()
     assert 'choice-WORK' in resume(capsys)
+
+
+@pytest.mark.parametrize('action', ['restore', '--ack', '--record', 'other lane'])
+def test_any_work_reopens_the_holder(day, monkeypatch, capsys, action):
+    monkeypatch.setenv('WUWEI_LANE', 'blue')
+    write_plan(day, [item('WORK', lane='blue', status='open')])
+    planner_work(day, 'one', 'WORK', lane='blue')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'one')
+    if action == 'restore':
+        assert cli.main(['plan', 'park', 'WORK', '--reason', 'later']) == 0
+        assert cli.main(['plan', 'restore', 'WORK']) == 0
+    elif action == 'other lane':
+        ws.record(day, 'new.activity', {'lane': 'red'})
+    else:
+        assert cli.main(['watch', action, 'busy']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert resume(capsys).startswith('plan pass recorded')
+
+
+def test_live_builder_with_pr_never_claimed(day, fake, monkeypatch, capsys):
+    write_plan(day, [item('WORK')])
+    fake.prs['42'] = make_pr(body=footer('WORK'))
+    with ws.calling(('claude', 'one')):
+        ws.record(day, 'seat.started', {'item': 'WORK', 'role': 'builder', 'agent': 'live'})
+        assert cli.main(['close']) == 0
+    for session in ('two', 'three'):
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', session)
+        assert 'continue WORK' not in resume(capsys)
+        assert not {'claim', 'item'} & ws.ledger(day)[-1]['data'].keys()
+
+
+def test_shell_sees_only_free_work(day, capsys):
+    write_plan(day, [item('BUSY', 9), item('FREE')])
+    planner_work(day, 'one', 'BUSY', None)
+    out = resume(capsys)
+    assert 'BUSY' not in out and 'continue FREE' in out
+    assert 'claim' not in ws.ledger(day)[-1]['data']
+
+
+@pytest.mark.parametrize('first', [None, 'scheduled'])
+def test_unclaimed_close_to_first_pass(day, monkeypatch, capsys, first):
+    write_plan(day, [item('FREE', title='plain')])
+    if first:
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', first)
+        assert 'continue FREE' in resume(capsys)
+    answer(day, 'keep this')
+    assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'next')
+    out = resume(capsys)
+    assert '- FREE plain : no pull request yet' in out and 'keep this' in out
+
+
+def test_idle_close_and_retro_keep_decision(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'p1')
+    write_plan(day, [item('FREE')])
+    turns(day, [(30, 'work', HUMAN)])
+    answer(day, 'approved blue')
+    assert idle(capsys)[0] == 0
+    assert 'approved blue' in note(day).read_text()
+    assert cli.main(['close']) == 0
+    assert 'approved blue' in note(day).read_text()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(day, kind, {'agent': 'retro', 'role': 'steward'})
+    ws.record(day, 'day.ended', {})
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'next')
+    assert 'approved blue' in resume(capsys)
+
+
+def test_claim_preserves_stale_builder(day, monkeypatch, capsys):
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now - datetime.timedelta(hours=7))
+    write_plan(day, [item('WORK', host='session', session='builder', status='open')])
+    planner_work(day, 'one', 'WORK', None)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert 'continue WORK' in resume(capsys)
+    data = ws.ledger(day)[-1]['data']
+    assert data.get('claim') == 'WORK' and 'item' not in data
+    ws.cache_put(day, 'board', None)
+    assert 'stale: no event' in resume(capsys)
+
+
+def test_full_ids_and_visible_limits(day, monkeypatch, capsys):
+    key = 'x' * 130
+    write_plan(day, [item(key + '1'), item(key + '2', 2), item('ASK', status='parked', reason='owner: ' + 'r' * 2001)])
+    with ws.calling(('claude', 'old')):
+        planned(day, 'old')
+        ws.record(day, 'plan.session', {})
+        answer(day, 'Proceed ' + 'a' * 150 + ' except Europe')
+        answer(day, 'z' * 2001)
+        assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    out = resume(capsys)
+    assert out.startswith('Handover: continue ' + key + '2\n') and key + '1' in out
+    assert 'except Europe' in out and 'z' * 2000 + ' [cut]' in out and 'r' * 1900 + ' [cut]' in out
+    assert 'x' * 110 + ' [cut]' in out
+
+
+def test_escape_unprintable_fields(day, monkeypatch, capsys):
+    raw = '東京é\x1b\u202e\ud800\n'
+    key = 'WORK' + raw
+    write_plan(day, [item(key, title=raw), item('WAIT', status='parked', reason='owner: ' + raw)])
+    with ws.calling(('claude', 'old')):
+        planned(day, 'old')
+        ws.record(day, 'plan.session', {})
+        answer(day, raw)
+        assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    out = resume(capsys)
+    assert out.count(r'東京é\x1b\u202e\ud800\n') == 5
+    assert out.startswith(note(day).read_text())
+
+
+def test_stopped_holder_withdraws_only_its_own_claim(day, monkeypatch, capsys):
+    write_plan(day, [item('HELD'), item('FREE', 2)])
+    planner_work(day, 'one', 'HELD')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert cli.main(['close']) == 0
+    assert 'FREE' in note(day).read_text() and 'HELD' not in note(day).read_text()
+    assert 'continue FREE' in resume(capsys)
+    assert 'HELD' not in resume(capsys)
+
+
+def test_close_with_item_then_idle_keeps_the_answer(day, monkeypatch, capsys):
+    write_plan(day, [item('HELD')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'p1')
+    turns(day, [(30, 'work', HUMAN)])
+    planned(day, 'p1')
+    answer(day, 'do not ship')
+    assert idle(capsys)[0] == 0
+    assert cli.main(['close']) == 0
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert 'do not ship' in resume(capsys)
+    assert 'last session did not close' not in resume(capsys)
+
+
+def test_planner_preview_then_pass_uses_all_stopped_holders(day, monkeypatch, capsys):
+    write_plan(day, [item('FIRST', 4), item('SECOND'), item('RUNNING', 10)])
+    planner_work(day, 'one', 'FIRST')
+    planner_work(day, 'two', 'SECOND')
+    planner_work(day, 'busy', 'RUNNING')
+    claude_record(day, 'seat.stopped', {'session': 'busy', 'agent': 'a', 'role': 'builder'})
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'next')
+    claude_record(day, 'plan.session', {'session': 'next'})
+    assert 'continue FIRST' in opened(day, 'next')
+    text = resume(capsys)
+    assert 'choice-FIRST' in text and 'choice-SECOND' in text and 'RUNNING' not in text
+
+
+def test_decision_limit_includes_the_last_character(day, monkeypatch, capsys):
+    write_plan(day, [item('WORK', title='é' * 120)])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'own')
+    planner_work(day, 'own', 'WORK', None)
+    answer(day, '文' * 2000)
+    text = resume(capsys)
+    assert '文' * 2000 in text and 'é' * 120 in text and '[cut]' not in text
+    assert 'claim' not in ws.ledger(day)[-1]['data']
+
+
+@pytest.mark.parametrize('clone, winner', [('aaaa', 'one'), ('ffff', 'two')])
+def test_same_second_claim_uses_ledger_order(day, monkeypatch, capsys, clone, winner):
+    from wuwei import board
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    write_plan(day, [item('WORK')])
+    monkeypatch.setattr(ws, 'clone', lambda _: 'bbbb')
+    planner_work(day, 'one', 'WORK')
+    monkeypatch.setattr(ws, 'clone', lambda _: clone)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'two')
+    assert 'continue WORK' in resume(capsys)
+    assert ws.rows(day, 'plan.pass')[0]['data']['claim'] == 'WORK'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', winner)
+    assert 'WORK' in board.scope(day, ws.ledger(day))[0]
+
+
+def test_hosted_builder_with_pr_keeps_its_item(day, fake, monkeypatch, capsys):
+    write_plan(day, [item('LIVE', status='open', host='session', session='builder')])
+    fake.prs['42'] = make_pr(body=footer('LIVE'))
+    planner_work(day, 'old', 'LIVE')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert resume(capsys).startswith('Handover: waiting')
+    assert 'claim' not in ws.ledger(day)[-1]['data']
+
+
+def test_old_session_field_on_agent_item_is_not_a_running_builder(day, monkeypatch, capsys):
+    write_plan(day, [item('FREE', status='open', host='agent', session='retired')])
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert 'continue FREE' in resume(capsys)
+
+
+def test_shared_reply_does_not_mix_another_planners_answers_into_owned_work(day, monkeypatch, capsys):
+    from wuwei import plan
+    write_plan(day, [item('OWN')])
+    plan.owe(day, 'thread', 'send update', 'reader')
+    with ws.calling(('claude', 'old')):
+        answer(day, 'unrelated')
+        ws.record(day, 'day.closed', {})
+    planner_work(day, 'own', 'OWN', None)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'own')
+    out = resume(capsys)
+    assert 'continue OWN' in out and 'unrelated' not in out and 'send update' not in out
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert 'send update' in resume(capsys)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'third')
+    assert 'send update' not in resume(capsys)

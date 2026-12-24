@@ -4,12 +4,11 @@
 
 ## Summary
 
-Render the session's board gaps and owner answers since the previous checkpoint beside the plan.
-Close and idle mark the boundary in the ledger. Rebuild the note before a pass records new work.
-Give established planners a preview within the orientation cap. With no claims, use the latest
-stopped planner in this lane and include unclaimed work. Recover after four hours of silence
-without a checkpoint. Record the chosen item on the pass so the next session sees the claim.
-Keep earlier planners' items with them.
+Use the board's holders and running builders. Keep a planner's own items first. With none,
+show unclaimed items, plus all stopped holders' work at preview or pass. Check activity across
+lanes and keep decisions since each covered session's last pass. Escape nonprintable characters,
+keep full IDs and mark cuts. Rebuild the local note before a pass. Claim one item in a dedicated
+field that leaves board freshness unchanged. Exclude the note from sync.
 
 ## Constitution Check
 

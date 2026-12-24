@@ -91,22 +91,24 @@ role's lines of `.wuwei/standards.md`.
   Planners report only their own work. Replies stay shared in the lane. Status JSON stays global.
   The team row names work over the WIP limit, and a session running more seats than the seat
   ceiling (8, or the last `Seat ceiling: <n>` line).
-- With open work, close and a successful idle check write `.wuwei/handover.md`. A plan pass
-  reads the handover first, rebuilding it from the scoped board, plan and ledger so a stale or
-  damaged file cannot supply instructions. It names the highest scoring actionable item in
-  progress, otherwise the highest scoring approved start or a wait. Each row gives the gaps
-  and waits. Owner answers run from the previous close, idle check or pass. Work since the last
-  checkpoint starts a fresh note saying the last session did not close. With no visible work
-  there is no handover. A planner start includes just the heading alongside its board and answers.
-- A session with its own open work keeps that work and its own decisions. Otherwise a plan
-  pass can resume the most recently stopped planner in the same lane. A close or idle checkpoint
-  stands until that planner works again. Without one, four hours with no ledger row from that
-  planner qualify it for recovery. Use the planner's host and session ID together. Older records
-  without a lane belong to the default lane. Include the selected planner's items and answers
-  and unclaimed items. Older planners retain their claims. A pass records the chosen item on
-  `plan.pass`, which transfers its claim immediately under the usual live builder precedence.
-  A waiting handover claims nothing. SessionStart can preview the heading for a planner and
-  never claims work. A new session sees its first handover on the pass.
+- Close and successful idle checks write a local `.wuwei/handover.md` for visible open work.
+  Sync leaves it local. A plan pass rebuilds the note from the plan, board and ledger before
+  recording itself. A planner start previews just the heading. With no visible work there is
+  no handover. A new session sees its first handover on the pass.
+- A session with open claims in its lane sees those items. Otherwise a checkpoint includes
+  unclaimed items, and a pass or preview also includes items from every stopped holder in the
+  lane. A shell without a session ID follows the latter rules and never claims work.
+  A holder stops at close or idle, or after four hours of silence. Later work of any kind,
+  even in another lane, ends the stop. Stop reminders, day-end notices and the steward's
+  retro do not count as work. Recovery from another holder's silence without a checkpoint
+  says the last session did not close.
+- The note lists gaps and waits, and the covered sessions' owner answers in this lane since
+  each session's last pass. It escapes nonprintable characters, keeps full IDs and marks cuts
+  after 120 title characters or 2,000 characters in a reason, question or answer.
+  Prefer the highest scoring actionable work in progress, then approved starts. Skip running
+  builders. A named pass taking over records one `claim` on `plan.pass`. Only the holder
+  calculation uses it. It leaves board freshness and WIP unchanged. A waiting pass claims
+  nothing. Overlapping passes can select the same item before either records its claim.
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked

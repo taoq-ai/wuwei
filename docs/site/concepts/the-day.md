@@ -36,21 +36,23 @@ A plan pass (`/wuwei-run`) adds, drops or re-ranks items in `.wuwei/plan.json`. 
 the day needs: in the morning, when the queue runs dry, when you add something, when priorities
 shift. The plan is a running queue that carries across days, not a daily document.
 
-When work is open, `wuwei close` and a successful `wuwei idle` write `.wuwei/handover.md`.
-It lists the next step for each item, who is waiting on whom and the owner's answers since the
-previous checkpoint or pass. The next `wuwei plan pass` opens with that handover. It names the highest
-scoring item in progress that can move, then falls back to approved work that can start.
-If everything must wait, the first line says so.
+A session with its own open work continues those items. Otherwise `wuwei close` and a successful
+`wuwei idle` list unclaimed items in the lane. They write `.wuwei/handover.md` locally when
+there is work to show. The note gives the next step for each item, who is waiting on whom and
+the owner's answers since each session's last plan pass. Closing after an idle check keeps
+those answers. Sync leaves the file local.
 
-A session with its own items continues those items. A new session sees the note on its first
-plan pass. If it holds no work, the pass looks for the last planner in the same lane that closed
-or went idle and did no more work. A planner that stopped without a checkpoint also qualifies
-after four hours of ledger silence. The note then says the last session did not close.
+A new session sees the handover on its first `wuwei plan pass`. With no work of its own,
+the pass includes unclaimed items and work from **all stopped planners in the lane**.
+A planner stops at close or idle. Work in any lane reopens it. After four hours of silence
+without a checkpoint, the handover says the last session did not close.
 
-The pass rebuilds the note from that planner's decisions and board, including unclaimed items.
-It claims the item it names immediately. A later pass in another session cannot take that item
-while you work. Older planners keep their items. If the only planner is still working, there
-is no handover.
+The first line names the highest scoring item in progress that can move, then falls back to
+an approved start. Running builders keep their work. If everything must wait, the note says so.
+A pass with a session ID claims **one item**, the one it takes over. A later pass that sees
+the claim leaves that item with the working planner. Other items remain available. Two passes
+at the same moment can pick the same item before either claim lands. A pass without a session
+ID can read the handover but never claims work.
 
 The lead does the thinking in a pass. It reads every source it can reach (issues, red checks,
 review threads, follow-ups, regressions), returns only ready candidates (a promise, acceptance
