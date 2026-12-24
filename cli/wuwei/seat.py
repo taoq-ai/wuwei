@@ -56,7 +56,7 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         require(type(exit_code) is int and exit_code == 0 and isinstance(stdout, bytes))
         for line in io.BytesIO(stdout):
             require(len(line) <= 1024 * 1024 and line.endswith(b'\n'))
-            event = json.loads(line.decode(), object_pairs_hook=ws.unique, parse_constant=lambda _: require(False))
+            event = json.loads(line.decode(), object_pairs_hook=lambda pairs: ws.unique(pairs), parse_constant=lambda _: require(False))
             kind, sid = event['type'], event['sessionID']
             require(name(sid) and session in (None, sid) and 'error' not in event)
             session = sid

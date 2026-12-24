@@ -31,9 +31,9 @@ def require(ok, *reason):
     if not ok:
         raise ValueError(*reason)
 
-def unique(pairs, reason='duplicate JSON key'):
-    obj = dict(pairs)
-    require(len(obj) == len(pairs), reason)
+def unique(pairs):  # a decoder callback: a call more in here lowers the nesting Python 3.11 can read
+    if len(obj := dict(pairs)) != len(pairs):
+        raise ValueError('duplicate JSON key')
     return obj
 
 def find(start=None):
