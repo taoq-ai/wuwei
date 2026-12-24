@@ -193,16 +193,16 @@ def heredocs(command):
     return ''.join(out)
 
 OPENS = r'do|then|else|elif|if|while|until|!|\{'  # a command may follow these: a body opens
-SHAPE = re.compile(r'(?<!\w)[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined
+SHAPE = re.compile(r'(?<![\w\v])(?:\v|\d\w*+)*+[A-Za-z_][\w\v]*+(?:\[|\+?\v*=)')  # \v: see _joined; one try per word, or it is quadratic
 VAR = r'\$(?:\w++|\{\w++(?:(?:##?|%%?|:[-+=]?|/)[\w./:*?%@,+ -]*+)?\}|[?!#@*$-])'
-TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\[^\n]""")
+TOKEN = re.compile(rf"""[ \t]++|\n|(?!<<(?!<)|[<>]\()(?:{OPS})|\$\((?!\()|"|'[^']*+'|{VAR}|[\w./:@%,+=~^\]\[*?!{{}}#-]++|\\(?!\\\n)[^\n]""")
 DOUBLE = re.compile(rf'(?:[^"\\`$]|\\[^`$])++|{VAR}|\$\((?!\()|"')
 ALONE = re.compile(r'(?:[ \t]|\\\n)*+(?:\n|;|&&|\|\||\))')
 DATA = READERS - {'find'} | set('git gh echo printf sed awk python3 python cp mv mkdir rm sort cut tr node curl tee touch chmod ln date true false wuwei export set read'.split())
 
 def _joined(text):
     """text with a \\v for each line end behind a backslash, and for the quotes there: a word goes on over it, or starts behind it."""
-    return re.sub(r"""(?<![\\'"])(?=['"]*\\)[\\'"]++\n""", '\v', text)
+    return re.sub(r"""(?<![\\'"])(?=['"]*\\)[\\'"]++\n[\\'"\n]*+""", '\v', text)
 
 def unread_assignment(text):
     """Stop at unfamiliar syntax. Count every shape from the unfinished word onwards."""
@@ -305,7 +305,6 @@ def _unwrap(tokens, depth, stdout):
         argv = next((argv[i:] for i, a in enumerate(argv) if not a.startswith('-') and '=' not in a  # not an option or VAR=
                      and (progname(a) in READ or progname(a).startswith('python'))), argv)
     cut = [(full[:len(full) - len(argv)], [])] if full and full != argv else []  # the words before the cut, for a seat's records check
-    cut += [ASSIGNED] * (len(argv) > 1 and bool(SHAPE.match(_joined(argv[0]))))  # quoted, behind eval's quoted operator
     program, code = progname(argv[0]) if argv else '', '\n'.join(fed)
     xargs = 'xargs' in map(progname, (full or argv)[:len(full or argv) - len(argv) + 1]) and (  # xargs runs words it reads on stdin
         program in {'git', 'gh', 'wuwei', 'eval', *SHELLS} or program.startswith('python'))  # through a door program: unread
@@ -737,8 +736,10 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         parts = segments(command)
     except RecursionError:  # eval in eval, hundreds deep: no door can read it, so none lets it through
         return deny('a command nested too deep to read is refused: run what the innermost eval runs as its own Bash call.')
-    if assigned := ASSIGNED in (parts or ()):  # it writes nothing: only the raw text is searched for it
-        parts = [p for p in parts if p != ASSIGNED]
+    bare = re.sub(r'''[\\'"]''', '', _joined(command))  # eval joins its words: a quoted operator there may put an assignment behind it
+    if assigned := ASSIGNED in (parts or ()) or bool(re.search(r'e\v*v\v*a\v*l', bare) and SHAPE.search(bare) and re.search(
+            r'''(?<!\S)['"\\]+[;&|()]''', command)):  # it writes nothing: only the raw text is searched for it
+        parts = parts and [p for p in parts if p != ASSIGNED]
     raw = (joined := _joined(command)) + ' ' + joined.replace('\v', '') if assigned else command
     own, text = OWNED * seat, raw + ' ' + unquoted(raw) * (assigned or seat) + ' ' + re.sub(r'''\\|\$?['"]''', '', raw) * assigned  # incl\ude decodes to another word
     doors = DOOR_WORDS + SEAT_WORDS * seat + ((r'\bgit\b', r'\b(include\w*+|alias)\.|--config-env'),) * assigned

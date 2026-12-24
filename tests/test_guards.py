@@ -162,6 +162,11 @@ def test_a_continued_line_in_an_assignment_hides_nothing(root, repo, command):
     "A+=x sh -c 'true x\\\\\ngi\\\nt push -f'",
     "eval true ';' 'A+=x' git push -f", "eval true \\; 'A[0]=x' git push -f", 'eval true "&&" "A+=x" gh pr merge 5 --admin', "eval true ';' 'A=x\ny' git push -f",
     "eval true ';' then 'A[0' ']=x' git push -f", 'bash -c "eval true \'&&\' \'A\\\n+=x\' git push -f"',
+    'eval true \';\' \'A=$(echo\' \'1).2\' git push -f', 'eval true \\; \'A="x\' \'y"\' gh pr merge 5 --admin', "eval true '&&' ' A+=x' git push -f",
+    'eval true \\; \' A="x\ny"\' git push -f', "eval true ';' 'time A+=x' git push -f", "e\\\nval true ';' ' A+=x' git push -f",
+    'echo `eval "A\\\\\n""+=x git push -f"`', 'echo `bash -c "A\\\\\n"\'[0]=x git push -f\'`',
+    'bash -c "# c\\\\\nA+\\\\\\\n\n=x git push -f"', "eval true ';' 'A''+=x' git push -f", "e\\\nval true ';' 'A''+=x' git push -f",
+    'eval true "\n" \'A=$(echo\' \'1).2\' git push -f',
     'A+=x git -c incl\\ude.path=f p'])
 def test_a_comment_an_operator_or_an_escape_in_a_shell_body_hides_nothing(root, repo, command):
     assert guards.pre_tool(root, bash(command))['decision'] == 'deny', command
@@ -258,6 +263,8 @@ def test_unread_openings(root, repo, opening):
     '(make) && GIT_TRACE=1 ',
     '(ls); echo a[1]; ',
     'echo "a\\\nb"; A=1 ',
+    "eval 'cd sub'; X=1 ",
+    "eval 'cd sub' \\; ",
 ])
 def test_an_assignment_that_hides_nothing_refuses_nothing(root, repo, opening):
     assert guards.pre_tool(root, bash(opening + 'git push origin feature')) is None
@@ -287,7 +294,7 @@ def test_joining_continued_lines_is_linear(unit):
     assert_scales(lambda n: guards._joined('A+=x ' + unit * n + 'z'), 2000, 32000, unit)
 
 
-@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E'])
+@pytest.mark.parametrize('unit', ['>|A=1 ', 'A=1 ', 'A=$(', 'A=`', '<<E ', "<<'E' ", "<<'E'\nE\n", '# x\\\n', 'E', 'A\\\n', 'a1\\\n'])
 def test_assignments_are_read_in_linear_time(unit):
     for line in ('{} A[1]=x git push -f', 'A="{}" git push -f'):
         assert_scales(lambda n: guards.unread_assignment(line.replace('{}', unit * n)), 125, 2000, unit)
