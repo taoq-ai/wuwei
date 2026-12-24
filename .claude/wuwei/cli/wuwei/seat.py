@@ -14,12 +14,10 @@ TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
 def profile(plugin, role):
     """Render the primary and its permissions for the box launcher."""
     builder = role == 'builder'
-    if not builder and role not in ('sentinel-' + gate for gate in verdict.GATES):
-        raise ValueError('unknown seat role')
+    require(builder or role in ('sentinel-' + gate for gate in verdict.GATES), 'unknown seat role')
     grants = agents.grants(plugin).get(role)
     expected = [*TOOLS, 'Write'] + (['Edit'] if builder else [])
-    if not isinstance(grants, list) or len(grants) != len(expected) or not all(tool in grants for tool in expected):
-        raise ValueError('unsupported seat grants')
+    require(isinstance(grants, list) and len(grants) == len(expected) and all(tool in grants for tool in expected), 'unsupported seat grants')
 
     allow = [(tool, '*') for tool in TOOLS.values()]
     if not builder:

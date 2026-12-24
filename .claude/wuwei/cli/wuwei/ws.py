@@ -72,8 +72,7 @@ def retro_due(root):  # no retro this local day (the report and its retro are na
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
 def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
-    if '..' in (path if root is None else path.relative_to(root)).parts:
-        raise ValueError('parent step in write path')
+    require('..' not in (path if root is None else path.relative_to(root)).parts, 'parent step in write path')
     if root is None:  # by default the file's own folder, made first
         root, _ = path.parent, path.parent.mkdir(parents=True, exist_ok=True)
     if os.mkdir not in os.supports_dir_fd:
@@ -102,8 +101,7 @@ def publish(root, path, body, prior):
     if os.mkdir not in os.supports_dir_fd or '..' in path.relative_to(root).parts:
         raise OSError('descriptor walk unavailable')
     with _parent(root, path, True) as fd:
-        if prior and not prior.issubset(os.listdir(fd)):
-            raise ValueError('skipped verdict suffix')
+        require(not prior or prior.issubset(os.listdir(fd)), 'skipped verdict suffix')
         with open(os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd), 'wb') as out:
             created = os.fstat(out.fileno())
             if os.write(out.fileno(), body) != len(body):
@@ -207,8 +205,7 @@ def set_config(root, key, value):
         value = value.lower() in ('1', 'true', 'on', 'yes')
     elif isinstance(DEFAULTS[key], dict):  # models: "<role>[ <tier>]=<model> <effort>, ..."
         value = {k.strip(): v.strip() for k, _, v in (part.partition('=') for part in value.split(',')) if k.strip() and len(v.split()) > 1}
-    if key == 'allow' and 'repo-settings' in value and 'repo-settings' not in data[key]:
-        raise ValueError(SETTINGS)
+    require(key != 'allow' or 'repo-settings' not in value or 'repo-settings' in data[key], SETTINGS)
     data[key] = value
     write_config(root, data)
     return data
@@ -343,8 +340,7 @@ def native_hosts(root, session):
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
-    if path.is_symlink() or not path.parent.resolve().is_relative_to(Path(root).resolve()):
-        raise ValueError(f'Cannot append to {str(path)!r}')
+    require(not path.is_symlink() and path.parent.resolve().is_relative_to(Path(root).resolve()), f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):
         handle.seek(0)

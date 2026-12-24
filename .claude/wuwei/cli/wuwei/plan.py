@@ -15,8 +15,7 @@ _held = threading.local()  # the handle this thread holds the plan lock with (lo
 def _path(root):
     return Path(root) / ws.DIR / 'plan.json'
 def checked(rows):
-    if not isinstance(rows, list) or not all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in rows):
-        raise ValueError('expected a list of plan items with string item IDs')
+    ws.require(isinstance(rows, list) and all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in rows), 'expected a list of plan items with string item IDs')
     return rows
 def parse(data):
     doc = json.loads(data.decode('utf-8') if isinstance(data, bytes) else data)
@@ -109,8 +108,7 @@ ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_crit
 
 def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None):
     with lock(root) as rows:
-        if tier not in TIERS or cls not in (None, *CLASSES):
-            raise ValueError(f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
+        ws.require(tier in TIERS and cls in (None, *CLASSES), f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
         if host not in HOSTS:
             raise ValueError(f'host must be one of {", ".join(HOSTS)}, not {host!r}')
         if domain and not re.fullmatch(r'(clear|complicated|complex):[ \t]*\S.*', domain):  # the Cynefin domain and one line of why
@@ -144,8 +142,7 @@ def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
     rows = data.get('candidates') if isinstance(data, dict) else data
     if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
         raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
-    if any(not isinstance(c.get('lane', ''), str) for c in checked(rows)):
-        raise ValueError(f'{path}: each candidate lane must be a string, nothing added')
+    ws.require(all(isinstance(c.get('lane', ''), str) for c in checked(rows)), f'{path}: each candidate lane must be a string, nothing added')
     return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),

@@ -29,8 +29,7 @@ def _write(root, path, data, mode=0o666):
 def merge_settings(directory, cloud=False, check=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
     path = _folder(root := Path(directory).resolve(), '.claude') / 'settings.json'
-    if cloud and not path.resolve().is_relative_to(root):  # the owner's own settings would be copied into files to commit
-        raise ValueError(f'{str(path)!r} leads outside the workspace')
+    ws.require(not cloud or path.resolve().is_relative_to(root), f'{str(path)!r} leads outside the workspace')  # the owner's own settings would be copied into files to commit
     with ws.reading(path):
         data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
         permissions = data.setdefault('permissions', {})
@@ -60,8 +59,7 @@ def vendor(directory, check=False):
     for folder in (*dict.fromkeys(d for p in files for d in reversed(p.parents[:p.parents.index(claude)])), claude / 'skills/wuwei'):
         _folder(root, folder)
     for folder in (plugin, claude / 'skills/wuwei'):  # both may be removed below, and a link is not WUWEI's to remove
-        if folder.resolve() != folder.parent.resolve() / folder.name:
-            raise ValueError(f'Cannot replace linked folder {str(folder)!r}')
+        ws.require(folder.resolve() == folder.parent.resolve() / folder.name, f'Cannot replace linked folder {str(folder)!r}')
     with ws.reading(old := claude / 'skills/wuwei/SKILL.md'):
         retired = old.is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8')
     if check:
@@ -148,20 +146,17 @@ def _existing(root, path):
         return _checked(path, root).read_bytes()
 
 def _opencode(directory):
-    if sys.platform != 'linux':
-        raise ValueError('OpenCode requires Linux')
+    ws.require(sys.platform == 'linux', 'OpenCode requires Linux')
     xdg = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
     config = Path(os.getenv('OPENCODE_CONFIG_DIR') or xdg / 'opencode').absolute()
     js, command = config / 'plugins/wuwei.js', directory / '.opencode/commands/wuwei-run.md'
     template = ws.PLUGIN / 'hooks/wuwei.js'
-    if not template.is_file() or not (ws.PLUGIN / 'skills').is_dir():
-        raise ValueError('OpenCode needs a full installation of WUWEI.')
+    ws.require(template.is_file() and (ws.PLUGIN / 'skills').is_dir(), 'OpenCode needs a full installation of WUWEI.')
     path, hint = js, ' Set OPENCODE_CONFIG_DIR outside Git working trees.'
     try:
         if '..' in config.parts or js.resolve().is_relative_to(directory) or not all(guards.opencode_path(str(p)) for p in (config, js)):
             raise ValueError
-        if any(os.path.lexists(p / '.git') for p in js.parents):
-            raise ValueError
+        ws.require(not any(os.path.lexists(p / '.git') for p in js.parents))
         hint = ''
         prompt, advice = Path(__file__).with_name('opencode.md').read_text(encoding='utf-8').split('\n\n', 1)
         left, right = template.read_bytes().split(b'"WUWEI_BIN"')
@@ -181,8 +176,7 @@ def _opencode(directory):
                 raise ValueError
             pending[path] = root, current, data
         for path, (root, prior, data) in pending.items():
-            if _existing(root, path) != prior:
-                raise ValueError
+            ws.require(_existing(root, path) == prior)
             ws.atomic_write(path, data, root)
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(f'Cannot install {str(path)!r}.{hint} Check the path and move conflicting files aside before retrying.') from exc
@@ -231,8 +225,7 @@ def _diagnostics(root):
 
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
-    if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
-        raise ValueError(f'Cannot write workspace {str(directory)!r}')
+    ws.require(directory.is_dir() and os.access(directory, os.W_OK | os.X_OK), f'Cannot write workspace {str(directory)!r}')
     for name in (ws.DIR, '.wuwei/cache', '.wuwei/ledger', '.claude', *(('.codex', '.codex/agents', '.codex/rules') if codex else ())):
         _folder(directory, name)
     base = directory / ws.DIR
@@ -242,11 +235,9 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     if cloud:
         vendor(directory, check=True)
     for path in (p for pattern in ('*', 'memory/*', 'days/*', 'days/*/*', 'days/*/decisions/*') for p in base.glob(pattern)):
-        if path.exists() and not path.resolve().is_relative_to(directory):  # the upgrade copies what it reads here
-            raise ValueError(f'{str(path)!r} leads outside the workspace')
+        ws.require(not path.exists() or path.resolve().is_relative_to(directory), f'{str(path)!r} leads outside the workspace')  # the upgrade copies what it reads here
     for path in (base / 'ledger').glob('*.jsonl'):
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f'Cannot append to {str(path)!r}')
+        ws.require(not path.is_symlink() and path.is_file(), f'Cannot append to {str(path)!r}')
     from wuwei import plan, upgrade
     text = lambda path: path.is_file() and path.read_text(encoding='utf-8')  # noqa: E731
     for path, read in ((base / 'config.toml', lambda _: (ws.retired(directory), ws.config_text(ws.config(directory)))), (base / 'plan.json', lambda _: plan.items(directory)),

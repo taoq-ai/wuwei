@@ -148,8 +148,7 @@ def transcript_rows(path, key, *roots):  # rows naming key in a regular file und
 def parts(rows, kind):
     return [p for r in rows for p in (r.get('message') or {}).get('content') or () if isinstance(p, dict) and p.get('type') == kind]
 def native_rows(rows, root_id=None):
-    if not rows or rows[0].get('type') != 'session_meta' or rows[0]['ordinal'] != 0:
-        raise ValueError('missing first native metadata')
+    ws.require(rows and rows[0].get('type') == 'session_meta' and rows[0]['ordinal'] == 0, 'missing first native metadata')
     meta = rows[0]['payload']
     if not isinstance(meta['id'], str) or not meta['id'] or any(not isinstance(r['payload'], dict) or type(
             r['ordinal']) is not int or r['ordinal'] < 0 for r in rows) or any(b['ordinal'] <= a['ordinal'] for a, b in zip(rows, rows[1:])):
@@ -158,8 +157,7 @@ def native_rows(rows, root_id=None):
             'subagent_history_start_ordinal' in meta or meta.get('thread_source') == 'subagent')):
         raise ValueError
     boundary = meta.get('subagent_history_start_ordinal', 0)
-    if type(boundary) is not int or boundary < 0 or any(r['ordinal'] > boundary and r.get('type') == 'session_meta' for r in rows[1:]):
-        raise ValueError('invalid native fork boundary')
+    ws.require(type(boundary) is int and boundary >= 0 and not any(r['ordinal'] > boundary and r.get('type') == 'session_meta' for r in rows[1:]), 'invalid native fork boundary')
     return meta, [r for r in rows[1:] if r['ordinal'] > boundary]
 def native_text(row):
     return '\n'.join(p['text'] for p in row['payload']['content'] if p['type'] in ('output_text', 'input_text'))
@@ -433,8 +431,7 @@ def _claude(root, payload, launch, job):
         call, = (r for r in rows if r['type'] == 'response_item' and r['payload'].get('type') == 'function_call'
                  and r['payload'].get('call_id') and r['payload']['call_id'] == payload['tool_use_id'])
         tool = call['payload']
-        if tool.get('namespace') not in (None, 'functions') or tool['name'] != 'exec_command' or start < datetime.datetime.fromisoformat(call['timestamp']):
-            raise ValueError
+        ws.require(tool.get('namespace') in (None, 'functions') and tool['name'] == 'exec_command' and start >= datetime.datetime.fromisoformat(call['timestamp']))
         command = json.loads(tool['arguments'])['cmd']
     else:
         event, = (e for r in rows if r['type'] == 'event_msg' and (e := r['payload']).get('type') == 'item_completed'
@@ -457,24 +454,20 @@ def _external_gate(root, payload, launch, job):
         if source == 'claude':
             if not Path(payload['transcript_path']).resolve().is_relative_to(ws.SESSIONS.resolve()):
                 return None
-            if launch.re is not CLAUDE:
-                raise ValueError
+            ws.require(launch.re is CLAUDE)
             brief, path, report, settings, agent, start = _claude(root, payload, launch, job)
         else:
             why = 'missing or inconsistent companion job, session or completion'
             state = ws.PROJECTS.parent / 'plugins/data/codex-openai-codex/state'
             file, = state.glob(f'*/jobs/{job}.json')
             record = ws.read_json(file) if file.resolve().is_relative_to(state.resolve()) and file.is_file() else None
-            if (record['id'], record['kind'], record['sessionId']) != (job, 'task', session):
-                raise ValueError
+            ws.require((record['id'], record['kind'], record['sessionId']) == (job, 'task', session))
             if launch['action'] == 'status' and record['status'] == 'running':
                 return None
             thread, request = record['threadId'], record['request']
-            if record['status'] != 'completed' or request.get('jobId', job) != job or not re.fullmatch('[a-f0-9-]+', thread) or record.get('result', {}).get('threadId', thread) != thread:
-                raise ValueError
+            ws.require(record['status'] == 'completed' and request.get('jobId', job) == job and re.fullmatch('[a-f0-9-]+', thread) and record.get('result', {}).get('threadId', thread) == thread)
             why, brief = 'no matching planner launch, sentinel role or item', request['prompt']
-            if not (expected := _launched(payload, job, brief)):
-                raise ValueError
+            ws.require(expected := _launched(payload, job, brief))
             why = 'missing or inconsistent companion thread or first user brief'
             path, = ws.SESSIONS.glob(f'*/*/*/rollout-*-{thread}.jsonl')
             meta, rows = native_rows(rollout := transcript_rows(path, '', ws.SESSIONS), thread)
@@ -485,21 +478,18 @@ def _external_gate(root, payload, launch, job):
             first = next(users)
             if re.fullmatch(r'(?:# AGENTS\.md instructions for .*?</INSTRUCTIONS>\s*)?<environment_context>.*?</environment_context>\s*', native_text(first), re.S):
                 first = next(users)
-            if native_text(first) not in expected or any(p['type'] != 'input_text' for p in first['payload']['content']):
-                raise ValueError
+            ws.require(native_text(first) in expected and all(p['type'] == 'input_text' for p in first['payload']['content']))
             why = 'last companion final answer did not end with a verdict path'
             final = next(r for r in reversed(messages) if r['ordinal'] > first['ordinal'] and r['payload']['role'] == 'assistant'
                          and r['payload'].get('phase') == 'final_answer')
-            if any(p['type'] != 'output_text' for p in final['payload']['content']):
-                raise ValueError
+            ws.require(all(p['type'] == 'output_text' for p in final['payload']['content']))
             report, settings, agent = native_text(final), _settings(rows, final, request, record), None
         why = 'no matching sentinel role or item'
         (name,), item = re.findall(r'^Role:(.*)$', brief, re.M), brief_item(brief)
         if not name.startswith((' ', '\t')) or name.strip() not in {f'sentinel-{gate}' for gate in verdict.GATES} or not item or agent and name.strip() != agent:
             raise ValueError
         role, why = name.strip(), unquoted(root, item, brief)
-        if why:
-            raise ValueError
+        ws.require(not why)
         why = f'last {source} final answer did not end with a verdict path'
         last = report.rstrip().rsplit('\n', 1)[-1]
         target, why = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve(), 'unreadable verdict file'
@@ -799,8 +789,7 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
     if tool in ('spawn_agent', 'collaborationspawn_agent'):
         response = json.loads(raw) if isinstance(raw := payload.get('tool_response'), str) else raw
         spawned = response.get('agent_id', response.get('task_name')) if isinstance(response, dict) else None
-        if event == 'PostToolUse' and (not isinstance(spawned, str) or not spawned.strip()):
-            raise ValueError('Codex spawn_agent response needs a nonblank string agent_id or task_name')
+        ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
         return {**payload, 'tool_name': 'Agent' if role in agents.TABLE else 'codex_spawn_unconfirmed',
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
