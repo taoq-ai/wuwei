@@ -251,11 +251,12 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
             raise ValueError(f'Cannot append to {str(path)!r}')
     from wuwei import plan, upgrade
     text = lambda path: path.is_file() and path.read_text(encoding='utf-8')  # noqa: E731
-    for path, read in ((base / 'config.toml', lambda _: (ws.retired(directory), ws.config(directory))), (base / 'plan.json', lambda _: plan.items(directory)),
+    for path, read in ((base / 'config.toml', lambda _: (ws.retired(directory), ws.config_text(ws.config(directory)))), (base / 'plan.json', lambda _: plan.items(directory)),
                        (base / 'config.0x.toml', lambda path: tomllib.loads(text(path) or '')), (base / 'goals.md', text), (base / 'standards.md', text),
-                       (base / 'cache/clone', text), *((path, lambda path: ws._parse(text(path))) for path in ws._ledgers(directory))):
+                       (base / 'cache/clone', text)):
         with ws.reading(path):
             read(path)
+    ws.ledger(directory)
     merge_settings(directory, cloud, check=True)
     advice = _opencode(directory) if opencode else None
     base.mkdir(exist_ok=True)

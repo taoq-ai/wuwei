@@ -289,7 +289,7 @@ def test_cloud_copies_no_settings_from_outside(folders, capsys):
 @pytest.mark.parametrize('name,data', [
     ('.claude/settings.json', b'[]'), ('.claude/settings.json', b'{"permissions": []}'), ('.claude/settings.json', b'{"a": '),
     ('.claude/settings.json', b'{"permissions": {"allow": "Read"}}'), ('.claude/settings.json', b'\xff'),
-    ('.wuwei/config.toml', b'cap = '), ('.wuwei/config.toml', b'repos = 1'), ('.wuwei/config.0x.toml', b'cap = '),
+    ('.wuwei/config.toml', b'cap = '), ('.wuwei/config.toml', b'repos = 1'), ('.wuwei/config.toml', b'prioritisation = 2026-01-01'), ('.wuwei/config.toml', b'old = 1\nowner_paths = [2026-01-01]'), ('.wuwei/config.0x.toml', b'cap = '),
     ('.wuwei/ledger/abc.jsonl', b'\xff'), ('.wuwei/ledger.jsonl', b'\xff'), ('.wuwei/ledger/abc.jsonl', b'[' * 200000),
     ('.wuwei/plan.json', b'[' * 200000), ('.wuwei/cache/clone', b'\xff'), ('.wuwei/goals.md', b'\xff'), ('.wuwei/standards.md', b'\xff')])
 def test_init_names_a_file_it_cannot_read(folders, capsys, name, data):
@@ -323,6 +323,18 @@ def test_upgrade_names_a_day_file_it_cannot_use(folders, capsys, name, data):
     assert __main__.main(['init', str(root)]) == 2 and tree(other) == before
     error = capsys.readouterr().err
     assert len(error.splitlines()) == 1 and repr(str(path)) in error
+
+
+def test_upgrade_names_the_plan_it_cannot_add_to(folders, capsys):
+    root, _ = folders
+    day = root / ws.DIR / 'days/2026-01-01'
+    day.mkdir(parents=True)
+    (day / 'state.json').write_text('{"items": {"B": {}}}')
+    path = root / ws.DIR / 'plan.json'
+    path.write_text('{"items": [{"id": "A", "score": "unset"}]}')
+    assert __main__.main(['init', str(root)]) == 2
+    error = capsys.readouterr().err
+    assert len(error.splitlines()) == 1 and repr(str(path)) in error and 'state.json' not in error
 
 
 def test_upgrade_skips_an_empty_day_goals_file(folders):

@@ -185,9 +185,10 @@ def _toml(value):  # a bool, string or number is the same in JSON
     if isinstance(value, dict):
         return '{' + ', '.join(f'{json.dumps(k)} = {_toml(v)}' for k, v in value.items()) + '}'
     return json.dumps(value)
+def config_text(data):
+    return ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n' for key in DEFAULTS if key not in ('models', 'allow') or data.get(key))
 def write_config(root, data):
-    atomic_write(Path(root) / DIR / 'config.toml', ''.join(f'{key} = {_toml(data.get(key, DEFAULTS[key]))}\n'
-                         for key in DEFAULTS if key not in ('models', 'allow') or data.get(key)), root)
+    atomic_write(Path(root) / DIR / 'config.toml', config_text(data), root)
 def set_config(root, key, value):
     if key not in DEFAULTS:
         raise ValueError(f'unknown key {key}; the keys are {", ".join(DEFAULTS)}')
@@ -237,7 +238,11 @@ def _parse(text):
     return rows
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
-    return sorted((row for path in _ledgers(root) for row in _parse(path.read_text(encoding='utf-8'))), key=lambda row: row.get('ts', ''))
+    rows = []
+    for path in _ledgers(root):
+        with reading(path):
+            rows += _parse(path.read_text(encoding='utf-8'))
+    return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
 def _locked(handle, wait=True):
