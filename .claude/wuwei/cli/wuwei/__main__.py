@@ -118,16 +118,22 @@ def cmd_plan(args):
         record['lane'] = plan.session_lane()
         book = ws.ledger(root)
         found = board.rows(root, book)
-        with plan.lock(root) if args.input is not None else contextlib.nullcontext():
-            if args.input is not None:
+        if args.input is None:
+            note = board.handover(root, book, found, claim=record)
+        else:
+            with plan.lock(root):
                 book = ws.ledger(root)
                 today = ws.local_day()
-                if any(r.get('kind') == 'plan.pass' and ws.day_of(r.get('ts')) == today
-                       and r.get('data', {}).get('digest') == record['digest'] for r in book):
-                    return print('already read')
-            note = board.handover(root, book, found, claim=record)
-            ws.record(root, 'plan.pass', record)
+                seen = any(r.get('kind') == 'plan.pass' and ws.day_of(r.get('ts')) == today
+                           and r.get('data', {}).get('digest') == record['digest'] for r in book)
+                if not seen:
+                    note = board.handover(root, book, found, claim=record)
+                    ws.record(root, 'plan.pass', record)
+            if seen:
+                return print('already read')
         print(note.encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), end='')
+        if args.input is None:
+            ws.record(root, 'plan.pass', record)
         print('plan pass recorded; the day is open')
         for line in lines:
             print(line)

@@ -173,7 +173,9 @@ After the handover the planner sees at most ten labeled entries, with the first
 and markup. A final line counts omitted entries and characters cut from shown entries.
 Identical bytes in the workspace on the same local day give `already read` and exit 0,
 even after another pass or close. Only the first reader claims work and reopens the day.
-Changed bytes count as new input.
+A file pass records its claim before printing. If the session dies between those steps,
+`already read` confirms only the claim. Intake delivery is unconfirmed. To send it
+again, the service changes a byte, for example by adding a trailing space.
 
 Intake is external evidence. It cannot approve work, answer a question, raise a tier
 or change settings. The planner scores relevant candidates against open goals and

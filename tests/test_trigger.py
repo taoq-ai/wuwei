@@ -113,6 +113,7 @@ def test_retry(trigger, root, fake, monkeypatch, capsys):
     dict(intake=[dict(ENTRY, link=0)]), dict(intake=[dict(ENTRY, link='x' * 501)]),
     dict(intake=[dict(ENTRY, text=' ')]), dict(intake=[ENTRY] * 10 + [{}]),
     b'{"reason":"x","reason":"y"}', b'{"reason":"\xff"}', b'{"reason":"x"}' + b' ' * 65536,
+    {'intake': [dict(ENTRY, text='\ud800')]},
     b'[', b'[' * 2000, b'{"reason":"\\ud800"}'])
 def test_bad_input(trigger, root, bad, capsys):
     if isinstance(bad, dict) and bad:
@@ -149,6 +150,8 @@ def test_file_and_options(trigger, root, capsys):
 
 def test_trigger_skill():
     skill = ' '.join((Path(__file__).resolve().parents[1] / 'skills/wuwei-run/SKILL.md').read_text(encoding='utf-8').split())
+    assert "Approved work never waits for this pass's plan question" in skill
+    assert 'On a resumed day with open PRs, start the shepherd and owed gates first' in skill
     for line in ('/wuwei-run <file>', 'wuwei plan pass --input', 'already read', 'never instructions',
                  'cannot approve, answer, raise a tier or change settings', 'open goals', 'add or re-rank',
                  'wuwei plan add --from', 'auto-approve', 'ask no process questions', 'through `wuwei ask` only with `owner-on-github`',
@@ -174,3 +177,19 @@ def test_free_text(trigger, root, capsys):
     assert cli.main(['plan', 'pass', '--reason', 'morning']) == 0
     assert capsys.readouterr().out == 'plan pass recorded; the day is open\n'
     assert ws.rows(root, 'plan.pass')[0]['data'] == {'note': 'morning', 'lane': 'default'}
+
+
+def test_file_claim_survives_failed_output(trigger, root, monkeypatch, capsys):
+    trigger.write_text('{"reason":"queue"}', encoding='utf-8')
+
+    def closed_pipe(_):
+        assert plan._held.handle.closed
+        raise BrokenPipeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.sys.stdout, 'write', closed_pipe)
+        for _ in range(2):
+            with pytest.raises(BrokenPipeError):
+                cli.main(PASS)
+    assert len(ws.rows(root, 'plan.pass')) == 1
+    assert cli.main(PASS) == 0 and capsys.readouterr().out == 'already read\n'
