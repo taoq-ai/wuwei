@@ -8,8 +8,9 @@ import shlex
 import pytest
 
 from conftest import HEAD, launched, verdict_text, write_plan
+from test_seat import poll, start as start
 from test_companion import THREAD, records
-from test_native_evidence import native, report
+from test_native_evidence import native as native, report
 from wuwei import hook, ws
 
 
@@ -266,3 +267,311 @@ def test_gate_cannot_supply_a_missing_brief_quote_in_the_verdict(root, monkeypat
 def test_codex_gets_claude_report_on_launch(root, monkeypatch):
     payload, _ = claude_gate(root, monkeypatch, direct=True)
     assert 'Verdict file:' in str(hook.handle(root, 'PostToolUse', payload))
+
+
+@pytest.fixture
+def finished(root, request, start):
+    from test_seat import candidate, reserve
+    from wuwei import seat
+    role = getattr(request, 'param', 'sentinel-quality')
+    row, _ = reserve(root, start, role=role)
+    job = row['data']['agent']
+    folder = root / ws.DIR / 'cache' / ('seat-' + job)
+    out = folder / job / 'out'
+    out.mkdir(parents=True)
+    (out / 'work.bundle').write_bytes(b'bundle')
+    (folder / 'lock').touch()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role=role))
+    seat.stage(root, folder, row['data'], candidate())
+    return job, folder
+
+
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
+def test_join_release(root, finished, capsys):
+    job, folder = finished
+    event = poll(root, job, capsys, success=True)
+    assert not ws.rows(root, 'attest') and not (folder / 'released').exists()
+    assert not (folder / 'candidate').stat().st_mode & 0o377
+    for _ in range(2):
+        hook.handle(root, 'OpenCode', event)
+    poll(root, job, capsys, 'again')
+    kinds = [r['kind'] for r in ws.ledger(root)]
+    release = 'attest' if 'attest' in kinds else 'seat.released'
+    assert kinds.index('seat.before') < kinds.index('seat.receipt') < kinds.index('seat.after') < kinds.index(release)
+    assert kinds.count(release) == 1 and not ws.rows(root, 'seat.unconfirmed')
+    if release == 'seat.released':
+        assert (folder / 'released/work.bundle').read_bytes() == b'bundle'
+    else:
+        assert ws.rows(root, release)[0]['data']['agent'] == job
+
+
+@pytest.mark.parametrize('field', 'kind id agent sessionID directory parentID codemode tool input input.command token status result result.output result.metadata result.output.exitCode result.output.output result.metadata.exit result.metadata.status result.metadata.truncated'.split())
+@pytest.mark.parametrize('fault', ['missing', 'changed', 'type'])
+def test_join_bad_after(root, finished, capsys, field, fault):
+    import copy
+    job, folder = finished
+    event = poll(root, job, capsys, success=True)
+    bad = part = copy.deepcopy(event)
+    *keys, key = field.split('.')
+    for k in keys:
+        part = part[k]
+    old = part.pop(key)
+    if fault != 'missing':
+        part[key] = [] if fault == 'type' else {bool: True, int: 1}.get(type(old), 'wrong')
+    hook.handle(root, 'OpenCode', bad)
+    assert not ws.rows(root, 'seat.after')
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest')
+    poll(root, job, capsys, 'retry')
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest') and ws.rows(root, 'seat.unconfirmed')
+
+
+@pytest.mark.parametrize('fault', ['lost', 'disk', 'locked', 'link', 'changed', 'expired', 'plan', 'box', 'target'])
+def test_join_failed_claim(root, finished, capsys, monkeypatch, fault):
+    import datetime
+    from contextlib import ExitStack
+    from wuwei import plan
+    job, folder = finished
+    event = poll(root, job, capsys, success=True)
+    path = folder / 'candidate'
+    with ExitStack() as stack, monkeypatch.context() as patch:
+        if fault == 'disk':
+            def full(*a, **kw):
+                raise OSError('full')
+            patch.setattr(ws, 'record', full)
+        if fault == 'locked':
+            handle = stack.enter_context(next((root / ws.DIR / 'ledger').glob('*.jsonl')).open('rb'))
+            stack.enter_context(ws._locked(handle))
+        if fault == 'link':
+            path.symlink_to(path.rename(folder / 'other'))
+        if fault == 'changed':
+            path.chmod(0o600)
+            path.write_bytes(path.read_bytes() + b'!')
+            path.chmod(0o400)
+        if fault == 'expired':
+            late = ws.now() + datetime.timedelta(hours=5)
+            patch.setattr(ws, 'now', lambda: late)
+        if fault == 'plan':
+            plan.save(root, [])
+        if fault == 'box':
+            (root / 'box/qualified.json').unlink()
+        if fault == 'target':
+            patch.setenv('PATH', '/nonexistent')
+        if fault != 'lost':
+            hook.handle(root, 'OpenCode', event)
+    if fault != 'lost':
+        hook.handle(root, 'OpenCode', event)
+    poll(root, job, capsys, 'retry')
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest')
+
+
+def test_other_session_and_before_replay(root, finished, capsys, monkeypatch):
+    from test_seat import join_event
+    from wuwei import __main__
+    job, _ = finished
+    event = join_event(root, job, session='other')
+    with monkeypatch.context() as patch:
+        patch.setenv('OPENCODE_SESSION_ID', 'other')
+        patch.setenv('WUWEI_CALL', event['token'])
+        assert __main__.main(['seat', 'join', job]) != 0
+    capsys.readouterr()
+    event = poll(root, job, capsys, success=True)
+    before = {k: v for k, v in event.items() if k not in ('status', 'result', 'token')}
+    assert 'token' not in hook.handle(root, 'OpenCode', dict(before, kind='before'))
+    hook.handle(root, 'OpenCode', event)
+    assert len(ws.rows(root, 'attest')) == 1
+
+
+def test_join_process_race(root, finished):
+    import subprocess
+    import sys
+    from test_seat import join_event
+    job, _ = finished
+    calls = [join_event(root, job, call) for call in ('one', 'two')]
+    processes = [subprocess.Popen([sys.executable, '-m', 'wuwei', 'seat', 'join', job], stdout=subprocess.PIPE,
+                                  env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'), WUWEI_CALL=e['token'])) for e in calls]
+    for proc, event in zip(processes, calls):
+        out, _ = proc.communicate(timeout=10)
+        if proc.returncode == 0:
+            hook.handle(root, 'OpenCode', dict(event, result=dict(output=dict(output=out.decode(), exitCode=0),
+                                                              metadata=dict(status='completed', exit=0, truncated=False))))
+    assert sorted(p.returncode for p in processes) == [0, 2]
+    assert len(ws.rows(root, 'seat.receipt')) == len(ws.rows(root, 'attest')) == 1
+
+
+@pytest.mark.parametrize('seed', range(8))
+def test_generated_join_history(root, start, capsys, seed):
+    import random
+    from test_seat import candidate, reserve
+    from wuwei import seat
+    rng = random.Random(seed)
+    job = event = None
+    for i, action in enumerate(['start', 'poll'] + rng.choices(['finish', 'poll', 'crash', 'join', 'replay'], k=15)):
+        if action == 'start':
+            row, _ = reserve(root, start, role='sentinel-quality')
+            job = row['data']['agent']
+            path = seat.folder(root, job)
+            path.mkdir()
+            handle = (path / 'lock').open('xb')
+            with ws._locked(handle):
+                ws.record(root, 'seat.started', dict(agent=job, role='sentinel-quality'))
+        elif action in ('finish', 'crash') and not handle.closed:
+            if action == 'finish':
+                ws.record(root, 'seat.stopped', dict(agent=job, role='sentinel-quality'))
+                seat.stage(root, path, row['data'], candidate())
+            handle.close()
+        elif action in ('poll', 'join'):
+            ready = bool(ws.rows(root, 'seat.ready') and not event)
+            result = poll(root, job, capsys, 'call' + str(i), ready)
+            if ready:
+                event = result
+        if action in ('join', 'replay') and event:
+            hook.handle(root, 'OpenCode', event)
+        assert len(ws.rows(root, 'attest')) <= len(ws.rows(root, 'seat.after')) <= 1
+        assert not ws.rows(root, 'seat.unconfirmed') or not ws.rows(root, 'attest')
+    handle.close()
+
+
+@pytest.mark.parametrize('bad', ['running', 'extra', 'bool', 'before', 'admission', 'start', 'stop', 'ready', 'link', 'hard', 'digest', 'clock'])
+def test_proof_boundaries(root, finished, capsys, bad, monkeypatch):
+    job, path = finished
+    event = poll(root, job, capsys, success=True)
+    file = path / 'candidate'
+    if bad == 'running':
+        event['result']['metadata']['status'] = 'running'
+    elif bad == 'extra':
+        event['result']['output']['output'] += '\n'
+    elif bad == 'bool':
+        event['result']['output']['exitCode'] = False
+    elif bad == 'link':
+        file.symlink_to(file.rename(path / 'elsewhere'))
+    elif bad == 'hard':
+        (path / 'alias').hardlink_to(file)
+    elif bad == 'digest':
+        file.chmod(0o600)
+        file.write_bytes(file.read_bytes() + b'\n')
+        file.chmod(0o400)
+    elif bad == 'clock':
+        import datetime
+        early = ws.now() - datetime.timedelta(seconds=30)
+        monkeypatch.setattr(ws, 'now', lambda: early)
+    else:
+        missing = dict(before='before', admission='admitted', start='started', stop='stopped', ready='ready')[bad]
+        original = ws.ledger
+        monkeypatch.setattr(ws, 'ledger', lambda root: [r for r in original(root) if r['kind'] != 'seat.' + missing])
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest') and not ws.rows(root, 'seat.after')
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+def test_builder_corrupt(root, finished, capsys):
+    job, path = finished
+    event = poll(root, job, capsys, success=True)
+    (path / 'report').write_bytes(b'changed')
+    hook.handle(root, 'OpenCode', event)
+    assert not (path / 'released').exists() and not ws.rows(root, 'seat.released')
+
+
+@pytest.mark.parametrize('which', ['seat.before', 'seat.after'])
+def test_silent_record_loss(root, finished, capsys, monkeypatch, which):
+    from wuwei import __main__
+    job, path = finished
+    record = ws.record
+
+    def drop(root, kind, data, **kwargs):
+        if kind == which:
+            return dict(hash='a' * 64)
+        return record(root, kind, data, **kwargs)
+
+    monkeypatch.setattr(ws, 'record', drop)
+    if which == 'seat.before':
+        result = hook.handle(root, 'OpenCode', dict(kind='before', sessionID='ses_root', id='join', agent='build',
+                             directory=str(root), parentID=None, codemode=False, tool='shell', input={'command': 'wuwei seat join ' + job}))
+        if 'token' in result:
+            monkeypatch.setenv('WUWEI_CALL', result['token'])
+            assert __main__.main(['seat', 'join', job]) != 0
+    else:
+        event = poll(root, job, capsys, success=True)
+        hook.handle(root, 'OpenCode', event)
+        monkeypatch.setattr(ws, 'record', record)
+        hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest') and not (path / 'released').exists()
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+def test_builder_digest(root, finished, capsys):
+    job, path = finished
+    event = poll(root, job, capsys, success=True)
+    file = path / 'candidate'
+    file.chmod(0o600)
+    file.write_bytes(b'other')
+    file.chmod(0o400)
+    hook.handle(root, 'OpenCode', event)
+    assert not (path / 'released').exists() and not ws.rows(root, 'seat.released')
+
+
+def test_moved_target(root, finished, capsys, monkeypatch):
+    from wuwei import seat
+    job, _ = finished
+    event = poll(root, job, capsys, success=True)
+    monkeypatch.setattr(seat, 'target', lambda *args: dict(pr=43))
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest') and not ws.rows(root, 'seat.after')
+
+
+def test_changed_admission(root, finished, capsys, monkeypatch):
+    job, _ = finished
+    event = poll(root, job, capsys, success=True)
+    records = ws.ledger(root)
+    row = next(r for r in records if r['kind'] == 'seat.admitted')
+    row['data']['call'] = 'another'
+    row['hash'] = ws._digest(row)
+    original = ws.ledger
+    monkeypatch.setattr(ws, 'ledger', lambda root: [row if r['kind'] == 'seat.admitted' else r for r in original(root)])
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest')
+
+
+def test_moved_candidate(root, finished, capsys, monkeypatch):
+    job, path = finished
+    event = poll(root, job, capsys, success=True)
+    file = path / 'candidate'
+    original = Path.resolve
+
+    def swap(self, *args, **kwargs):
+        resolved = original(self, *args, **kwargs)
+        if self == file and not file.is_symlink():
+            file.symlink_to(file.rename(path / 'other'))
+        return resolved
+
+    monkeypatch.setattr(Path, 'resolve', swap)
+    hook.handle(root, 'OpenCode', event)
+    assert not ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('when', ['before', 'after'])
+def test_link_never_opened(root, finished, capsys, monkeypatch, when):
+    job, path = finished
+    event = poll(root, job, capsys, success=True)
+    file = path / 'candidate'
+    original = os.open
+    opened = []
+
+    def swap(name, *args, **kwargs):
+        if name != file:
+            return original(name, *args, **kwargs)
+        if when == 'before':
+            file.symlink_to(file.rename(path / 'elsewhere'))
+        fd = original(name, *args, **kwargs)
+        opened.append(name)
+        if when == 'after':
+            file.symlink_to(file.rename(path / 'elsewhere'))
+        return fd
+
+    monkeypatch.setattr(os, 'open', swap)
+    hook.handle(root, 'OpenCode', event)
+    assert bool(opened) == (when == 'after')
+    assert not ws.rows(root, 'attest') and not ws.rows(root, 'seat.after')

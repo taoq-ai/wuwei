@@ -1966,6 +1966,104 @@ def test_terminal_deadline(root, start, jobs, monkeypatch):
     no_credit(root)
 
 
+def join_event(root, job, call='join', session='ses_root'):
+    from wuwei import hook
+    event = dict(kind='before', sessionID=session, id=call, agent='build', directory=str(root),
+                 parentID=None, codemode=False, tool='shell', input={'command': 'wuwei seat join ' + job})
+    reply = hook.handle(root, 'OpenCode', event)
+    return dict(event, kind='after', token=reply['token'], status='completed')
+
+
+def poll(root, job, capsys, call='join', success=False):
+    from wuwei import __main__
+    event = join_event(root, job, call)
+    os.environ['WUWEI_CALL'] = event['token']
+    code = __main__.main(['seat', 'join', job])
+    out = capsys.readouterr()
+    assert (code == 0) == success, out
+    if not success:
+        assert not out.out and out.err
+        return out.err
+    return dict(event, result=dict(output=dict(output=out.out, exitCode=0),
+                                   metadata=dict(status='completed', exit=0, truncated=False)))
+
+
+def test_lost_start(root, start, capsys, monkeypatch):
+    import datetime
+    import subprocess
+    import sys
+    import time
+    args, event = start(background=True)
+    from wuwei import hook
+    hook.handle(root, 'OpenCode', dict(event, kind='after', status='completed', token=os.environ['WUWEI_CALL'],
+                                       result=dict(metadata=dict(status='running'), output=dict(exitCode=None))))
+    subprocess.run([sys.executable, '-m', 'wuwei', *args], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli')),
+                   check=True, umask=0, capture_output=True, timeout=4)
+    job = ws.rows(root, 'seat.admitted')[0]['data']['agent']
+    folder = root / ws.DIR / 'cache' / ('seat-' + job)
+    later = ws.now() + datetime.timedelta(minutes=11)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert 'running' in poll(root, job, capsys, 'first')
+    assert folder.stat().st_mode & 0o777 == 0o700
+    (folder / 'frames').write_bytes(replay(*probe()))
+    for _ in range(500):
+        if ws.rows(root, 'seat.ready'):
+            break
+        time.sleep(.01)
+    assert (folder / 'received').read_bytes() == start.path.read_bytes()
+    assert poll(root, job, capsys, success=True)['result']['output']['output'] == job + ' ' + digest('bundle') + '\n'
+    assert not ws.rows(root, 'seat.released')
+
+
+@pytest.mark.parametrize('point', ['admitted', 'started', 'stopped', 'staged'])
+def test_killed_worker(root, start, capsys, point):
+    import signal
+    import subprocess
+    import sys
+    row, brief = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    folder = seat.folder(root, job)
+    folder.mkdir(mode=0o700)
+    (folder / 'case').write_text('ok', encoding='utf-8')
+    (folder / 'frames').write_bytes(replay(*probe()))
+    script = """
+import os, signal, sys
+from wuwei import seat, ws
+
+def die():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+job, point, fd = sys.argv[1:]
+record = ws.record
+def mark(root, kind, *args, **kwargs):
+    if point == 'staged' and kind == 'seat.ready':
+        die()
+    saved = record(root, kind, *args, **kwargs)
+    if point == 'started' and kind == 'seat.started':
+        die()
+    return saved
+ws.record = mark
+if point == 'admitted':
+    seat.run = lambda *args: die()
+if point == 'stopped':
+    seat.stage = lambda *args: die()
+seat.work(job, int(fd))
+"""
+    with (folder / 'lock').open('x+b') as handle, ws._locked(handle):
+        handle.write(brief)
+        handle.seek(0)
+        fd = handle.fileno()
+        proc = subprocess.run([sys.executable, '-c', script, job, point, str(fd)], pass_fds=(fd,), timeout=10,
+                              env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli')))
+        assert proc.returncode == -signal.SIGKILL
+    assert (folder / 'candidate').exists() == (point == 'staged')
+    assert 'dead' in poll(root, job, capsys)
+    poll(root, job, capsys, 'again')
+    assert len(ws.rows(root, 'seat.stopped')) == int(point != 'admitted')
+    assert len(ws.rows(root, 'seat.unconfirmed')) == 1
+    no_credit(root)
+
+
 @pytest.mark.parametrize('fault', ['extra', 'hard', 'link', 'empty', 'large', 'fifo'])
 def test_bundle_boundary(root, start, fault):
     row, _ = reserve(root, start)
@@ -2004,12 +2102,60 @@ def test_private_admission(root, start, where):
     assert not ws.rows(root, 'seat.admitted')
 
 
+def test_finish_during_poll(root, start, capsys, monkeypatch):
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    path = seat.folder(root, job)
+    path.mkdir()
+    (path / 'lock').touch()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role='sentinel-quality'))
+    read = seat.history
+
+    def finish(*args):
+        book = read(*args)
+        if 'seat.ready' not in book:
+            seat.stage(root, path, row['data'], candidate())
+        return book
+
+    monkeypatch.setattr(seat, 'history', finish)
+    event = poll(root, job, capsys, success=True)
+    assert event['result']['output']['output'] == job + ' ' + digest(candidate()) + '\n'
+
+
 def test_staged_mask(root, start):
     row, _ = reserve(root, start, role='sentinel-quality')
     secret = 'secret_in_output'
     (root / ws.DIR / 'canary').write_text(secret, encoding='utf-8')
     seat.stage(root, root, row['data'], candidate() + secret)
     assert secret not in (root / 'candidate').read_text(encoding='utf-8')
+
+
+def test_unknown_job(root, start, capsys):
+    assert 'unknown' in poll(root, 'a' * 32, capsys)
+
+
+def test_expired_join(root, start, capsys, monkeypatch):
+    import datetime
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    path = seat.folder(root, job)
+    path.mkdir()
+    (path / 'lock').touch()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role='sentinel-quality'))
+    seat.stage(root, path, row['data'], candidate())
+    late = ws.now() + datetime.timedelta(hours=5)
+    monkeypatch.setattr(ws, 'now', lambda: late)
+    assert 'expired' in poll(root, job, capsys)
+    assert not (path / 'candidate').exists()
+
+
+def test_failed_job(root, start, capsys):
+    row, _ = reserve(root, start)
+    job = row['data']['agent']
+    ws.record(root, 'seat.unconfirmed', dict(agent=job, role='builder'))
+    assert 'failed' in poll(root, job, capsys)
 
 
 def test_replace_abandoned(root, start):

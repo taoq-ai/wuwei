@@ -148,14 +148,17 @@ inherited shell pipe, call token, shared daemon or planner lock held during work
 If the ID message is lost, recover the ID from the recorded admission.
 
 The worker holds an exclusive Linux `flock` through S4-S5 until it atomically
-records success or failure. Never pass that descriptor on to the host. A short join
+records success or failure. The runner records `seat.stopped` on a verified
+exchange or `seat.unconfirmed` on failure. Only `seat.ready` after staging
+makes a result joinable. Never pass that descriptor on to the host. A short join
 checks the matching admission and terminal record under the planner lock.
 With no terminal record, try the job lock without blocking. Contention before
 the deadline means running. Acquisition means the worker died without a result.
 Recheck terminal state after acquisition to cover a concurrent finish. Missing
 state, expired deadline or uncertain ownership fails closed. Reconcile abandoned
-jobs on join or the next launch before checking duplicates. Record one stop
-for each started seat, invalidate late output and discard expired private data.
+jobs on join or the next launch for that item. Record one stop for a started
+job abandoned before a run terminal row. Invalidate late output and discard
+expired candidates.
 B1 bounds orphan lifetime independently. A PID or elapsed time alone cannot prove liveness.
 
 S4 checks both installed digests at admission and before each verb. It binds
@@ -245,13 +248,12 @@ qualify. No builder, nested session or command run inside a box can issue that r
 5. The planner alone derives `.wuwei/verdicts/<item>/<gate>-<sha7>.md`, with the
    first free suffix -2 through -998 on collision. Require a safe single item
    component. Extend `ws.atomic_write`'s rooted descriptor walk for exclusive
-   publication, no links or replacement. Share [hook._verdict_problem](../../cli/wuwei/hook.py#L297-L357)
+   publication, no links or replacement. Share [hook._finish](../../cli/wuwei/hook.py)
    validation and finish on those exact bytes. Require expected relative path and
    SHA256 on readback before recording role, agent, item, PR, gate, head, hash,
    verdict, confidence and `source=opencode`. Preserve ancestry, strict evidence,
    rewrite and supersession rules. Keep one masked report for H8 delivery. On
-   failure record masked `seat.unconfirmed` where possible. Pair every started job
-   with one `seat.stopped` on completion or abandonment, including failed proof.
+   failure record masked `seat.unconfirmed` where possible. A failed proof never adds another stop.
    Retry with a fresh job.
 
 As built, S6 is `seat.publish(root, admitted, text)`. The admission names the

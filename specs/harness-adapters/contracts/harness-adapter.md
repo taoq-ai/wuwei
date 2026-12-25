@@ -74,8 +74,7 @@ wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model
 wuwei seat join JOB
 ```
 
-Until S7 the first call stops after admission and prints the job ID.
-With S7 it starts one bounded worker and prints the fresh job ID. It may move to the background. Neither its exit nor a later message earns
+The first call starts one bounded worker and prints the fresh job ID. It may move to the background. Neither its exit nor a later message earns
 credit. Each join has a fresh call ID and stamp. It never waits for the worker.
 
 | State at join | Output and exit | Effect |
@@ -159,8 +158,8 @@ A host runtime can supply the same command. No WUWEI container dependency.
 ## Boxed builder
 
 Bind assignment and expected destination before launch. After verified shutdown
-seal one bounded regular `work.bundle` in private immutable storage for the
-receipt. Reject extra files, links and special files. Only H7c confirmation
+seal one nonempty regular file named `work.bundle` (up to 64 MiB) in private
+read-only storage for the receipt. Reject extra files, links and special files. Only H7c confirmation
 can release those same bytes for import. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
 configuration, hooks, verdicts or publication instructions.
 

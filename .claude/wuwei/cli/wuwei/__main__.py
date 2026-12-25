@@ -614,6 +614,9 @@ def main(argv=None):
         from wuwei import seat
         root = _root()
         try:
+            if argv[1:2] == ['join'] and len(argv) == 3:
+                print(seat.join(root, argv[2], checked))
+                return 0
             keys = hook.SEAT_KEYS
             ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
                        and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
