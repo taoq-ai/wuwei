@@ -10,7 +10,7 @@ CI runs the suite on all three with Python 3.11, 3.12 and 3.13. The shell launch
 `WUWEI_PYTHON`, then `python3.15` down to `python3.11`, `python3`, `py -3` (the Windows launcher)
 and `python`. The first one at 3.11 or later runs WUWEI. A harness can give hooks a shorter PATH
 than your shell, so an older `python3` may come first there, for example macOS's
-`/usr/bin/python3` 3.9. When no interpreter fits, every tool call is refused with one line that
+`/usr/bin/python3` 3.9. When no interpreter fits, this launcher refuses the call with one line that
 names each interpreter tried and its version. Set `WUWEI_PYTHON` to the full path of a 3.11 or
 later interpreter to choose one. On Windows the Codex launcher tries
 `WUWEI_PYTHON`, `py -3` and `python`. `wuwei doctor` names its interpreter.
@@ -81,7 +81,8 @@ and check the doors. You can plan and work here. Seats only record reservations.
 
 ## More repositories
 
-Ask the planner to add repositories or run `wuwei config repos owner/a,owner/b`.
+Ask the planner to add a repository, or run `wuwei config repos owner/a,owner/b`. The command
+replaces the whole list, so name every repository you want to keep.
 
 ## Your first day
 

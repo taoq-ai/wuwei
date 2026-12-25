@@ -12,9 +12,10 @@
 | `wuwei sent owner/repo#n <link>` | Record a review request posted outside the session |
 | `wuwei sync` | Pull, then push `.wuwei/` on the `wuwei/state` branch |
 | `wuwei doctor` | Install, workspace, ledger, harness rules, and each door's strength per repository |
-| `wuwei plan [show] [<id>]` | The ranked plan; `--json` for machines; with an id, that item as JSON (promise and acceptance included) |
-| `wuwei plan add <id> "<title>" --goal G-n --repo owner/name [--tier TIER] [--lane NAME]` | Add or update an item. See [plan options](#plan-options). |
-| `wuwei plan add --from <file>` | Add the lead's candidates (`.wuwei/candidates.json`): a list, or `{"candidates": [...]}`, each with an `id` and a `title`; any other shape is refused and nothing is added |
+| `wuwei plan [--json]` | The ranked plan; `--json` for machines |
+| `wuwei plan show <id>` | One item as JSON, promise and acceptance included |
+| `wuwei plan add <id> "<title>" --goal G-n --repo owner/name --value 5 --time 3 --risk 2 --size 2` | Add or update an item. All four scores are required. See [plan options](#plan-options). |
+| `wuwei plan add --from <file>` | Add the lead's candidates (`.wuwei/candidates.json`): a list, or `{"candidates": [...]}`, each with an `id`, a `title` and all four scores. A wrong shape or a missing `id` or `title` adds nothing. A candidate with missing scores stops the import there, and the ones before it stay in the plan |
 | `wuwei plan restore <id>` | Reopen a parked or dropped item |
 | `wuwei plan park <id> --reason "..."` | Park the item. Use `wuwei plan drop` or `wuwei plan done` with the same arguments to drop or finish it. |
 | `wuwei plan run <id> --reason "<what ran, what it showed>"` | Record run evidence for an operations item; refused without `--reason` or `--job` |
@@ -31,7 +32,7 @@
 | `wuwei close` | Write the day report and a handover for open work |
 | `wuwei andon owner/repo --reason "..."` / `--clear` | Pull or clear the cord on one repository |
 | `wuwei ask [<id>] "<class: question>" [--option <label>] ... --recommend <label> [--repo <owner/name>] [--key <key>]` | Post an [owner question](#owner-questions) on GitHub and park the linked item. |
-| `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key, URL, options, recommendation and your recorded answer (label, time, author, URL) or none. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
+| `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key or ID, your answer's label or none, and the URL. `--json` adds the options, the recommendation and the answer's time, author and URL. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
 | `wuwei owe <thread link> "<what>" --who <name> [--within 4h]` | Record a reply someone is waiting for. Use `--due <ISO>` for an absolute deadline. |
 | `wuwei watch [--record "<summary>"]` | Collect [owner replies](#owner-replies), show the last pass and replies owed, or record a pass. |
 | `wuwei watch --shepherd` | Request [unattended merges](#unattended-merges) for eligible PRs with `auto-merge` enabled. |
@@ -66,9 +67,9 @@
 `wuwei plan add` updates an existing ID in place. Changing the promise or acceptance
 clears approval. Use `--lane` to choose an [item lane](#item-lanes).
 
-- Supply `--why`, `--promise` and one `--accept` per scenario. Score WSJF with
-  `--value`, `--time`, `--risk`, `--size` or RICE with `--reach`, `--impact`,
-  `--confidence`, `--effort`.
+- Supply `--why`, `--promise` and one `--accept` per scenario. All four scores of the workspace's
+  ranking are required: `--value`, `--time`, `--risk`, `--size` for WSJF (the default; each 1, 2, 3, 5, 8, 13 or 20) or
+  `--reach`, `--impact`, `--confidence`, `--effort` for RICE.
 - Choose `smart` (default), `light`, `standard` or `full`. Give `--domain "clear: evidence"` with one line of
   evidence for `clear`, `complicated` or `complex`. Use `--in-doubt` if the promise may be wrong.
 - Choose `--class` from `expedite`, `fixed-date`, `standard` and `intangible`.
@@ -100,7 +101,7 @@ approving review at its head. Only these can omit labels. A recommendation is re
 WUWEI mentions the owner in one comment on the item's open PR, then falls back
 to its issue (numeric ID or `issue` field), then a workspace issue it tries to pin.
 For plan approval and goal completion omit the ID to use that workspace issue.
-Use `--repo` to choose a configured repository instead of the first in `repos`.
+With no item ID, use `--repo` to choose a configured repository instead of the first in `repos`.
 An unconfigured repository is refused. Repeating `--key`, even concurrently,
 returns the first URL without posting again.
 
@@ -131,7 +132,7 @@ read `GET /user`. Without a writer login no answers are read.
 Seats cannot run `wuwei watch`. Set `WUWEI_DAY_END` to a local time in `HH:MM`.
 With `owner-on-github`, watch posts a notice in the last 30 minutes and reads
 the owner's Extend answer. Past the end it says to start no new seats.
-In OpenCode request an extension through `wuwei ask`. Direct `--extend` is refused.
+In OpenCode, answer that notice to extend the day. Direct `--extend` is refused.
 
 ## Digest
 
@@ -150,8 +151,14 @@ wuwei seat opencode --role ROLE --item ID --repo OWNER/NAME --ref BRANCH --head 
 
 Use `builder` or a sentinel role, the open plan ID, the full head SHA and a
 qualified model and effort. For a builder the branch is the lowercase item ID.
-For a reviewer use the linked PR branch. Put the brief in `.wuwei/briefs/NAME`
-with owner-only permissions and matching `Role:` and `Item:` lines.
+For a reviewer use the linked PR branch.
+
+Put the brief in `.wuwei/briefs/NAME`, readable by you alone. The name takes letters,
+digits, `_` and `-`. The brief needs one `Role:` line and one `Item:` line that match the
+command. A reviewer's brief also quotes each acceptance line of the item on a line of its
+own that starts with `> `. A builder's item must be approved and have a promise and
+acceptance lines.
+
 Success records `seat.admitted` and prints the agent ID. No worker starts.
 
 ## Shadow review

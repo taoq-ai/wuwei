@@ -21,8 +21,8 @@ Eligible default-branch pushes, direct writes and merges defer to GitHub when WU
 a PR requirement and rules without bypass. A CLI merge must name the PR by GitHub URL or
 specify its repository with `-R` or `--repo` in a plain command.
 
-Deny rules and WUWEI's hook refusals take precedence over allow rules, so allowing broadly is safe:
-the doors stay held.
+Deny rules and WUWEI's hook refusals take precedence over allow rules. An allowed tool still
+passes the doors on each call that Claude Code sends to the hooks.
 
 ### Allowing a tool
 

@@ -24,9 +24,11 @@ No worker runs yet.
 After an upgrade, rerun `wuwei init --opencode` outside the session. The old
 forwarder rejects replies that carry a stamp.
 
-Set `WUWEI_BOX` to the absolute installation folder. Check the separate
-`seat box` line in `wuwei doctor`. If missing or stale, check the named part
-and rerun `qualify.py` on the host. Briefs may contain up to 1,000,000 bytes.
+Planning works without a seat box. To try a seat request, install
+[the example box](https://github.com/taoq-ai/wuwei/blob/main/examples/box/README.md) in a folder of
+its own (it holds `box`, `profile.json` and `qualified.json`) and set `WUWEI_BOX` to that folder's
+absolute path. Check the `seat box` line in `wuwei doctor`. If a part is missing or stale, rerun
+`qualify.py` on the host. Briefs may contain up to 1,000,000 bytes.
 A pending reservation expires after four hours.
 
 Run each WUWEI command alone in the foreground. If the command is missing or

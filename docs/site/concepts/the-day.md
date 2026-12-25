@@ -106,7 +106,7 @@ Each board row shows its class and the hours since its last event. A PR idle 4 h
 seat on its item shows `stale` with its last event, first in its class. A WSJF item's time
 criticality rises one Fibonacci step per day its first PR is open.
 
-An item can wait on another: `wuwei plan add <id> "<title>" --after <other>`. While the other is open, the
+An item can wait on another: give `wuwei plan add` the option `--after <other>`. While the other is open, the
 board shows `waiting on <other>`, the Stop reminder leaves it out, and the other's score adds the
 waiting item's cost of delay. A wait that would close a cycle (an item waiting on itself, or on an
 item that already waits on it) is refused.
