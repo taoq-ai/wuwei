@@ -443,7 +443,7 @@ def ci_gaps(rollup, review=(), strict=False):
 def check(root, repo, number, listed=None):
     audit = {} if 'auto-merge' in ws.config(root)['allow'] else None
     try:
-        found = gaps(root, repo, number, listed if audit is None else None, audit)
+        found = gaps(root, repo, number, listed, audit)
     except (ValueError, AttributeError, OSError) as exc:
         return [gap(f'evidence unreadable: {exc}', False)], None
     return (found if listed else blocking(found)), audit
@@ -462,7 +462,7 @@ def duplicates(body):  # each item a PR body names twice, with the line to remov
 def gaps(root, repo, number, listed=None, audit=None, created=False):
     """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
     try:
-        name, sig = pr_key(repo, number), listed and [listed.get('headRefOid'), listed.get('updatedAt')]
+        name, sig = pr_key(repo, number), audit is None and listed and [listed.get('headRefOid'), listed.get('updatedAt')]
         hit = (sig and ws.cache_get(root, name, PR_TTL)) or {}
         hit = hit if hit.get('sig') == sig else {}
         pr = hit.get('pr') or gh.pr(repo, number, audit is not None)
@@ -531,6 +531,8 @@ def gaps(root, repo, number, listed=None, audit=None, created=False):
         found += [gap('no reviewer requested')] if not pr.get('reviewRequests') and all((r.get('author') or {}).get('login') == author for r in pr.get('reviews') or ()) else []
         found += review_duty(root, f'{repo}#{number}', pr)
         approvals = [r for r in pr.get('reviews') or () if r.get('state') == 'APPROVED' and (r.get('author') or {}).get('login') != author]
+        if listed is not None:
+            listed['approved'] = pr.get('state') == 'OPEN' and pr.get('isDraft') is False and listed.get('headRefOid') == head and any(head == r.get('commit') for r in approvals)
         if approvals and not any(head.startswith(r.get('commit') or '-') for r in approvals) and \
                 any(g['text'].startswith(('CI failing', 'change request outstanding')) for g in found):
             last = approvals[-1]
