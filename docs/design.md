@@ -523,6 +523,13 @@ OpenCode stamps one permitted, direct WUWEI command at the workspace root.
 Only a seat start may run in the background. Its stamp binds the private brief.
 Admission checks native launch rules and the remote target, then reserves the item
 and role under the plan lock. Builders also need approval and a clear andon.
+For a gate the head repository must match the assignment. Briefs stop at
+1,000,000 bytes. Admission and doctor check the installed box and profile
+against the host's qualification. The internal runner checks again before
+prepare and launch, verifies staged inputs and waits for this job's READY
+before recording the start and sending the brief. Preparation and execution
+share 30 minutes and 16 MiB of output. A failed run records an unconfirmed
+seat. The CLI still stops at admission. No run alone grants credit.
 The CLI consumes the stamp once for that session, call and argv within five seconds.
 Without it, the CLI warns on stderr and withholds seat starts, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer

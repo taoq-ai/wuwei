@@ -7,7 +7,10 @@ from `wuwei doctor`.
 After an upgrade, rerun `wuwei init --opencode` outside the session. The old
 forwarder rejects replies that carry a stamp.
 
-Seat starts require a box installation. This version records admission only.
+Set `WUWEI_BOX` to the absolute installation folder. Check the separate
+`seat box` line in `wuwei doctor`. If missing or stale, check the named part
+and rerun `qualify.py` on the host. Briefs may contain up to 1,000,000 bytes.
+This version records admission only.
 A pending reservation expires after four hours. No worker runs yet.
 
 Run each WUWEI command alone in the foreground. If the command is missing or

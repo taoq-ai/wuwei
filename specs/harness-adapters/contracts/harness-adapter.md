@@ -74,8 +74,8 @@ wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model
 wuwei seat join JOB
 ```
 
-The first call records admission, starts one bounded worker and prints the fresh
-job ID. It may move to the background. Neither its exit nor a later message earns
+Until S7 the first call stops after admission and prints the job ID.
+With S7 it starts one bounded worker and prints the fresh job ID. It may move to the background. Neither its exit nor a later message earns
 credit. Each join has a fresh call ID and stamp. It never waits for the worker.
 
 | State at join | Output and exit | Effect |
@@ -107,11 +107,11 @@ box prepare <job> <role> <repository> <base> <head> <brief-sha256> <config> [<da
 box <job> <profile> <role> <head> <model>
 ```
 
-1. S3 resolves the admitted O/N to its trusted repository source and checks
-   the ref there. S4 passes that source, fresh 32-hex job, primary, full OIDs,
+1. S3 checks the ref and head repository on GitHub. S4 passes
+   `https://github.com/O/N.git` for the admitted O/N, fresh 32-hex job, primary, full OIDs,
    brief digest and private input directories by argument. S2 renders config
-   from installed charters. The planner selects the [review material](../plan.md#gate-work)
-   for the assignment, including any separate summary. Bind these trees by
+   from installed charters. S4 stages [assignment data](../plan.md#gate-work)
+   in `assignment.json`. Bind these trees by
    relative names and content digests. Never send the brief itself at preparation.
    Compare the exact argv, including the resolved source, with the frozen
    admission before dispatch. Refuse missing or changed inputs.
@@ -125,12 +125,11 @@ box <job> <profile> <role> <head> <model>
    admission. Bind the source by the checked prepare invocation, never by SHA
    alone. Launch only that fresh job once with the matching profile digest and
    model setting for the requested model and effort. B1 preflights
-   the runtime, image, limits and relay. Before the harness starts, the box
-   compares its own mount table with the expected list and stops on a difference. Require one trusted
-   `READY <job> <profile> <box-id>` before accepting stdin. S4 checks the tuple,
+   the runtime, image, limits and relay. Require one trusted
+   `READY <job> <profile> seat-<job>` before accepting stdin. S4 checks the tuple,
    records the launch and only then sends the bounded, digest-checked brief.
-   Any missing or mismatched preparation, confinement or launch proof aborts
-   before delivery. No raw harness invocation.
+   Before the harness reads the brief, the box checks its own mount table
+   and stops on a difference. No raw harness invocation.
 3. Run a fresh unprivileged box with read-only root, private processes, temp,
    home, XDG storage and work copy. No privileges, device grants, host sockets
    except the dedicated model relay, agent forwarding, shared cache, host network,

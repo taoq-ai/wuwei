@@ -1113,14 +1113,15 @@ def consume(root, session, token, argv=None, call=None, running=False):
                 ws.take(root, ws._cached(root, slot))
                 if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
+BRIEF_LIMIT = 1_000_000
 def read_brief(root, name):
     ws.require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
     with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
             os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
         info = os.fstat(stream.fileno())
         ws.require(S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
-        body = stream.read(1024 * 1024 + 1)
-        ws.require(len(body) <= 1024 * 1024, 'seat brief exceeds 1 MiB')
+        body = stream.read(BRIEF_LIMIT + 1)
+        ws.require(len(body) <= BRIEF_LIMIT, f'seat brief exceeds {BRIEF_LIMIT:,} bytes')
         return body
 
 

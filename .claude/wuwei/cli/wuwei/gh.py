@@ -50,6 +50,7 @@ def pages(path, limit=30, stop=None, field=None):
 def _summary(pr):
     return {'number': pr['number'], 'title': pr.get('title') or '', 'body': pr.get('body') or '',
             'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': pr.get('draft', True),
+            'headRepository': source.get('full_name') if isinstance(source := pr['head'].get('repo'), dict) else None,
             'headRefName': pr['head']['ref'], 'headRefOid': pr['head']['sha'], 'baseRefName': pr['base']['ref'],
             'baseRefOid': pr['base'].get('sha'), 'author': {'login': (pr.get('user') or {}).get('login', '')}, 'url': pr.get('html_url', ''),
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
