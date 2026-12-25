@@ -482,7 +482,7 @@ class TestOpenCode:
         assert duplicate.read_bytes() == b'mine'
         for skill in (PLUGIN / 'skills').glob('*/SKILL.md'):
             assert (root / '.agents' / skill.relative_to(PLUGIN)).read_bytes() == stamped(skill.read_bytes())
-        for word in ('user folder', 'session can still switch', 'doctor', 'OFF', 'owner-on-github', 'WUWEI_OWNER',
+        for word in ('installed doctor directly', 'user folder', 'session can still switch', 'doctor', 'OFF', 'owner-on-github', 'WUWEI_OWNER',
                      'distinct', 'WUWEI_BOT_LOGIN', '/etc/opencode/opencode.json', 'opencode serve', '--server',
                      'PATH', 'Python', 'Keep provider keys out', 'OPENCODE_DISABLE_PROJECT_CONFIG=1', 'XDG_CONFIG_HOME', 'OPENCODE_MODELS_PATH',
                      plan.split('```json\n')[1].split('```')[0]):
@@ -753,3 +753,130 @@ await hooks['execute.before']({sessionID:'root',tool:'shell',input:{command:'pwd
         with pytest.raises(ValueError, match='wuwei.js'):
             setup.init(root, opencode=True)
         assert not (root / js.name).exists()
+
+
+@pytest.mark.parametrize('age', [-1, 0, 5, 6])
+def test_stamp_age(root, stamp, monkeypatch, capsys, age):
+    import datetime
+
+    from wuwei import __main__ as cli
+    now = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    token = stamp('doctor')
+    now += datetime.timedelta(seconds=age)
+    cli.main(['doctor'])
+    out, err = capsys.readouterr()
+    assert ('OpenCode doors checked for this call' in out) == (0 <= age <= 5)
+    assert ('ok    hooks:' in out) == (0 <= age <= 5)
+    assert err.count('doors are OFF') == int(age not in (0, 5))
+    assert token not in out + err and 'WUWEI_CALL' not in os.environ
+
+
+@pytest.mark.parametrize('reverse', [True, False])
+def test_stamp_overlap(root, stamp, capsys, monkeypatch, reverse):
+    from wuwei import __main__ as cli
+    calls = [(stamp(*a, call=a[0]), a) for a in (['plan', '--json'], ['doctor'])]
+    monkeypatch.delenv('WUWEI_CALL')
+    assert cli.main(['plan', '--json']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == [] and err.count('doors are OFF') == 1
+    for token, args in calls[::(-1 if reverse else 1)]:
+        for replay in (False, True):
+            monkeypatch.setenv('WUWEI_CALL', token)
+            cli.main(args)
+            assert capsys.readouterr().err.count('doors are OFF') == int(replay)
+
+
+@pytest.mark.parametrize('bad', ['args', 'session', 'empty', 'token', 'format', 'record', 'call', 'link', 'after', 'different-call'])
+def test_stamp_binding(root, stamp, monkeypatch, capsys, bad):
+    from test_hook import oc
+    from wuwei import __main__ as cli
+    from wuwei import hook
+    token = stamp('plan', '--json')
+    path, = (root / ws.DIR / 'cache').glob('hook-seen-*.json')
+    if bad in ('session', 'empty'):
+        monkeypatch.setenv('OPENCODE_SESSION_ID', 'other' if bad == 'session' else '')
+    if bad in ('token', 'format'):
+        monkeypatch.setenv('WUWEI_CALL', 'a' * 32 if bad == 'token' else '../bad')
+    if bad in ('record', 'call'):
+        path.write_text('[]' if bad == 'record' else path.read_text(encoding='utf-8').replace('"call"', '"?"'), encoding='utf-8')
+    if bad in ('format', 'empty'):
+        path.rename(ws._cached(root, hook._slot(ws.caller()[1], os.environ['WUWEI_CALL'])))
+    if bad == 'link':
+        path.rename(root / 'other')
+        path.symlink_to(root / 'other')
+    if bad in ('after', 'different-call'):
+        hook.handle(root, 'OpenCode', oc(root, kind='after', token=token, id='call' if bad == 'after' else 'other', data={'command': 'wuwei plan --json'}))
+    assert cli.main(['plan', 'show', '--json'] if bad == 'args' else ['plan', '--json']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out) == [] and err.count('doors are OFF') == int(bad != 'different-call')
+    if bad == 'record':
+        assert path.exists()
+
+
+def test_stamp_init(root, stamp, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.setattr(setup, 'init', lambda *a, **k: pytest.fail('import'))
+    assert cli.main(['init']) == 2 and capsys.readouterr().err.count('doors are OFF') == 1
+
+
+def test_stamp_parallel(root, stamp):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from wuwei import hook
+    first, second = stamp('doctor'), stamp('doctor', call='second')
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda token: hook.consume(root, 'root', token, ['doctor']), [first, second] * 2))
+    assert sorted(s['id'] for s in results if s) == ['call', 'second']
+
+
+def test_stamp_pruning_and_unsafe_cache(root, stamp):
+    from test_hook import oc
+    from wuwei import hook
+    stamp('doctor')
+    folder = root / ws.DIR / 'cache'
+    path, = folder.glob('hook-seen-*.json')
+    os.utime(path, (1, 1))
+    stamp('plan')
+    assert not path.exists()
+    folder.rename(root / 'outside')
+    folder.symlink_to(root / 'outside', target_is_directory=True)
+    assert hook.handle(root, 'OpenCode', oc(root, data={'command': 'wuwei doctor'}))['text']
+
+
+def test_stamp_not_in_children(root, stamp, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    token = stamp('doctor')
+    def child(*a, **k):
+        assert 'WUWEI_CALL' not in os.environ
+        return 'main'
+    monkeypatch.setattr(cli.gh, 'default_branch', child)
+    cli.main(['doctor'])
+    assert token not in str(capsys.readouterr())
+    for file in (root / ws.DIR).rglob('*'):
+        if file.is_file():
+            assert token not in file.read_text(encoding='utf-8')
+
+
+def test_stamp_entry(root, stamp, monkeypatch, capsys):
+    from conftest import stdin
+    from test_hook import oc
+    from wuwei import __main__ as cli
+    from wuwei import hook
+    for option in ('--version', '--help'):
+        token = stamp(option)
+        for replay in (False, True):
+            monkeypatch.setenv('WUWEI_CALL', token)
+            if option == '--help':
+                with pytest.raises(SystemExit) as exit:
+                    cli.main([option])
+                assert exit.value.code == 0
+            else:
+                assert cli.main([option]) == 0
+            assert capsys.readouterr().err.count('doors are OFF') == int(replay)
+    monkeypatch.setattr(sys, 'stdin', stdin(oc(root)))
+    assert cli.main(['hook', 'OpenCode']) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)['ok'] and not err
+    monkeypatch.setattr(ws, 'cache_get', lambda *a: pytest.fail('no workspace'))
+    assert hook.consume(None, 'root', token, []) is None

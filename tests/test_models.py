@@ -384,7 +384,7 @@ def test_the_doctor_prints_the_variable_and_keeps_its_exit_code(tmp_path, monkey
     monkeypatch.setattr(setup.gh, 'run', lambda args, timeout=30: '')
     setup.init(tmp_path)
     real = setup.doctor  # the variable's real row beside one row of the given status
-    monkeypatch.setattr(setup, 'doctor', lambda root: [('other', others, 'x')] + [r for r in real(root) if r[0] == variable])
+    monkeypatch.setattr(setup, 'doctor', lambda root, checked=None: [('other', others, 'x')] + [r for r in real(root, checked) if r[0] == variable])
     monkeypatch.setattr(__main__.ws, 'find', lambda: tmp_path)
     unset = __main__.main(['doctor'])
     monkeypatch.setenv(variable, 'low')

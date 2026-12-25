@@ -771,9 +771,8 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
             return deny(HARNESS)
-        if opencode and program == 'wuwei' and (argv[1:2] in (['seat'], ['init'], ['ask'], ['doctor']) or
-                argv[1:3] in (['plan', 'add'], ['plan', 'view']) or argv[1:2] == ['watch'] and '--help' not in argv):
-            return deny('OpenCode call stamps are unavailable. Run setup outside OpenCode and send owner questions to GitHub.')
+        if opencode and program == 'wuwei' and argv[1:2] == ['seat']:
+            return deny('OpenCode seat admission is unavailable.')
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
         if re.search(r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?hook(\0|$)', '\0'.join([program, *argv[1:]])):  # literal spellings

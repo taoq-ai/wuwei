@@ -1,5 +1,5 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import contextlib, datetime, hashlib, html, json, os, re, shlex, sys, time
+import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -60,12 +60,15 @@ def brief_item(prompt, gate=True):
     if len(lines) == 1 and (line := lines.pop()).startswith('Item: '):
         return line.removeprefix('Item: ')
 
-def asked(data):
+def asked(data, root=None):
     prompt = str(data.get('prompt', ''))
     match, line, reason = (re.search(p, prompt, re.M) for p in (
         r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
     role = seat_role(data)
-    item = brief_item(prompt, role != 'builder') if role == 'builder' or role.startswith('sentinel-') else match and match[1].rstrip('.')
+    if role != 'builder' and not role.startswith('sentinel-'):
+        item = match and match[1].rstrip('.')
+    else:
+        item = native_item(prompt, root, role != 'builder') if 'agent_type' in data else brief_item(prompt, role != 'builder')
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
@@ -77,7 +80,7 @@ def crowded(root, payload):  # advice on a launch past the seat ceiling, never a
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
-    role, (item_id, effort, reason) = seat_role(data), asked(data)
+    role, (item_id, effort, reason) = seat_role(data), asked(data, root)
     if role not in agents.TABLE or not data.get('prompt') or check and 'agent_type' in data:
         return 'unmeasured' if check else context('PreToolUse', note) if note else None
     item, table, rows = (plan.find(root, item_id) if item_id else None) or {}, agents.TABLE[role], ws.config(root)['models']
@@ -147,49 +150,231 @@ def transcript_rows(path, key, *roots):  # rows naming key in a regular file und
             real.is_relative_to(root.resolve()) for root in roots or (ws.PROJECTS, ws.SESSIONS)) and real.is_file() else None
 def parts(rows, kind):
     return [p for r in rows for p in (r.get('message') or {}).get('content') or () if isinstance(p, dict) and p.get('type') == kind]
-def native_rows(rows, root_id=None):
-    ws.require(rows and rows[0].get('type') == 'session_meta' and rows[0]['ordinal'] == 0, 'missing first native metadata')
-    meta = rows[0]['payload']
-    if not isinstance(meta['id'], str) or not meta['id'] or any(not isinstance(r['payload'], dict) or type(
-            r['ordinal']) is not int or r['ordinal'] < 0 for r in rows) or any(b['ordinal'] <= a['ordinal'] for a, b in zip(rows, rows[1:])):
-        raise ValueError('invalid native rows')
+def native_rows(rows, root_id=None, keep=None):
+    rows = iter(rows or ())
+    first = next(rows, {})
+    ws.require(first.get('type') == 'session_meta' and type(first['ordinal']) is int and first['ordinal'] == 0, 'missing first native metadata')
+    meta = first['payload']
+    ws.require(isinstance(meta['id'], str) and meta['id'], 'invalid native id')
     if root_id is not None and (meta['id'] != root_id or meta.get('session_id', root_id) != root_id or 'parent_thread_id' in meta or (
             'subagent_history_start_ordinal' in meta or meta.get('thread_source') == 'subagent')):
         raise ValueError
     boundary = meta.get('subagent_history_start_ordinal', 0)
-    ws.require(type(boundary) is int and boundary >= 0 and not any(r['ordinal'] > boundary and r.get('type') == 'session_meta' for r in rows[1:]), 'invalid native fork boundary')
-    return meta, [r for r in rows[1:] if r['ordinal'] > boundary]
+    ws.require(type(boundary) is int and boundary >= 0, 'invalid native fork boundary')
+    last, own = 0, []
+    for row in rows:
+        ws.require(isinstance(row['payload'], dict) and type(row['ordinal']) is int and row['ordinal'] > last, 'invalid native rows')
+        last = row['ordinal']
+        if last > boundary:
+            ws.require(row.get('type') != 'session_meta', 'invalid native fork boundary')
+            if keep is None or keep(row):
+                own.append(row)
+    return meta, own
 def native_text(row):
     return '\n'.join(p['text'] for p in row['payload']['content'] if p['type'] in ('output_text', 'input_text'))
 def _settings(rows, final, *fallbacks):
     turn = next((r['payload'] for r in reversed(rows) if r['type'] == 'turn_context' and r['ordinal'] < final['ordinal']), {})
     return {f'recorded_{k}': next((v for data in (turn, *fallbacks) if isinstance(v := data.get(k), str) and v.strip()), 'unmeasured') for k in ('model', 'effort')}
-def _native_report(payload, supplied):
-    with contextlib.suppress(OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError):
-        if any(not Path(payload[k]).resolve().is_relative_to(ws.SESSIONS.resolve()) for k in ('transcript_path', 'agent_transcript_path')):
-            return None
-        before, launches = native_rows(transcript_rows(payload.get('transcript_path'), ''))
-        meta, own = native_rows(transcript_rows(payload.get('agent_transcript_path'), ''))
-        role = str(payload.get('agent_type', '')).rsplit(':', 1)[-1]
-        if payload.get('hook_event_name') != 'SubagentStop' or before['id'] != payload.get('session_id') or meta['parent_thread_id'] != before['id'] or (
-                'subagent_history_start_ordinal' not in meta or meta['id'] == before['id'] or role not in agents.TABLE or meta['agent_role'] != role or payload.get('agent_id') not in (meta['id'], meta['agent_path']) or meta.get('thread_source') != 'subagent'
-                or not re.fullmatch(r'/root(?:/[a-z0-9_]+)+', meta['agent_path'])):
-            return None
-        calls = [r for r in launches if r['type'] == 'response_item' and r['payload'].get('type') == 'function_call'
-                 and r['payload'].get('namespace') == 'collaboration' and r['payload'].get('name') == 'spawn_agent'
-                 and str(json.loads(r['payload']['arguments']).get('agent_type')).rsplit(':', 1)[-1] == role]
-        paired = [(c, r) for c in calls for r in launches if r['type'] == 'response_item' and r['ordinal'] > c['ordinal']
-                  and r['payload'].get('type') == 'function_call_output' and r['payload'].get('call_id') == c['payload']['call_id']
-                  and json.loads(r['payload']['output']).get('task_name') == meta['agent_path']
-                  and meta['agent_path'] == before.get('agent_path', '/root') + '/' + json.loads(c['payload']['arguments'])['task_name']]
-        if len(paired) != 1:
-            return None
+def task_item(root, task):
+    prefix, _, suffix = str(task).partition('__')
+    matches = [i['id'] for i in plan.items(root, strict=True) if re.sub('[^a-z0-9]', '_', i['id'].lower()) == suffix]
+    return matches[0] if re.fullmatch('[a-z0-9_]+', prefix) and suffix and len(matches) == 1 else None
+def spawn_digest(role, task, brief):
+    return hashlib.sha256(json.dumps([role, task, brief_item(brief), brief]).encode()).hexdigest()
+SEALED = re.compile(r'gAAAA[A-Za-z0-9_-]+={0,2}')
+def fresh_spawn(data, task):
+    if task:
+        return {'none': True, 'all': False}.get(str(data.get('fork_turns', 'all')))
+    fork = data.get('fork_context', False)
+    return not fork if type(fork) is bool else None
+def nested_event(before, launches, meta, call, task, role):
+    events = [r['payload'] for r in launches if r['type'] == 'event_msg']
+    if before.get('history_mode') == 'paginated':
+        event, = [e for e in events if e.get('type') == 'item_completed' and e['item'].get('id') == call]
+        ws.require(event['thread_id'] == before['id'])
+        item = event['item']
+        if not task:
+            ws.require(item['type'] == 'CollabAgentToolCall' and item['tool'] == 'spawn_agent' and item['status'] == 'completed' and item['sender_thread_id'] == before['id'])
+            receiver, = item['receiver_agents']
+            ws.require(item['receiver_thread_ids'] == [meta['id']] and receiver['thread_id'] == meta['id'] and receiver['agent_role'] == role)
+            return item['prompt']
+        ws.require(item['type'] == 'SubAgentActivity')
+    elif task:
+        item, = [e for e in events if e.get('type') == 'sub_agent_activity' and e.get('event_id') == call]
+    if task:
+        ws.require(item['kind'] == 'started' and item['agent_thread_id'] == meta['id'] and item['agent_path'] == task)
+def report_lines(text):
+    for raw in text.splitlines():
+        if not raw.lstrip().startswith('>'):
+            yield raw, re.sub(r'^(?:[-+*]|[0-9]+[.)])\s+', '', raw.strip()).strip('|').strip()
+def unmark(text):
+    return re.sub(r'^(\*\*|__|\*|_|`)(.+)\1$', r'\2', text)
+def native_values(text, name, root):
+    values = set()
+    for _, line in report_lines(text):
+        line = re.sub(rf'^(\*\*|__|\*|_|`)({name}:?)\1', r'\2', line)
+        if match := re.fullmatch(rf'{name}\s*([:|])\s*(\S+)', unmark(line)):
+            value = unmark(match[2])
+            if match[1] == ':' or (value in agents.TABLE if name == 'Role' else re.fullmatch('[a-fA-F0-9]+', value) if name == 'Head' else plan.find(root, value)):
+                values.add(value)
+    return values
+def native_item(text, root, gate):
+    values = native_values(text, 'Item', root)
+    item = brief_item('\n'.join(raw for raw, _ in report_lines(text)), gate)
+    if values and item and item not in values and plan.find(root, item):
+        return None
+    return values.pop() if len(values) == 1 else None if values else item
+class NativeMismatch(ValueError):
+    pass
+def native_check(reason, ok):
+    if not ok:
+        raise NativeMismatch(reason)
+def native_field(root, text, name, report, expected=None, optional=False):
+    values = native_values(text, name, root) or ({expected} if optional else set())
+    part = f"native {'report' if report else 'brief'} {name.lower()}"
+    native_check(part + (' repeated with different values' if values else ' missing'), len(values) == 1)
+    value = values.pop()
+    if name == 'Head':
+        value = value.lower()
+        native_check(part + ' not a full sha', re.fullmatch('[a-f0-9]{40}', value))
+    native_check(part + (' differs' if name == 'Head' else ' mismatch'), expected is None or value == expected)
+    return value
+def spawn_hook(root, payload, data, agent=None):
+    if (tool := payload.get('_spawn')) and re.fullmatch(r'exec-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', cid := str(payload.get('tool_use_id'))):
+        task = data.get('task_name') if tool == 'collaborationspawn_agent' else None
+        if not data.get('message'):
+            return
+        fresh = fresh_spawn(data, task)
+        ws.record(root, 'spawn.hook', dict(call=cid, agent=agent, fresh=fresh, digest=spawn_digest(seat_role(data), task, data['message'])))
+def _native_report(payload, supplied, root=None, cache=None):
+    try:
+        records = []
+        cache = {} if cache is None else cache
+        for key in ('transcript_path', 'agent_transcript_path'):
+            why = f'{key} missing, unreadable or damaged'
+            path = Path(payload[key]).resolve(strict=True)
+            ws.require(path.is_relative_to(ws.SESSIONS.resolve()) and path.is_file())
+            stat = path.stat()
+            native_check(f'{key} exceeds 64 MiB', stat.st_size <= 64 << 20)
+            stamp = stat.st_ino, stat.st_mtime_ns, stat.st_size
+            if key not in cache or cache[key][0] != stamp:
+                cache[key] = stamp, None
+                kinds = ('function_call', 'function_call_output', 'item_completed', 'sub_agent_activity') if key == 'transcript_path' else ('message', 'agent_message', 'task_complete')
+                with path.open('rb') as stream:
+                    rows = native_rows((json.loads(line.decode('utf-8')) for line in stream),
+                                       keep=lambda r: r.get('type') == 'turn_context' or r['payload'].get('type') in kinds)
+                    ws.require(stream.tell() <= 64 << 20)
+                cache[key] = stamp, rows
+            ws.require(cache[key][1])
+            records.append(cache[key][1])
+        (before, launches), (meta, own) = records
+        role = str(payload.get('agent_type', '')).removeprefix('wuwei:')
+        why = 'native parent mismatch'
+        ws.require(before['id'] == payload['session_id'] == meta['parent_thread_id'] != meta['id'])
+        ws.require(not before.get('forked_from_id') or 'subagent_history_start_ordinal' in before)
+        native_check('native role mismatch', role in agents.TABLE and meta.get('agent_role') == role)
+        task = meta.get('agent_path')
+        version = 'v2' if task else 'v1'
+        native_check('native unknown tool version', before.get('multi_agent_version', version) in ('v1', 'v2') and meta.get('multi_agent_version', version) == version)
+        native_check('native unknown history mode', all(m.get('history_mode', 'legacy') in ('legacy', 'paginated') for m in (before, meta)))
+        agent = task or meta['id']
+        why = 'native child UUID or thread type mismatch'
+        ws.require(payload['hook_event_name'] == 'SubagentStop' and meta['thread_source'] == 'subagent' and payload['agent_id'] == meta['id'])
+        parent = before.get('agent_path', '/root')
+        if task:
+            why = 'native task name or parent path mismatch'
+            ws.require(re.fullmatch(r'/root(?:/[a-z0-9_]+)+', task) and task.rpartition('/')[0] == parent)
+        calls, outputs, pairs, unreadable = {}, set(), [], False
+        for row in launches:
+            part = row['payload']
+            if row['type'] != 'response_item' or not (cid := part.get('call_id')):
+                continue
+            if part.get('type') == 'function_call' and part.get('name') == 'spawn_agent':
+                why = 'native invalid or duplicate spawn call id'
+                ws.require(guards.nonblank(cid) and cid not in calls)
+                calls[cid] = part
+            if part.get('type') == 'function_call_output' and cid in calls:
+                native_check('native duplicate result for spawn call', cid not in outputs)
+                outputs.add(cid)
+                try:
+                    result = json.loads(part['output']).get('task_name' if task else 'agent_id')
+                except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
+                    unreadable = True
+                    continue
+                if result == agent:
+                    pairs.append(calls[cid])
+        gate = role.startswith('sentinel-')
+        if gate or not pairs:
+            key = seat_identity(agent, ws.canary(root))
+            book = [r for r in ws.ledger(root) if r.get('kind') in ('spawn.hook', 'seat.started') and ws.owns(root, r)]
+        if pairs:
+            why = 'native multiple spawn results for child'
+            call, = pairs
+            native_check('native unknown spawn namespace', call.get('namespace') in (('collaboration',) if task else (None, 'multi_agent_v1')))
+            why = 'native spawn arguments JSON unreadable'
+            args = json.loads(call['arguments'])
+            native_check('native task name mismatch', args.get('task_name') == (task.rpartition('/')[2] if task else None))
+            native_check('native launch role mismatch', args.get('agent_type') in (role, 'wuwei:' + role))
+            fresh = fresh_spawn(args, task)
+        else:
+            why = 'native spawn result JSON unreadable' if unreadable else 'native spawn call missing matching result' if calls else 'native missing spawn call or nested PostToolUse'
+            hooks = [r['data'] for r in book if r['kind'] == 'spawn.hook']
+            post, = [h for h in hooks if h['agent'] == key]
+            native_check('native nested spawn PreToolUse and PostToolUse do not pair', [h for h in hooks if h['call'] == post['call']] == [dict(post, agent=None), post])
+            fresh = post['fresh']
+            why = 'native nested spawn event missing or inconsistent'
+            prompt = nested_event(before, launches, meta, post['call'], task, role)
+        native_check('native unknown fork value', type(fresh) is bool)
+        native_check('native fork boundary missing', 'subagent_history_start_ordinal' in meta or fresh)
+        if gate:
+            why = 'native gate launch missing or duplicated'
+            seat, = [r['data'] for r in book if r['kind'] == 'seat.started' and r['data'].get('agent') == key and r['data'].get('role') == role]
+        payload['_native_agent'] = agent
+        why = 'native latest final report or completion mismatch'
         final = [r for r in own if r['type'] == 'response_item' and r['payload'].get('type') == 'message'
                  and r['payload'].get('role') == 'assistant' and r['payload'].get('phase') == 'final_answer'][-1]
         found = native_text(final)
         done = [r for r in own if r['payload'].get('type') == 'task_complete' and r['ordinal'] > final['ordinal']]
-        if found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done):
-            return found, meta['agent_path'], _settings(own, final)
+        ws.require(found.strip() and (not supplied or supplied == found) and all(r['type'] == 'event_msg' and r['payload']['last_agent_message'] == found for r in done))
+        if not pairs or gate:
+            why = 'native child opening brief missing or misaddressed'
+            delivered = next(r for r in own if r['ordinal'] < final['ordinal'] and r['type'] == 'response_item' and
+                             (r['payload'].get('type') == 'agent_message' if task else r['payload'].get('type') == 'message' and
+                              r['payload'].get('role') == 'user' and not native_text(r).startswith(('<environment_context>', '# AGENTS.md instructions'))))
+            if task:
+                ws.require(delivered['payload']['author'] == parent and delivered['payload']['recipient'] == task)
+            text = native_text(delivered)
+            brief = text.split('Payload:\n', 1)[-1] if task else text
+            launched = args['message'] if pairs else prompt if not task and before.get('history_mode') == 'paginated' else brief
+            encrypted = bool(pairs and task and SEALED.fullmatch(launched))
+            if not encrypted and brief != launched:
+                field = next((k.lower() for k in ('Item', 'Role', 'Head') if native_values(brief, k, root) != native_values(launched, k, root)), 'text')
+                raise NativeMismatch(f'native child brief {field} mismatch')
+            if not pairs:
+                why = 'native nested brief or role digest mismatch'
+                ws.require(spawn_digest(role, task.rpartition('/')[2] if task else None, brief) == post['digest'])
+        if gate:
+            item = seat['item']
+            why = 'native launch item mismatch'
+            ws.require(item)
+            if encrypted:
+                ws.require(task_item(root, args['task_name']) == item)
+                why = 'native brief token mismatch'
+                ws.require([p['encrypted_content'] for p in delivered['payload']['content'] if p['type'] == 'encrypted_content'] == [launched])
+            else:
+                native_check('native brief item mismatch', native_item(brief, root, True) == item)
+                native_field(root, brief, 'Role', False, role)
+            native_field(root, found, 'Item', True, item, optional=not encrypted)
+            head = native_field(root, found if encrypted else brief, 'Head', encrypted)
+            if not encrypted:
+                native_field(root, found, 'Head', True, head, optional=not task)
+            native_field(root, found, 'Role', True, role, optional=True)
+            payload['_native_gate'] = item, head
+        return found, agent, _settings(own, final)
+    except NativeMismatch as exc:
+        payload['_native_reason'] = str(exc)
+    except (OSError, RuntimeError, KeyError, IndexError, TypeError, ValueError, AttributeError, StopIteration, MemoryError):
+        payload['_native_reason'] = why
 def seat_identity(value, canary=''):
     return 'sha256-' + hashlib.sha256(value.encode()).hexdigest() if guards.SECRETS.search(value) or canary and canary in value else value
 def _report(root, payload, text):  # read the launched seat's last report (#962), retrying while the harness writes it
@@ -198,12 +383,19 @@ def _report(root, payload, text):  # read the launched seat's last report (#962)
     path = Path(str(given)) if given else Path(str(parent).removesuffix('.jsonl'), 'subagents', f'agent-{agent}.jsonl')
     canary = ws.canary(root)
     if path.is_relative_to(ws.SESSIONS):
-        for _ in range(9):
-            if found := _native_report(payload, text):
+        cache, deadline = {}, time.monotonic() + 2
+        last = False
+        for _ in range(10):
+            payload.pop('_native_agent', None)
+            if found := _native_report(payload, text, root, cache):
                 payload.update(agent_id=seat_identity(found[1], canary), **{k: guards.mask(v, canary) for k, v in found[2].items()})
                 return found[0]
-            time.sleep(0.25)
-        why = 'native parent, role, identity or latest final report did not match the stop'
+            if last:
+                break
+            last = time.monotonic() >= deadline
+            if not last:
+                time.sleep(0.25)
+        why, agent = payload['_native_reason'], payload.get('_native_agent', f'unverified:{agent}' if str(agent).startswith('/') else agent)
     else:
         why = f'the session transcript shows no {role} launch for agent {agent}'
         projects = ws.PROJECTS.glob(f'*/{session}.jsonl') if isinstance(session, str) and re.fullmatch(r'[\w-]+', session, re.A) else ()
@@ -241,7 +433,7 @@ def _kept_report(path, folder):
     except (OSError, UnicodeError):
         return None
 def subagent_stop(root, payload):
-    payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort')}
+    payload = {k: v for k, v in payload.items() if k not in ('recorded_model', 'recorded_effort', '_native_gate', '_native_agent')}
     role, text = str(payload.get('agent_type', '')).rsplit(':', 1)[-1], payload.get('last_assistant_message')
     if (report := _report(root, payload, text if isinstance(text, str) else '')) is None:
         return None
@@ -293,10 +485,23 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
+ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> and name only your own.'
+def verdict_path(root, text):
+    paths, fence, outside = {}, '', False
+    for raw, line in report_lines(text):
+        if marker := re.match(r'`{3,}|~{3,}', line):
+            fence = '' if fence and marker[0].startswith(fence) else fence or marker[0]
+        if re.match(r'[\W_]*verdict file', line, re.IGNORECASE):
+            if not (match := re.fullmatch(r'Verdict file:[ \t]+(?![`*\[])(\S+)', raw.rstrip())):
+                return None
+            paths[Path(root).absolute() / match[1]] = match[1]
+            outside |= not fence
+    return paths.popitem() if outside and len(paths) == 1 else None
 def _verdict_problem(root, payload, role, text, item=None, source=None):
-    if (match := re.search(r'^Verdict file:\s*(\S+)\s*$', text, re.M)) is None:
-        return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
-    path, verdicts, canary = Path(root) / match[1], Path(root) / ws.DIR / 'verdicts', ws.canary(root)
+    if not (selected := verdict_path(root, text)):
+        return f'{ONE_VERDICT} Write it under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
+    path, name = selected
+    verdicts, canary = Path(root) / ws.DIR / 'verdicts', ws.canary(root)
     def free(p):  # the next <stem>-N.md beside p that no file or link holds, the folder listed once
         with contextlib.suppress(OSError, StopIteration):
             return next(n for held in [{q.name for q in p.parent.iterdir()}] for i in range(2, 999)
@@ -316,7 +521,7 @@ def _verdict_problem(root, payload, role, text, item=None, source=None):
         if (body := guards.mask(raw := path.read_bytes(), canary)) != raw:  # a gate's own write: masked before its hash is taken
             ws.atomic_write(path, body, Path(root).resolve())  # never through a link out of the workspace
     except (OSError, ValueError, RuntimeError):
-        return f'the verdict must be a readable file under {verdicts.as_posix()}/ (got {match[1]}).'
+        return f'the verdict must be a readable file under {verdicts.as_posix()}/ (got {name}).'
     rel, sha = path.relative_to(Path(root).resolve()).as_posix(), hashlib.sha256(body).hexdigest()  # / on every OS
     earlier = [row['data'] for row in ws.rows(root, 'attest') if row['data'].get('path') == rel]
     if any(row.get('sha256') == sha and (not item or (row.get('role'), row.get('item')) == (role, item)) for row in earlier):
@@ -335,6 +540,12 @@ def _finish(root, payload, role, item, source, rel, body, retry, publish=None, s
     if parsed['errors']:
         return ('the verdict does not hold its shape:\n' + '\n'.join('- ' + e for e in parsed['errors'])
                 + f'\nWrite the corrected verdict to {retry()} in this shape:\n' + verdict.format_guide())
+    if proof := payload.get('_native_gate'):
+        if proof != (parsed['item'], parsed['head']) or parsed['gate'] != role.removeprefix('sentinel-'):
+            field = 'item' if proof[0] != parsed['item'] else 'head' if proof[1] != parsed['head'] else 'gate'
+            reason = f'native verdict {field} differs from launch or report'
+            ws.record(root, 'seat.unconfirmed', dict(role=role, agent=payload['agent_id'], session=payload['session_id'], reason=reason))
+            return reason
     if item and parsed['item'] != item:
         return 'the verdict item differs from the gate launch'
     probes = re.search(r'^## Probes[ \t]*\r?$(.*?)(?=^##? |\Z)', content, re.M | re.S)
@@ -368,9 +579,11 @@ def missing_quotes(root, item, text, criteria):
         return f'quote the acceptance lines for {item}:\n' + '\n'.join('> ' + line for line in absent)
 
 def launch_problem(root, payload, data):
-    role, item = seat_role(data), asked(data)[0]
+    role, item = seat_role(data), asked(data, root)[0]
     if role == 'builder' or role.startswith('sentinel-'):
         if not item or not (planned := plan.find(root, item, strict=True)):
+            if payload.get('_sealed'):
+                return guards.deny('Use task_name check__i_1 for Item: I-1 (unique prefix, __, lowercase ID with punctuation as underscores, unambiguous in plan).')
             return guards.deny(f'Unknown {role} item. Use one plain Item: <id> line naming an existing plan item.')
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
@@ -382,8 +595,9 @@ def launch_problem(root, payload, data):
             return guards.deny(problem)
         if ws.session_key():
             ws.cache_put(root, launch_key(payload, item), True)
-    if role.startswith('sentinel-') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
+    if role.startswith('sentinel-') and not payload.get('_sealed') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
+    spawn_hook(root, payload, data)
 def launch_key(payload, item):  # A partial plan at PostToolUse cannot invalidate an admitted builder.
     return 'launch-' + hashlib.sha256(json.dumps([ws.caller(), payload.get('tool_use_id'), item]).encode()).hexdigest()
 
@@ -479,7 +693,7 @@ def _external_gate(root, payload, launch, job):
             if re.fullmatch(r'(?:# AGENTS\.md instructions for .*?</INSTRUCTIONS>\s*)?<environment_context>.*?</environment_context>\s*', native_text(first), re.S):
                 first = next(users)
             ws.require(native_text(first) in expected and all(p['type'] == 'input_text' for p in first['payload']['content']))
-            why = 'last companion final answer did not end with a verdict path'
+            why = 'missing companion final answer or verdict path'
             final = next(r for r in reversed(messages) if r['ordinal'] > first['ordinal'] and r['payload']['role'] == 'assistant'
                          and r['payload'].get('phase') == 'final_answer')
             ws.require(all(p['type'] == 'output_text' for p in final['payload']['content']))
@@ -490,9 +704,9 @@ def _external_gate(root, payload, launch, job):
             raise ValueError
         role, why = name.strip(), unquoted(root, item, brief)
         ws.require(not why)
-        why = f'last {source} final answer did not end with a verdict path'
-        last = report.rstrip().rsplit('\n', 1)[-1]
-        target, why = (Path(root) / re.fullmatch(r'Verdict file:[ \t]+(\S+)', last)[1]).resolve(), 'unreadable verdict file'
+        why = ONE_VERDICT
+        target, _ = verdict_path(root, report)
+        target, why = target.resolve(), 'unreadable verdict file'
         if not start.tzinfo or target.stat().st_mtime < start.timestamp():
             why = f'verdict file predates the job: {Path(os.path.relpath(target, Path(root).resolve())).as_posix()}'
             raise ValueError
@@ -503,7 +717,7 @@ def _external_gate(root, payload, launch, job):
             raise ValueError
         seat = dict(session_id=session, agent_id=job, agent_transcript_path=str(path))
         settings = {k: guards.mask(v, canary) for k, v in settings.items()}
-        if not (why := _verdict_problem(root, {**seat, **settings}, role, last, item, source=source)):
+        if not (why := _verdict_problem(root, {**seat, **settings}, role, report, item, source=source)):
             return _keep_report(root, seat, role, report)
     reason = ' '.join(guards.mask(why, canary).split())[:300]
     ws.record(root, 'seat.unconfirmed', dict(source=source, agent=job, session=session, role=role, reason=reason))
@@ -524,7 +738,7 @@ def post_tool(root, payload):
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
-        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))})  # before clipping, including partial tokens
+        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))}, root)  # before clipping, including partial tokens
         reason = 'Codex spawn_agent role unmeasured: active schema needs a known agent_type; prompt text cannot supply it.' if tool == 'codex_spawn_unconfirmed' else reason
         measured = lambda value: value if isinstance(value, str) and value.strip() else 'unmeasured'
         try:
@@ -539,6 +753,7 @@ def post_tool(root, payload):
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
                     'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {}),
                 **({k: p if isinstance(p := payload.get(k), str) else None for k in ('transcript_path', 'agent_transcript_path')} if tool == 'codex_spawn_unconfirmed' else {})}
+        spawn_hook(root, payload, data, seat['agent'])
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})
         return context('PostToolUse', 'WUWEI: ' + reason) if tool == 'codex_spawn_unconfirmed' else None
@@ -786,7 +1001,7 @@ def session_start(root, payload):  # Name what the orientation cap leaves out.
 HANDLERS = {'PreToolUse': pre_tool, 'PostToolUse': post_tool, 'Stop': stop, 'SubagentStop': subagent_stop,
             'SessionStart': session_start}
 PATCHED = re.compile(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$', re.M)
-def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to guard inputs.
+def codex(payload, event='PostToolUse', root=None):  # Map edits, launches and questions to guard inputs.
     tool, data = payload.get('tool_name'), payload.get('tool_input') or {}
     if tool == 'apply_patch':
         paths = [(m[1] or m[2]).strip() for m in PATCHED.finditer(str(data.get('command', '')))]
@@ -796,9 +1011,17 @@ def codex(payload, event='PostToolUse'):  # Map edits, launches and questions to
         spawned = response.get('agent_id', response.get('task_name')) if isinstance(response, dict) else None
         ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
-        return {**payload, 'tool_name': 'Agent' if role in agents.TABLE else 'codex_spawn_unconfirmed',
+        prompt = data.get('message') or ''
+        if tool == 'collaborationspawn_agent' and SEALED.fullmatch(str(prompt)) and (role == 'builder' or role.startswith('sentinel-')):
+            key = launch_key(payload, ['task', role, data.get('task_name')])
+            item = (ws.cache_get(root, key, 6 * 3600) if event == 'PostToolUse' else None) or task_item(root, data.get('task_name'))
+            if event == 'PreToolUse' and item and payload.get('tool_use_id'):
+                ws.cache_put(root, key, item)
+            payload = {**payload, '_sealed': True}
+            prompt = f'Item: {item}' if item else ''
+        return {**payload, '_spawn': tool, 'tool_name': 'Agent' if role in agents.TABLE else 'codex_spawn_unconfirmed',
                 'tool_response': {**(response or {}), 'agentId': spawned}, 'tool_input': {**data, 'subagent_type': role if role in agents.TABLE else '',
-                'description': data.get('task_name') or '', 'prompt': data.get('message') or '', 'effort': data.get('reasoning_effort')}}
+                'description': data.get('task_name') or '', 'prompt': prompt, 'effort': data.get('reasoning_effort')}}
     if tool == 'request_user_input':
         given = data.get('questions') if isinstance(data, dict) else None
         questions = [q for q in given if isinstance(q, dict) and isinstance(q.get('question'), str)] if isinstance(given, list) else []
@@ -865,13 +1088,26 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
         return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny',
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
+def _slot(session, token):
+    return 'hook-seen-' + ws._digest({'session': session, 'token': token})
+def fresh(stamp):
+    return 0 <= ws.now().timestamp() - stamp['issued'] <= 5
+def consume(root, session, token, argv=None, call=None):
+    if root and session and re.fullmatch('[a-f0-9]{32}', token):
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError, OverflowError):
+            slot = _slot(session, token)
+            stamp = ws.cache_get(root, slot, float('inf'))
+            if isinstance(stamp, dict) and (call is None or stamp['id'] == call):
+                ws.take(root, ws._cached(root, slot))
+                if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
+                    return stamp
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
-    refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub.'}
+    refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
             or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))
             or not all(re.fullmatch(r'[\w-]+', e[k], re.ASCII) for k in ('sessionID', 'id'))
@@ -897,10 +1133,23 @@ def opencode(root, e):
     payload = {'tool_name': tool, 'tool_input': data, 'session_id': e['sessionID'], 'tool_use_id': e['id'], 'cwd': e['directory']}
     text = ''
     with ws.calling(('opencode', e['sessionID'])):
+        if kind == 'after' and isinstance(e.get('token'), str):
+            consume(root, e['sessionID'], e['token'], call=e['id'])
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
                 text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+            elif tool == 'Bash' and data.get('background', False) is False and re.fullmatch(
+                    r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
+                exe, *argv = shlex.split(data['command'])
+                if exe in ('wuwei', str(ws.PLUGIN / 'bin/wuwei')):
+                    token = secrets.token_hex(16)
+                    ws.cache_prune(root, 5, 'hook-seen-*')
+                    if path := ws._cached(root, _slot(e['sessionID'], token)):
+                        stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
+                        ws.atomic_write(path, json.dumps(stamp), root)
+                        return {'kind': kind, 'ok': True, 'text': '', 'token': token}
+                    return refused
         elif e.get('status') == 'completed' and isinstance(result := e.get('result'), dict):
             if tool == 'Bash':
                 output, meta = result.get('output'), result.get('metadata')
@@ -924,7 +1173,7 @@ def _handle(root, event, payload):
     except Exception as exc:
         _failed(root, event, exc)
     try:  # at PostToolUse the answers are recorded after it kept its own
-        out = handler(root, codex(payload, event))
+        out = handler(root, codex(payload, event, root))
         said += _confirm(root, False) if planner and event == 'PostToolUse' else []
     except Exception as exc:  # a door that cannot judge stays shut
         message = _failed(root, event, exc)

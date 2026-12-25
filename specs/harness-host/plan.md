@@ -72,9 +72,8 @@ OpenCode call of that user, in any folder.
 ```text
 Run <executable> doctor alone first. Show the OpenCode hooks line to the owner.
 If missing, failed or OFF, say "WUWEI doors are OFF" and stop this pass.
-Load the wuwei-run skill and follow it here. Use GitHub for owner decisions.
-Run each WUWEI command separately and show any OFF warning. A seat start may
-continue in the background. Use a short foreground wuwei seat join JOB for its receipt.
+Load the wuwei-run skill and follow it here. Use wuwei ask on GitHub for every owner decision. Ignore local answers.
+Run each WUWEI command separately and show any OFF warning.
 ```
 
 Type `opencode`, then `/wuwei-run`. Skill mentions such as `@wuwei-watch` work
@@ -152,7 +151,7 @@ native pass. Emit one JSON object with matching `kind`, `ok: true` and string
 `text` only after a successful decision. For before, empty text permits a pass
 or note. Nonempty text is a masked refusal, including an unresolved ask. A failure
 to judge produces no success object. Audit-only stderr does not change a decision.
-Only a stamped pass includes `token`. Apply the assignment to that shell input
+Only a stamped pass includes `token`. Add the export to that shell input
 alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
 launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.
@@ -170,7 +169,7 @@ the join CLI and shared verdict publication. H7c alone consumes the proof.
 |---|---|---:|---:|---:|
 | H1 | Init, flag, command, skills and printed advice | 24 | 0 | 24 |
 | H2 | Caller identity, ledger tags and session keys | 15 | 0 | 15 |
-| H3a | Call stamps, expiry and doctor (17), command and brief digests, early callbacks (8) | 25 | 0 | 25 |
+| H3a | Call stamps, expiry, doctor and argv digest. Seat work owns brief digests and early callbacks | 25 | 0 | 25 |
 | H3b | Guard immediate and deferred CLI effects | 10 | 0 | 10 |
 | H4 | Forwarder and strict event dispatch | 15 | 36 | 51 |
 | H5 | Payload mapping, config protection and decisions | 34 | 0 | 34 |

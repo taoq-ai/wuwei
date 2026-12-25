@@ -167,7 +167,34 @@ Malformed or missing identities produce `hook.error` and no running seat. The ad
 object results and JSON object strings, preserving legacy `agent_id` and native `task_name`.
 Native task paths keep the harness value; stops match them within their session.
 
-The requested message, model and reasoning effort survive normalization. `asked` and `effort`
+For builders and gates, check which version the planner uses.
+
+* With v2, name the task with a fresh prefix, two underscores and the plan ID in
+  lowercase with each punctuation mark replaced by an underscore. For `APP-27`,
+  use `build__app_27`, `quality__app_27` and `retry2__app_27`. If two plan IDs
+  give the same ending, WUWEI refuses the encrypted launch. Keep the item, role,
+  head and quoted acceptance lines in the brief. Ask the gate to repeat
+  `Item: APP-27` and `Head: <full lowercase commit SHA>` on separate lines in its
+  final report before `Verdict file: <path>`. WUWEI can check the acceptance
+  quotes in the verdict's Probes section only after the encrypted launch.
+  WUWEI cannot read a sealed brief, so the task suffix, report and verdict must
+  agree on the item, and the report and verdict must agree on the head.
+* With v1, put a plain `Item: APP-27` line in the message. For a gate include
+  `Role: sentinel-quality` (or its actual role), `Head: <full lowercase commit SHA>`
+  and the acceptance quotes. Include the verdict file line in the final report.
+
+In readable native briefs and reports, put each Item, Role or Head on a
+line with a colon and one value. A list entry or a two-column table row also
+counts, with or without outer pipes. Table values must be planned items,
+known roles or hexadecimal commit IDs. The head must be a full SHA to count.
+You can emphasize the field, its name or its value with italics, bold or
+backticks. Repeated values must agree, including those in fenced examples.
+Block quotes and sentences in findings state no fields.
+
+Name only your own verdict file on one plain line `Verdict file: <path>`
+outside code fences. The line can be followed by other text.
+
+Model and reasoning effort survive normalization. `asked` and `effort`
 record the request; a brief's `Model:` line can name it when the schema has no override fields.
 `model` records only a supplied provider-resolved child model, else `unmeasured`. The report shows
 those settings separately from the launching parent's turn metadata and the requested fork policy.
@@ -190,9 +217,13 @@ WUWEI policy, with delivery outcomes still unmeasured.
 
 A gate counts only when WUWEI attests its verdict. Claude Agent seats use hand-back or SubagentStop.
 Native Codex gates count only with protected parent/child proof from the account's default
-`.codex/sessions` root. The first child metadata, its fork boundary, the parent's matching
-`collaboration.spawn_agent` call and result, requested role, native UUID and canonical task path
-must agree. Only the child's last own assistant `final_answer` report counts. The real
+`.codex/sessions` root. WUWEI checks the child's first metadata, parent, role and
+UUID against the stop. Direct calls need the matching call and result in the parent
+record. Code mode needs both spawn hooks with the same nested call ID and the
+child's opening brief. WUWEI checks the parent's corresponding spawn event
+except in legacy v1 history, where Codex drops that event.
+V1 returns the child ID. V2 returns its canonical task path. WUWEI excludes inherited
+history and compares the delivered brief or encrypted token to the launch. Only the child's last own assistant `final_answer` report counts. The real
 SubagentStop supplies completion; any later available `task_complete` must agree. A missing or
 mismatched record stays `seat.unconfirmed`.
 
@@ -246,8 +277,8 @@ Bash PostToolUse hook can attest from the matching call ID and exact command
 without the second call.
 
 For either record, the account must have one matching Claude transcript. The
-first user message must equal the brief and the last assistant text must end
-with `Verdict file: <path>`. WUWEI checks the verdict against the role and item,
+first user message must equal the brief and the last assistant text must include
+a plain `Verdict file: <path>` line. WUWEI checks the verdict against the role and item,
 records the reviewed head and hash with `source` set to `claude`, and keeps
 the report. A mismatch gives the planner a masked one-line reason. Run a fresh
 gate if the host omitted the launch or transcript.
@@ -279,7 +310,7 @@ The PostToolUse hook matches the launch to the job id in its Bash result.
 It checks the completed task, session, request and thread in the account's
 `.claude/plugins/data/codex-openai-codex/state` and reads the matching rollout under
 `.codex/sessions`. After any initial harness context the first user message must be the brief.
-The last assistant final answer must end with `Verdict file: <path>`. The file's modification
+The last assistant final answer must include a plain `Verdict file: <path>` line. The file's modification
 time must be at or after the job start. If the rollout records writes or patches, it must
 show a successful write to that path. The verdict must match
 the gate and item and pass the usual shape, head and rewrite checks. The attestation records

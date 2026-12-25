@@ -35,4 +35,6 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    `wuwei idle` exits 1 or 2, run a plan pass from the goals.
 5. Run `wuwei watch --ack "<one line>"`. If nothing changed, record that silently.
 
+For an owner update use `wuwei digest`.
+
 Optional, not a default: Sonnet 5.5 with `effort: medium` for the pass.
