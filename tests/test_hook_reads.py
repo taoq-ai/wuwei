@@ -1,7 +1,6 @@
 """A hook reads a checkout's settings as data: real repositories, and a marker program that writes one file when it starts."""
 import http.server
 import os
-import shlex
 import subprocess
 import threading
 from pathlib import Path
@@ -200,16 +199,20 @@ def test_a_whole_clone_that_lacks_history_gets_no_fetch_advice(remote, tmp_path,
         git(here, 'config', 'remote.origin.promisor', promisor)
     (here / '.git' / 'refs' / 'heads' / 'main').write_text('b' * 40 + '\n', encoding='utf-8', newline='\n')
     assert guards.push_credit(str(here), 'origin')['reason'] == 'push refused: git could not read HEAD history. Check the repository and retry the push.'
+    git(here, 'config', 'extensions.partialClone', 'up')  # the older way to name the remote
+    assert 'run git fetch -- up ' in guards.push_credit(str(here), 'origin')['reason']
 
 
 def test_a_hook_syncs_a_sha256_checkout(tmp_path, monkeypatch):
     monkeypatch.setenv('WUWEI_SYNC', '1')
     monkeypatch.setenv('GIT_ALLOW_PROTOCOL', 'file')
+    monkeypatch.setattr(ws, 'PROJECTS', tmp_path / '.claude' / 'projects')
     git(tmp_path, 'init', '-q', '--bare', '--object-format=sha256', 'remote.git')
     git(tmp_path, 'init', '-q', '--object-format=sha256', 'here')
     git(tmp_path / 'here', 'remote', 'add', 'origin', (tmp_path / 'remote.git').as_posix())
     assert hook._sync(sync.push, workspace(tmp_path / 'here')).startswith('pushed')
     assert len(git(tmp_path / 'remote.git', 'rev-parse', 'wuwei/state')) == 64
+    assert os.name == 'nt' or (tmp_path / '.wuwei-sync').stat().st_mode & 0o777 == 0o700
 
 
 def test_a_relative_origin_means_the_same_as_in_the_checkout(checkout, tmp_path):
