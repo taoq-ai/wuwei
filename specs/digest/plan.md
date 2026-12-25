@@ -63,6 +63,7 @@ the mark.
 
 A merge or result stays delivered. shortcut: the set of delivered hashes grows
 with history. Revisit retention if loading the ledger slows scheduled polls.
+On an ASCII-only stream, escaped characters can make a line longer than 300 characters.
 
 Use the board's visible evidence for stalls in both status modes and the digest.
 Flow applies the four-hour threshold, approval, dependencies and holds. Queueing

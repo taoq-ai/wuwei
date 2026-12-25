@@ -875,13 +875,13 @@ def delivery_trace(root, fake, digest, monkeypatch, seed, shuffle):
                 length = 230 if seed == 11 else (20, 69, 230, 301)[n % 4]
                 url = 'https://example.org/'.ljust(length, 'x')
                 reason = f'FAILED-{poll}-{n} ' + 'a' * 170
-                record_run(root, item, reason + ' ' + url)
+                record_run(root, item, rng.choice([reason + ' ' + url, url + '\n' + reason]))
                 queue.append((poll + len(queue)//4, reason[:40], url if length <= 230 else 'see ' + item))
             for n in range(2):
                 stamp += datetime.timedelta(seconds=1)
                 number = 100 + 2*poll + n
                 merged(fake, number, 'other')
-                queue.append((poll + len(queue)//4, f'change {number} ', f'/pull/{number}'))
+                queue.append((poll + len(queue)//4, f'change {number} ', f'https://github.com/acme/app/pull/{number}'))
             for n in range(4):
                 stamp += datetime.timedelta(seconds=1)
                 key = f'q{poll}-{n}'
@@ -901,7 +901,8 @@ def delivery_trace(root, fake, digest, monkeypatch, seed, shuffle):
                 assert entry in lines[turn]
             else:
                 deadline, label, link = entry
-                assert poll <= deadline and label in lines[turn] and link in lines[turn]
+                assert poll <= deadline and label in lines[turn]
+                assert link in lines[turn] if link.startswith('see ') else link in lines[turn].split(' ')
                 assert len(lines[turn]) <= 300
         assert lines[len(expected):] == ([f'{len(queue)} left out'] if queue else [])
         if not queue:
@@ -1029,3 +1030,19 @@ def test_imported_wait_order(root, fake, digest):
     write_plan(root, [{'id': i, 'title': i, 'status': 'parked', 'reason': 'owner: choose',
                        'changed': f'2026-12-0{n}T12:00Z'} for n, i in [(2, 'A'), (1, 'B')]])
     assert digest().splitlines() == ['B: waiting on owner: choose B', 'A: waiting on owner: choose A']
+
+
+@pytest.mark.parametrize('separator', ['\n', '\t', '\r\n'])
+def test_multiline_run_links(root, fake, digest, separator):
+    url = 'https://example.org/audit'
+    pair = [url.ljust(144, 'a'), url.ljust(145, 'b')]
+    long = url.ljust(230, 'x')
+    failure = 'FAILED:integration-test-timeout-on-worker-17 retry requested via CI'
+    for parts in (['report ' + url, 'FAILED 3 checks'], pair, [long, failure], [url.ljust(291, 'z'), 'FAILED']):
+        record_run(root, 'R', separator.join(parts))
+    short, both, timeout, oversized = digest().splitlines()
+    assert url in short.split(' ') and 'FAILED 3 checks' in short
+    assert all(link in both.split(' ') for link in pair)
+    assert long in timeout.split(' ') and failure.split(' ')[0] in timeout.split(' ')
+    assert 'FAILED see R' in oversized
+    assert digest() == ''

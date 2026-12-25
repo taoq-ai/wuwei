@@ -344,7 +344,7 @@ def digest(root, since=None):
     def cut(value, width=60):
         return value if len(value) <= width else value[:width-3] + '...'
     def line(title, reason, ref='', item='', prefix=''):
-        title, reason, ref, item = (clean(guards.mask(v, canary), len(v)) for v in (title, reason, ref, item))
+        title, reason, ref, item = (clean(' '.join(guards.mask(v, canary).split()), len(v)) for v in (title, reason, ref, item))
         prose = url.sub('', reason).strip()
         suffix = f' ({cut(item)})' if item else ''
         links = ([ref] if ref else []) + url.findall(reason)
