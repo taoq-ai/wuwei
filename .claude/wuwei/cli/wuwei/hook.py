@@ -1110,7 +1110,7 @@ def consume(root, session, token, argv=None, call=None, running=False):
             slot = _slot(session, token)
             stamp = ws.cache_get(root, slot, float('inf'))
             if isinstance(stamp, dict) and (call is None or stamp['id'] == call and not (running and 'brief' in stamp)):
-                ws.take(root, ws._cached(root, slot), wait='before' not in stamp)
+                ws.take(root, ws._cached(root, slot))
                 if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
 BRIEF_LIMIT = 1_000_000
@@ -1126,17 +1126,12 @@ def read_brief(root, name):
 
 
 SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
-def join_proof(e, token):
-    return ws._digest(dict(token=token, event={k: e[k] for k in ('sessionID', 'id', 'agent', 'directory', 'parentID', 'codemode', 'tool', 'input')}))
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
-    if 'token' in e or kind == 'after' and isinstance(data, dict) and 'join' in str(data.get('command')):
-        from wuwei import seat
-        seat.release(root, e)
     if kind in ('context', 'compact', 'idle'):
         text, sid = '', e.get('sessionID')
         if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
@@ -1198,13 +1193,6 @@ def opencode(root, e):
                     ws.cache_prune(root, 5, 'hook-seen-*')
                     if path := ws._cached(root, _slot(e['sessionID'], token)):
                         stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
-                        if argv[:2] == ['seat', 'join'] and len(argv) == 3 and re.fullmatch('[a-f0-9]{32}', argv[2]):
-                            with plan.lock(root):
-                                if any(ws.owns(root, r) and r['data']['id'] == ws._digest(dict(id=e['id'])) for r in ws.rows(root, 'seat.before')):
-                                    return refused
-                                proof = dict(id=ws._digest(dict(id=e['id'])), agent=argv[2], issued=stamp['issued'],
-                                             slot=ws._digest(dict(token=token)), proof=join_proof(e, token))
-                                stamp['before'] = ws.record(root, 'seat.before', proof)['hash']
                         if start:
                             if argv[2:] == ['--help']:
                                 return dict(refused, text='Usage: wuwei seat opencode ' + ' '.join(f'--{k} {k.upper()}' for k in SEAT_KEYS))

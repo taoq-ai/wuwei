@@ -1984,8 +1984,7 @@ def poll(root, job, capsys, call='join', success=False):
     if not success:
         assert not out.out and out.err
         return out.err
-    return dict(event, result=dict(output=dict(output=out.out, exitCode=0),
-                                   metadata=dict(status='completed', exit=0, truncated=False)))
+    return out.out
 
 
 def test_lost_start(root, start, capsys, monkeypatch):
@@ -2011,8 +2010,8 @@ def test_lost_start(root, start, capsys, monkeypatch):
             break
         time.sleep(.01)
     assert (folder / 'received').read_bytes() == start.path.read_bytes()
-    assert poll(root, job, capsys, success=True)['result']['output']['output'] == job + ' ' + digest('bundle') + '\n'
-    assert not ws.rows(root, 'seat.released')
+    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle\n'
+    assert len(ws.rows(root, 'seat.released')) == 1
 
 
 @pytest.mark.parametrize('point', ['admitted', 'started', 'stopped', 'staged'])
@@ -2119,8 +2118,7 @@ def test_finish_during_poll(root, start, capsys, monkeypatch):
         return book
 
     monkeypatch.setattr(seat, 'history', finish)
-    event = poll(root, job, capsys, success=True)
-    assert event['result']['output']['output'] == job + ' ' + digest(candidate()) + '\n'
+    assert poll(root, job, capsys, success=True) == job + ' ' + row['data']['path'] + '\n'
 
 
 def test_staged_mask(root, start):

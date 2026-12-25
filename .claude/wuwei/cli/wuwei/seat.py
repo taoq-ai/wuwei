@@ -451,11 +451,8 @@ def launch(root, admission, brief):
         handle.write(brief)
         handle.seek(0)
         fd = handle.fileno()
-        script = f'''import sys
-sys.path.insert(0, {str(ws.PLUGIN / "cli")!r})
-from wuwei import seat
-seat.work({job!r}, {fd})'''
-        subprocess.Popen([sys.executable, '-I', '-S', '-c', script], env={'WUWEI_BOX': admission['data']['box']['folder']},
+        subprocess.Popen([sys.executable, '-S', '-m', 'wuwei.seat', root, job, str(fd)], cwd=ws.PLUGIN / 'cli',
+                         env={'WUWEI_BOX': admission['data']['box']['folder']},
                          pass_fds=(fd,), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return job
 
@@ -472,7 +469,7 @@ def work(job, fd):
             try:
                 stage(root, path, row['data'], run(root, path, row, brief))
             except Exception:
-                if not any(r['data'].get('agent') == job for r in ws.rows(root, 'seat.unconfirmed')):
+                if 'seat.unconfirmed' not in history(root, job):
                     ws.record(root, 'seat.unconfirmed', dict(agent=job, role=row['data']['role'], reason='worker failed'))
 
 
@@ -494,15 +491,9 @@ def stage(root, path, data, answer):
 
 
 def history(root, job):
-    rows = [r for r in ws.ledger(root) if r.get('data', {}).get('agent') == job and r['kind'].startswith('seat.')
-            and r['kind'] != 'seat.before' and ws.owns(root, r)]
+    rows = [r for r in ws.ledger(root) if r.get('data', {}).get('agent') == job and r['kind'].startswith('seat.') and ws.owns(root, r)]
     require(all(r['hash'] == ws._digest(r) for r in rows), 'invalid job records')
     return {r['kind']: r['data'] for r in rows}
-
-
-def discard(path):
-    for name in ('candidate', 'report'):
-        (path / name).unlink(missing_ok=True)
 
 
 def state(root, job):
@@ -511,8 +502,7 @@ def state(root, job):
     data = book.get('seat.admitted')
     require(data and data['workspace'] == str(root) and root == Path.cwd(), 'unknown job')
     note = dict(agent=job, role=data['role'])
-    if 'seat.receipt' in book:
-        return book, note
+    require('seat.claimed' not in book, 'used job')
     if not {'seat.ready', 'seat.unconfirmed'}.intersection(book) and ws.now().timestamp() < data['deadline']:
         try:
             with os.fdopen(os.open(path / 'lock', os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as handle, ws._locked(handle, wait=False):
@@ -527,84 +517,49 @@ def state(root, job):
         if 'seat.started' in book and 'seat.stopped' not in book:
             ws.record(root, 'seat.stopped', note, wait=False)
         ws.record(root, 'seat.unconfirmed', dict(note, reason=why), wait=False)
-        discard(path)
+        for name in ('candidate', 'report'):
+            (path / name).unlink(missing_ok=True)
         raise ValueError(why)
     require('seat.started' in book and 'seat.stopped' in book, 'failed job')
-    return book, note
+    return data, book['seat.ready']
 
 
-def join(root, job, stamp):
-    path = folder(root, job)
+def join(root, job):
     with plan.lock(root, wait=False):
-        require(any(r['hash'] == stamp['before'] and ws.owns(root, r) and r['data']['agent'] == job
-                    for r in ws.rows(root, 'seat.before')), 'missing join record')
-        book, note = state(root, job)
-        if 'seat.receipt' in book:
-            if (path / 'pending').exists() and stamp['issued'] > book['seat.receipt']['read']:
-                (path / 'pending').unlink()
-                discard(path)
-                ws.record(root, 'seat.unconfirmed', dict(note, reason='missing callback'), wait=False)
-            raise ValueError('used job')
-        digest = book['seat.ready']['sha256']
-        (path / 'lock').rename(path / 'pending')
-        ws.record(root, 'seat.receipt', dict(note, before=stamp['before'], sha256=digest, read=ws.now().timestamp()), wait=False)
-        return job + ' ' + digest
-
-
-def release(root, event):
-    slot = ws._digest(dict(token=event.get('token')))
-    call = ws._digest(dict(id=event.get('id')))
-    before = next((r for r in reversed(ws.rows(root, 'seat.before')) if r['data']['slot'] == slot or
-                   r['data']['id'] == call and r['session'] == event.get('sessionID')), None)
-    if before:
-        with ws.calling(ws.identity(before)):
-            confirm(root, event, before)
-
-
-def confirm(root, event, before):
-    proof = before['data']
-    job = proof['agent']
-    path = folder(root, job)
-    with plan.lock(root):
-        book = history(root, job)
-        receipt = book.get('seat.receipt')
-        if not receipt or receipt['before'] != before['hash'] or 'seat.after' in book or not (path / 'pending').exists():
-            return
-        # Burn this receipt even if the ledger cannot record the callback. Only seat.after authorizes release.
-        (path / 'pending').unlink()
-    try:
-        data = book['seat.admitted']
-        require(ws._digest(data) == book['seat.ready']['admission'])
-        result = event['result']
-        output, meta = result['output'], result['metadata']
-        require(before['hash'] == ws._digest(before) and data['workspace'] == str(root) and 'seat.started' in book and 'seat.stopped' in book)
-        require(event['kind'] == 'after' and proof['proof'] == hook.join_proof(event, event['token']) and 'seat.unconfirmed' not in book)
-        require(event['status'] == meta['status'] == 'completed' and meta['truncated'] is False)
-        require(all(type(code) is int and code == 0 for code in (output['exitCode'], meta['exit'])))
-        digest = receipt['sha256']
-        require(output['output'] in (job + ' ' + digest, job + ' ' + digest + '\n') and digest == book['seat.ready']['sha256'])
-        current = target(root, *(data[k] for k in ('repo', 'role', 'item', 'ref', 'head')))
-        with plan.lock(root):
-            require(proof['issued'] <= receipt['read'] <= ws.now().timestamp() < data['deadline'])
-            require(current.items() <= data.items() and qualification()[0] == data['box'])
-            require(ws._digest(inputs(root, data, plan.find(root, data['item'], strict=True))) == data['inputs'])
-            candidate = path / 'candidate'
-            require(candidate.lstat().st_nlink == 1 and not candidate.stat().st_mode & 0o222)
-            body = bounded(candidate, 64 << 20)
-            require(hashlib.sha256(body).hexdigest() == digest)
-            builder = data['role'] == 'builder'
-            report = bounded(path / 'report', 16 << 20) if builder else body
-            require(hashlib.sha256(report).hexdigest() == book['seat.ready']['report'])
-            require(before in ws.rows(root, 'seat.before') and book == history(root, job))
-            require(ws.record(root, 'seat.after', receipt, wait=False) in ws.rows(root, 'seat.after'))
+        data, ready = state(root, job)
+    current = target(root, *(data[k] for k in ('repo', 'role', 'item', 'ref', 'head')))
+    with plan.lock(root, wait=False):
+        require((data, ready) == state(root, job) and ready['admission'] == ws._digest(data), 'changed job')
+        require(current.items() <= data.items() and qualification()[0] == data['box'], 'changed target or box')
+        require(ws._digest(inputs(root, data, plan.find(root, data['item'], strict=True))) == data['inputs'], 'changed assignment')
+        path = folder(root, job)
+        candidate = path / 'candidate'
+        require(candidate.lstat().st_nlink == 1 and not candidate.stat().st_mode & 0o222)
+        body = bounded(candidate, 64 << 20)
+        require(hashlib.sha256(body).hexdigest() == ready['sha256'], 'changed seat result')
+        builder = data['role'] == 'builder'
+        report = bounded(path / 'report', 16 << 20) if builder else body
+        require(hashlib.sha256(report).hexdigest() == ready['report'], 'changed report')
+        rel = str((path / 'released/work.bundle').relative_to(root)) if builder else data['path']
+        claim = dict(agent=job, role=data['role'], path=rel, sha256=ready['sha256'])
+        require(ws.now().timestamp() < data['deadline'], 'expired job')
+        try:
+            require(ws.record(root, 'seat.claimed', claim, wait=False) in ws.rows(root, 'seat.claimed'))
             if builder:
-                ws.publish(root, path / 'released/work.bundle', body, set())
-                ws.record(root, 'seat.released', receipt, wait=False)
-            else:
-                require(not publish(root, data, body.decode()))
-    except Exception:
-        with contextlib.suppress(OSError):
-            ws.record(root, 'seat.unconfirmed', dict(agent=job, role=receipt['role'], reason='join proof failed'), wait=False)
-            discard(path)
-    else:
-        hook._keep_report(root, dict(agent_id=job), data['role'], report.decode())
+                ws.publish(root, root / rel, body, set())
+                ws.record(root, 'seat.released', claim, wait=False)
+            elif problem := publish(root, data, body.decode()):
+                raise ValueError(problem)
+            require(any(ws.owns(root, row) and claim.items() <= row['data'].items() for row in ws.rows(root, 'seat.released' if builder else 'attest')))
+            hook._keep_report(root, dict(agent_id=job), data['role'], report.decode())
+        except Exception:
+            with contextlib.suppress(OSError):
+                if 'seat.claimed' in history(root, job):
+                    ws.record(root, 'seat.unconfirmed', dict(claim, reason='release failed'), wait=False)
+            raise ValueError('seat release failed') from None
+        return job + ' ' + rel
+
+
+if __name__ == '__main__':
+    os.chdir(sys.argv[1])
+    work(sys.argv[2], int(sys.argv[3]))

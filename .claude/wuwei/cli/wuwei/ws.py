@@ -268,11 +268,11 @@ def _locked(handle, wait=True, shared=False):
         os.lseek(handle.fileno(), 1 << 40, os.SEEK_SET)
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
-def take(root, path, to=None, wait=True):
+def take(root, path, to=None):
     """Remove or move path as one caller's claim, under the ledger lock: racing Windows handles can both succeed."""
     ledger = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
     ledger.parent.mkdir(parents=True, exist_ok=True)
-    with open(ledger, 'a+', encoding='utf-8', newline='') as handle, _locked(handle, wait=wait):
+    with open(ledger, 'a+', encoding='utf-8', newline='') as handle, _locked(handle):
         os.replace(path, to) if to is not None else Path(path).unlink()
 
 CALLER = ContextVar('caller', default=None)
