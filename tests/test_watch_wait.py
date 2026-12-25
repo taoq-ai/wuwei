@@ -22,7 +22,7 @@ def watch(root, monkeypatch, capsys):
     return run
 
 
-def test_job_completion_wakes_and_stays_due_until_recorded(watch, projects, monkeypatch):
+def test_job_completion_wakes_and_stays_due_until_recorded(root, watch, projects, monkeypatch):
     job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/task-1.json'
     job.parent.mkdir(parents=True)
     job.write_text(json.dumps({'status': 'running'}))
@@ -34,7 +34,7 @@ def test_job_completion_wakes_and_stays_due_until_recorded(watch, projects, monk
         elapsed.append(seconds)
         assert sum(elapsed) <= 60
         assert 30 <= seconds <= 60
-        job.write_text(json.dumps({'status': 'completed'}))
+        job.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
     monkeypatch.setattr(time, 'sleep', finish)
     assert watch('--wait') == watch('--due') == ['job task-1 completed']
     watch('--record', 'checked job')
@@ -100,8 +100,14 @@ def test_local_events_once(root, watch, monkeypatch):
 
 
 def test_short_pass_and_dynamic_schedule():
-    skill = (ws.PLUGIN / 'skills/wuwei-watch/SKILL.md').read_text()
-    rules = (ws.PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text()
+    skill = (ws.PLUGIN / 'skills/wuwei-watch/SKILL.md').read_text(encoding='utf-8')
+    rules = (ws.PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text(encoding='utf-8')
+    codex, claude = skill.split('### Claude Code')
+    assert 'codex exec resume' in codex and 'outside timer' in codex
+    assert not any(word in codex for word in ('/loop', 'CronCreate', 'CronDelete', 'ScheduleWakeup'))
+    assert 'Claude Code' in claude.split('On exit 0')[1].split('CronDelete')[0]
+    assert 'owner stops the outside timer' in skill
+    assert "Never mention another session's work." in skill
     assert len(skill) <= 4733 // 2
     assert '/loop /wuwei-watch' in skill and 'wuwei watch --wait' in skill
     assert skill.index('wuwei watch --due') < skill.index('nothing changed') < skill.index('wuwei status') and 'status --all' not in skill
@@ -109,10 +115,10 @@ def test_short_pass_and_dynamic_schedule():
     assert 'wuwei-rules' in skill and 'without a delivery receipt' in rules
 
 
-def test_record_acknowledges_existing_jobs(watch, projects):
+def test_record_acknowledges_existing_jobs(root, watch, projects):
     job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/old.json'
     job.parent.mkdir(parents=True)
-    job.write_text(json.dumps({'status': 'completed'}))
+    job.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
     watch('--record', 'checked')
     assert watch('--due') == []
 
@@ -162,7 +168,7 @@ def test_job_link_outside_state_is_ignored(projects, watch, root):
     job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/linked.json'
     job.parent.mkdir(parents=True)
     target = root / 'other.json'
-    target.write_text(json.dumps({'status': 'completed'}))
+    target.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
     try:
         job.symlink_to(target)
     except OSError:
@@ -181,7 +187,7 @@ def test_slow_listings_respect_deadlines(root, watch, projects, monkeypatch, fin
 
     def listing(args, **kwargs):
         if finish:
-            job.write_text(json.dumps({'status': 'completed'}))
+            job.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
         elapsed.append(10)
         return []
 
@@ -316,7 +322,7 @@ def test_slow_poll_worst_case(root, watch, projects, monkeypatch, fake, source, 
             if source == 'job':
                 job = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/slow.json'
                 job.parent.mkdir(parents=True)
-                job.write_text('{"status":"completed"}')
+                job.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
             if source == 'seat':
                 ws.record(root, 'seat.stopped', {'agent': 'worker'})
             if source == 'prompt':
@@ -363,7 +369,7 @@ def test_job_stops_followup_reads(root, watch, projects, monkeypatch):
 
     def lookup(args, **kwargs):
         calls.append(args[2])
-        job.write_text('{"status":"completed"}')
+        job.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
         raise subprocess.TimeoutExpired(args, 20)
 
     monkeypatch.setattr(subprocess, 'run', lookup)
@@ -562,7 +568,7 @@ def test_private_registered_job_and_session(root, watch, projects):
     state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
     state.mkdir(parents=True)
     for job, sid in [('mine', 'b'), ('other', 'b'), ('gate', 'a')]:
-        (state / f'{job}.json').write_text(json.dumps({'status': 'completed', 'sessionId': sid}))
+        (state / f'{job}.json').write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed', 'sessionId': sid}), encoding='utf-8')
     write_plan(root, [dict(id=i, title=i, promise='ready', acceptance=['works'], host='session') for i in ('J', 'S', 'R')])
     with ws.calling(('claude', 'a')):
         ws.record(root, 'plan.session', {})
@@ -713,8 +719,8 @@ def test_job_registration_overrides_session_id(root, projects, watch, host):
     state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
     state.mkdir(parents=True)
     for job in ['AWAY-99', 'gate', 'OTHER']:
-        (state / f'{job}.json').write_text(json.dumps(dict(status='completed', sessionId='a')))
-    write_plan(root, [dict(id=i, lane=lane, job=str(state / f'{i}.json')) for i, lane in [('AWAY-99', 'blue'), ('OTHER', 'default')]])
+        (state / f'{job}.json').write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed', 'sessionId': 'a'}), encoding='utf-8')
+    write_plan(root, [dict(id=i, lane=lane, job=str(state / '../jobs' / f'{i}.json')) for i, lane in [('AWAY-99', 'blue'), ('OTHER', 'default')]])
     with ws.calling(('claude', 'peer')):
         ws.record(root, 'plan.session', {})
         ws.record(root, 'item.added', dict(id='OTHER'))
@@ -726,7 +732,7 @@ def test_job_registration_overrides_session_id(root, projects, watch, host):
 def test_identified_record_seeds_jobs(root, watch, projects):
     path = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs/gate.json'
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(dict(status='completed', sessionId='a')))
+    path.write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed', 'sessionId': 'a'}), encoding='utf-8')
     with ws.calling(('claude', 'a')):
         ws.record(root, 'plan.session', {})
         watch('--record', 'checked')
@@ -868,6 +874,127 @@ def test_peer_words_stay_out_of_updates(root, watch, capsys, fake):
         assert cli.main(['idle']) == 1
         text = capsys.readouterr().out
         assert 'work in progress' in text and 'PRIVATE' not in text and 'secret' not in text
+
+
+def test_workspace_jobs_and_registration(root, watch, projects):
+    state = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    state.mkdir(parents=True)
+    for name, folder in [('local', root), ('foreign', root.parent), ('unknown', None)]:
+        (state / f'{name}.json').write_text(json.dumps({'status': 'completed', 'sessionId': 'a',
+                                                         'workspaceRoot': str(folder) if folder else None}), encoding='utf-8')
+    job = root / 'builder.json'
+    outside = root.parent / 'outside.json'
+    for path in [job, outside]:
+        path.write_text(json.dumps({'wuwei': True, 'status': 'completed'}), encoding='utf-8')
+    write_plan(root, [{'id': 'J', 'job': job.name}, {'id': 'X', 'job': str(outside), 'status': 'done'}])
+    assert set(watch('--due')) == {'job local completed', 'job builder.json completed'}
+    watch('--ack', 'read')
+    assert watch('--due') == []
+    with ws.calling(('claude', 'a')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', {'id': 'J'})
+        assert set(watch('--due')) == {'job local completed', 'job builder.json completed'}
+
+
+def test_registered_link_is_ignored(root, watch):
+    target = root / 'target.json'
+    target.write_text(json.dumps({'status': 'completed'}), encoding='utf-8')
+    try:
+        (root / 'link.json').symlink_to(target)
+    except OSError:
+        pytest.skip('no links')
+    write_plan(root, [{'id': 'L', 'job': 'link.json'}])
+    assert watch('--due') == []
+
+
+def test_registered_workspace_roots(root, projects, watch):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    records = {'nested': root / 'worktrees/codex-123', 'sibling': root.with_name(root.name + '-other'),
+               'outside': root.parent, 'local': root, 'missing': None}
+    for name, folder in records.items():
+        (jobs / f'{name}.json').write_text(json.dumps({'workspaceRoot': str(folder) if folder else None,
+                                                       'status': 'completed', 'wuwei': True}), encoding='utf-8')
+    write_plan(root, [{'id': name, 'job': str(jobs / f'{name}.json')} for name in records])
+    expected = {'job nested completed', 'job local completed'}
+    assert set(watch('--due')) == expected
+    with ws.calling(('codex', 'planner')):
+        ws.record(root, 'plan.session', {})
+        for name in records:
+            ws.record(root, 'item.added', {'id': name})
+        assert set(watch('--due')) == expected
+
+
+@pytest.mark.parametrize('names,status', [(('first/job.json', 'other/job.json'), 'completed'),
+                                          (('job.1', 'job.2'), 'completed'), (('build.a', 'build.b'), 'failed')])
+def test_background_job_identity(root, watch, names, status):
+    for name in names:
+        path = root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({'wuwei': True, 'status': status}), encoding='utf-8')
+        write_plan(root, [{'id': 'J', 'job': str(path)}])
+        assert watch('--due') == [f'job {name} {status}']
+        watch('--ack', 'read')
+        assert watch('--due') == []
+
+
+def test_workspace_alias(root, projects, watch):
+    alias = root.with_name('alias')
+    folder = root / 'jobs'
+    folder.mkdir()
+    try:
+        alias.symlink_to(root, target_is_directory=True)
+        (root / 'link').symlink_to(folder, target_is_directory=True)
+    except OSError:
+        pytest.skip('no directory links')
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    (jobs / 'gate.json').write_text(json.dumps({'workspaceRoot': str(alias), 'status': 'completed'}), encoding='utf-8')
+    for name in ('ok', 'linked', 'plain'):
+        (folder / f'{name}.json').write_text(json.dumps({'status': 'completed', 'wuwei': name != 'plain'}), encoding='utf-8')
+    write_plan(root, [{'id': name, 'job': str(alias / sub / f'{name}.json')} for name, sub in
+                      [('ok', 'jobs'), ('linked', 'link'), ('plain', 'jobs')]])
+    assert set(watch('--due')) == {'job gate completed', 'job jobs/ok.json completed'}
+
+
+@pytest.mark.parametrize('kind', ['companion', 'registered', 'background'])
+def test_jobs_follow_workspace_boundaries(root, projects, watch, kind, tmp_path_factory):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    checkout, independent, linked = (root / name for name in ('checkout', 'independent', 'linked'))
+    (checkout / '.git').mkdir(parents=True)
+    elsewhere = tmp_path_factory.mktemp('elsewhere')
+    for folder in (independent, elsewhere):
+        (folder / ws.DIR).mkdir(parents=True)
+        (folder / ws.DIR / 'config.toml').write_text('', encoding='utf-8')
+    gitdir = elsewhere / '.git/worktrees/linked'
+    gitdir.mkdir(parents=True)
+    linked.mkdir()
+    (linked / '.git').write_text(f'gitdir: {gitdir}\n', encoding='utf-8')
+    (gitdir / 'commondir').write_text('../..\n', encoding='utf-8')
+    assert ws.find(linked) == elsewhere
+    items = []
+    for folder in (checkout, independent, linked, root / 'removed'):
+        path = folder / 'task.json' if kind == 'background' else jobs / f'{folder.name}.json'
+        if path.parent.exists():
+            record = {'wuwei': True} if kind == 'background' else {'workspaceRoot': str(folder)}
+            path.write_text(json.dumps({**record, 'status': 'completed'}), encoding='utf-8')
+        if kind != 'companion':
+            items.append({'id': folder.name, 'job': str(path)})
+    write_plan(root, items)
+    expected = {'job checkout/task.json completed'} if kind == 'background' else {'job checkout completed', 'job removed completed'}
+    assert set(watch('--due')) == expected
+
+
+def test_owned_registration_with_parent_step(root, projects, watch):
+    jobs = projects.parent / 'plugins/data/codex-openai-codex/state/work/jobs'
+    jobs.mkdir(parents=True)
+    (jobs / 'ours.json').write_text(json.dumps({'workspaceRoot': str(root), 'status': 'completed'}), encoding='utf-8')
+    write_plan(root, [{'id': 'J', 'job': str(jobs / '../jobs/ours.json')}])
+    with ws.calling(('codex', 'planner')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'item.added', {'id': 'J'})
+        assert watch('--due') == ['job ours completed']
 
 
 def test_stamp_queued_writes(root, stamp, monkeypatch, capsys):

@@ -109,6 +109,7 @@ def closed(root, book=None):
                  and ws.day_of(r.get('ts')) == ws.local_day()), None) == 'day.closed'
 def planner(root, book=None):  # a plan pass or a seat launched for an item (#1276)
     return ws.masked(root) in board.planners(ws.ledger(root) if book is None else book)
+WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
 def stop(root, payload):
     book = ws.ledger(root)
     if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
@@ -126,7 +127,8 @@ def stop(root, payload):
                  for row in rows for gap in row['gaps'] if gap['actionable']]
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
     if not open_work and any(r['gaps'] for r in rows) and not any(r.get('kind') == 'watch.pass' and r['ts'] >= recent and ws.owns(root, r) for r in book):
-        open_work = ['nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
+        open_work = [f"Use an outside timer for one pass: codex exec resume <session> '{WATCH_PASS}'" if ws.caller()[0] == 'codex' else
+                     'nothing will wake this session for the waiting work unless a check-in or PR subscription is armed, which WUWEI '
                      'cannot see: arm /wuwei-watch on a schedule (/loop 20m /wuwei-watch locally; in the cloud both)']
     if not open_work:
         return None

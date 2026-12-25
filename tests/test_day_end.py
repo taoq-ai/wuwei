@@ -403,3 +403,150 @@ def test_personal_idle_names_recent_speech(day, capsys):
     turns(day, [(1, 'hello', HUMAN)])
     with ws.calling(('claude', 'p1')):
         assert 'owner wrote' in idle(capsys)[1]
+
+
+PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
+
+
+def rollout(root, sid, message=PASS, trigger='exec', modern=False, ago=0):
+    path = ws.SESSIONS / '2026/12/24' / f'rollout-t-{sid}.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    event = {'type': 'user_message', 'message': message}
+    if modern:
+        event = {'type': 'item_completed', 'item': {'type': 'UserMessage', 'content': [{'type': 'text', 'text': message}]}}
+    rows = [('session_meta', {'id': sid, 'cwd': str(root)}),
+            ('response_item', {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': '<environment_context/>'}]}),
+            ('event_msg', {'type': 'task_started', 'turn_attribution': {'turn_trigger': trigger}}),
+            ('event_msg', event), ('event_msg', {'type': 'sub_agent_activity'})]
+    stamp = (ws.now() - datetime.timedelta(minutes=ago)).isoformat()
+    path.write_text(''.join(json.dumps({'type': k, 'ordinal': n, 'timestamp': stamp, 'payload': p}) + '\n'
+                            for n, (k, p) in enumerate(rows)), encoding='utf-8')
+    return path
+
+
+@pytest.mark.parametrize('modern', [True, False])
+def test_codex_quiet_across_planners(day, capsys, modern):
+    rollout(day, 'other', 'hello')
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        rollout(day, 'one', modern=modern)
+        assert idle(capsys)[0] == 0
+        with ws.calling(('codex', 'two')):
+            ws.record(day, 'plan.session', {})
+        rollout(day, 'two', trigger=None, modern=modern)
+        assert idle(capsys)[0] == 1
+        rollout(day, 'two', 'please watch', modern=modern)
+        assert idle(capsys)[0] == 1
+        rollout(day, 'two', 'hello', ago=20)
+        assert idle(capsys)[0] == 0
+        turns(day, [(1, 'hello', HUMAN)])
+        assert idle(capsys)[0] == 1
+        turns(day, [(30, 'hello', HUMAN)])
+        assert idle(capsys)[0] == 0
+        ws.record(day, 'seat.started', {'item': 'A', 'agent': 'agent', 'role': 'builder'})
+        assert idle(capsys)[0] == 1
+    rollout(day, 'two', 'hello')
+    with ws.calling(('claude', 'p1')):
+        assert 'owner wrote' in idle(capsys)[1]
+
+
+@pytest.mark.parametrize('bad', ['missing', 'json', 'huge', 'timestamp', 'wrong', 'link', 'directory', 'metadata'])
+def test_bad_codex_planner_prevents_idle(day, capsys, bad):
+    turns(day, [(30, 'hello', HUMAN)])
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+    path = rollout(day, 'one', 'hello', ago=30)
+    text = path.read_text(encoding='utf-8')
+    path.unlink()
+    if bad == 'directory':
+        path.mkdir()
+    elif bad == 'link':
+        target = day / 'outside'
+        target.write_text(text, encoding='utf-8')
+        try:
+            path.symlink_to(target)
+        except OSError:
+            pytest.skip('no links')
+    elif bad != 'missing':
+        path.write_text({'json': text + '{', 'timestamp': text.replace('timestamp', 'bad'),
+                         'wrong': text.replace('"one"', '"two"'), 'metadata': text.splitlines()[0],
+                         'huge': text.rstrip()}[bad], encoding='utf-8')
+        if bad == 'huge':
+            with path.open('a', encoding='utf-8') as file:
+                file.write(' ' * (17 * 1024 * 1024))
+    assert idle(capsys)[0] == 2
+
+
+def test_codex_timer_does_not_hide_another_message(day, capsys):
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'one')
+        with path.open('a', encoding='utf-8') as file:
+            file.write(json.dumps({'ordinal': 5, 'timestamp': ws.now().isoformat(), 'type': 'event_msg',
+                                   'payload': {'type': 'user_message', 'message': PASS}}) + '\n')
+        assert idle(capsys)[0] == 1
+        rollout(day, 'one')
+        with ws.calling(('claude', 'one')):
+            ws.record(day, 'plan.session', {})
+        assert idle(capsys)[0] == 2
+        turns(day, [(30, 'hello', HUMAN)], 'one')
+        rollout(day, 'one', 'hello')
+        assert idle(capsys)[0] == 1
+
+
+def test_codex_damaged_user_event(day, capsys):
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        rollout(day, 'one', None, ago=30)
+        assert idle(capsys)[0] == 2
+
+
+@pytest.mark.parametrize('extra', ['images', 'local_images', 'audio', 'file_ids', 'task_complete', 'turn_complete', 'turn_aborted'])
+def test_codex_timer_needs_bare_text_in_live_turn(day, capsys, extra):
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'one')
+        rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+        if extra.endswith(('complete', 'aborted')):
+            rows.insert(3, {'type': 'event_msg', 'payload': {'type': extra}})
+        else:
+            rows[3]['payload'][extra] = ['attachment']
+        path.write_text(''.join(json.dumps(dict(row, ordinal=i)) + '\n' for i, row in enumerate(rows)), encoding='utf-8')
+        assert idle(capsys)[0] == 1
+
+
+def test_codex_old_rollout_and_resume(day, capsys):
+    import os
+    with ws.calling(('codex', 'one')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'one', 'old', ago=60)
+        with path.open('a', encoding='utf-8') as file:
+            file.write(' ' * (17 * 1024 * 1024))
+        os.utime(path, (1, 1))
+        assert idle(capsys)[0] == 0
+        with path.open('a', encoding='utf-8') as file:
+            file.write('\n')
+        code, out = idle(capsys)
+        assert code == 2 and '16 MiB' in out and 'missing' not in out
+        rollout(day, 'one', 'resumed')
+        assert idle(capsys)[0] == 1
+        path.unlink()
+        code, out = idle(capsys)
+        assert code == 2 and 'missing' in out and '16 MiB' not in out
+
+
+@pytest.mark.parametrize('age,mtime_age,expected', [(1199.75, 1200.5, 1), (1199, 1201, 1), (1200, 1201, 0),
+                                                   (1199, 1260, 1), (1261, 1261, 0)])
+def test_codex_file_clock_margin(day, capsys, monkeypatch, age, mtime_age, expected):
+    import os
+    now = ws.now().replace(microsecond=500000)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+    with ws.calling(('codex', 'planner')):
+        ws.record(day, 'plan.session', {})
+        path = rollout(day, 'planner', 'keep working', ago=age / 60)
+        if mtime_age > 1260:
+            path.write_text('{', encoding='utf-8')  # only files beyond the margin skip parsing
+        modified = now.timestamp() - mtime_age
+        os.utime(path, (modified, modified))
+        assert idle(capsys)[0] == expected
+        assert bool(ws.rows(day, 'day.idle')) == (expected == 0)
