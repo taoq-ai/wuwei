@@ -1151,3 +1151,46 @@ else:
         assert row['data']['tip'] is None and row['data']['base'] == HEAD
     if '?' not in ref:
         assert (root / 'requests').read_text(encoding='utf-8').splitlines()[-1].endswith('/heads/' + quote(ref, safe='/'))
+
+
+@pytest.mark.parametrize('kind', ['seat.admitted', 'seat.started'])
+@pytest.mark.parametrize('deadline,wrong', [(v, '') for v in (1e30, None, True, 'later', float('nan'), float('inf'), -1, 4102444800)]
+                         + [(1e30, k) for k in ('session', 'role', 'item')])
+def test_start_holder_state(root, start, kind, deadline, wrong, capsys, monkeypatch):
+    from wuwei import __main__, board, gh, plan
+
+    plan.save(root, [dict(plan.items(root)[0], title='work')])
+    data = dict(role='builder', item='I-1', agent='a', deadline=deadline)
+    if wrong in ('role', 'item'):
+        data[wrong] = ['bad']
+    with ws.calling(('opencode', ['bad'] if wrong == 'session' else 'other')):
+        ws.record(root, kind, data)
+    live = wrong != 'session' and (kind == 'seat.started' or deadline in (1e30, float('inf'), 4102444800))
+    held = live and wrong != 'item'
+    state = 'running' if kind == 'seat.started' else 'reserved until 2100-01-01 00:00:00 UTC' if deadline == 4102444800 else 'reserved'
+    with monkeypatch.context() as patch, ws.calling(('cli', None)):
+        patch.setattr(gh, 'open_prs', lambda *args: [])
+        patch.setattr(gh, 'merged_prs', lambda *args, **kwargs: [])
+        assert bool(board.running(root)) == live
+        rows = board.rows(root)
+        assert any(state + ' in session other' in gap['text'] for row in rows for gap in row['gaps']) == held
+        assert __main__.main(['idle']) == (1 if live else 2)
+        assert (state in capsys.readouterr().out) == live
+    assert __main__.main(start()[0]) == (2 if held else 0)
+    err = capsys.readouterr().err
+    if held:
+        assert len(err.splitlines()) == 1 and 'held by session' in err and state in err
+        assert len(ws.ledger(root)) == 1
+
+
+@pytest.mark.parametrize('error', [OSError, ValueError])
+def test_reservation_clock_range(monkeypatch, error):
+    from wuwei import board
+
+    class Clock(board.datetime.datetime):
+        @classmethod
+        def fromtimestamp(cls, *args):
+            raise error
+
+    monkeypatch.setattr(board.datetime, 'datetime', Clock)
+    assert board.seat_state({'reserved': True, 'deadline': 1e30}) == 'reserved'

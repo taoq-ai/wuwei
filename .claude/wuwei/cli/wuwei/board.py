@@ -61,7 +61,7 @@ def running(root, hours=6, hosted=False, book=None):
     seats = [(r, ws.identity(r), a) for r in book if r.get('kind') in ('seat.started', 'seat.admitted')
              and isinstance(a := r.get('data', {}).get('agent'), str)]
     begun = {(identity, a) for r, identity, a in seats if r['kind'] == 'seat.started'}
-    live = [dict(r['data'], host=host, session=session) for r, (host, session), a in seats
+    live = [dict(r['data'], host=host, session=session, reserved=r['kind'] == 'seat.admitted') for r, (host, session), a in seats
             if host in (None, *ws.NATIVE, 'opencode', 'cli') and session
             and ((started := when(r.get('ts'))) and started >= since if r['kind'] == 'seat.started' else
                  host == 'opencode' and ((host, session), a) not in begun
@@ -188,9 +188,11 @@ def compute(root, everything=False, refs_only=False, digest=None):
     return team(root, out, running(root, hosted=True), [evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap))
 
 def seat_state(seat):
-    if 'deadline' in seat:
+    if not seat.get('reserved'):
+        return 'running'
+    with contextlib.suppress(OverflowError, OSError, ValueError):
         return 'reserved until ' + datetime.datetime.fromtimestamp(seat['deadline'], datetime.UTC).strftime('%Y-%m-%d %H:%M:%S UTC')
-    return 'running'
+    return 'reserved'
 def team(root, out, live, limits, scoped=False):
     prs = [r for r in out if r['pr']]
     crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
