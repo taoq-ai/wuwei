@@ -7,6 +7,9 @@ from `wuwei doctor`.
 After an upgrade, rerun `wuwei init --opencode` outside the session. The old
 forwarder rejects replies that carry a stamp.
 
+Seat starts require a box installation. This version records admission only.
+A pending reservation expires after four hours. No worker runs yet.
+
 Run each WUWEI command alone in the foreground. If the command is missing or
 OFF, ask the session to run the installed doctor directly. Check `/plugins`
 and rerun `/wuwei-run`. [Design section 8](https://github.com/taoq-ai/wuwei/blob/main/docs/design.md#8-hooks)

@@ -85,8 +85,9 @@ At `guards.pre_tool` require a string Bash command before dispatch, unchanged,
 without coercion or echoing invalid input ([Q2](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868)).
 
 Use the [literal start arguments](contracts/harness-adapter.md#start-and-join).
-H3a binds the root `execute.before` to the command and hashes the private
-brief under a safe ID. S3 requires its own live entry stamp, reads that file
+H3a binds the root `execute.before` to the command. S3 adds the digest of
+`.wuwei/briefs/ID` (private regular file, ASCII letters, digits, underscores
+and hyphens in ID). S3 requires its own live entry stamp, reads that file
 once without following links and checks the same digest. Keep the exact bytes
 for delivery. Require one matching role and item. Reuse `hook.launch_problem`
 with Agent-shaped input for item, holder, builder lane, promise, acceptance and
@@ -96,12 +97,13 @@ launch or abandonment. Apply approval and andon to builders. Gates skip
 the lane check. Unreadable proof stops admission.
 
 Resolve O/N against the item and allowed repositories. For builders verify the
-assigned non-default branch and starting SHA against the assignment and remote.
-Bind that SHA as the bundle base and record the destination tip or absence
-separately. For gates resolve the branch to the item's pushed PR head and take
+assigned non-default branch (the lowercase item ID) and starting SHA.
+Use the remote tip, or the default branch tip for a new branch. Bind that SHA
+as the bundle base and record the destination tip or absence separately.
+For gates resolve the branch to the item's pushed PR head and take
 the review base from its merge base with the target branch. Require matching
-full OIDs. Bind the plan, selected data, brief and rendered config by digest.
-S3 supplies this snapshot to S4 for
+full OIDs. S3 binds the plan item and brief by digest. S4 binds the selected
+data and rendered config before
 [host preparation and launch](contracts/harness-adapter.md#host-command).
 
 ### S2 tool table
@@ -133,8 +135,9 @@ reference box sets aside for their probes. Every other action is denied.
 
 OpenCode can move a long shell call to the background without an exit code
 ([E](research.md#e-long-shell-calls-and-final-text)). Give the job its own
-lifetime. S7 stores S3's admission and a deadline in a fresh private planner
-record and starts one worker in a new OS session with standard streams detached.
+lifetime. S3 records `seat.admitted` with a four-hour deadline. A matching
+`seat.started` replaces its hold. A stop or unconfirmed row ends it.
+S7 stores the private job inputs and starts one worker in a new OS session with standard streams detached.
 Pass only private job inputs and an already locked job descriptor. Close the
 starter's copy after spawn. Return the ID without waiting for the seat. No
 inherited shell pipe, call token, shared daemon or planner lock held during work.
