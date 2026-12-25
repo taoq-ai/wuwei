@@ -589,3 +589,171 @@ def test_native_charter_bytes():
         body = native.split(b'-->\n\n', 1)[1]
         assert tomllib.loads(agents.render_codex(ws.PLUGIN, role))['developer_instructions'].encode().endswith(body)
         assert agents.charter(ws.PLUGIN, role).encode() == body
+
+
+@pytest.fixture
+def start(root, monkeypatch):
+    import shlex
+    import sys
+    from wuwei import hook, plan
+
+    if sys.platform != 'linux':
+        pytest.skip('OpenCode seats require Linux')
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'ses_root')
+    monkeypatch.setenv('WUWEI_BOX', str(root / 'box'))
+    (root / 'box').mkdir()
+    (root / 'box/qualified.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
+    (root / 'gh').write_text(f"""#!/bin/sh
+case "$2" in
+repos/acme/app) echo "${{DEFAULT-main}}";;
+repos/acme/app/git/matching-refs/heads/i-1) echo "${{REFS-[]}}";;
+repos/acme/app/git/ref/heads/main) echo '{{"object":{{"sha":"{HEAD}"}}}}';;
+repos/acme/app/pulls*) echo '[{{"number":42,"state":"open","head":{{"ref":"topic","sha":"{HEAD}"}},"base":{{"ref":"release","sha":"{OLD}"}},"body":"WUWEI-Item: I-1"}}]';;
+repos/acme/app/compare/{OLD}...{HEAD}) echo '{{"merge_base_commit":{{"sha":"{'c'*40}"}}}}';;
+*) exit 1;;
+esac
+""", encoding='utf-8')
+    (root / 'gh').chmod(0o700)
+    plan.save(root, [dict(id='I-1', repo='acme/app', approved=True, status='open', promise='ship', acceptance=['first'])])
+    path = root / '.wuwei/briefs/request'
+    path.parent.mkdir(mode=0o700)
+
+    def issue(role='builder', prompt=None, call='call_1', background=False, **changes):
+        fields = dict(role=role, item='I-1', repo='acme/app', ref='i-1' if role == 'builder' else 'topic',
+                      head=HEAD, model='test', effort='high', brief='request')
+        fields.update(changes)
+        path.write_text(prompt or f'Role: {role}\nItem: I-1\n> first\nprivate café', encoding='utf-8')
+        path.chmod(0o600)
+        argv = ['seat', 'opencode', *(v for key, value in fields.items() for v in ('--' + key, value))]
+        event = dict(kind='before', sessionID='ses_root', id=call, agent='build', directory=str(root),
+                     parentID=None, codemode=False, tool='shell', input=dict(command=shlex.join(['wuwei', *argv]), background=background))
+        reply = hook.handle(root, 'OpenCode', event)
+        assert not reply['text'], reply
+        monkeypatch.setenv('WUWEI_CALL', reply['token'])
+        return argv, event
+
+    issue.path = path
+    return issue
+
+
+@pytest.mark.parametrize('case,reason', [
+    ('CLAUDE_CODE_SESSION_ID', 'OpenCode'), ('CODEX_THREAD_ID', 'OpenCode'), ('stamp', 'OFF'),
+    ('item', 'item'), ('role', 'role'), ('holder', 'held by session'), ('promise', 'missing promise'),
+    ('acceptance', 'missing acceptance'), ('approved', 'approved'), ('lane', 'lane'), ('status', 'open'),
+    ('repo', 'repository'), ('allow', 'repository'), ('ref', 'branch'), ('head', 'head'), ('short', 'head'),
+    ('andon', 'andon'), ('default', 'default'), ('quotes', 'quote'), ('changed', 'brief'), ('link', 'brief'),
+    ('private', 'brief'), ('brief role', 'role'), ('brief item', 'item'), ('box', 'box'), ('remote', 'target'),
+    ('gate ref', 'branch'), ('gate head', 'head'), ('secret', 'secret'), ('absent default', 'default'),
+])
+def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
+    from wuwei import __main__, board, plan
+
+    changes = {'item': 'X', 'role': 'lead', 'repo': 'acme/other', 'ref': 'other', 'head': OLD}
+    options = {case: changes[case]} if case in changes else {}
+    if case.startswith('gate') or case == 'quotes':
+        options.update(role='sentinel-quality')
+    if case == 'quotes':
+        options.update(prompt='Role: sentinel-quality\nItem: I-1')
+    if case == 'gate ref':
+        options.update(ref='other')
+    if case == 'gate head':
+        options.update(head=OLD)
+    if case == 'short':
+        options.update(head=HEAD[:7])
+    if case == 'secret':
+        options.update(model='ghp_' + 's' * 40)
+    if case.startswith('brief '):
+        options.update(prompt='Role: builder\nItem: I-1\n' + ('Role: builder' if case.endswith('role') else 'Item: I-1'))
+    argv, _ = start(**options)
+    if case.endswith('_ID'):
+        monkeypatch.delenv('OPENCODE_SESSION_ID')
+        monkeypatch.setenv(case, 's')
+    elif case == 'stamp':
+        monkeypatch.delenv('WUWEI_CALL')
+    elif case == 'holder':
+        with ws.calling(('claude', 'other')):
+            ws.record(root, 'seat.started', dict(item='I-1', role='builder', agent='agent'))
+    elif case in ('promise', 'acceptance', 'approved', 'lane', 'status'):
+        plan.save(root, [{**plan.items(root)[0], case: False}])
+    elif case == 'allow':
+        ws.write_config(root, {**ws.DEFAULTS, 'repos': ['acme/other']})
+    elif case == 'andon':
+        board.andon(root, 'acme/app', 'wait')
+    elif case in ('default', 'absent default'):
+        monkeypatch.setenv('DEFAULT', 'i-1' if case == 'default' else '')
+    elif case == 'remote':
+        monkeypatch.setenv('REFS', 'unreadable')
+    elif case == 'box':
+        monkeypatch.delenv('WUWEI_BOX')
+    elif case == 'private':
+        start.path.chmod(0o644)
+    elif case in ('changed', 'link'):
+        saved = start.path.rename(root / 'saved')
+        if case == 'link':
+            start.path.symlink_to(saved)
+        else:
+            start.path.write_text(saved.read_text(encoding='utf-8') + '!', encoding='utf-8')
+            start.path.chmod(0o600)
+    assert __main__.main(argv) == 2
+    out, err = capsys.readouterr()
+    assert not out and len(err.splitlines()) == 1 and reason in err and 'ghp_' not in err
+    assert not ws.rows(root, 'seat.admitted') and not ws.rows(root, 'seat.started')
+
+
+def test_start_record_and_pending(root, start, monkeypatch, capsys):
+    import datetime
+    from wuwei import __main__, board, hook
+
+    argv, event = start(background=True)
+    token = os.environ['WUWEI_CALL']
+    hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='running'))
+    assert __main__.main(argv) == 0
+    row, = ws.rows(root, 'seat.admitted')
+    job = capsys.readouterr().out.strip()
+    assert len(job) == 32 and (row['host'], row['session']) == ('opencode', 'ses_root')
+    data = row['data']
+    expected = dict(agent=job, workspace=str(root), call='call_1', argv=ws._digest({'argv': argv}),
+                    brief=digest(start.path.read_text(encoding='utf-8')), role='builder', item='I-1', repo='acme/app',
+                    ref='i-1', head=HEAD, base=HEAD, tip=None, pr=None, model='test', effort='high', acceptance=['first'])
+    assert data.items() >= expected.items()
+    assert 'private' not in str(row) and token not in str(row)
+    native = dict(session_id='s', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+    assert 'held by session' in hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromtimestamp(data['deadline'], datetime.timezone.utc))
+    assert not board.running(root)
+
+
+def test_start_gate(root, start, monkeypatch):
+    from wuwei import __main__, board, plan
+
+    monkeypatch.setenv('WUWEI_LANE', 'elsewhere')
+    plan.save(root, [dict(plan.items(root)[0], approved=False)])
+    board.andon(root, 'acme/app', 'wait')
+    assert __main__.main(start('sentinel-quality')[0]) == 0
+    row, = ws.rows(root, 'seat.admitted')
+    assert row['data'].items() >= dict(admitted(), agent=row['data']['agent'], acceptance=['first'], base='c'*40, ref='topic').items()
+
+
+def test_start_matches_native(root, start, monkeypatch, capsys):
+    from wuwei import __main__, hook
+
+    monkeypatch.setenv('WUWEI_LANE', 'different')
+    assert __main__.main(start()[0]) == 2
+    native = dict(session_id='s', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+    assert capsys.readouterr().err.strip() == hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_start_race(root, start, monkeypatch):
+    import subprocess
+    import sys
+
+    monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha=OLD))]))
+    monkeypatch.setenv('PYTHONPATH', str(ws.PLUGIN / 'cli'))
+    jobs = [subprocess.Popen([sys.executable, '-m', 'wuwei', *start(call=f'call_{n}', head=OLD)[0]],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8') for n in range(2)]
+    messages = [p.communicate(timeout=15) for p in jobs]
+    assert sorted(p.returncode for p in jobs) == [0, 2], messages
+    row, = ws.rows(root, 'seat.admitted')
+    assert row['data']['tip'] == OLD
