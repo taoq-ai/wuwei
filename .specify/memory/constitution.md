@@ -56,7 +56,7 @@ Tests assert on decisions, records and files, never on model prose.
 ### VI. Simplicity, with budgets
 
 The laziest solution that works. Reuse before writing; stdlib before custom code; no interface
-with one implementation. The owner approved a combined cap of 6,200 runtime lines on 2026-12-24.
+with one implementation. The owner approved a combined cap of 6,600 runtime lines on 2026-12-25.
 The test counts stdlib Python and exactly one JavaScript forwarder under `hooks/` once added.
 The configuration has seven keys
 (`repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`). A change that breaks
@@ -90,4 +90,4 @@ never a parallel allow list.
 Amendments are commits to this file with a dated line in the commit message. The design is
 amended by its owner.
 
-**Version**: 3.8.1 | **Ratified**: 2026-10-15 | **Last amended**: 2026-12-24 (runtime cap raised from 5,600 to 6,200)
+**Version**: 3.8.2 | **Ratified**: 2026-10-15 | **Last amended**: 2026-12-25 (runtime cap raised from 6,200 to 6,600)

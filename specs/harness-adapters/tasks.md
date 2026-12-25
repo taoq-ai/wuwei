@@ -34,7 +34,7 @@ and run failing tests before implementation. Runtime filenames are under
 Coordinate the budget ruling and line test in `tests/test_setup.py`, `AGENTS.md`,
 `docs/design.md` and `.specify/memory/constitution.md` with the first runtime
 item. Recount including the sibling forwarder at each step. The [full estimate](plan.md#constitution-and-runtime-budget)
-is about 6,155 lines, leaving about 45 under the approved cap of 6,200.
+is about 6,550 lines, leaving about 50 under the approved cap of 6,600.
 
 ### Host installation
 

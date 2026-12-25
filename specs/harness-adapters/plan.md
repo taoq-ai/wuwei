@@ -303,7 +303,14 @@ at 5,600 with #1428 and #1429. It estimates another 390 lines for OpenCode,
 the estimated 6,155. The plan reports that two audits found no more lines
 to remove without losing a check.
 
-The checkout enforces 6,200. Keep the limit consistent across
+The owner raised the combined cap to **6,600** on 2026-12-25. With S3 (119 lines)
+the runtime measures 6,113 lines, and 6,232 once #1433 and #1434 land. The steps
+still to build are priced at about 260 for OpenCode and 55 for two small fixes,
+which puts the total near 6,550 with about 50 left. Since the last raise the call
+stamp took 65 lines instead of 40, S3 119 instead of 86, Codex support 333
+instead of 120 (with #1433) and the digest (#1436) another 106.
+
+The checkout enforces 6,600. Keep the limit consistent across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
 design §§6-8 before enabling. Recount each build and stop before overrun.
 Never remove boundary checks to fit. Roll back by disabling the profile and
