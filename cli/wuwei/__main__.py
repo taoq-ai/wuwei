@@ -354,7 +354,7 @@ def _codex_speech(session):
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
-    why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
+    why = [f'{s.get("role")} seat {board.seat_state(s)} for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
     if why and ws.session_key():
         why = ['work in progress']
@@ -605,6 +605,25 @@ def main(argv=None):
     checked = host != 'opencode' or argv[:1] == ['hook'] or hook.consume(ws.find(), session, token, argv)
     if not checked:
         print(OFF, file=sys.stderr)
+    if argv[:1] == ['seat']:
+        if not checked:
+            return 2
+        if host != 'opencode' or sys.platform != 'linux':
+            print('WUWEI: seat requires OpenCode on Linux', file=sys.stderr)
+            return 2
+        from wuwei import seat
+        root = _root()
+        try:
+            keys = hook.SEAT_KEYS
+            ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
+                       and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
+            record, _brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))
+            print(record['data']['agent'])
+            return 0
+        except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+            reason = str(exc) if type(exc) is ValueError and str(exc) else 'unreadable seat brief or inputs'
+            print('WUWEI:', guards.mask(reason, ws.canary(root)).splitlines()[0], file=sys.stderr)
+            return 2
     if argv[:1] == ['--version']:
         print(ws.version())
         return 0

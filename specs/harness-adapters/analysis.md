@@ -26,7 +26,8 @@
 5. The [combined estimate](plan.md#constitution-and-runtime-budget) is 5,038
    plus a reserve of 66 before the build. The recount of 2026-12-23 is 5,441, within the
    combined cap of 5,600 lines the owner approved that day.
-   On 2026-12-24 the owner raised the combined cap to 6,200 lines.
+   On 2026-12-24 the owner raised the combined cap to 6,200 lines
+   and on 2026-12-25 to 6,600.
 6. `test_opencode_full_item` requires a confirmed merge after a real build and
    all four gates in OpenCode. A docs-only item would miss the execution proof.
 

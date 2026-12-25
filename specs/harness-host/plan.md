@@ -20,7 +20,7 @@ Test with pytest, a stub plugin context, fake GitHub and a real terminal per pin
 
 [Principle I](../../.specify/memory/constitution.md) governs `cli/`, which stays
 stdlib Python. The dependency-free harness file lives outside it. No language
-exception or process amendment is needed there. The approved 6,200 cap (2026-12-24) covers this
+exception or process amendment is needed there. The approved 6,600 cap (2026-12-25) covers this
 design and [#1395](https://github.com/taoq-ai/wuwei/pull/1395).
 Before shipping runtime, reflect the agreed cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
 and the physical-line test in `tests/test_setup.py`. Update the Python-only wording
@@ -193,8 +193,8 @@ After #1394 the base is 4,378 lines. With this host alone the estimate is
 
 The estimate with its margin fits the approved combined cap of 5,200 lines
 (2026-12-22, replacing 4,800), leaving 96. The owner raised it to 5,600 on
-2026-12-23 and to 6,200 on 2026-12-24. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
-The checkout tests 6,200. Recount at each step. If estimates slip, trim routes
+2026-12-23, to 6,200 on 2026-12-24 and to 6,600 on 2026-12-25. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
+The checkout tests 6,600. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,
 existing jobs and local edits.

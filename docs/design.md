@@ -519,9 +519,12 @@ flow.
 
 ## 8. Hooks
 
-OpenCode stamps one permitted, direct foreground WUWEI command at the workspace root.
+OpenCode stamps one permitted, direct WUWEI command at the workspace root.
+Only a seat start may run in the background. Its stamp binds the private brief.
+Admission checks native launch rules and the remote target, then reserves the item
+and role under the plan lock. Builders also need approval and a clear andon.
 The CLI consumes the stamp once for that session, call and argv within five seconds.
-Without it, the CLI warns on stderr and withholds init, auto-approval, GitHub answer
+Without it, the CLI warns on stderr and withholds seat starts, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer
 writes recheck expiry. Use `wuwei ask` for every owner decision.
 
@@ -651,7 +654,7 @@ local calendar day; DORA windows, an item's `added` date and goal dates use the 
 ## 11. Configuration and budgets
 
 Seven keys: `repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`. Runtime at
-most 6,200 lines combined across stdlib Python and exactly one JavaScript forwarder
+most 6,600 lines combined across stdlib Python and exactly one JavaScript forwarder
 under `hooks/` once added. A test enforces the cap. A change that breaks a budget deletes something
 first.
 

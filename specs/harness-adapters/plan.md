@@ -85,8 +85,9 @@ At `guards.pre_tool` require a string Bash command before dispatch, unchanged,
 without coercion or echoing invalid input ([Q2](https://github.com/taoq-ai/wuwei/issues/1363#issuecomment-7918989868)).
 
 Use the [literal start arguments](contracts/harness-adapter.md#start-and-join).
-H3a binds the root `execute.before` to the command and hashes the private
-brief under a safe ID. S3 requires its own live entry stamp, reads that file
+H3a binds the root `execute.before` to the command. S3 adds the digest of
+`.wuwei/briefs/ID` (private regular file up to 1 MiB, ASCII letters, digits, underscores
+and hyphens in ID). S3 requires its own live entry stamp, reads that file
 once without following links and checks the same digest. Keep the exact bytes
 for delivery. Require one matching role and item. Reuse `hook.launch_problem`
 with Agent-shaped input for item, holder, builder lane, promise, acceptance and
@@ -96,12 +97,17 @@ launch or abandonment. Apply approval and andon to builders. Gates skip
 the lane check. Unreadable proof stops admission.
 
 Resolve O/N against the item and allowed repositories. For builders verify the
-assigned non-default branch and starting SHA against the assignment and remote.
-Bind that SHA as the bundle base and record the destination tip or absence
-separately. For gates resolve the branch to the item's pushed PR head and take
+assigned non-default branch (the lowercase item ID) and starting SHA.
+Git checks the branch name. A slash in a builder ID is valid. Only gates need
+a single filename component. Reject any child branch in the matching refs.
+Known limit: that lookup cannot see an existing parent such as `op` for `op/42`.
+Git can still refuse creation at publication.
+Use the remote tip, or the default branch tip for a new branch. Bind that SHA
+as the bundle base and record the destination tip or absence separately.
+For gates resolve the branch to the item's pushed PR head and take
 the review base from its merge base with the target branch. Require matching
-full OIDs. Bind the plan, selected data, brief and rendered config by digest.
-S3 supplies this snapshot to S4 for
+full OIDs. S3 binds the plan item and brief by digest. S4 binds the selected
+data and rendered config before
 [host preparation and launch](contracts/harness-adapter.md#host-command).
 
 ### S2 tool table
@@ -133,8 +139,9 @@ reference box sets aside for their probes. Every other action is denied.
 
 OpenCode can move a long shell call to the background without an exit code
 ([E](research.md#e-long-shell-calls-and-final-text)). Give the job its own
-lifetime. S7 stores S3's admission and a deadline in a fresh private planner
-record and starts one worker in a new OS session with standard streams detached.
+lifetime. S3 records `seat.admitted` with a four-hour deadline. A matching
+`seat.started` replaces its hold. A stop or unconfirmed row ends it.
+S7 stores the private job inputs and starts one worker in a new OS session with standard streams detached.
 Pass only private job inputs and an already locked job descriptor. Close the
 starter's copy after spawn. Return the ID without waiting for the seat. No
 inherited shell pipe, call token, shared daemon or planner lock held during work.
@@ -300,7 +307,14 @@ at 5,600 with #1428 and #1429. It estimates another 390 lines for OpenCode,
 the estimated 6,155. The plan reports that two audits found no more lines
 to remove without losing a check.
 
-The checkout enforces 6,200. Keep the limit consistent across
+The owner raised the combined cap to **6,600** on 2026-12-25. With S3 (138 lines)
+the runtime measures 6,132 lines, and 6,251 with #1433 and #1434. The steps
+still to build are priced at about 260 for OpenCode and 55 for two small fixes,
+which puts the total near 6,570 with about 30 left. Since the last raise the call
+stamp took 65 lines instead of 40, S3 138 instead of 86, Codex support 333
+instead of 120 (with #1433) and the digest (#1436) another 106.
+
+The checkout enforces 6,600. Keep the limit consistent across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
 design §§6-8 before enabling. Recount each build and stop before overrun.
 Never remove boundary checks to fit. Roll back by disabling the profile and

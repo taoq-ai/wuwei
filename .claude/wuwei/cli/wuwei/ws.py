@@ -343,7 +343,9 @@ def record(root, kind, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):
         handle.seek(0)
-        mine = _parse(handle.read())
+        mine = _parse(text := handle.read())
+        if text and not text.endswith('\n'):
+            handle.write('\n')
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
                'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
         row['host'], row['session'] = masked(root)

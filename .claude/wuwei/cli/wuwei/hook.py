@@ -590,12 +590,17 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and not ws.owns(root, seat):
-            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
+        if str(seat.get('item') or '').lower() == item.lower() and (not ws.owns(root, seat) or seat.get('role') == role and ws.caller()[0] == 'opencode'):
+            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} {board.seat_state(seat)}): leave it to that session.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
             return guards.deny(problem)
-        if ws.session_key():
+        if ws.caller()[0] == 'opencode':
+            if planned.get('approved') is not True:
+                return guards.deny('item not approved')
+            if planned['repo'] in board.andons(root):
+                return guards.deny('andon on repository')
+        elif ws.session_key():
             ws.cache_put(root, launch_key(payload, item), True)
     if role.startswith('sentinel-') and not payload.get('_sealed') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
@@ -1094,15 +1099,27 @@ def _slot(session, token):
     return 'hook-seen-' + ws._digest({'session': session, 'token': token})
 def fresh(stamp):
     return 0 <= ws.now().timestamp() - stamp['issued'] <= 5
-def consume(root, session, token, argv=None, call=None):
+def consume(root, session, token, argv=None, call=None, running=False):
     if root and session and re.fullmatch('[a-f0-9]{32}', token):
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, OverflowError):
             slot = _slot(session, token)
             stamp = ws.cache_get(root, slot, float('inf'))
-            if isinstance(stamp, dict) and (call is None or stamp['id'] == call):
+            if isinstance(stamp, dict) and (call is None or stamp['id'] == call and not (running and 'brief' in stamp)):
                 ws.take(root, ws._cached(root, slot))
                 if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
+def read_brief(root, name):
+    ws.require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
+    with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
+            os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        ws.require(S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
+        body = stream.read(1024 * 1024 + 1)
+        ws.require(len(body) <= 1024 * 1024, 'seat brief exceeds 1 MiB')
+        return body
+
+
+SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
@@ -1136,19 +1153,30 @@ def opencode(root, e):
     text = ''
     with ws.calling(('opencode', e['sessionID'])):
         if kind == 'after' and isinstance(e.get('token'), str):
-            consume(root, e['sessionID'], e['token'], call=e['id'])
+            running = isinstance(result := e.get('result'), dict) and isinstance(meta := result.get('metadata'), dict) and meta.get('status') == 'running'
+            consume(root, e['sessionID'], e['token'], call=e['id'], running=running)
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
                 text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
-            elif tool == 'Bash' and data.get('background', False) is False and re.fullmatch(
+            elif tool == 'Bash' and re.fullmatch(
                     r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
                 exe, *argv = shlex.split(data['command'])
                 if exe in ('wuwei', str(ws.PLUGIN / 'bin/wuwei')):
+                    start = argv[:2] == ['seat', 'opencode']
+                    if not start and data.get('background', False) is not False:
+                        return {'kind': kind, 'ok': True, 'text': ''}
                     token = secrets.token_hex(16)
                     ws.cache_prune(root, 5, 'hook-seen-*')
                     if path := ws._cached(root, _slot(e['sessionID'], token)):
                         stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
+                        if start:
+                            if argv[2:] == ['--help']:
+                                return dict(refused, text='Usage: wuwei seat opencode ' + ' '.join(f'--{k} {k.upper()}' for k in SEAT_KEYS))
+                            try:
+                                stamp['brief'] = hashlib.sha256(read_brief(root, argv[-1])).hexdigest()
+                            except (OSError, ValueError):
+                                return dict(refused, text='WUWEI: unreadable private seat brief')
                         ws.atomic_write(path, json.dumps(stamp), root)
                         return {'kind': kind, 'ok': True, 'text': '', 'token': token}
                     return refused
