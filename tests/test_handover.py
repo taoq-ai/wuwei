@@ -1,4 +1,5 @@
 import datetime
+import io
 import json
 import os
 import subprocess
@@ -856,3 +857,23 @@ def test_pass_prints_whole_note_without_stdout_encoding(day, monkeypatch):
     assert 'Café 東京' in saved
     assert ''.join(output) == saved + 'plan pass recorded; the day is open\n'
     assert ws.rows(day, 'plan.pass')[-1]['data']['claim'] == 'WORK'
+
+
+def test_closed_output_preserves_unread_handover(day, monkeypatch, capsys):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'reader')
+    write_plan(day, [item('WORK')])
+    answer(day, 'unread decision')
+    report.close(day)
+    args = ['plan', 'pass', '--reason', 'resume']
+    read, write = os.pipe()
+    os.close(read)
+    with io.TextIOWrapper(os.fdopen(write, 'wb', buffering=0), encoding='utf-8', write_through=True) as pipe, monkeypatch.context() as patch:
+        patch.setattr(sys, 'stdout', pipe)
+        with pytest.raises(OSError):
+            cli.main(args)
+    assert hook.closed(day) and not ws.rows(day, 'plan.pass')
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert 'Handover: continue WORK' in out and 'unread decision' in out
+    row, = ws.rows(day, 'plan.pass')
+    assert row['data']['claim'] == 'WORK'

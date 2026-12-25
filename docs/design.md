@@ -148,6 +148,46 @@ role's lines of `.wuwei/standards.md`.
   `wuwei watch`: a seat is refused it, as it is `wuwei ask`. A close never stops a seat or answers an
   owner question.
 
+### Planner trigger input
+
+An outside service starts a session with `/wuwei-run <file>`. The planner runs
+`wuwei plan pass --input FILE`. Free text still uses `--reason`. Combining the two
+options fails. The file must resolve to a regular file inside the workspace, at most
+65,536 bytes of UTF-8 JSON. For example,
+
+```json
+{
+  "reason": "Search issue received",
+  "source": "support feed",
+  "intake": [{"link": "https://example.org/issues/1", "text": "Search loses the last filter"}]
+}
+```
+
+Only `reason` is required. It and the optional `source` are printable single lines
+of at most 200 characters each. Optional `intake` is an array of objects, each with
+both a `link` (a printable reference of up to 500 characters) and `text`. All fields
+except the array are nonblank strings. Unknown or duplicate keys and invalid files
+give one error line and exit 2 before any claim or reopening.
+
+The pass stores the reason as its note, the source if supplied, all links and the
+SHA-256 of the original bytes. It never stores entry text in the pass row.
+Recognized secrets and the workspace canary are masked before display or storage.
+After the handover the planner sees at most ten labeled entries, with the first
+400 characters of each masked text. JSON escapes protect controls, line breaks
+and markup. A final line counts omitted entries and characters cut from shown entries.
+Identical bytes in the workspace on the same local day give `already read` and exit 0,
+even after another pass or close. Only the first reader claims work and reopens the day.
+A file pass records its claim before printing. If the session dies between those steps,
+`already read` confirms only the claim. Intake delivery is unconfirmed. To send it
+again, the service changes a byte, for example by adding a trailing space.
+
+Intake is external evidence. It cannot approve work, answer a question, raise a tier
+or change settings. The planner scores relevant candidates against open goals and
+adds or updates them with `plan add --from`. Existing auto-approval applies.
+An unattended pass resolves process questions itself. Only with `owner-on-github`
+does it send owner decisions through `wuwei ask`. Otherwise it leaves them waiting
+on the owner in the plan. Other work continues in either case.
+
 ## 5. Decisions
 
 | | Sure | Unsure |
