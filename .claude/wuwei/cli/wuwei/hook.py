@@ -1,5 +1,6 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, time
+import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, tempfile, time
+from contextvars import copy_context
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -1245,7 +1246,9 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 def _sync(step, arg):
     try:
-        if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
+        with tempfile.TemporaryDirectory(prefix='.wuwei-', dir=ws.PROJECTS.parents[1]) as own:  # at home: a sandboxed job may write in TEMP
+            done = copy_context().run(lambda: sync.OWN.set(own) and step(arg))
+        if isinstance(done, str) and '; ' in done:  # a held file, named for the session
             print(f'wuwei sync: {done}'[:300], file=sys.stderr)
         return done
     except Exception as exc:  # the state sync fails open; the next Stop tries again

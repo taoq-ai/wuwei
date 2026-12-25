@@ -5,6 +5,7 @@ follow the last writer, and a file changed both here and on the branch keeps the
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
 import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
+from contextvars import ContextVar
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -14,8 +15,10 @@ OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy w
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
     return os.environ.get('CLAUDE_CODE_REMOTE') == 'true' or host and os.environ.get('WUWEI_SYNC') == '1'
+OWN = ContextVar('own', default=None)  # the folder of a hook's own repository
 def _git(cwd, *args, env=None, data=None):
-    done = subprocess.run(['git', *args], cwd=cwd, input=data, capture_output=True, timeout=60, env={**os.environ, **(env or {})})
+    base = {'GIT_ALLOW_PROTOCOL': 'https:http:ssh:git', **os.environ, 'GIT_DIR': cwd} if cwd == OWN.get() else os.environ
+    done = subprocess.run(['git', *args], cwd=cwd, input=data, capture_output=True, timeout=60, env={**base, **(env or {})})
     if done.returncode:
         raise RuntimeError(_show(done.stderr.decode(errors='replace').strip()) or f'git {args[0]} failed')
     return done.stdout
@@ -24,12 +27,19 @@ def _text(cwd, *args, **kwargs):
 def _top(path):
     with contextlib.suppress(RuntimeError, OSError):
         return _text(path, 'rev-parse', '--show-toplevel')
+def _repo(top):
+    """The checkout, or in a hook a new repository that takes only origin's addresses from it, so git follows the user's own settings alone."""
+    if own := OWN.get():
+        _git(own, 'init', '-q', '--bare')
+        for key, way in (('url', ()), ('pushurl', ('--push',))):
+            _git(own, 'config', '--', f'remote.origin.{key}', _text(top, 'remote', 'get-url', *way, 'origin'))
+    return own or top
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
     ref = f'refs/heads/{branch}'
     try:
         try:
-            _git(top, 'fetch', '-q', 'origin', f'+{ref}:refs/remotes/origin/{branch}')
+            _git(top, 'fetch', '-q', *['--depth=1'] * (top == OWN.get()), 'origin', f'+{ref}:refs/remotes/origin/{branch}')
             return _text(top, 'rev-parse', f'refs/remotes/origin/{branch}')
         except RuntimeError:  # ls-remote also matches a suffix after any slash
             if any(line.endswith(b'\t' + ref.encode()) for line in _git(top, 'ls-remote', 'origin', ref).splitlines()):
@@ -112,7 +122,7 @@ def pull(root):
     state = ws.state_branch()
     if not (top := _top(root)):
         return 'not a git repository: the state stays local'
-    if not (commit := _fetch(top, state)):
+    if not (commit := _fetch(top := _repo(top), state)):
         return f'no {state} branch yet'
     synced = ws.cache_get(root, 'sync', float('inf')) or {}
     here, kept, took, branch, skipped = files(root), [], [], {}, set()
@@ -162,7 +172,8 @@ def push(root):
     note = f'; held {_names(held)} ({reason})' if held else ''
     if prior == (want := {**{name: prior[name] for name in held if name in prior}, **_digests(here)}):  # a held file stays as the branch has it
         return 'state already pushed' + note
-    ident = {} if not subprocess.run(['git', 'config', 'user.email'], cwd=top, capture_output=True, timeout=60).returncode else {
+    top = _repo(top)
+    ident = {} if _text(top, 'config', '--default', '', '--get', 'user.email') else {
         f'GIT_{who}_{what}': value for who in ('AUTHOR', 'COMMITTER') for what, value in (('NAME', 'wuwei'), ('EMAIL', 'wuwei@localhost'))}
     for attempt in (1, 2):
         parent, skipped = _fetch(top, state), set()

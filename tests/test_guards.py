@@ -4027,11 +4027,11 @@ def test_credit_missing_head_object_refuses(root, ahead):
     assert 'retry' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
-def test_credit_log_timeout_refuses(root, ahead, monkeypatch):
+def test_credit_history_timeout_refuses(root, ahead, monkeypatch):
     real = subprocess.run
 
     def run(argv, *args, **kwargs):
-        if 'log' in argv:
+        if 'rev-list' in argv:
             raise subprocess.TimeoutExpired(argv, 5)
         return real(argv, *args, **kwargs)
 
