@@ -16,24 +16,38 @@ of its rules has been measured as equal or stronger.
 
 | Who | Can control move outside? | What blocks it |
 |---|---|---|
-| Unattended builder | Yes, after more work | Proof that its tools finished (S62 to S105) |
-| Unattended reviewer | Yes, after more work | The same proof, and review files it cannot change (G837) |
+| Unattended builder | Yes, after more work | The shared list below |
+| Unattended reviewer | Yes, after more work | The shared list, and review files it cannot change (G837) |
 | Unattended planner | Not yet | It can restart, but compaction (H989) and native questions and launches (H1016) are invisible |
 | Person in the harness | No | Permission mode (G549) and live tool events (H1016) |
+
+Both unattended roles need all of this before their work earns credit:
+
+* grants and settings the seat cannot change, checked by the host (S30, G770)
+* the ledger and other records kept outside the box (G763, G803)
+* a report of each tool call that shows it finished (S62 to S105)
+* a second run from clean inputs whenever a hand-back is refused, because
+  tests may have used the refused files (G765, G837)
+* no start on an authorization that has aged (H1107)
 
 ## Context
 
 The [rule table](../../specs/outside-control/rules.md) separates design
-from trial coverage. Of 280 rows, 218 can use the same judgment, 10 gain
+from trial coverage. Of 281 rows, 218 can use the same judgment, 10 gain
 stronger evidence and 16 harness proofs become redundant. Seven judgments
-come later and 29 lose information. **33 rows ran, 247 were read.**
+come later and 30 lose information. **32 rows ran, 249 were read.**
 These counts include individual checks within the same request.
 
-The 29 lost rows are five different things:
+The 30 lost rows are five different things:
 
-* Six read a command because it could reach a door (G435, G678, G731, G740,
-  G797, G916). A box without a login or a network has no door to reach, and
-  the door judges the result that is submitted.
+* Seven judge a command or call as it is typed (G435, G678, G731, G740, G797,
+  G916 and a launcher that fails after the start). Most of what they protect
+  is a door, and a box without a login or a network has none to reach. They
+  also refuse local acts: a commit with a machine's sign-off, a change to
+  settings or records. Outside, such an act can happen and be rewritten before
+  the hand-back, and nobody sees it. It stays in a copy WUWEI throws away or
+  checks, but the refusal itself is lost, so these hooks stay wherever local
+  acts matter.
 * Four are for the box to settle: fixed settings, read-only review files,
   its own grants, and records kept outside (G770, G837, S30, G803).
 * Eleven need the harness to report its tool calls: complete output, order,
@@ -163,6 +177,7 @@ attached phone and desktop clients and non-Linux hosts remain unmeasured.
    settings, grants and output format in the installation, not in the code.
 2. Add a second harness with a new installation and one output reader (the
    first is 66 lines). Until its rules are measured, it advises only.
-3. Put a second code host behind the door. The estimate for GitLab does not
-   fit the runtime budget of 6,600 lines beside the boxed seat, so it needs
+3. Put a second code host behind the door. The estimate for GitLab
+   (230 to 350 lines) does not fit in the 322 lines left of 6,600 once the
+   boxed seat takes its planned 330, so it needs
    its own decision on where connectors live.

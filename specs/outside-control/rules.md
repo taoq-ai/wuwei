@@ -163,7 +163,7 @@ these assumptions against the code.
 | 606 repository andon | Loop | same | ran | `hook.launch_problem` · raised then cleared |
 | 608 launch cache before post-tool | Loop | gone | read | Prior admission proven by host reservation ID |
 | 609 readable gate brief missing quotes | Loop | same | read | `hook.missing_quotes` |
-| 645 companion gate proof | Loop | gone | read | Companion identity proven by assigned job and exit receipt |
+| 685 companion gate proof | Loop | gone | read | Companion identity proven by assigned job and exit receipt |
 | 675 external gate start, poll, finish or unconfirmed record | Loop | gone | read | External process lifecycle proven by supervisor record |
 | 737 opt-in tool telemetry | Nowhere | lost | read | No per-tool trace |
 | 753 recheck builder plan if admission absent | Loop | same | read | `hook.launch_problem` |
@@ -180,7 +180,7 @@ these assumptions against the code.
 | 1088 native notification already delivered | Loop | gone | read | Delivery deduplication uses host acknowledgement IDs |
 | 1097 stop with pending reports | Loop | same | read | `hook.deliver` |
 | 1099 send to a seat whose report just arrived | Nowhere | lost | read | No internal send event to interrupt |
-| 1107 five-second single-use stamp bound to session, call and argv | Loop | gone | read | Single use proven by consuming host job ID once |
+| 1107 five-second single-use stamp bound to session, call and argv | Loop | gone | read | Only for a start the host makes at once and hands to nobody. A queued or transferable grant must keep the age and binding checks |
 | 1116 bounded private brief | Loop | same | read | `hook.read_brief` |
 | 1128 workspace, parent, mode, event and tool schema | Nowhere | lost | read | Internal parent and code mode are invisible |
 | 1150 supported MCP name and fields | Door | same | read | `guards.opencode_mcp` |
@@ -191,7 +191,8 @@ these assumptions against the code.
 | 1220 delivery failure preserves decision | Loop | same | read | `hook._handle` |
 | 1224 error record and bounded diagnostic | Loop | same | read | `hook._failed` |
 | 1246 sync and hook lifecycle | Loop | same | read | `hook._sync` |
-| launcher fails before pre-tool judgment | Box | stronger | read | Box withholds job and credentials until admission |
+| launcher fails before the start is judged | Box | stronger | read | Box withholds job and credentials until admission |
+| launcher fails before a later call is judged | Nowhere | lost | read | After admission no outside check can refuse a local call |
 
 ## S. Boxed seats
 
@@ -212,7 +213,7 @@ these assumptions against the code.
 | 91 allowed completed tools and unique calls | Nowhere | lost | read | Tool identity, call uniqueness and completion are absent |
 | 97 truncation and shell completion metadata | Nowhere | lost | read | Internal truncation and shell result are absent |
 | 105 terminal stop reason | Nowhere | lost | read | Exit status cannot identify why a turn ended |
-| 112 nonempty final answer matching digest | Hand-back | same | ran | `seat.result` · empty output with zero exit refused |
+| 112 nonempty final answer matching digest | Hand-back | same | read | `seat.result` · compares a completed stream with the digest |
 | 138 verdict control characters | Hand-back | same | read | `seat.publish` |
 | 141 verdict secrets | Hand-back | same | read | `seat.publish` |
 | 146 verdict target matches admission | Hand-back | same | read | `seat.publish` |
@@ -354,10 +355,10 @@ source of the needed fact. The trial column above limits each claim.
 | Assumption challenged | Check and consequence |
 |---|---|
 | G698 same. A secret leaves in a model request before import | [Relay](../../examples/box/box) 296–314 has the decoded request before forwarding. Apply `guards.leak` there and check every text field before serialization. A synthetic marker stopped before a recording list. Real relay enforcement remains unmeasured. Material outside the detector needs separate data policy. Once sent, refusal cannot recover it. |
-| S214 same. A gate reads files modified by the code it is reviewing | `seat.target` checks the PR and merge base. It proves nothing about later reads. Keep the assigned source immutable, run tests on a different copy and recheck the head. Otherwise G837 loses the input history and the review must be discarded. |
+| S193 same. A gate reads files modified by the code it is reviewing | `seat.target` checks the PR and merge base. It proves nothing about later reads. Keep the assigned source immutable, run tests on a different copy and recheck the head. Otherwise G837 loses the input history and the review must be discarded. |
 | E363 same. Generated files arrive in a bundle | `evidence.gate_gaps` filters only eligible delta review work. [Import](../../examples/box/import_bundle.py) 76–93 checks every changed path and blob. A protected generated file was refused. Never pass the delta filter to import. |
 | Q854 gone. The owner never sees a question | `hook._confirm` distinguishes pending and confirmed. A server log or delivery attempt proves no answer. Only an authenticated response bound to ID, displayed text and choices replaces the transcript. Without it keep pending, award no ruling. |
-| H387 gone. A seat exits zero without a final answer | A job pipe proves origin only. `seat.result` 107–112 rejected the empty success. Retain the nonempty, digest and terminal-event checks. |
+| H387 gone. A seat exits zero without a final answer | A job pipe proves origin only. `seat.result` 107 rejected the empty success at the terminal check, before the answer was compared. Matching and wrong answers did not run. Retain the nonempty, digest and terminal-event checks. |
 | H598 same. Two planners claim one workspace item | `hook.launch_problem` consults `board.running`. Hold `plan.lock` through the recheck and reservation as in `seat.admit` 225–238. The second planner was held in sequence. Simultaneous planners and separate clones were not tested. Independent locks would need a single authority. |
 | Q940 same. The plan changes in flight | `plan.digest` includes the displayed fields. `plan.approve` held a changed title and accepted the fresh digest. Never treat a missing digest as approval. |
 | H606 same. An andon arrives after selection | Recheck at admission under the workspace writer protocol. `board.andons` and `hook.launch_problem` held a build then let it start after clear. This does not cancel an already running job. |
