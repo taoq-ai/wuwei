@@ -86,7 +86,7 @@ without coercion or echoing invalid input ([Q2](https://github.com/taoq-ai/wuwei
 
 Use the [literal start arguments](contracts/harness-adapter.md#start-and-join).
 H3a binds the root `execute.before` to the command. S3 adds the digest of
-`.wuwei/briefs/ID` (private regular file up to 1 MiB, ASCII letters, digits, underscores
+`.wuwei/briefs/ID` (private regular file up to 1,000,000 bytes, ASCII letters, digits, underscores
 and hyphens in ID). S3 requires its own live entry stamp, reads that file
 once without following links and checks the same digest. Keep the exact bytes
 for delivery. Require one matching role and item. Reuse `hook.launch_problem`
@@ -104,7 +104,7 @@ Known limit: that lookup cannot see an existing parent such as `op` for `op/42`.
 Git can still refuse creation at publication.
 Use the remote tip, or the default branch tip for a new branch. Bind that SHA
 as the bundle base and record the destination tip or absence separately.
-For gates resolve the branch to the item's pushed PR head and take
+For gates require the same head repository and resolve the branch to the item's pushed PR head and take
 the review base from its merge base with the target branch. Require matching
 full OIDs. S3 binds the plan item and brief by digest. S4 binds the selected
 data and rendered config before
@@ -158,9 +158,11 @@ jobs on join or the next launch before checking duplicates. Record one stop
 for each started seat, invalidate late output and discard expired private data.
 B1 bounds orphan lifetime independently. A PID or elapsed time alone cannot prove liveness.
 
-S4 compares the host qualification and calls prepare before launch. Bound
-stdin, READY, JSON lines, both output streams and total elapsed time, including
-preparation. Drain stdout and stderr independently while writing the brief.
+S4 checks both installed digests at admission and before each verb. It binds
+the rendered role and provider config and the assignment JSON by digest.
+The worker supplies a private jobs root. The two verbs share 1,800 seconds
+and 16 MiB of combined output. Each stdout line may use at most 1 MiB.
+Drain stdout and stderr independently while writing the brief.
 On overflow, timeout, interruption or protocol failure close the exchange,
 signal the host command, allow bounded teardown and reap it. Withhold credit
 even if it later exits zero. B1 alone owns container teardown and its backstop.
@@ -262,8 +264,8 @@ directory descriptors, as on Windows, S6 refuses to publish.
 
 Count physical runtime lines of stdlib Python 3.11+ under `cli/wuwei/` and
 the single JS forwarder in [#1396](https://github.com/taoq-ai/wuwei/pull/1396).
-Keep seven keys. No WUWEI daemon or engine dependency. These are estimates
-with no deletion credit. Share charter rendering, `hook.launch_problem`,
+Keep seven keys. No WUWEI daemon or engine dependency. S4 is measured against main.
+Other rows retain the original estimates. Share charter rendering, `hook.launch_problem`,
 `ws.atomic_write` and the existing verdict finish.
 
 | Item | Lines | Work included |
@@ -271,12 +273,12 @@ with no deletion credit. Share charter rendering, `hook.launch_problem`,
 | S1 Typed Bash | 2 | Refuse a missing or non-string command before dispatch |
 | S2 Role profile | 40 | Share charter assembly 12, grant mapping and config render 28 |
 | S3 Admission | 86 | Parse and check arguments and brief 22, launch and plan checks 18, resolve repo, base, head and destination 26, bind inputs and admission 20 |
-| S4 Host exchange | 100 | Qualification comparison 18, doctor output 6, prepare arguments and staged checks 22, bounded duplex I/O and READY 36, deadline, signal and reap 18 |
+| S4 Host exchange | 196 | Measured net including qualification, doctor, provider config, admission, staging, process groups and seat records |
 | S5 Final message | 54 | Decode and validate frames and tools 28, track waits, session and final parts 24, compare upstream digest 2 |
 | S6 Evidence | 74 | Gate and target validation 30, rooted exclusive publication and readback 20, shared finish and report 24 |
 | S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and receipt 16 |
 | S8 Qualification | 0 | Integration tests, docs and charter changes |
-| Seats total | 440 | One boxed route for all five roles |
+| Seats total | 536 | One boxed route for all five roles |
 
 B1a-d and B2a-b each add zero WUWEI lines. The administrator supplies and
 versions that host implementation separately. Charge any helper shipped with
@@ -284,14 +286,13 @@ WUWEI to this count. H3a prices the call stamps and before digests. The host
 estimate includes H7c's 46 lines for saving and matching the join records,
 consuming once and dispatching release. S7 provides the result to that code.
 
-| Shared budget | Estimate | Reserve (10%) | Including reserve |
-|---|---:|---:|---:|
-| Post-#1394 base | 4,378 | 0 | 4,378 |
-| Planner H1-H9 (184 Python + 36 JS) | 220 | 22 | 242 |
-| Seats S1-S8 | 440 | 44 | 484 |
-| Total | 5,038 | 66 | 5,104 |
+| Shared budget | Runtime lines | Left under 6,600 |
+|---|---:|---:|
+| Main at `3402d22b` | 6,278 | 322 |
+| With S4 (+196) | 6,474 | 126 |
+| With join and release (estimated +160) | 6,634 | 34 over |
 
-The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
+The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner
 foundations would fit, without boxed builds or gate credit.
 

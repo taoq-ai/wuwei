@@ -29,8 +29,8 @@ with the trusted interpreter. Nothing in this folder is ever mounted.
 | `qualified.json` | `{"box": <SHA256 of box>, "profile": <SHA256 of profile.json>}`, written by the host's qualification suite after it passes |
 
 The command refuses to start a box unless both digests in `qualified.json` match
-the installed bytes. WUWEI compares the same file with the profile digest it
-passes. Changing the launcher, image, endpoint, model map or policy therefore
+the installed bytes. WUWEI compares both digests before each verb and passes the profile digest.
+Changing the launcher, image, endpoint, model map or policy therefore
 needs a new qualification. Use an account policy at the provider that rejects
 unapproved routing and retention.
 
@@ -57,9 +57,10 @@ formatting and updates. The command does not check those, and qualification chec
 only the outcome of one builder and one gate. The exact wire inventory of all roles is a later
 [release check](tasks.md#release-checks), `test_boxed_tool_surface`.
 
-`box <job> <profile> <role> <head> <model>` runs the prepared job once. It
-checks the qualification and the prepared job, creates the container and then
-prints `READY <job> <profile> <box-id>` on stdout. It reads the brief from
+`box <job> <profile> <role> <head> <model>` runs the prepared job once.
+Use `box/M#E` for the admitted model M and effort E, mapped to `[M, E]`.
+The command checks the qualification and the prepared job, creates the container and then
+prints `READY <job> <profile> seat-<job>` on stdout. It reads the brief from
 stdin to the end, refuses it unless its SHA256 is the one given to `prepare`,
 and starts the box with it. From then on stdout carries only the harness's
 JSON lines.
