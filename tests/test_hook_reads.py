@@ -168,6 +168,7 @@ def test_a_push_whose_history_only_origin_holds_says_how_to_get_it(remote, tmp_p
     advice = reason.split('not on this machine, run ')[1].split(' first. ')[0]
     git(here, *shlex.split(advice)[1:])
     assert guards.push_credit(str(here), 'origin') is None
+    assert 'fetch' not in guards.push_credit(str(tmp_path / 'none'), 'origin')['reason']  # no repository: nothing to fetch into
 
 
 def test_a_relative_origin_means_the_same_as_in_the_checkout(checkout, tmp_path):
