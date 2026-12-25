@@ -1,5 +1,37 @@
 # Changelog
 
+## [5.15.0](https://github.com/taoq-ai/wuwei/compare/v5.14.0...v5.15.0) (2026-12-25)
+
+
+### Features
+
+* report merges, run results and stalled work in a scoped digest ([#1436](https://github.com/taoq-ai/wuwei/issues/1436)) ([43616dc](https://github.com/taoq-ai/wuwei/commit/43616dc4fce9a22e1964932a9dd2bd2bc5616419))
+* require a live call stamp for protected actions in OpenCode ([#1432](https://github.com/taoq-ai/wuwei/issues/1432)) ([32b1107](https://github.com/taoq-ai/wuwei/commit/32b11071955905eeb5bb91b35817a396abe7253d))
+* resume open work from a handover note ([#1428](https://github.com/taoq-ai/wuwei/issues/1428)) ([0ca8808](https://github.com/taoq-ai/wuwei/commit/0ca8808e14f73f10e9507604cfe9e0f18c284f14))
+* start a Codex builder that outlives its shell ([#1429](https://github.com/taoq-ai/wuwei/issues/1429)) ([c30430e](https://github.com/taoq-ai/wuwei/commit/c30430ede4e5cd61fc3d86136c30917438417be4))
+* start an unattended plan pass from a trigger file ([#1434](https://github.com/taoq-ai/wuwei/issues/1434)) ([d445634](https://github.com/taoq-ai/wuwei/commit/d4456341ed312900abd0c801f41d58589a1b7fda))
+
+
+### Bug Fixes
+
+* record native Codex seats with their item and attest their verdicts ([#1435](https://github.com/taoq-ai/wuwei/issues/1435)) ([196bbb3](https://github.com/taoq-ai/wuwei/commit/196bbb3e05b73dcc33d9b60e7341779370fe54ad))
+* **watch:** read Codex planner activity and scope finished jobs to the workspace ([#1433](https://github.com/taoq-ai/wuwei/issues/1433)) ([1517838](https://github.com/taoq-ai/wuwei/commit/15178383059c3707e264cd7cc0e0dd2679d84911))
+
+
+### Code Refactoring
+
+* share input checks and error handling in the runtime ([#1426](https://github.com/taoq-ai/wuwei/issues/1426)) ([1ee7b17](https://github.com/taoq-ai/wuwei/commit/1ee7b17b6633e2b270d14cced29d9a78679a41e2))
+
+
+### Continuous Integration
+
+* cancel superseded test runs on the same pull request ([#1431](https://github.com/taoq-ai/wuwei/issues/1431)) ([7b46792](https://github.com/taoq-ai/wuwei/commit/7b467924d14309aecc0b6a34662011439e29d5c3))
+
+
+### Miscellaneous Chores
+
+* raise the combined runtime cap to 6,200 lines ([#1430](https://github.com/taoq-ai/wuwei/issues/1430)) ([1160b44](https://github.com/taoq-ai/wuwei/commit/1160b444130086c90dd7573e7810419c49217f31))
+
 ## [5.14.0](https://github.com/taoq-ai/wuwei/compare/v5.13.0...v5.14.0) (2026-12-24)
 
 
