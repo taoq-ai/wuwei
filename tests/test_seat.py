@@ -22,11 +22,11 @@ def replay(*frames):
 
 
 def probe(name='probe'):
-    return list(map(json.loads, (FIXTURES / f'{name}.jsonl').read_text().splitlines()))
+    return list(map(json.loads, (FIXTURES / f'{name}.jsonl').read_text(encoding='utf-8').splitlines()))
 
 
 DONE = digest('Done')
-SINGLE = (FIXTURES / 'single.final').read_text()
+SINGLE = (FIXTURES / 'single.final').read_text(encoding='utf-8')
 
 
 def refused(data, host=DONE, code=0):
@@ -38,14 +38,14 @@ def refused(data, host=DONE, code=0):
 @pytest.mark.parametrize('name', ['plain', 'single', 'two', 'chain', 'early'])
 def test_only_the_last_finished_answer_counts(name):
     data = (FIXTURES / f'{name}.jsonl').read_bytes()
-    host = (FIXTURES / f'{name}.final').read_text()
+    host = (FIXTURES / f'{name}.final').read_text(encoding='utf-8')
     assert result(data, host, 0) == f'Verdict: PASS {name}'
 
 
 def test_cut_at_earlier_stop_fails_the_host_digest():
     data = replay(*probe('chain')[:-3])
     assert result(data, digest('waiting again'), 0) == 'waiting again'
-    refused(data, (FIXTURES / 'chain.final').read_text())
+    refused(data, (FIXTURES / 'chain.final').read_text(encoding='utf-8'))
 
 
 def test_exact_ordered_utf8_before_masking():
@@ -146,7 +146,7 @@ def test_only_bytes_from_host():
 
 
 def test_new_step_after_stop_needs_its_own_finish():
-    refused(replay(*probe('chain')[:-1]), (FIXTURES / 'chain.final').read_text())
+    refused(replay(*probe('chain')[:-1]), (FIXTURES / 'chain.final').read_text(encoding='utf-8'))
 
 
 def test_reused_message_across_steps():
@@ -276,7 +276,7 @@ def test_text_between_steps_without_message():
     refused(replay(*frames[:3], stray, *frames[3:]))
 
 
-@pytest.mark.parametrize('tool', json.loads((FIXTURES / 'inventory.json').read_text()))
+@pytest.mark.parametrize('tool', json.loads((FIXTURES / 'inventory.json').read_text(encoding='utf-8')))
 def test_recorded_tool_inventory(tool):
     frames = probe()
     frames[1]['part']['tool'] = tool
@@ -364,7 +364,7 @@ def unpublished(root, record, text):
     (admitted(), candidate() + 'private', 'unmasked'),
 ])
 def test_unbound_verdict_leaves_no_file(root, record, text, reason):
-    (root / ws.DIR / 'canary').write_text('private')
+    (root / ws.DIR / 'canary').write_text('private', encoding='utf-8')
     assert reason in unpublished(root, record, text)
     assert not list(root.rglob('*.md'))
 
@@ -544,7 +544,7 @@ def test_box_profile(role):
     else:
         assert 'final text verdict' in system and 'Verdict file:' not in system
         assert 'git archive <sha>' in system and 'On a delta' in system and 'Verdict: PASS' in system
-        assert (ws.PLUGIN / 'charters' / f'{role}.md').read_text().strip() in system
+        assert (ws.PLUGIN / 'charters' / f'{role}.md').read_text(encoding='utf-8').strip() in system
     config['permissions'].clear()
     assert profile(ws.PLUGIN, role)['permissions'] == rules
 
@@ -560,7 +560,7 @@ def test_only_primaries(role):
 def test_reviewed_grants(tmp_path, role, change):
     plugin = setup.vendor(tmp_path) / 'wuwei'
     path = plugin / 'agents/allowlist.json'
-    grants = json.loads(path.read_text())
+    grants = json.loads(path.read_text(encoding='utf-8'))
     if change == 'null':
         grants[role][0] = None
     elif change == 'object':
@@ -569,21 +569,21 @@ def test_reviewed_grants(tmp_path, role, change):
         grants[role].append(change[1:])
     else:
         grants[role].remove(change)
-    path.write_text(json.dumps(grants))
+    path.write_text(json.dumps(grants), encoding='utf-8')
     with pytest.raises(ValueError):
         profile(plugin, role)
 
 
 def test_installed_charter(tmp_path):
     plugin = setup.vendor(tmp_path) / 'wuwei'
-    with (plugin / 'charters/builder.md').open('a') as charter:
+    with (plugin / 'charters/builder.md').open('a', encoding='utf-8') as charter:
         charter.write('\nExtra check.\n')
     assert 'Extra check.' in profile(plugin, 'builder')['agents']['builder']['system']
 
 
 def test_native_charter_bytes():
     from wuwei import agents
-    for role, tools in json.loads((ws.PLUGIN / 'agents/allowlist.json').read_text()).items():
+    for role, tools in json.loads((ws.PLUGIN / 'agents/allowlist.json').read_text(encoding='utf-8')).items():
         native = (ws.PLUGIN / 'agents' / f'{role}.md').read_bytes()
         assert agents.render(ws.PLUGIN, role, tools).encode() == native
         body = native.split(b'-->\n\n', 1)[1]
@@ -607,7 +607,13 @@ def start(root, monkeypatch):
     monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
     (root / 'gh').write_text(f"""#!/bin/sh
 case "$2" in
-repos/acme/app) echo "${{DEFAULT-main}}";;
+repos/acme/app)
+  if test -n "$RACE"; then
+    touch "$RACE"
+    for step in $(seq 1 300); do test -f 1 && test -f 2 && break; sleep 0.01; done
+    test -f 1 && test -f 2 || exit 1
+  fi
+  echo "${{DEFAULT-main}}";;
 repos/acme/app/git/matching-refs/heads/i-1) echo "${{REFS-[]}}";;
 repos/acme/app/git/ref/heads/main) echo '{{"object":{{"sha":"{HEAD}"}}}}';;
 repos/acme/app/pulls*) echo '[{{"number":42,"state":"open","head":{{"ref":"topic","sha":"{HEAD}"}},"base":{{"ref":"release","sha":"{OLD}"}},"body":"WUWEI-Item: I-1"}}]';;
@@ -696,10 +702,11 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
         else:
             start.path.write_text(saved.read_text(encoding='utf-8') + '!', encoding='utf-8')
             start.path.chmod(0o600)
+    before = ws.ledger(root)
     assert __main__.main(argv) == 2
     out, err = capsys.readouterr()
     assert not out and len(err.splitlines()) == 1 and reason in err and 'ghp_' not in err
-    assert not ws.rows(root, 'seat.admitted') and not ws.rows(root, 'seat.started')
+    assert ws.ledger(root) == before
 
 
 def test_start_record_and_pending(root, start, monkeypatch, capsys):
@@ -708,7 +715,8 @@ def test_start_record_and_pending(root, start, monkeypatch, capsys):
 
     argv, event = start(background=True)
     token = os.environ['WUWEI_CALL']
-    hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='running'))
+    early = dict(metadata=dict(status='running'), output=dict(exitCode=None))
+    hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='completed', result=early))
     assert __main__.main(argv) == 0
     row, = ws.rows(root, 'seat.admitted')
     job = capsys.readouterr().out.strip()
@@ -717,7 +725,8 @@ def test_start_record_and_pending(root, start, monkeypatch, capsys):
     expected = dict(agent=job, workspace=str(root), call='call_1', argv=ws._digest({'argv': argv}),
                     brief=digest(start.path.read_text(encoding='utf-8')), role='builder', item='I-1', repo='acme/app',
                     ref='i-1', head=HEAD, base=HEAD, tip=None, pr=None, model='test', effort='high', acceptance=['first'])
-    assert data.items() >= expected.items()
+    assert data.items() >= expected.items() and data['deadline'] > ws.now().timestamp()
+    assert row['ts'] and data['plan']
     assert 'private' not in str(row) and token not in str(row)
     native = dict(session_id='s', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
     assert 'held by session' in hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
@@ -752,8 +761,127 @@ def test_start_race(root, start, monkeypatch):
     monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha=OLD))]))
     monkeypatch.setenv('PYTHONPATH', str(ws.PLUGIN / 'cli'))
     jobs = [subprocess.Popen([sys.executable, '-m', 'wuwei', *start(call=f'call_{n}', head=OLD)[0]],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8') for n in range(2)]
+                             env=dict(os.environ, RACE=str(n)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8') for n in (1, 2)]
     messages = [p.communicate(timeout=15) for p in jobs]
     assert sorted(p.returncode for p in jobs) == [0, 2], messages
     row, = ws.rows(root, 'seat.admitted')
     assert row['data']['tip'] == OLD
+
+
+def test_start_before_private_id(root, start):
+    from wuwei import hook
+
+    _, event = start()
+    for name in ('../briefs/request', 'request'):
+        start.path.chmod(0o600 if name.startswith('.') else 0o644)
+        event['input']['command'] = event['input']['command'].rsplit(' ', 1)[0] + ' ' + name
+        reply = hook.handle(root, 'OpenCode', event)
+        assert 'token' not in reply and 'brief' in reply['text']
+    assert not ws.ledger(root)
+
+
+@pytest.mark.parametrize('case', ['target', 'short base', 'number', 'unlinked', 'missing criteria', 'changed', 'offline', 'null tip', 'permission'])
+def test_start_proof(root, start, case, monkeypatch, capsys):
+    from wuwei import __main__, gh, plan
+
+    def compare(*args):
+        assert getattr(plan._held, 'handle', None) is None or plan._held.handle.closed
+        if case == 'changed':
+            plan.save(root, [dict(plan.items(root)[0], promise='new')])
+        if case == 'offline':
+            raise gh.GhError('private')
+        return dict(merge_base_commit=dict(sha=OLD[:7] if case == 'short base' else OLD))
+
+    if case == 'missing criteria':
+        plan.save(root, [dict(plan.items(root)[0], acceptance=[])])
+    if case == 'null tip':
+        monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha=None))]))
+    if case == 'permission':
+        (root / 'box/qualified.json').unlink()
+    monkeypatch.setattr(gh, 'compare', compare)
+    monkeypatch.setattr(gh, 'open_prs', lambda repo: [dict(number=None if case == 'number' else 42, state='OPEN',
+                        headRefName='topic', headRefOid=HEAD, baseRefOid=OLD[:7] if case == 'target' else OLD,
+                        body='' if case == 'unlinked' else 'WUWEI-Item: I-1')])
+    argv, _ = start('builder' if case == 'null tip' else 'sentinel-quality')
+    assert __main__.main(argv) == 2
+    assert not ws.ledger(root)
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and 'private' not in err
+
+
+def test_start_reuses_publication_names(root, start):
+    from wuwei import __main__
+
+    path = root / admitted()['path']
+    path.parent.mkdir(parents=True)
+    path.write_text('occupied', encoding='utf-8')
+    assert __main__.main(start('sentinel-quality')[0]) == 0
+    assert ws.rows(root, 'seat.admitted')[0]['data']['path'] == admitted(suffix='-2')['path']
+
+
+def test_start_stops_holding(root, start):
+    from wuwei import __main__, board
+
+    assert __main__.main(start()[0]) == 0
+    data = ws.rows(root, 'seat.admitted')[0]['data']
+    ws.record(root, 'seat.started', dict(agent=data['agent'], role='builder', item='I-1'))
+    running, = board.running(root)
+    assert 'deadline' not in running
+    ws.record(root, 'seat.stopped', dict(agent=data['agent']))
+    assert not board.running(root)
+
+
+@pytest.mark.parametrize('case', ['replay', 'malformed', 'blank', 'binding', 'subdir', 'unsupported'])
+def test_start_entry(root, start, case, monkeypatch, capsys):
+    import sys
+    from wuwei import __main__, hook
+
+    argv, event = start()
+    if case == 'replay':
+        hook.handle(root, 'OpenCode', dict(event, kind='after', token=os.environ['WUWEI_CALL'], status='completed',
+                                          result=dict(metadata=dict(status='completed', exit=1), output=dict(exitCode=1))))
+    elif case == 'binding':
+        argv[-3] = 'low'
+    elif case == 'subdir':
+        monkeypatch.chdir(root / '.wuwei')
+    elif case == 'unsupported':
+        monkeypatch.setattr(sys, 'platform', 'darwin')
+    else:
+        argv[3 if case == 'malformed' else -3] = 'test' if case == 'malformed' else ''
+        if case == 'malformed':
+            argv[2] = '--model'
+        import shlex
+        event['input']['command'] = shlex.join(['wuwei', *argv])
+        monkeypatch.setenv('WUWEI_CALL', hook.handle(root, 'OpenCode', event)['token'])
+    assert __main__.main(argv) == 2
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert not ws.ledger(root)
+
+
+def test_start_exact_bytes(root, start):
+    from wuwei import hook, seat
+
+    argv, _ = start(prompt='Role: builder\r\nItem: I-1\r\ncafé\r\n')
+    stamp = hook.consume(root, 'ses_root', os.environ['WUWEI_CALL'], argv)
+    row, body = seat.admit(root, stamp, **dict(zip((k[2:] for k in argv[2::2]), argv[3::2])))
+    assert body == start.path.read_bytes() and row['data']['brief'] == hashlib.sha256(body).hexdigest()
+
+
+def test_start_rechecks_holds(root, start, monkeypatch, capsys):
+    from wuwei import __main__, board, gh
+
+    def change(repo):
+        board.andon(root, repo, 'wait')
+        return 'main'
+
+    monkeypatch.setattr(gh, 'default_branch', change)
+    assert __main__.main(start()[0]) == 2
+    assert 'andon' in capsys.readouterr().err and not ws.rows(root, 'seat.admitted')
+
+
+def test_start_different_gates(root, start):
+    from wuwei import __main__
+
+    assert __main__.main(start('sentinel-quality')[0]) == 0
+    assert __main__.main(start('sentinel-arch', call='second')[0]) == 0
+    assert len(ws.rows(root, 'seat.admitted')) == 2
