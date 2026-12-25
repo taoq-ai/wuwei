@@ -155,7 +155,9 @@ Only a stamped pass includes `token`. Add the export to that shell input
 alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
 launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.
-For other events return context or reminder text, otherwise an empty string.
+Return bounded orientation at start and compaction. If the workspace disappears,
+only before refuses. OpenCode has no idle reminder yet. OC-IDLE-WUWEI owns
+idle and kept-report delivery.
 Qualify session lookup, event fields, CLI transport and timeouts on the real pin.
 
 ## Complexity Tracking
@@ -181,7 +183,7 @@ account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mist
 | H7a | Claude Code seat under OpenCode, deferred | 0 | 0 | 0 |
 | H7b | Codex seat under OpenCode, deferred | 0 | 0 | 0 |
 | H7c | Join uses the ordinary stamp. S7 owns release. | 0 | 0 | 0 |
-| H8 | Context, reports and idle | 10 | 0 | 10 |
+| H8 | Orientation now, reports and idle in OC-IDLE-WUWEI | 10 | 0 | 10 |
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
 | Total | Planner host | 138 | 36 | 174 |
 

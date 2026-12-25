@@ -17,7 +17,7 @@ These requirements go beyond the measured C4 transport.
 | Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, join releases independently of callbacks, C1, D4, E, P |
 | Seat launch | Agent or Task, companion via Bash | Native spawn or external Claude print | Bound primary, target, job and box, H, P |
 | Seat stop | SubagentStop checks launch, metadata and report | Rollout, fork, spawn pair and final answer | Live final message, upstream digest and host exit, C1, E, P |
-| Session stop | Stop reminder for new work | Same Stop response | Box destroyed, planner alone handles idle, B3, H |
+| Session stop | Stop reminder for new work | Same Stop response | Box destroyed. No idle reminder yet. OC-IDLE-WUWEI owns idle and kept-report delivery, B3, H |
 | Owner question | AskUserQuestion plus transcript | request_user_input unconfirmed | No questions, B4, H |
 | Seat report | Hand-back or last assistant report | Last own final answer or verified external text | Gate text to planner or builder bundle, C1, C4, P |
 
@@ -80,7 +80,7 @@ credit. Each join has a fresh call ID and stamp. It never waits for the worker.
 | State at join | Output and exit | Effect |
 |---|---|---|
 | Worker still running within deadline | Running, nonzero | Try another short join later |
-| Successful release | Job ID, space and workspace-relative path, zero | One attestation or one bundle release |
+| Successful release | `JOB VERDICT` or `JOB BUNDLE REPORT` with workspace-relative paths, zero | One attestation or one bundle release |
 | Unknown, dead without completion, failed, expired or consumed | Masked reason, nonzero | No credit or release |
 
 Join uses the normal single-use command stamp. It verifies the target before

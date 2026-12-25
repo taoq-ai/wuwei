@@ -139,7 +139,8 @@ reference box sets aside for their probes. Every other action is denied.
 
 OpenCode can move a long shell call to the background without an exit code
 ([E](research.md#e-long-shell-calls-and-final-text)). Give the job its own
-lifetime. S3 records `seat.admitted` with a four-hour deadline. A matching
+lifetime. S3 creates the private folder and holds the job lock before recording
+`seat.admitted` with a four-hour deadline. Spawn failure closes the reservation. A matching
 `seat.started` replaces its hold. A stop or unconfirmed row ends it.
 S7 stores the private job inputs and starts one worker in a new OS session with standard streams detached.
 Pass only private job inputs and an already locked job descriptor. Close the
@@ -229,10 +230,15 @@ qualify. No builder, nested session or command run inside a box can issue that r
    current target outside the planner lock. A GitHub outage leaves the job
    ready. Under the lock reread the job, reject an existing claim and check
    the target, assignment, qualification, deadline and staged bytes again.
-   Write and read back `seat.claimed` before using those exact bytes in memory.
+   For a new builder branch, require that it still does not exist. Keep the
+   admitted base even if the default branch advances. For an existing branch
+   require the original tip. Check verdict shape, quotes and path availability
+   before claiming. Write and read back `seat.claimed`. Only the first claim
+   may release, and its timestamp must precede expiry. Wait for the ledger on
+   subsequent writes. Release the checked bytes from memory.
    Call S6 or exclusively copy the bundle and record `seat.released`. A saved
    claim always consumes the job. Record `seat.unconfirmed` on failure where
-   possible. Return the ID and relative path. Exit zero never means PASS.
+   possible. Print `JOB VERDICT` or `JOB BUNDLE REPORT` with relative paths. Exit zero never means PASS.
 
    A short join handles the shell timeout without event proof, so only a decision to
    defend against hostile sessions would bring that proof back and require the separate
@@ -249,13 +255,13 @@ qualify. No builder, nested session or command run inside a box can issue that r
    validation and finish on those exact bytes. Require expected relative path and
    SHA256 on readback before recording role, agent, item, PR, gate, head, hash,
    verdict, confidence and `source=opencode`. Preserve ancestry, strict evidence,
-   rewrite and supersession rules. Keep one masked report for H8 delivery. On
+   rewrite and supersession rules. OC-IDLE-WUWEI owns kept-report delivery and idle reminders. On
    failure record masked `seat.unconfirmed` where possible. A failed proof never adds another stop.
    Retry with a fresh job.
 
-As built, S6 is `seat.publish(root, admitted, text)`. The admission names the
-file, so the free suffix is chosen before the job runs. When another writer takes
-that name first, publication fails and a fresh job needs a new admission. A crash
+As built, S6 is `seat.publish(root, admitted, text, claim)`. The admission names the
+file, so choose a suffix before the job runs, counting outstanding admissions
+as occupied. If another writer takes that path before join, refuse before claiming. A crash
 between writing and attesting leaves a file that no later boxed job overwrites or
 adopts. S6 refuses text that masking would change, and text with terminal control
 characters. S7 therefore masks before it calls S6. Where the platform has no
@@ -289,7 +295,7 @@ WUWEI to this count. H3a prices the call stamps and before digests. S7 includes 
 |---|---:|---:|
 | Main at `3402d22b` | 6,278 | 322 |
 | With S4 (+202) | 6,480 | 120 |
-| With join, release and planner events (+164) | 6,644 | 44 over |
+| With join, release and orientation (+165) | 6,645 | 45 over |
 
 The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner

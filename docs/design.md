@@ -535,7 +535,8 @@ sealed result, saves a single claim and releases the checked bytes. GitHub
 failure before the claim allows retry. A saved claim consumes the job even
 on interruption. The join prints the job ID and path. Exit zero never means
 PASS. Release is independent of the harness callback. The planner gets context on start and after compaction.
-A quiet root session gets at most one synthetic Stop reminder, with pending reports.
+The verdict is the review report. A builder join appends the masked report
+path after the bundle path. OpenCode has no idle reminder yet.
 The CLI consumes the stamp once for that session, call and argv within five seconds.
 Without it, the CLI warns on stderr and withholds seat starts and joins, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer

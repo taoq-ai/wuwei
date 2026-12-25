@@ -23,7 +23,8 @@
 - B6 proves launch and readback. C1 supplies read-only output. Neither alone
   proves a verdict. [E1](research.md#e1) shows why H7c alone consumes
   the proof once per job. Gate credit and bundle release require the recorded
-  admission, verified child result and both records of a successful foreground join.
+  admission, verified child result and the first saved claim from a stamped join.
+  Release does not depend on a completion callback.
 - [The estimate](plan.md#complexity-tracking) adds 220 lines and 22 for margin
   to the 4,378 base. Including 440 seat lines and 44 for their margin brings
   the total to 5,104. The approved

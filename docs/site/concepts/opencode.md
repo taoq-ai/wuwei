@@ -28,14 +28,16 @@ same ID. Join checks the target, assignment and staged bytes before saving
 one claim. Once claimed, even an interrupted job cannot be joined again.
 Check the ledger before starting fresh if the output was lost.
 
-Success prints the job ID and the released path relative to the workspace.
+Success prints one line with workspace-relative paths. For a reviewer it is
+`JOB VERDICT`. The verdict is the report. For a builder it is
+`JOB BUNDLE REPORT`. Open the last path to read the masked report.
 Exit zero means released and never means PASS. Read the verdict. For a
 builder, use the bundle path and the SHA-256 from `seat.released` with
 [the importer](https://github.com/taoq-ai/wuwei/blob/main/examples/box/import_bundle.py).
 Neither release depends on the shell completion callback.
 
-OpenCode restores planner context after compaction. A root planner can
-receive one idle continuation per session, including across resumes.
+OpenCode provides planner orientation at start and after compaction. It has
+no idle reminder yet. Read reports from the paths that join prints.
 
 Run each WUWEI command alone in the foreground. If the command is missing or
 OFF, ask the session to run the installed doctor directly. Check `/plugins`
