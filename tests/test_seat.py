@@ -643,6 +643,8 @@ esac
         monkeypatch.setenv('WUWEI_CALL', reply['token'])
         return argv, event
 
+    issue.launch = seat.launch
+    monkeypatch.setattr(seat, 'launch', lambda root, row, brief: row['data']['agent'])
     issue.path = path
     return issue
 
@@ -1200,7 +1202,7 @@ HOST = r'''#!/usr/bin/python3
 import hashlib, json, os, shutil, signal, sys, time
 from pathlib import Path
 
-mode = Path('case').read_text(encoding='utf-8')
+mode = Path('case').read_text(encoding='utf-8') if Path('case').exists() else 'detached'
 assert set(os.environ) <= {'PATH', 'HOME', 'XDG_RUNTIME_DIR', 'LC_CTYPE'}
 def note(name, text):
     Path(name).write_text(text, encoding='utf-8')
@@ -1277,6 +1279,17 @@ if mode == 'locked':
 else:
     body = sys.stdin.buffer.read()
 Path('received').write_bytes(body)
+if mode == 'detached':
+    parent = os.getppid()
+    assert os.getsid(parent) == parent and b'WUWEI_CALL' not in Path(f'/proc/{parent}/environ').read_bytes()
+    assert all(os.readlink(f'/proc/{parent}/fd/{i}') == '/dev/null' for i in range(3))
+    assert not any(p.resolve() == Path.cwd() / 'lock' for p in Path('/proc/self/fd').iterdir())
+    (Path(job) / 'out').mkdir()
+    (Path(job) / 'out/work.bundle').write_bytes(b'bundle')
+    for _ in range(500):
+        if Path('frames').exists():
+            break
+        time.sleep(.01)
 if mode == 'long-line':
     os.write(1, b'x' * (1 + 2**20))
     stall()
@@ -1951,3 +1964,61 @@ def test_terminal_deadline(root, start, jobs, monkeypatch):
         seat.run(root, jobs, row, brief)
     assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
     no_credit(root)
+
+
+@pytest.mark.parametrize('fault', ['extra', 'hard', 'link', 'empty', 'large', 'fifo'])
+def test_bundle_boundary(root, start, fault):
+    row, _ = reserve(root, start)
+    folder = root / 'private'
+    out = folder / row['data']['agent'] / 'out'
+    out.mkdir(parents=True)
+    path = out / 'work.bundle'
+    if fault == 'link':
+        path.symlink_to(start.path)
+    elif fault == 'hard':
+        path.hardlink_to(start.path)
+    elif fault == 'fifo':
+        os.mkfifo(path)
+    else:
+        with path.open('wb') as stream:
+            stream.truncate((64 << 20) + 1 if fault == 'large' else int(fault == 'extra'))
+        if fault == 'extra':
+            (out / 'more').touch()
+    with pytest.raises((ValueError, OSError)):
+        seat.stage(root, folder, row['data'], 'Done')
+    assert not ws.rows(root, 'seat.ready')
+
+
+@pytest.mark.parametrize('where', ['plan', 'brief'])
+def test_private_admission(root, start, where):
+    from wuwei import plan
+    secret = 'canary_abcdef'
+    (root / ws.DIR / 'canary').write_text(secret, encoding='utf-8')
+    prompt = None
+    if where == 'plan':
+        plan.save(root, [dict(plan.items(root)[0], promise=secret)])
+    else:
+        prompt = 'Item: I-1\nRole: builder\n' + secret
+    with pytest.raises(ValueError, match='secret'):
+        reserve(root, start, prompt=prompt)
+    assert not ws.rows(root, 'seat.admitted')
+
+
+def test_staged_mask(root, start):
+    row, _ = reserve(root, start, role='sentinel-quality')
+    secret = 'secret_in_output'
+    (root / ws.DIR / 'canary').write_text(secret, encoding='utf-8')
+    seat.stage(root, root, row['data'], candidate() + secret)
+    assert secret not in (root / 'candidate').read_text(encoding='utf-8')
+
+
+def test_replace_abandoned(root, start):
+    row, _ = reserve(root, start)
+    old = row['data']['agent']
+    path = seat.folder(root, old)
+    path.mkdir()
+    (path / 'lock').touch()
+    ws.record(root, 'seat.started', dict(agent=old, item='I-1', role='builder'))
+    fresh, _ = reserve(root, start, call='fresh')
+    assert fresh['data']['agent'] != old
+    assert [r['data']['agent'] for r in ws.rows(root, 'seat.stopped')] == [old]

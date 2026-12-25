@@ -227,6 +227,10 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         if problem := hook.launch_problem(root, {}, {'subagent_type': role, 'prompt': text}):
             raise ValueError(problem['reason'])
 
+    for held in board.running(root):
+        if held.get('item') == item and re.fullmatch('[a-f0-9]{32}', held['agent']) and (folder(root, held['agent']) / 'lock').is_file():
+            with ws.calling(ws.identity(held)), plan.lock(root), contextlib.suppress(ValueError):
+                state(root, held['agent'])
     check()
     assigned = plan.find(root, item, strict=True)
     require(assigned and assigned['id'] == item and assigned.get('status') == 'open', 'expected an open plan item')
@@ -247,7 +251,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
                     deadline=ws.now().timestamp() + board.STALE_HOURS * 3600, role=role, item=item, repo=repo, ref=ref, head=head, model=model,
                     effort=effort, acceptance=plan.acceptance(assigned), plan=ws._digest(assigned), **resolved)
         data['box'], models = qualification()
-        raw = json.dumps([ws.caller(), data], ensure_ascii=False)
+        raw = json.dumps([ws.caller(), data, assigned, text], ensure_ascii=False)
         require(guards.mask(raw, ws.canary(root)) == raw, 'secret in admission')
         require([model, effort] in models, 'unsupported seat model or effort')
         data['inputs'] = ws._digest(inputs(root, data, assigned))
@@ -256,8 +260,8 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
 
 def bounded(path, limit=1_000_000):
     require(path.is_file() and path.resolve() == path and not path.stat().st_mode & 0o022)
-    with path.open('rb') as stream:
-        require(len(raw := stream.read(limit + 1)) <= limit)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as stream:
+        require(len(raw := stream.read(limit + 1)) <= limit and os.path.samestat(path.lstat(), os.fstat(stream.fileno())))
         return raw
 
 
@@ -430,3 +434,100 @@ def run(root, jobs, admission, brief):
     require(not interrupted, 'seat interrupted')
     require(time.monotonic() < end, 'seat expired')
     return answer
+
+
+def folder(root, job):
+    require(re.fullmatch('[a-f0-9]{32}', job), 'unknown job')
+    path = ws._cached(root, 'seat-' + job, '')
+    require(path, 'unsafe seat directory')
+    return path
+
+
+def launch(root, admission, brief):
+    job = admission['data']['agent']
+    path = folder(root, job)
+    path.mkdir(mode=0o700)
+    with (path / 'lock').open('x+b') as handle, ws._locked(handle):
+        handle.write(brief)
+        handle.seek(0)
+        fd = handle.fileno()
+        script = f'''import sys
+sys.path.insert(0, {str(ws.PLUGIN / "cli")!r})
+from wuwei import seat
+seat.work({job!r}, {fd})'''
+        subprocess.Popen([sys.executable, '-I', '-S', '-c', script], env={'WUWEI_BOX': admission['data']['box']['folder']},
+                         pass_fds=(fd,), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return job
+
+
+def work(job, fd):
+    os.umask(0o077)
+    root = Path.cwd()
+    with os.fdopen(fd, 'r+b') as handle:
+        brief = handle.read(hook.BRIEF_LIMIT + 1)
+        handle.truncate(0)
+        row, = [r for r in ws.rows(root, 'seat.admitted') if r['data'].get('agent') == job]
+        path = folder(root, job)
+        with ws.calling(ws.identity(row)):
+            try:
+                stage(root, path, row['data'], run(root, path, row, brief))
+            except Exception:
+                if not any(r['data'].get('agent') == job for r in ws.rows(root, 'seat.unconfirmed')):
+                    ws.record(root, 'seat.unconfirmed', dict(agent=job, role=row['data']['role'], reason='worker failed'))
+
+
+def stage(root, path, data, answer):
+    job = data['agent']
+    report = guards.mask(answer, ws.canary(root)).encode()
+    body = report
+    if data['role'] == 'builder':
+        out = path / job / 'out'
+        bundle = out / 'work.bundle'
+        require(out.resolve() == out and os.listdir(out) == [bundle.name] and bundle.lstat().st_nlink == 1)
+        require(body := bounded(bundle, 64 << 20))
+        ws.publish(root, path / 'report', report, set())
+    candidate = path / 'candidate'
+    ws.publish(root, candidate, body, set())
+    candidate.chmod(0o400)
+    ws.record(root, 'seat.ready', dict(agent=job, admission=ws._digest(data), sha256=hashlib.sha256(body).hexdigest(),
+                                        report=hashlib.sha256(report).hexdigest()))
+
+
+def history(root, job):
+    rows = [r for r in ws.ledger(root) if r.get('data', {}).get('agent') == job and r['kind'].startswith('seat.')
+            and r['kind'] != 'seat.before' and ws.owns(root, r)]
+    require(all(r['hash'] == ws._digest(r) for r in rows), 'invalid job records')
+    return {r['kind']: r['data'] for r in rows}
+
+
+def discard(path):
+    for name in ('candidate', 'report'):
+        (path / name).unlink(missing_ok=True)
+
+
+def state(root, job):
+    path = folder(root, job)
+    book = history(root, job)
+    data = book.get('seat.admitted')
+    require(data and data['workspace'] == str(root) and root == Path.cwd(), 'unknown job')
+    note = dict(agent=job, role=data['role'])
+    if 'seat.receipt' in book:
+        return book, note
+    if not {'seat.ready', 'seat.unconfirmed'}.intersection(book) and ws.now().timestamp() < data['deadline']:
+        try:
+            with os.fdopen(os.open(path / 'lock', os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as handle, ws._locked(handle, wait=False):
+                book = history(root, job)
+        except FileNotFoundError:
+            pass
+        except BlockingIOError:
+            raise ValueError('seat running') from None
+    require('seat.unconfirmed' not in book, 'failed job')
+    if 'seat.ready' not in book or ws.now().timestamp() >= data['deadline']:
+        why = 'expired' if ws.now().timestamp() >= data['deadline'] else 'dead'
+        if 'seat.started' in book and 'seat.stopped' not in book:
+            ws.record(root, 'seat.stopped', note, wait=False)
+        ws.record(root, 'seat.unconfirmed', dict(note, reason=why), wait=False)
+        discard(path)
+        raise ValueError(why)
+    require('seat.started' in book and 'seat.stopped' in book, 'failed job')
+    return book, note

@@ -617,8 +617,7 @@ def main(argv=None):
             keys = hook.SEAT_KEYS
             ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
                        and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
-            record, _brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))
-            print(record['data']['agent'])
+            print(seat.launch(root, *seat.admit(root, checked, **dict(zip(keys, argv[3::2])))))
             return 0
         except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError) as exc:
             reason = str(exc) if type(exc) is ValueError and str(exc) else 'unreadable seat brief or inputs'
