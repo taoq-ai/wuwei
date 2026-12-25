@@ -60,18 +60,15 @@ def brief_item(prompt, gate=True):
     if len(lines) == 1 and (line := lines.pop()).startswith('Item: '):
         return line.removeprefix('Item: ')
 
-def asked(data):
+def asked(data, root=None):
     prompt = str(data.get('prompt', ''))
     match, line, reason = (re.search(p, prompt, re.M) for p in (
         r'\A(?:[\s\S]*?^[ \t]*(?:[-*+][ \t]+)?\**|[\s\S]*?\b)Item:\**[ \t]*`?([\w.-]+)', r'^Model:[ \t]*(\S[^\r\n]*)', r'^Model reason:[ \t]*(\S.*)$'))
     role = seat_role(data)
     if role != 'builder' and not role.startswith('sentinel-'):
         item = match and match[1].rstrip('.')
-    elif 'agent_type' in data:
-        items = native_values(prompt, 'Item', role != 'builder')
-        item = items.pop() if len(items) == 1 else None
     else:
-        item = brief_item(prompt, role != 'builder')
+        item = native_item(prompt, root, role != 'builder') if 'agent_type' in data else brief_item(prompt, role != 'builder')
     words = re.split(r'[ \t]+', line[1])[1:] if line else ()
     effort = next((v for word in words if (v := word.partition('(')[0]) in ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')), None)
     return item, str(data.get('effort') or '') or effort, reason and reason[1].strip()[:200]
@@ -83,7 +80,7 @@ def crowded(root, payload):  # advice on a launch past the seat ceiling, never a
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
-    role, (item_id, effort, reason) = seat_role(data), asked(data)
+    role, (item_id, effort, reason) = seat_role(data), asked(data, root)
     if role not in agents.TABLE or not data.get('prompt') or check and 'agent_type' in data:
         return 'unmeasured' if check else context('PreToolUse', note) if note else None
     item, table, rows = (plan.find(root, item_id) if item_id else None) or {}, agents.TABLE[role], ws.config(root)['models']
@@ -206,31 +203,41 @@ def nested_event(before, launches, meta, call, task, role):
         item, = [e for e in events if e.get('type') == 'sub_agent_activity' and e.get('event_id') == call]
     if task:
         ws.require(item['kind'] == 'started' and item['agent_thread_id'] == meta['id'] and item['agent_path'] == task)
-def native_values(text, name, inline=True):
-    label = rf'(?:\*\*{name}:\*\*|\*\*{name}\*\*:|{name}:)'
-    lines = re.findall(rf'^[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?{label}(.*)$', text, re.MULTILINE)
-    lines += re.findall(rf'^[ \t]*\|[ \t]*(?:{label}|\*\*{name}\*\*|{name})[ \t]*\|([^|\n]*)\|?[ \t]*\r?$', text, re.MULTILINE)
-    if inline and name == 'Item' and not lines:
-        lines = re.findall(r'^(?![ \t]*>).*?\bItem:[ \t]*([^\r\n]+)', text, re.MULTILINE)
-    return {v.strip() for v in lines}
+def report_lines(text):
+    for raw in text.splitlines():
+        if not raw.lstrip().startswith('>'):
+            yield raw, re.sub(r'^(?:[-+*]|[0-9]+[.)])\s+', '', raw.strip()).strip('|').strip()
+def unmark(text):
+    return re.sub(r'^(\*\*|__|\*|_|`)(.+)\1$', r'\2', text)
+def native_values(text, name, root):
+    values = set()
+    for _, line in report_lines(text):
+        line = re.sub(rf'^(\*\*|__|\*|_|`)({name}:?)\1', r'\2', line)
+        if match := re.fullmatch(rf'{name}\s*([:|])\s*(\S+)', unmark(line)):
+            value = unmark(match[2])
+            if match[1] == ':' or (value in agents.TABLE if name == 'Role' else re.fullmatch('[a-fA-F0-9]+', value) if name == 'Head' else plan.find(root, value)):
+                values.add(value)
+    return values
+def native_item(text, root, gate):
+    values = native_values(text, 'Item', root)
+    item = brief_item('\n'.join(raw for raw, _ in report_lines(text)), gate)
+    if values and item and item not in values and plan.find(root, item):
+        return None
+    return values.pop() if len(values) == 1 else None if values else item
 class NativeMismatch(ValueError):
     pass
-def native_field(text, name, report, expected=None, optional=False):
-    values = native_values(text, name, not report)
-    if report:
-        values = {re.sub(r'^(`|\*\*)(.+)\1$', r'\2', v) for v in values}
+def native_check(reason, ok):
+    if not ok:
+        raise NativeMismatch(reason)
+def native_field(root, text, name, report, expected=None, optional=False):
+    values = native_values(text, name, root) or ({expected} if optional else set())
     part = f"native {'report' if report else 'brief'} {name.lower()}"
-    if not values and optional:
-        return expected
-    if len(values) != 1:
-        raise NativeMismatch(part + (' repeated with different values' if values else ' missing'))
+    native_check(part + (' repeated with different values' if values else ' missing'), len(values) == 1)
     value = values.pop()
     if name == 'Head':
         value = value.lower()
-        if not re.fullmatch('[a-f0-9]{40}', value):
-            raise NativeMismatch(part + ' not a full sha')
-    if expected is not None and value != expected:
-        raise NativeMismatch(part + (' differs' if name == 'Head' else ' mismatch'))
+        native_check(part + ' not a full sha', re.fullmatch('[a-f0-9]{40}', value))
+    native_check(part + (' differs' if name == 'Head' else ' mismatch'), expected is None or value == expected)
     return value
 def spawn_hook(root, payload, data, agent=None):
     if (tool := payload.get('_spawn')) and re.fullmatch(r'exec-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', cid := str(payload.get('tool_use_id'))):
@@ -248,9 +255,7 @@ def _native_report(payload, supplied, root=None, cache=None):
             path = Path(payload[key]).resolve(strict=True)
             ws.require(path.is_relative_to(ws.SESSIONS.resolve()) and path.is_file())
             stat = path.stat()
-            if stat.st_size > 64 << 20:
-                why = f'{key} exceeds 64 MiB'
-                raise ValueError
+            native_check(f'{key} exceeds 64 MiB', stat.st_size <= 64 << 20)
             stamp = stat.st_ino, stat.st_mtime_ns, stat.st_size
             if key not in cache or cache[key][0] != stamp:
                 cache[key] = stamp, None
@@ -267,14 +272,11 @@ def _native_report(payload, supplied, root=None, cache=None):
         why = 'native parent mismatch'
         ws.require(before['id'] == payload['session_id'] == meta['parent_thread_id'] != meta['id'])
         ws.require(not before.get('forked_from_id') or 'subagent_history_start_ordinal' in before)
-        why = 'native role mismatch'
-        ws.require(role in agents.TABLE and meta['agent_role'] == role)
+        native_check('native role mismatch', role in agents.TABLE and meta.get('agent_role') == role)
         task = meta.get('agent_path')
-        why = 'native unknown tool version'
         version = 'v2' if task else 'v1'
-        ws.require(before.get('multi_agent_version', version) in ('v1', 'v2') and meta.get('multi_agent_version', version) == version)
-        why = 'native unknown history mode'
-        ws.require(all(m.get('history_mode', 'legacy') in ('legacy', 'paginated') for m in (before, meta)))
+        native_check('native unknown tool version', before.get('multi_agent_version', version) in ('v1', 'v2') and meta.get('multi_agent_version', version) == version)
+        native_check('native unknown history mode', all(m.get('history_mode', 'legacy') in ('legacy', 'paginated') for m in (before, meta)))
         agent = task or meta['id']
         why = 'native child UUID or thread type mismatch'
         ws.require(payload['hook_event_name'] == 'SubagentStop' and meta['thread_source'] == 'subagent' and payload['agent_id'] == meta['id'])
@@ -292,8 +294,7 @@ def _native_report(payload, supplied, root=None, cache=None):
                 ws.require(guards.nonblank(cid) and cid not in calls)
                 calls[cid] = part
             if part.get('type') == 'function_call_output' and cid in calls:
-                why = 'native duplicate result for spawn call'
-                ws.require(cid not in outputs)
+                native_check('native duplicate result for spawn call', cid not in outputs)
                 outputs.add(cid)
                 try:
                     result = json.loads(part['output']).get('task_name' if task else 'agent_id')
@@ -309,28 +310,22 @@ def _native_report(payload, supplied, root=None, cache=None):
         if pairs:
             why = 'native multiple spawn results for child'
             call, = pairs
-            why = 'native unknown spawn namespace'
-            ws.require(call.get('namespace') in (('collaboration',) if task else (None, 'multi_agent_v1')))
+            native_check('native unknown spawn namespace', call.get('namespace') in (('collaboration',) if task else (None, 'multi_agent_v1')))
             why = 'native spawn arguments JSON unreadable'
             args = json.loads(call['arguments'])
-            why = 'native task name mismatch'
-            ws.require(args.get('task_name') == (task.rpartition('/')[2] if task else None))
-            why = 'native launch role mismatch'
-            ws.require(args['agent_type'].removeprefix('wuwei:') == role)
+            native_check('native task name mismatch', args.get('task_name') == (task.rpartition('/')[2] if task else None))
+            native_check('native launch role mismatch', args.get('agent_type') in (role, 'wuwei:' + role))
             fresh = fresh_spawn(args, task)
         else:
             why = 'native spawn result JSON unreadable' if unreadable else 'native spawn call missing matching result' if calls else 'native missing spawn call or nested PostToolUse'
             hooks = [r['data'] for r in book if r['kind'] == 'spawn.hook']
             post, = [h for h in hooks if h['agent'] == key]
-            why = 'native nested spawn PreToolUse and PostToolUse do not pair'
-            ws.require([h for h in hooks if h['call'] == post['call']] == [dict(post, agent=None), post])
+            native_check('native nested spawn PreToolUse and PostToolUse do not pair', [h for h in hooks if h['call'] == post['call']] == [dict(post, agent=None), post])
             fresh = post['fresh']
             why = 'native nested spawn event missing or inconsistent'
             prompt = nested_event(before, launches, meta, post['call'], task, role)
-        why = 'native unknown fork value'
-        ws.require(type(fresh) is bool)
-        why = 'native fork boundary missing'
-        ws.require('subagent_history_start_ordinal' in meta or fresh)
+        native_check('native unknown fork value', type(fresh) is bool)
+        native_check('native fork boundary missing', 'subagent_history_start_ordinal' in meta or fresh)
         if gate:
             why = 'native gate launch missing or duplicated'
             seat, = [r['data'] for r in book if r['kind'] == 'seat.started' and r['data'].get('agent') == key and r['data'].get('role') == role]
@@ -353,7 +348,7 @@ def _native_report(payload, supplied, root=None, cache=None):
             launched = args['message'] if pairs else prompt if not task and before.get('history_mode') == 'paginated' else brief
             encrypted = bool(pairs and task and SEALED.fullmatch(launched))
             if not encrypted and brief != launched:
-                field = next((k.lower() for k in ('Item', 'Role', 'Head') if native_values(brief, k) != native_values(launched, k)), 'text')
+                field = next((k.lower() for k in ('Item', 'Role', 'Head') if native_values(brief, k, root) != native_values(launched, k, root)), 'text')
                 raise NativeMismatch(f'native child brief {field} mismatch')
             if not pairs:
                 why = 'native nested brief or role digest mismatch'
@@ -367,13 +362,13 @@ def _native_report(payload, supplied, root=None, cache=None):
                 why = 'native brief token mismatch'
                 ws.require([p['encrypted_content'] for p in delivered['payload']['content'] if p['type'] == 'encrypted_content'] == [launched])
             else:
-                native_field(brief, 'Item', False, item)
-                native_field(brief, 'Role', False, role)
-            native_field(found, 'Item', True, item, optional=not encrypted)
-            head = native_field(found if encrypted else brief, 'Head', encrypted)
+                native_check('native brief item mismatch', native_item(brief, root, True) == item)
+                native_field(root, brief, 'Role', False, role)
+            native_field(root, found, 'Item', True, item, optional=not encrypted)
+            head = native_field(root, found if encrypted else brief, 'Head', encrypted)
             if not encrypted:
-                native_field(found, 'Head', True, head, optional=not task)
-            native_field(found, 'Role', True, role, optional=True)
+                native_field(root, found, 'Head', True, head, optional=not task)
+            native_field(root, found, 'Role', True, role, optional=True)
             payload['_native_gate'] = item, head
         return found, agent, _settings(own, final)
     except NativeMismatch as exc:
@@ -490,16 +485,22 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
-ONE_VERDICT = 'A report names exactly one verdict file. Name only your own.'
-def verdict_paths(root, text):
-    return {Path(root).absolute() / name: name for name in re.findall(r'^[ \t]*Verdict file:[ \t]*(\S+)[ \t]*\r?$', text, re.MULTILINE)}
+ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> and name only your own.'
+def verdict_path(root, text):
+    paths, fence, outside = {}, '', False
+    for raw, line in report_lines(text):
+        if marker := re.match(r'`{3,}|~{3,}', line):
+            fence = '' if fence and marker[0].startswith(fence) else fence or marker[0]
+        if re.match(r'[\W_]*verdict file', line, re.IGNORECASE):
+            if not (match := re.fullmatch(r'Verdict file:[ \t]+(?![`*\[])(\S+)', raw.rstrip())):
+                return None
+            paths[Path(root).absolute() / match[1]] = match[1]
+            outside |= not fence
+    return paths.popitem() if outside and len(paths) == 1 else None
 def _verdict_problem(root, payload, role, text, item=None, source=None):
-    paths = verdict_paths(root, text)
-    if len(paths) > 1:
-        return ONE_VERDICT
-    if not paths:
-        return f'end your report with a line "Verdict file: <path>" naming the verdict you wrote under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
-    (path, name), = paths.items()
+    if not (selected := verdict_path(root, text)):
+        return f'{ONE_VERDICT} Write it under {Path(root).resolve().as_posix()}/.wuwei/verdicts/.'
+    path, name = selected
     verdicts, canary = Path(root) / ws.DIR / 'verdicts', ws.canary(root)
     def free(p):  # the next <stem>-N.md beside p that no file or link holds, the folder listed once
         with contextlib.suppress(OSError, StopIteration):
@@ -578,7 +579,7 @@ def missing_quotes(root, item, text, criteria):
         return f'quote the acceptance lines for {item}:\n' + '\n'.join('> ' + line for line in absent)
 
 def launch_problem(root, payload, data):
-    role, item = seat_role(data), asked(data)[0]
+    role, item = seat_role(data), asked(data, root)[0]
     if role == 'builder' or role.startswith('sentinel-'):
         if not item or not (planned := plan.find(root, item, strict=True)):
             if payload.get('_sealed'):
@@ -692,7 +693,7 @@ def _external_gate(root, payload, launch, job):
             if re.fullmatch(r'(?:# AGENTS\.md instructions for .*?</INSTRUCTIONS>\s*)?<environment_context>.*?</environment_context>\s*', native_text(first), re.S):
                 first = next(users)
             ws.require(native_text(first) in expected and all(p['type'] == 'input_text' for p in first['payload']['content']))
-            why = 'last companion final answer did not end with a verdict path'
+            why = 'missing companion final answer or verdict path'
             final = next(r for r in reversed(messages) if r['ordinal'] > first['ordinal'] and r['payload']['role'] == 'assistant'
                          and r['payload'].get('phase') == 'final_answer')
             ws.require(all(p['type'] == 'output_text' for p in final['payload']['content']))
@@ -703,11 +704,8 @@ def _external_gate(root, payload, launch, job):
             raise ValueError
         role, why = name.strip(), unquoted(root, item, brief)
         ws.require(not why)
-        why = f'last {source} final answer did not end with a verdict path'
-        last = report.rstrip().rsplit('\n', 1)[-1]
-        ws.require(re.fullmatch(r'Verdict file:[ \t]+\S+', last))
         why = ONE_VERDICT
-        target, = verdict_paths(root, report)
+        target, _ = verdict_path(root, report)
         target, why = target.resolve(), 'unreadable verdict file'
         if not start.tzinfo or target.stat().st_mtime < start.timestamp():
             why = f'verdict file predates the job: {Path(os.path.relpath(target, Path(root).resolve())).as_posix()}'
@@ -740,7 +738,7 @@ def post_tool(root, payload):
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)
-        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))})  # before clipping, including partial tokens
+        item, effort, reason = asked({**data, 'prompt': (prompt := guards.mask(str(data.get('prompt', '')), canary))}, root)  # before clipping, including partial tokens
         reason = 'Codex spawn_agent role unmeasured: active schema needs a known agent_type; prompt text cannot supply it.' if tool == 'codex_spawn_unconfirmed' else reason
         measured = lambda value: value if isinstance(value, str) and value.strip() else 'unmeasured'
         try:

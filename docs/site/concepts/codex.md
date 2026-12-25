@@ -181,7 +181,18 @@ For builders and gates, check which version the planner uses.
   agree on the item, and the report and verdict must agree on the head.
 * With v1, put a plain `Item: APP-27` line in the message. For a gate include
   `Role: sentinel-quality` (or its actual role), `Head: <full lowercase commit SHA>`
-  and the acceptance quotes. The gate ends with its verdict file line.
+  and the acceptance quotes. Include the verdict file line in the final report.
+
+In readable native briefs and reports, put each Item, Role or Head on a
+line with a colon and one value. A list entry or a two-column table row also
+counts, with or without outer pipes. Table values must be planned items,
+known roles or hexadecimal commit IDs. The head must be a full SHA to count.
+You can emphasize the field, its name or its value with italics, bold or
+backticks. Repeated values must agree, including those in fenced examples.
+Block quotes and sentences in findings state no fields.
+
+Name only your own verdict file on one plain line `Verdict file: <path>`
+outside code fences. The line can be followed by other text.
 
 Model and reasoning effort survive normalization. `asked` and `effort`
 record the request; a brief's `Model:` line can name it when the schema has no override fields.
@@ -266,8 +277,8 @@ Bash PostToolUse hook can attest from the matching call ID and exact command
 without the second call.
 
 For either record, the account must have one matching Claude transcript. The
-first user message must equal the brief and the last assistant text must end
-with `Verdict file: <path>`. WUWEI checks the verdict against the role and item,
+first user message must equal the brief and the last assistant text must include
+a plain `Verdict file: <path>` line. WUWEI checks the verdict against the role and item,
 records the reviewed head and hash with `source` set to `claude`, and keeps
 the report. A mismatch gives the planner a masked one-line reason. Run a fresh
 gate if the host omitted the launch or transcript.
@@ -299,7 +310,7 @@ The PostToolUse hook matches the launch to the job id in its Bash result.
 It checks the completed task, session, request and thread in the account's
 `.claude/plugins/data/codex-openai-codex/state` and reads the matching rollout under
 `.codex/sessions`. After any initial harness context the first user message must be the brief.
-The last assistant final answer must end with `Verdict file: <path>`. The file's modification
+The last assistant final answer must include a plain `Verdict file: <path>` line. The file's modification
 time must be at or after the job start. If the rollout records writes or patches, it must
 show a successful write to that path. The verdict must match
 the gate and item and pass the usual shape, head and rewrite checks. The attestation records

@@ -453,7 +453,7 @@ def test_report_line_endings(root, native, version, nested, ending):
     (1, f'Head: {HEAD}\nHead: {OLD}', 'brief head repeated with different values'),
     (1, f'Head: {HEAD}\nRole: builder', 'brief role repeated with different values'),
     (1, 'Head: abc1234', 'brief head not a full sha'),
-    (1, f'Head: `{HEAD}`', 'brief head not a full sha'),
+    (1, f'Head: `{HEAD}`', ''),
     (1, f'  Head:\t{HEAD.upper()}  \r', ''),
     (2, '', 'report head missing'),
     (2, f'Please review Head: {HEAD}', 'report head missing'),
@@ -461,10 +461,10 @@ def test_report_line_endings(root, native, version, nested, ending):
     (2, f'Head: {HEAD}\n> Head: {OLD}', ''),
     (2, f'Head: {HEAD}\n```\nItem: I-2\n```', 'report item repeated with different values'),
     (2, f'Head: {HEAD}\nRole: sentinel-quality\n**Role**: builder', 'report role repeated with different values'),
-    (2, f'Head: `{HEAD}` extra', 'report head not a full sha'),
+    (2, f'Head: `{HEAD}` extra', 'report head missing'),
     (2, f'Head: **{HEAD}`', 'report head not a full sha'),
     (2, 'Head: abc1234', 'report head not a full sha'),
-    (2, f'Head: {HEAD} extra', 'report head not a full sha'),
+    (2, f'Head: {HEAD} extra', 'report head missing'),
     (2, f'Head: {HEAD}\nHead: {OLD}', 'report head repeated with different values'),
     (2, f'Head: `{HEAD}`', ''),
     (2, f'**Head:** {HEAD}', ''),
@@ -657,7 +657,15 @@ def test_last_stamp(root, native, monkeypatch, version):
 
 
 @pytest.mark.parametrize('route', ['claude', 'companion', 'direct1', 'direct2', 'nested1', 'nested2'])
-@pytest.mark.parametrize('form', ['one', 'relative', 'quote', 'two', 'fence', 'second'])
+@pytest.mark.parametrize('form', [
+    'one', 'relative', 'quote', 'two', 'fence', 'second', 'prose', 'fenced', 'tilde', 'indent',
+    '**Verdict file:** {}', '**Verdict file**: {}', '**Verdict file: {}**', '- Verdict file: {}',
+    'verdict file: {}', 'Verdict File: {}', 'Verdict file: {} extra', '`Verdict file: {}`',
+    'Verdict file: [my file]({})', 'Verdict file:\n{}', '| Verdict file | {} |', '### Verdict file: {}',
+    'Verdict file:\u00a0{}', 'Verdict file : {}', 'Verdict file: `{}`', 'Verdict file: [file]({})',
+    'Verdict file: {}.', 'Verdict file: ../other/{}', '    Verdict file: {}',
+    *['Verdict file: {}' + end for end in ('\u00a0', '\v', '\f', '\x85', '\u2028', '\u2029', '\r\r', '\r\n')],
+])
 def test_exactly_one_verdict_file(root, monkeypatch, request, route, form):
     from conftest import launched
     from test_companion import records
@@ -672,6 +680,13 @@ def test_exactly_one_verdict_file(root, monkeypatch, request, route, form):
         other = path.with_name('other.md')
         other.write_text(path.read_text(encoding='utf-8'), encoding='utf-8')
         line = f'Verdict file: {other}\n'
+        if '{}' in form:
+            return '```\n' + line + '```\n' + form.format(path)
+        if form in ('fenced', 'tilde', 'indent'):
+            marker = {'fenced': '```', 'tilde': '~~~', 'indent': '    ```'}[form]
+            return f'{marker}\nVerdict file: {path}\n{marker}'
+        if form == 'prose':
+            return f'Verdict file: {path}\nReviewed.'
         prefix = {
             'one': '',
             'relative': f'Verdict file: {path.relative_to(root)}\n',
@@ -710,12 +725,22 @@ def test_exactly_one_verdict_file(root, monkeypatch, request, route, form):
             if route.startswith('nested')
             else direct(root, seat, version, edit)
         )
-    if form in ('two', 'fence', 'second'):
+    if form not in ('one', 'relative', 'quote', 'prose'):
         assert not ws.rows(root, 'attest')
-        assert 'only your own' in str(out)
-    else:
-        (row,) = ws.rows(root, 'attest')
-        assert row['data']['verdict'] == 'FIX' and row['data']['path'] == path.relative_to(root).as_posix()
+        assert 'only your own' in str(out) and 'one plain line' in str(out)
+        fixed = f'Item: I-1\nHead: {HEAD}\nVerdict file: {path}'
+        if route == 'claude':
+            payload = launched(dict(payload, last_assistant_message=fixed, agent_transcript_path=''))
+            hook.handle(root, 'SubagentStop', payload)
+        elif route == 'companion':
+            rows[-1]['payload']['content'][0]['text'] = fixed
+            file.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+            hook.handle(root, 'PostToolUse', payload)
+        else:
+            report(seat, fixed)
+            hook.handle(root, 'SubagentStop', seat[0])
+    (row,) = ws.rows(root, 'attest')
+    assert row['data']['verdict'] == 'FIX' and row['data']['path'] == path.relative_to(root).as_posix()
 
 
 @pytest.mark.parametrize('version', [1, 2])
@@ -764,7 +789,7 @@ def test_proven_path(root, native, fault):
 
 def test_plain_prefix(root, native):
     def edit(args):
-        args['message'] = 'gAAAA,\n' + args['message']
+        args['message'] = 'gAAAAx\n' + args['message']
         native[2][1]['payload']['content'][0]['text'] = args['message']
         launch = {'tool_name': 'collaborationspawn_agent', 'tool_input': args}
         assert not hook.codex(launch, 'PreToolUse', root).get('_sealed')
@@ -924,6 +949,7 @@ def test_planned_and_advisory_item_lines():
     assert hook.asked(data)[0] is None
     data.update(agent_type='steward', subagent_type='steward')
     assert hook.asked(data)[0] == 'I-1'
+    assert hook.asked({'subagent_type': 'sentinel-quality', 'prompt': 'Read Item: I-1'})[0] == 'I-1'
 
 
 @pytest.mark.parametrize('bad', ['id', 'status', 'result'])
@@ -966,3 +992,168 @@ def test_inline_report_item_is_prose(root, native):
 
     direct(root, native, 2, edit)
     assert 'report item missing' in refusal(root)
+
+
+FORMS = ['{}: {}', '- {}: {}', '2. {}: {}', '**{}**: {}', '**{}:** {}', '- **{}: {}**',
+         '*{}: {}*', '`{}: {}`', '| {} | {} |', '{} | {}', '{}: `{}`', '```\n{}: {}\n```']
+FIELDS = [('Item', 'I-1', 'I-2'), ('Role', 'sentinel-quality', 'builder'), ('Head', HEAD, OLD)]
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('nested', [False, True])
+@pytest.mark.parametrize('brief', [False, True])
+@pytest.mark.parametrize('agree', [False, True])
+@pytest.mark.parametrize('name,right,other', FIELDS)
+@pytest.mark.parametrize('form', FORMS)
+def test_field_forms(root, native, version, nested, brief, agree, name, right, other, form):
+    def edit(args):
+        extra = '\n' + form.format(name, right if agree else other)
+        if brief:
+            args['message'] += extra
+            native[2][1]['payload']['content'][0]['text'] = args['message']
+        else:
+            report(native, native[0]['last_assistant_message'] + extra)
+    if nested:
+        code_spawn(root, native, version, 'legacy', edit=edit)
+    else:
+        direct(root, native, version, edit, brief)
+    if agree:
+        assert ws.rows(root, 'attest')
+    elif nested and brief and name == 'Item':
+        assert 'item' in ws.rows(root, 'refused')[0]['data']['reason']
+        assert not ws.rows(root, 'attest')
+    else:
+        assert name.lower() in refusal(root)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
+def test_results_and_findings(root, native, version, role):
+    launch, result = setup_seat(root, native, version, role)
+    extra = '\n| Item | Result |\nRole | Result\nHead | Result\n| --- | --- |\n'
+    extra += '- Item: I-2 was skipped because it is out of scope.\n- Role: builder failed the launch test.\n'
+    extra += '- Head: abc was rejected.\n> **Item: I-2**\n> Role: builder\n> Head: abc'
+    text = f'Item: I-1\nRole: {role}\nHead: {HEAD}\n> works' + extra
+    args = launch['tool_input']
+    args['message'] = text
+    native[1][1]['payload']['arguments'] = json.dumps(args)
+    native[2][1]['payload']['content'] = [{'type': 'input_text', 'text': text}]
+    report(native, native[0]['last_assistant_message'] + extra)
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', launch))
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    hook.handle(root, 'SubagentStop', native[0])
+    assert ws.rows(root, 'seat.stopped')
+    if role != 'builder':
+        assert ws.rows(root, 'attest')
+
+
+def test_generated_statements(root, native):
+    from itertools import product
+    setup_seat(root, native, 1)
+    for (name, right, other), bullet, pipes, marker, part, cell, kind in product(
+            FIELDS, ['', '+ ', '1) '], [False, True], ['', '*', '**', '_', '__', '`'],
+            ['line', 'name', 'label', 'value'], [False, True], ['agree', 'other', 'sentence', 'quote', 'header']):
+        def wrap(key, text, part=part, marker=marker):
+            return marker + text + marker if key == part else text
+        value = {'agree': right, 'sentence': other + ' was reviewed', 'header': 'Result'}.get(kind, other)
+        label = wrap('label', wrap('name', name) + ('' if cell else ':'))
+        line = wrap('line', label + (' | ' if cell else ' ') + wrap('value', value))
+        line = bullet + (f'| {line} |' if pipes else line)
+        if kind == 'quote':
+            line = '> ' + line
+        expected = set() if kind in ('sentence', 'quote') or (cell and kind == 'header') else {value}
+        assert hook.native_values(line, name, root) == expected, line
+        assert hook.native_values(f'{name}: {right}\n{line}', name, root) == expected | {right}, line
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_ninth_read(root, native, monkeypatch, version):
+    stop = native[0]
+    launch, result = setup_seat(root, native, version)
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    path = Path(stop['agent_transcript_path'])
+    body = path.read_text(encoding='utf-8')
+    path.write_text('{', encoding='utf-8')
+    def elapsed():
+        yield from [0] * 9
+        path.write_text(body, encoding='utf-8')
+        yield 2
+    monkeypatch.setattr(hook.time, 'monotonic', elapsed().__next__)
+    hook.handle(root, 'SubagentStop', stop)
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_recorded_item(root, native, version):
+    launch, result = setup_seat(root, native, version)
+    if version == 2:
+        text = f'Item: I-1\nRole: sentinel-quality\nHead: {HEAD}\n> works'
+        native[1][1]['payload']['arguments'] = json.dumps(dict(launch['tool_input'], message=text))
+        native[2][1]['payload']['content'] = [{'type': 'input_text', 'text': text}]
+        native[-1]()
+    launch['tool_input']['message'] = 'Item: I-2'
+    report(native, native[0]['last_assistant_message'].replace('Item: I-1', 'Item: I-2'))
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    hook.handle(root, 'SubagentStop', native[0])
+    assert refusal(root) == 'native brief item mismatch'
+
+
+@pytest.mark.parametrize('lead', ['Review Item: I-1', 'Item: OP 42'])
+@pytest.mark.parametrize('other', ['', '\nRole | Result', '\nItem | I-2'])
+def test_planned_brief(root, native, lead, other):
+    from conftest import write_plan
+    write_plan(root, [{'id': key} for key in ('I-1', 'I-2', 'OP 42')])
+    data = {'subagent_type': 'sentinel-quality', 'agent_type': 'sentinel-quality', 'prompt': lead + other}
+    expected = None if 'I-2' in other else hook.brief_item(lead)
+    assert hook.asked(data, root)[0] == expected
+
+
+@pytest.mark.parametrize('actor', ['builder', 'sentinel-quality'])
+@pytest.mark.parametrize('tool', ['spawn_agent', 'collaborationspawn_agent'])
+def test_launch_agreement(root, native, actor, tool):
+    launch, _ = setup_seat(root, native, 1, actor)
+    launch['tool_name'] = tool
+    launch['tool_input']['message'] += '\n- **Item: I-2**'
+    assert 'item' in str(hook.handle(root, 'PreToolUse', launch))
+
+
+@pytest.mark.parametrize('prefix', ['~~~\nsample\n~~~', '```py\n~~~\n```', '```\nVerdict file: own.md\n```'])
+def test_plain_after_fence(root, prefix):
+    assert hook.verdict_path(root, prefix + '\nVerdict file: own.md') == (root / 'own.md', 'own.md')
+
+
+@pytest.mark.parametrize('prefix', ['````\n```', '~~~\n```', '- **Verdict file: own.md**', '- Verdict file: own.md', 'Verdict File: own.md'])
+def test_plain_required(root, prefix):
+    assert not hook.verdict_path(root, prefix + '\nVerdict file: own.md')
+
+
+@pytest.mark.parametrize('value', ['`own.md`', '[own](own.md)', '**own.md**'])
+def test_plain_path(root, value):
+    assert not hook.verdict_path(root, 'Verdict file: ' + value)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('where', ['child', 'launch'])
+def test_role_key(root, native, version, where):
+    def edit(args):
+        if where == 'child':
+            native[2][0]['payload'].pop('agent_role')
+        else:
+            args.pop('agent_type')
+    direct(root, native, version, edit)
+    assert 'role mismatch' in refusal(root)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_fenced_report_fields(root, native, version):
+    def edit(args):
+        previous = f'Item: I-2\nRole: builder\nHead: {OLD}\nVerdict file: previous.md'
+        report(native, f"```\n{previous}\n```\n" + native[0]['last_assistant_message'])
+    direct(root, native, version, edit)
+    assert 'item repeated with different values' in refusal(root)
+
+
+@pytest.mark.parametrize('end', ['\v', '\f', '\x85', '\u2028', '\u2029', '\r\r', '\r\n', '\x1c', '\x1d', '\x1e'])
+def test_report_line_break(root, end):
+    assert hook.verdict_path(root, f'Reviewed.{end}Verdict file: own.md{end}Done.')
+    assert hook.native_values(f'Reviewed.{end}Role: builder{end}Done.', 'Role', root) == {'builder'}

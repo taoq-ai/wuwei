@@ -91,9 +91,14 @@ the seat on the board even if the latest answer or brief check fails.
 For readable messages compare the whole delivered brief. Use the item, role
 and head to name a difference before falling back to a text mismatch. A
 digest alone can establish equality but cannot identify which field changed.
-Recognize labelled lines, list entries and two-column table rows. Identical
-values agree. Blockquotes provide no evidence. A report names exactly one
-verdict file. The same rule applies to native, Claude Code and companion gates.
+Keep the launcher's inline and planned item rules. Check each stated item
+against that choice and compare the delivered item with the recorded seat.
+Use the same line reader for briefs and reports. Ignore block quotes, strip
+list markers, table borders and paired emphasis, then read a field name,
+a colon or cell border and one word. A table value must be a planned item,
+known role or hexadecimal ID. Repeated values must agree even in fenced
+examples. A report names exactly one verdict file with a plain line outside
+code fences. Native, Claude Code and companion gates accept text after it.
 
 ## Cost on Linux
 
