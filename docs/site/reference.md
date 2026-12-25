@@ -156,7 +156,7 @@ For a reviewer use the linked PR branch.
 Put the brief in `.wuwei/briefs/NAME`, readable by you alone. The name takes letters,
 digits, `_` and `-`. The brief needs one `Role:` line and one `Item:` line that match the
 command. A reviewer's brief also quotes each acceptance line of the item on a line of its
-own that starts with `> `. A builder's item must be approved and have a promise and
+own, after a greater-than sign and one space, for example `> test passes`. A builder's item must be approved and have a promise and
 acceptance lines.
 
 Success records `seat.admitted` and prints the agent ID. No worker starts.
