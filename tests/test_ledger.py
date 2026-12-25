@@ -539,3 +539,16 @@ def test_cli_call_keeps_initial_identity(root, monkeypatch):
     cli.main(['status'])
     assert ws.rows(root, 'test')[0]['session'] == 'first'
     assert ws.caller() == ('codex', 'later')
+
+
+@pytest.mark.parametrize('tail', ['empty', 'normal', 'complete', 'cut'])
+def test_record_boundary(root, tail):
+    ws.record(root, 'first', {})
+    path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
+    line = path.read_bytes()
+    prefix = {'empty': b'', 'normal': line, 'complete': line[:-1], 'cut': line[:5]}[tail]
+    path.write_bytes(prefix)
+    row = ws.record(root, 'second', {})
+    assert ws.ledger(root)[-1] == row
+    assert path.read_bytes() == prefix + (b'\n' if tail in ('complete', 'cut') else b'') + (json.dumps(row, sort_keys=True) + '\n').encode()
+    assert ws.verify(root) == ([f'ledger/{path.name}:1'] if tail == 'cut' else [])
