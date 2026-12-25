@@ -79,11 +79,12 @@ def test_doctor_tracks_each_session(workspace, monkeypatch):
     def hooks():
         return next((status, line) for name, status, line in setup.doctor(root) if name == 'hooks')
 
+    assert 'no hook fired in this Codex session in the last 2 minutes' in hooks()[1]
     with monkeypatch.context() as other:
         other.setattr(sys, 'executable', 'other-python')
         fire(root, 'other')
     status, line = hooks()
-    assert status == 'warn' and 'no hook fired in this Codex session' in line and HOOK in line
+    assert status == 'warn' and 'none is recorded for this Codex session' in line and HOOK in line
     fire(root, 'session')
     status, line = hooks()
     assert status == 'ok' and 'this Codex session' in line and sys.executable in line
@@ -102,22 +103,60 @@ def test_ambiguous_caller_cannot_use_the_terminal_stamp(workspace, monkeypatch):
     _, root = workspace
     fire(root, 'other')
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'other')
+    ws.cache_put(root, 'hook-seen', {'seen': ws.now().timestamp()})
     assert any(name == 'hooks' and status == 'warn' and HOOK in line for name, status, line in setup.doctor(root))
 
 
-def test_doctor_rejects_a_broken_timestamp(workspace):
+def test_released_stamp_only_confirms_workspace_activity(workspace, monkeypatch):
     _, root = workspace
-    ws.cache_put(root, ws.hook_stamp(), {'seen': 'bad'})
+    ws.cache_put(root, 'hook-seen', ws.now().timestamp())
+    ws.cache_put(root, 'hook-python', 'older-python')
+    for lines in (setup.init(root, codex=True), [line for name, status, line in setup.doctor(root) if name == 'hooks' and status == 'warn']):
+        line, = [line for line in lines if HOOK in line]
+        assert 'a hook fired in this workspace' in line and 'none is recorded for this Codex session' in line
+        assert 'approved' in line and 'older WUWEI' in line and 'doors and attestations are off' not in line
+    monkeypatch.delenv('CODEX_THREAD_ID')
+    assert any(name == 'hooks' and status == 'ok' and 'under older-python' in line for name, status, line in setup.doctor(root))
+
+
+@pytest.mark.parametrize('terminal', [True, False])
+@pytest.mark.parametrize('bad', ['bad', True, float('nan'), float('inf'), -float('inf')])
+def test_doctor_rejects_a_broken_timestamp(workspace, monkeypatch, terminal, bad):
+    _, root = workspace
+    if terminal:
+        monkeypatch.delenv('CODEX_THREAD_ID')
+    ws.cache_put(root, ws.hook_stamp(), bad if terminal else {'seen': bad})
     assert ('hooks', 'warn') in [(name, status) for name, status, _ in setup.doctor(root)]
+
+
+def test_stamp_without_interpreter(workspace):
+    _, root = workspace
+    ws.cache_put(root, ws.hook_stamp(), {'seen': ws.now().timestamp()})
+    assert any(name == 'hooks' and status == 'ok' and 'under' not in line for name, status, line in setup.doctor(root))
 
 
 def test_doctor_prunes_expired_session_stamps(workspace):
     _, root = workspace
     fire(root, 'old')
     stamp, = (root / ws.DIR / 'cache').glob('hook-session-*.json')
-    os.utime(stamp, (1, 1))
+    now = ws.now().timestamp()
+    os.utime(stamp, (now - 180, now - 180))
     fire(root, 'session')
+    assert stamp.exists()
+    os.utime(stamp, (now - 86401, now - 86401))
+    fire(root, 'new')
     assert not stamp.exists()
+
+
+def test_existing_session_does_not_scan(workspace, monkeypatch):
+    _, root = workspace
+    fire(root, 'session')
+    stamp = root / ws.DIR / 'cache' / (ws.hook_stamp() + '.json')
+    os.utime(stamp, (1, 1))
+    scans = []
+    monkeypatch.setattr(ws, 'cache_prune', lambda *args: scans.append(args))
+    fire(root, 'session')
+    assert not scans
 
 
 @pytest.mark.parametrize('missing', [(), (HOOK,), (TRUST,), (GIT,), (NET,), ALL],

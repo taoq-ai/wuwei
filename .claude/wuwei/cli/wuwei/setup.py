@@ -201,14 +201,26 @@ def _diagnostics(root, checked=None):
         yield 'hooks', 'ok' if checked else 'warn', 'OpenCode doors checked for this call' if checked else 'OpenCode call unchecked'
         return
     session = os.getenv('CODEX_THREAD_ID')
-    where = {'codex': ' in this Codex session', 'claude': ' in this Claude Code session'}.get(host, '')
-    stamp = None if host == 'unknown' else ws.cache_get(root, ws.hook_stamp(), 120)  # the doctor's own Bash call fires PreToolUse
-    if isinstance(stamp, dict) and isinstance(seen := stamp.get('seen'), (int, float)):
-        under = f' under {python}' if (python := stamp.get('python')) else ''
+    scope = {'codex': 'this Codex session', 'claude': 'this Claude Code session'}.get(host, 'this session')
+    def valid(value):
+        return type(value) in (int, float) and abs(value) <= sys.float_info.max
+    shared = ws.cache_get(root, 'hook-seen', 120)
+    if host == 'cli':
+        where, seen, python = '', shared, ws.cache_get(root, 'hook-python', 120)
+    else:
+        where = f' in {scope}'
+        stamp = None if host == 'unknown' else ws.cache_get(root, ws.hook_stamp(), 120)  # the doctor's own Bash call fires PreToolUse
+        seen, python = (stamp.get('seen'), stamp.get('python')) if isinstance(stamp, dict) else (None, None)
+    if valid(seen):
+        under = f' under {python}' if python else ''
         yield 'hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{where}{under}'
     else:
         fix = '. Review and approve the five WUWEI hooks in /hooks' if session else ''
-        yield 'hooks', 'warn', f'no hook fired{where} in the last 2 minutes: inside a session, the doors and attestations are off' + fix
+        message = f'no hook fired{where} in the last 2 minutes: inside a session, the doors and attestations are off'
+        if valid(shared):
+            message = (f'a hook fired in this workspace but none is recorded for {scope}. '
+                       'The hooks may not be approved for this session or an older WUWEI may still be running')
+        yield 'hooks', 'warn', message + fix
     if not session:
         return
     if not _trusted(Path(root)):
