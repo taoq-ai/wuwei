@@ -2,19 +2,24 @@
 import hashlib
 import io
 import json
+import os
 import re
+import secrets
+import stat
+import sys
 from pathlib import Path
 
-from wuwei import agents, guards, hook, verdict, ws
+from wuwei import agents, board, gh, guards, hook, plan, verdict, ws
 from wuwei.ws import require
 
+ROLES = ('builder', *('sentinel-' + gate for gate in verdict.GATES))
 TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
 
 
 def profile(plugin, role):
     """Render the primary and its permissions for the box launcher."""
     builder = role == 'builder'
-    require(builder or role in ('sentinel-' + gate for gate in verdict.GATES), 'unknown seat role')
+    require(role in ROLES, 'unknown seat role')
     grants = agents.grants(plugin).get(role)
     expected = [*TOOLS, 'Write'] + (['Edit'] if builder else [])
     require(isinstance(grants, list) and len(grants) == len(expected) and all(tool in grants for tool in expected), 'unsupported seat grants')
@@ -111,6 +116,12 @@ def result(stdout: bytes, digest: str, exit_code: int) -> str:
         raise ValueError('invalid seat result') from None
 
 
+def paths(item, role, head):
+    stem = f'{ws.DIR}/verdicts/{item}/{role.removeprefix("sentinel-")}-{head[:7]}'
+    for n in range(1, 999):
+        yield stem + (f'-{n}' if n > 1 else '') + '.md'
+
+
 def publish(root, admitted, text):
     """Return one masked problem or None after attesting the admitted job."""
     try:
@@ -137,13 +148,11 @@ def publish(root, admitted, text):
                 return 'repository, PR or head differs from admission'
             if hook.missing_quotes(root, item, probes, admitted['acceptance']):
                 return 'missing acceptance quote under Probes'
-            stem = f'{gate}-{admitted["head"][:7]}'
             prior = set()
-            for n in range(1, 999):
-                name = stem + (f'-{n}' if n > 1 else '') + '.md'
-                if rel == f'{ws.DIR}/verdicts/{item}/{name}':
+            for path in paths(item, role, admitted['head']):
+                if rel == path:
                     break
-                prior.add(name)
+                prior.add(Path(path).name)
             else:
                 return 'unexpected verdict path'
             if any(r['data'].get('path') == rel for r in ws.rows(root, 'attest')):
@@ -159,3 +168,73 @@ def publish(root, admitted, text):
         return 'cannot safely write or read back verdict'
     except (KeyError, TypeError, ValueError, AttributeError):
         return 'verdict target, acceptance or path differs from admission'
+
+
+def read_brief(root, name):
+    require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
+    with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
+            os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
+        return stream.read()
+
+
+def target(root, repo, role, item, ref, head):
+    if role == 'builder':
+        default = gh.default_branch(repo)
+        require(default != 'null' and re.fullmatch(r'[\w./-]+', default) and ref != default, 'invalid or default destination')
+        require(ref == item.lower(), 'wrong builder branch')
+        refs = gh.run(['api', f'repos/{repo}/git/matching-refs/heads/{ref}'])
+        require(isinstance(refs, list), 'unreadable target')
+        tips = [r['object']['sha'] for r in refs if r['ref'] == 'refs/heads/' + ref]
+        base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{default}'])['object']['sha']
+        require(len(tips) <= 1 and base == head, 'wrong builder head')
+        return dict(base=base, tip=base if tips else None, pr=None)
+    prs = [p for p in gh.open_prs(repo) if p['headRefName'] == ref and item.lower() in board.names(root, p, repo)]
+    require(len(prs) == 1, 'expected one item pull request on this branch')
+    pr = prs[0]
+    require(pr['state'] == 'OPEN' and type(pr['number']) is int and pr['number'] > 0, 'unreadable target pull request')
+    require(pr['headRefOid'] == head and re.fullmatch('[a-f0-9]{40}', pr['baseRefOid']), 'wrong pull request head or base')
+    base = gh.compare(repo, pr['baseRefOid'], head)['merge_base_commit']['sha']
+    require(re.fullmatch('[a-f0-9]{40}', base), 'unreadable target base')
+    return dict(base=base, tip=head, pr=pr['number'])
+
+
+def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
+    require(root == Path.cwd(), 'start at the workspace root')
+    box = Path(os.getenv('WUWEI_BOX', ''))
+    require(box.is_absolute() and (box / 'qualified.json').is_file(), 'seat box is not set up')
+    body = read_brief(root, brief)
+    require(hashlib.sha256(body).hexdigest() == stamp.get('brief'), 'seat brief changed')
+    text = body.decode()
+    lines = [line.strip() for line in text.splitlines()]
+    require(role in ROLES and [s for s in lines if s.startswith('Role:')] == ['Role: ' + role], 'wrong seat role')
+    require(re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..') and [s for s in lines if s.startswith('Item:')] == ['Item: ' + item], 'wrong brief item')
+
+    def check():
+        if problem := hook.launch_problem(root, {}, dict(subagent_type=role, prompt=text)):
+            raise ValueError(problem['reason'])
+
+    check()
+    assigned = plan.find(root, item, strict=True)
+    require(assigned and assigned['id'] == item and assigned.get('status') == 'open', 'expected an open plan item')
+    require(repo == assigned.get('repo') and repo in ws.config(root)['repos'] and re.fullmatch(r'[\w.-]+/[\w.-]+', repo), 'wrong item repository')
+    require(re.fullmatch('[a-f0-9]{40}', head), 'expected a full head')
+    try:
+        resolved = target(root, repo, role, item, ref, head)
+    except (gh.GhError, KeyError, TypeError, AttributeError):
+        raise ValueError('unreadable GitHub target') from None
+    with plan.lock(root) as rows:
+        require(assigned in rows, 'plan item changed')
+        require(repo in ws.config(root)['repos'], 'repository not allowed')
+        check()
+        if role != 'builder':
+            require(plan.acceptance(assigned), 'missing gate acceptance')
+            resolved['path'] = next((p for p in paths(item, role, head) if not os.path.lexists(root / p)), None)
+            require(resolved['path'], 'no free verdict path')
+        data = dict(workspace=str(root), call=stamp['id'], argv=stamp['argv'], brief=stamp['brief'], agent=secrets.token_hex(16),
+                    deadline=ws.now().timestamp() + board.STALE_HOURS * 3600, role=role, item=item, repo=repo, ref=ref, head=head, model=model,
+                    effort=effort, acceptance=plan.acceptance(assigned), plan=ws._digest(assigned), **resolved)
+        raw = json.dumps([ws.caller(), data], ensure_ascii=False)
+        require(guards.mask(raw, ws.canary(root)) == raw, 'secret in admission')
+        return ws.record(root, 'seat.admitted', data), body
