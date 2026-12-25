@@ -4027,7 +4027,7 @@ def test_credit_missing_head_object_refuses(root, ahead):
     assert 'retry' in guards.bash(root, 'git push origin feature', str(cwd), 's')['reason']
 
 
-def test_credit_history_timeout_refuses(root, ahead, monkeypatch):
+def test_credit_log_timeout_refuses(root, ahead, monkeypatch):
     real = subprocess.run
 
     def run(argv, *args, **kwargs):
@@ -4035,10 +4035,10 @@ def test_credit_history_timeout_refuses(root, ahead, monkeypatch):
             raise subprocess.TimeoutExpired(argv, 5)
         return real(argv, *args, **kwargs)
 
-    subprocess.run(['git', 'config', 'remote.origin.promisor', 'true'], cwd=ahead / 'c', check=True)  # a partial clone, all of its commits here
     monkeypatch.setattr(subprocess, 'run', run)
     assert guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason'] == (
-        'push refused: git could not read HEAD history. Check the repository and retry the push.')
+        'push refused: git could not read HEAD history. If commits are missing on this machine, fetch them first from the remote that has them. '
+        'Check the repository and retry the push.')
 
 
 def test_credit_signed_merge_passes(root, ahead):

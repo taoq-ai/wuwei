@@ -138,11 +138,11 @@ def progname(word):  # the program a word runs: macOS and Windows find it in any
 def deny(reason):
     return {'decision': 'deny', 'reason': reason}
 
-def _git(cwd, *args, failed='', refused=None):  # failed on launch error or timeout; with None, a nonzero exit is refused. No read reaches a remote,
-    try:  # a lazy fetch included
-        return subprocess.run(['git', '-C', cwd, *args], env={**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': 'none'}, capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
-    except (OSError, subprocess.SubprocessError) as exc:
-        return refused if isinstance(exc, subprocess.CalledProcessError) else failed
+def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also rejects a nonzero exit
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': 'none'}  # no read reaches a remote, a lazy fetch included
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        return subprocess.run(['git', '-C', cwd, *args], env=env, capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
+    return failed
 
 UNSURE = re.compile(r'[(|]|(?<![&>])&(?![&>])|sh\s+-\w*c\b|\b(then|else|do)\b|&&\s*(cd|pushd)\b[^;\n]*[;\n]')  # a cd that may not move a later push
 def _enter(folder, path):  # where cd, env -C or git -C leads on this OS; Git Bash spells C:/x as /c/x
@@ -367,13 +367,10 @@ STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each 
 
 def push_credit(cwd, remote):
     # Only HEAD. Other branches, tags and work pushed from another branch are outside this check. rev-list, unlike log, follows no display setting.
-    log = _git(cwd, '--no-replace-objects', 'rev-list', '--encoding=UTF-8', '--format=%h%x00%B%x00', 'HEAD', '--not', '--remotes', '--', failed=None, refused=False)
-    if log in (None, False) and _git(cwd, 'rev-parse', '--revs-only', 'HEAD', failed=None) != '':  # an unborn HEAD has no revision
-        found = log is False and re.search(r'(?im)^(?:remote\.(.+)\.promisor(?! (?:false|no|off|0)?$)|extensions\.partialclone (.+))', _git(
-            cwd, 'config', '--get-regexp', r'^(remote\..*\.promisor|extensions\.partialclone)$'))  # only a partial clone lacks history: its settings name who has it
-        fetch = shlex.join(['git', 'fetch', '--', name := found[1] or found[2], f'+refs/heads/*:refs/remotes/{name}/*']) if found else ''
-        return {**deny('push refused: git could not read HEAD history. ' + f'If part of it is not on this machine, run {fetch} first. ' * bool(fetch)
-                       + 'Check the repository and retry the push.'), 'commit': None}
+    log = _git(cwd, '--no-replace-objects', 'rev-list', '--encoding=UTF-8', '--format=%h%x00%B%x00', 'HEAD', '--not', '--remotes', '--', failed=None)
+    if log is None and _git(cwd, 'rev-parse', '--revs-only', 'HEAD', failed=None) != '':  # an unborn HEAD has no revision
+        return {**deny('push refused: git could not read HEAD history. If commits are missing on this machine, fetch them first from the remote that has them. '
+                       'Check the repository and retry the push.'), 'commit': None}
     for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log or ''):
         if reason := evidence.credit(message):
             return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch {remote} '+refs/heads/*:refs/remotes/{remote}/*' "

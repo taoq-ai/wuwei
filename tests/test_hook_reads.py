@@ -13,6 +13,8 @@ from wuwei import guards, hook, sync, ws
 
 BUNDLE = {'fetch.bundleURI': '{http}', 'credential.helper': '{p}'}  # an address a lazy fetch would read first
 SSH, STEPS = 'ssh://git@127.0.0.1/o/r.git', ('SessionStart', 'Stop')
+UNREAD = ('push refused: git could not read HEAD history. If commits are missing on this machine, fetch them first from the remote that has them. '
+          'Check the repository and retry the push.')
 PARTIAL = {'core.repositoryFormatVersion': '1', 'extensions.partialClone': 'origin', 'remote.origin.promisor': 'true'}
 # name: (events, checkout settings, the user's GIT_ALLOW_PROTOCOL). {p} is the marker program, {hooks} a folder that
 # holds it as each git hook, {local} a bare repository whose hooks folder does, {include} a file that sets core.sshCommand to it
@@ -172,35 +174,19 @@ def test_a_door_read_reaches_no_remote(monkeypatch):
     assert (seen['GIT_NO_LAZY_FETCH'], seen['GIT_ALLOW_PROTOCOL']) == ('1', 'none')  # each stands in for the other where a Git lacks one
 
 
-@pytest.mark.parametrize('name', ['origin', 'team/upstream', "it's;x"])
-def test_a_push_whose_history_only_a_remote_holds_says_how_to_get_it(remote, tmp_path, name):  # noqa: F811
-    git(remote, 'config', 'uploadpack.allowFilter', 'true')
-    git(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
-    git(tmp_path, 'clone', '-q', '--filter=blob:none', remote.as_uri(), 'partial')
-    git(tmp_path / 'partial', 'config', '--rename-section', 'remote.origin', f'remote.{name}')
-    git(tmp_path / 'partial', 'update-ref', '-d', 'refs/remotes/origin/HEAD')
-    if git(tmp_path / 'partial', 'config', '--default', '', '--get', 'extensions.partialClone'):
-        git(tmp_path / 'partial', 'config', 'extensions.partialClone', name)
-    work, here = clone(remote, tmp_path / 'work'), tmp_path / 'partial'
-    git(work, 'commit', '-q', '--allow-empty', '-m', 'two')
-    git(work, 'push', '-q', 'origin', 'HEAD:topic')
-    (here / '.git' / 'refs' / 'heads' / 'main').write_text(git(work, 'rev-parse', 'HEAD') + '\n', encoding='utf-8', newline='\n')
-    reason = guards.push_credit(str(here), 'origin')['reason']
-    advice = reason.split('not on this machine, run ')[1].split(' first. ')[0]
-    subprocess.run(['sh', '-c', advice], cwd=here, check=True, capture_output=True)
-    assert guards.push_credit(str(here), 'origin') is None
-    assert 'fetch' not in guards.push_credit(str(tmp_path / 'none'), 'origin')['reason']  # no repository: nothing to fetch into
-
-
-@pytest.mark.parametrize('promisor', [None, 'false'])
-def test_a_whole_clone_that_lacks_history_gets_no_fetch_advice(remote, tmp_path, promisor):  # noqa: F811
+@pytest.mark.parametrize('missing', ['HEAD', 'HEAD^'])
+def test_a_push_whose_history_git_cannot_read_says_to_fetch_missing_commits(remote, tmp_path, missing):  # noqa: F811
     here = clone(remote, tmp_path / 'here')
-    if promisor:
-        git(here, 'config', 'remote.origin.promisor', promisor)
-    (here / '.git' / 'refs' / 'heads' / 'main').write_text('b' * 40 + '\n', encoding='utf-8', newline='\n')
-    assert guards.push_credit(str(here), 'origin')['reason'] == 'push refused: git could not read HEAD history. Check the repository and retry the push.'
-    git(here, 'config', 'extensions.partialClone', 'up')  # the older way to name the remote
-    assert 'run git fetch -- up ' in guards.push_credit(str(here), 'origin')['reason']
+    for message in ('two', 'three'):
+        git(here, 'commit', '-q', '--allow-empty', '-m', message)
+    git(tmp_path, 'clone', '-q', '--bare', str(here), 'other.git')  # the one remote that has them
+    git(here, 'remote', 'add', 'other', str(tmp_path / 'other.git'))
+    assert guards.push_credit(str(here), 'origin') is None
+    sha = git(here, 'rev-parse', missing)
+    (here / '.git' / 'objects' / sha[:2] / sha[2:]).rename(tmp_path / 'missing')
+    assert guards.push_credit(str(here), 'origin')['reason'] == guards.push_credit(str(tmp_path / 'none'), 'origin')['reason'] == UNREAD
+    git(here, 'fetch', '-q', 'other')
+    assert guards.push_credit(str(here), 'origin') is None
 
 
 def test_a_hook_syncs_a_sha256_checkout(tmp_path, monkeypatch):
