@@ -15,6 +15,14 @@ SKILLS = sorted((PLUGIN / 'skills').glob('*/SKILL.md'))
 AGENT_WORDS = 2250  # the ceiling on one generated agent; the steward proposes deletions before it is raised
 
 
+def test_planner_points_native_builders_and_gates_to_the_codex_report_contract():
+    text = (PLUGIN / 'charters/planner.md').read_text()
+    assert text.count('docs/site/concepts/codex.md') >= 2
+    assert 'task suffix' in text
+    for field in ('Item: <id>', 'Head: <full lowercase commit SHA>', 'Verdict file: <path>'):
+        assert field in text
+
+
 def sentences(path):
     """The prose sentences of a Markdown file. Front matter, code, headings, tables and <placeholders> are
     left out, a code span counts as one word, and a list item or a paragraph is its own block."""
