@@ -25,8 +25,10 @@ def context(event, text):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
 def pre_tool(root, payload):
     try:  # the doctor's hooks row reads it; a failed stamp never changes the guards' decision
-        ws.cache_put(root, 'hook-seen', ws.now().timestamp())
-        ws.cache_put(root, 'hook-python', f'{sys.executable} {sys.version.split()[0]}')  # the doctor names the launcher's choice
+        stamp = ws.cache_put(root, 'hook-seen', dict(seen=ws.now().timestamp(), python=f'{sys.executable} {sys.version.split()[0]}'))
+        if (name := ws.hook_stamp()) != 'hook-seen':
+            ws.cache_put(root, name, stamp)
+            ws.cache_prune(root, 120, 'hook-session-*')
     except Exception as exc:
         print(f'wuwei hook PreToolUse: the hook-seen stamp failed: {exc}'[:300], file=sys.stderr)
     role = str(payload.get('agent_type', '')).rsplit(':', 1)[-1]  # the harness's, never the message's

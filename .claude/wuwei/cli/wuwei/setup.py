@@ -196,17 +196,19 @@ def _trusted(root):
     return False
 
 def _diagnostics(root, checked=None):
-    if ws.caller()[0] == 'opencode':
+    host, _ = ws.caller()
+    if host == 'opencode':
         yield 'hooks', 'ok' if checked else 'warn', 'OpenCode doors checked for this call' if checked else 'OpenCode call unchecked'
         return
     session = os.getenv('CODEX_THREAD_ID')
-    seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
-    under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
-    if isinstance(seen, (int, float)):
-        yield 'hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{under}'
+    where = {'codex': ' in this Codex session', 'claude': ' in this Claude Code session'}.get(host, '')
+    stamp = None if host == 'unknown' else ws.cache_get(root, ws.hook_stamp(), 120)  # the doctor's own Bash call fires PreToolUse
+    if isinstance(stamp, dict) and isinstance(seen := stamp.get('seen'), (int, float)):
+        under = f' under {python}' if (python := stamp.get('python')) else ''
+        yield 'hooks', 'ok', f'fired {max(0, round(ws.now().timestamp() - seen))}s ago{where}{under}'
     else:
         fix = '. Review and approve the five WUWEI hooks in /hooks' if session else ''
-        yield 'hooks', 'warn', 'no hook fired in the last 2 minutes: inside a session, the doors and attestations are off' + fix
+        yield 'hooks', 'warn', f'no hook fired{where} in the last 2 minutes: inside a session, the doors and attestations are off' + fix
     if not session:
         return
     if not _trusted(Path(root)):

@@ -3,10 +3,11 @@
 import errno
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from wuwei import setup, ws
+from wuwei import hook, setup, ws
 
 HOOK = '/hooks'
 TRUST = 'Project trust'
@@ -67,12 +68,65 @@ def refuse_git(monkeypatch, root, error=errno.EACCES):
     monkeypatch.setattr(setup.tempfile, 'NamedTemporaryFile', refuse)
 
 
+def fire(root, session, **extra):
+    hook.handle(root, 'PreToolUse', dict(session_id=session, tool_name='Bash', cwd=str(root),
+                                         tool_input={'command': 'wuwei doctor'}, **extra))
+
+
+def test_doctor_tracks_each_session(workspace, monkeypatch):
+    _, root = workspace
+
+    def hooks():
+        return next((status, line) for name, status, line in setup.doctor(root) if name == 'hooks')
+
+    with monkeypatch.context() as other:
+        other.setattr(sys, 'executable', 'other-python')
+        fire(root, 'other')
+    status, line = hooks()
+    assert status == 'warn' and 'no hook fired in this Codex session' in line and HOOK in line
+    fire(root, 'session')
+    status, line = hooks()
+    assert status == 'ok' and 'this Codex session' in line and sys.executable in line
+    monkeypatch.delenv('CODEX_THREAD_ID')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'new')
+    assert hooks()[0] == 'warn'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'other')
+    status, line = hooks()
+    assert status == 'ok' and 'this Claude Code session' in line and 'other-python' in line
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
+    status, line = hooks()
+    assert status == 'ok' and 'session' not in line and sys.executable in line
+
+
+def test_ambiguous_caller_cannot_use_the_terminal_stamp(workspace, monkeypatch):
+    _, root = workspace
+    fire(root, 'other')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'other')
+    assert any(name == 'hooks' and status == 'warn' and HOOK in line for name, status, line in setup.doctor(root))
+
+
+def test_doctor_rejects_a_broken_timestamp(workspace):
+    _, root = workspace
+    ws.cache_put(root, ws.hook_stamp(), {'seen': 'bad'})
+    assert ('hooks', 'warn') in [(name, status) for name, status, _ in setup.doctor(root)]
+
+
+def test_doctor_prunes_expired_session_stamps(workspace):
+    _, root = workspace
+    fire(root, 'old')
+    stamp, = (root / ws.DIR / 'cache').glob('hook-session-*.json')
+    os.utime(stamp, (1, 1))
+    fire(root, 'session')
+    assert not stamp.exists()
+
+
 @pytest.mark.parametrize('missing', [(), (HOOK,), (TRUST,), (GIT,), (NET,), ALL],
                          ids=['ready', 'hooks', 'project', 'git', 'network', 'all'])
 def test_session(workspace, monkeypatch, missing):
     config, root = workspace
+    fire(root, 'session', transcript_path=str(ws.PROJECTS / 'session.jsonl'))
     if HOOK not in missing:
-        ws.cache_put(root, 'hook-seen', ws.now().timestamp())
+        fire(root, 'session')
     if TRUST in missing:
         config.write_text(f"[projects.'{root.as_posix()}']\ntrust_level='untrusted'\n", encoding='utf-8')
     else:

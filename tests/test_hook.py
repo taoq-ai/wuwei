@@ -189,7 +189,7 @@ def test_post_tool_trace_carries_the_seats_role(root):
 
 def test_pre_tool_marks_the_hook_seen_on_every_call(root):
     hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': 'Read', 'cwd': str(root), 'tool_input': {}})
-    assert abs(ws.cache_get(root, 'hook-seen', 120) - ws.now().timestamp()) < 5
+    assert abs(ws.cache_get(root, 'hook-seen', 120)['seen'] - ws.now().timestamp()) < 5
 
 
 @pytest.mark.parametrize('tool, data, decision', [('mcp__slack__send_message', {'text': 'hi'}, None),
