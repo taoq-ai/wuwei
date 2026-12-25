@@ -885,3 +885,11 @@ def test_start_different_gates(root, start):
     assert __main__.main(start('sentinel-quality')[0]) == 0
     assert __main__.main(start('sentinel-arch', call='second')[0]) == 0
     assert len(ws.rows(root, 'seat.admitted')) == 2
+
+
+def test_start_while_running(root, start, capsys):
+    from wuwei import __main__
+
+    ws.record(root, 'seat.started', dict(item='I-1', role='builder', agent='job'))
+    assert __main__.main(start()[0]) == 2
+    assert 'held by session' in capsys.readouterr().err and not ws.rows(root, 'seat.admitted')
