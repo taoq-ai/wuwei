@@ -7,6 +7,10 @@ description: One WUWEI watch pass over work in progress. Use on a schedule, when
 
 ## Scheduling
 
+Codex uses an outside timer for one `codex exec resume` pass.
+
+### Claude Code
+
 Use dynamic `/loop /wuwei-watch`. Run one `wuwei watch --wait` in the background.
 Start a pass when it returns, including at the one-hour heartbeat (`--max 1h`).
 Rearm after each pass unless the loop ended. In the cloud keep the hourly routine and PR subscriptions.
@@ -24,14 +28,18 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    push, fix red CI and request reviews. When `allow` includes `auto-merge`, the
    planner session runs `wuwei watch --shepherd` after the evidence comments.
    Leave holds in place and never arm a later merge in this mode. Otherwise merge
-   when safe as usual. Check finished jobs and
+   when safe. Check finished jobs and
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
+   Background builders: `wuwei background` on Codex (Linux/macOS), the companion on Claude Code.
 4. Past day end start no new work. Let workers finish and run `/wuwei-close` if due.
-   If nothing started, run `wuwei idle`. On exit 0 stop the loop (CronDelete or no
-   next ScheduleWakeup), then run `wuwei close` and `wuwei sync`, or `/wuwei-close`
+   If nothing started, run `wuwei idle`. On exit 0, Claude Code stops its loop (CronDelete
+   or no next ScheduleWakeup). On Codex the owner stops the outside timer.
+   Then run `wuwei close` and `wuwei sync`, or `/wuwei-close`
    for `full close due`. On exit 1 or 2, go on. When no item is open in the plan and
    `wuwei idle` exits 1 or 2, run a plan pass from the goals.
-5. Run `wuwei watch --ack "<one line>"`. If nothing changed, record that silently.
+5. Run `wuwei watch --ack "<one line>"`, silently if nothing changed.
 
-Optional, not a default: Sonnet 5.5 with `effort: medium` for the pass.
+Owner update: `wuwei digest`.
+
+Option, not a default: Sonnet 5.5, `effort: medium`.

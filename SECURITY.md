@@ -30,6 +30,11 @@ outbound secrets, ledger and verdict integrity, and gates before ready or review
 An empty repository can take a single non-force root commit to its default branch. The first
 push checks emptiness live. Run setup after that push.
 
+OpenCode checks a one-use call stamp at CLI entry. Plugin loss leaves direct shell calls
+unchecked. A user who controls the session can forge local stamps or remove host markers
+([ADR 0003](docs/adr/0003-opencode-guards-against-mistakes.md)). Only verified GitHub
+answers count in OpenCode. Keep the writer separate from the owner.
+
 The Bash guards read a one-line command with `shlex`. They read the body of a loop, an if or a
 brace group, a `bash -c` body after combined flags (`-lc`, `-e -c`), the words `eval` runs
 (joined, as sh joins them, also behind `command`, `builtin`, `time` and the other wrappers), and the
@@ -210,9 +215,31 @@ planner session never confirms (it ends before another hook call) leaves its `an
 
 Native Codex stops use the same account lookup and protection, including Windows profile lookup;
 `HOME`, `USERPROFILE` and `CODEX_HOME` cannot move the accepted default root. The first metadata row
-must identify the child, parent, role and canonical path. Its fork boundary excludes inherited rows.
-A matching parent collaboration.spawn_agent call and result proves the requested role and task path.
-The stop UUID maps to that path only after proof. Persisted identity keeps ordinary task paths unchanged; a credential/canary-bearing path uses a stable SHA256 key at launch and verified stop. Report filenames hash that key, and notification comparison applies the same mapping to the raw canonical author. The last own assistant final_answer supplies the
+must identify the child, parent and role. A fork boundary excludes inherited rows.
+WUWEI pairs the parent's direct spawn call and result by call ID. V1 returns the child UUID.
+V2 returns a canonical path directly under the parent. The stop UUID maps to that
+path only after proof. Missing, damaged or oversized records (over 64 MiB each)
+leave the stop unconfirmed.
+
+For code mode WUWEI trusts the harness's two spawn hooks, paired by nested
+call ID and session. A digest binds the readable opening brief, role, item
+and task name. Paginated history must also confirm the child in a completed
+spawn or start activity. Legacy v2 must show the start activity. Legacy v1
+retains no parent spawn event. A script can print fake calls or results but
+these never count as receipts. A same-account process can invoke hooks with
+fabricated input or write the underlying files. This is a cooperative check.
+
+A gate needs one recorded launch for its identity and role in this session.
+WUWEI checks a readable brief against the child's own input and uses its item,
+role and full head. With encrypted v2 messages the child record holds the token.
+WUWEI can compare tokens but cannot tell what item, role, head or acceptance
+lines the planner wrote inside. A mistake inside the token can go undetected.
+The task name must identify one plan item, the harness supplies the role and
+the child's latest own report must repeat the item and full head. The verdict
+file must agree and quote the acceptance lines. Evidence checks the reviewed
+head against the PR.
+
+Persisted identity keeps ordinary task paths unchanged; a credential/canary-bearing path uses a stable SHA256 key at launch and verified stop. Report filenames hash that key, and notification comparison applies the same mapping to the raw canonical author. The last own assistant final_answer supplies the
 report; a later available task_complete must agree. The trusted SubagentStop itself supplies
 completion when that later row has not been written yet. Child turn_context model/effort is recorded
 separately from requested, parent and provider-resolved settings. Only the verified_answer check above confirms a Codex
@@ -320,7 +347,7 @@ The doors and what they leave to the code host are in section 6 of the
   has none, in the workspace above the worktree. Only a `.git` file redirects, never one above
   the nearest repository or at or above a set-up workspace (one with `config.toml`). A door that cannot
   read its evidence stays shut; every other hook fails open and records why.
-- Runtime: Python 3.11+ standard library only, at most 5,600 lines including one JavaScript forwarder.
+- Runtime: Python 3.11+ standard library only, at most 6,200 lines including one JavaScript forwarder.
 - Integrity: a release ships `MANIFEST.sha256` signed with the key in `keys/`.
 - Network: the plugin uses `gh` for code host reads and explicitly requested setup writes.
   Telemetry is local traces only.

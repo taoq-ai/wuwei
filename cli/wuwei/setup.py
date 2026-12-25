@@ -29,8 +29,7 @@ def _write(root, path, data, mode=0o666):
 def merge_settings(directory, cloud=False, check=False):
     """Add WUWEI's rules, and in the cloud its hooks, to .claude/settings.json without touching anything else in it."""
     path = _folder(root := Path(directory).resolve(), '.claude') / 'settings.json'
-    if cloud and not path.resolve().is_relative_to(root):  # the owner's own settings would be copied into files to commit
-        raise ValueError(f'{str(path)!r} leads outside the workspace')
+    ws.require(not cloud or path.resolve().is_relative_to(root), f'{str(path)!r} leads outside the workspace')  # the owner's own settings would be copied into files to commit
     with ws.reading(path):
         data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
         permissions = data.setdefault('permissions', {})
@@ -60,8 +59,7 @@ def vendor(directory, check=False):
     for folder in (*dict.fromkeys(d for p in files for d in reversed(p.parents[:p.parents.index(claude)])), claude / 'skills/wuwei'):
         _folder(root, folder)
     for folder in (plugin, claude / 'skills/wuwei'):  # both may be removed below, and a link is not WUWEI's to remove
-        if folder.resolve() != folder.parent.resolve() / folder.name:
-            raise ValueError(f'Cannot replace linked folder {str(folder)!r}')
+        ws.require(folder.resolve() == folder.parent.resolve() / folder.name, f'Cannot replace linked folder {str(folder)!r}')
     with ws.reading(old := claude / 'skills/wuwei/SKILL.md'):
         retired = old.is_file() and 'name: wuwei\n' in old.read_text(encoding='utf-8')
     if check:
@@ -129,20 +127,18 @@ def _stamped(body, js):
     return body + marker % hashlib.sha256(body).hexdigest().encode()
 
 def _install(left, right):
-    try:
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         try:
             MANAGED.lstat()
         except FileNotFoundError:
             return 'OpenCode: user folder only.'
-        match json.loads(_checked(MANAGED).read_text(encoding='utf-8'), object_pairs_hook=guards._unique):
+        match json.loads(_checked(MANAGED).read_text(encoding='utf-8'), object_pairs_hook=ws.unique):
             case {'plugins': [str(folder)]} if Path(folder).is_absolute():
                 index = _checked(Path(folder) / 'index.js').read_bytes()
                 exe = json.loads(index[len(left):].partition(right)[0])
                 body = left + json.dumps(exe).encode() + right
                 if isinstance(exe, str) and exe.startswith('/') and index in (body, _stamped(body, True)):
                     return 'OpenCode: root-owned plugin folder configured. Verify all four parts.'
-    except (OSError, ValueError, RecursionError):
-        pass
     return f'OpenCode: cannot tell which install. Check {MANAGED} and its plugin folder.'
 
 def _existing(root, path):
@@ -150,20 +146,17 @@ def _existing(root, path):
         return _checked(path, root).read_bytes()
 
 def _opencode(directory):
-    if sys.platform != 'linux':
-        raise ValueError('OpenCode requires Linux')
+    ws.require(sys.platform == 'linux', 'OpenCode requires Linux')
     xdg = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
     config = Path(os.getenv('OPENCODE_CONFIG_DIR') or xdg / 'opencode').absolute()
     js, command = config / 'plugins/wuwei.js', directory / '.opencode/commands/wuwei-run.md'
     template = ws.PLUGIN / 'hooks/wuwei.js'
-    if not template.is_file() or not (ws.PLUGIN / 'skills').is_dir():
-        raise ValueError('OpenCode needs a full installation of WUWEI.')
+    ws.require(template.is_file() and (ws.PLUGIN / 'skills').is_dir(), 'OpenCode needs a full installation of WUWEI.')
     path, hint = js, ' Set OPENCODE_CONFIG_DIR outside Git working trees.'
     try:
         if '..' in config.parts or js.resolve().is_relative_to(directory) or not all(guards.opencode_path(str(p)) for p in (config, js)):
             raise ValueError
-        if any(os.path.lexists(p / '.git') for p in js.parents):
-            raise ValueError
+        ws.require(not any(os.path.lexists(p / '.git') for p in js.parents))
         hint = ''
         prompt, advice = Path(__file__).with_name('opencode.md').read_text(encoding='utf-8').split('\n\n', 1)
         left, right = template.read_bytes().split(b'"WUWEI_BIN"')
@@ -183,8 +176,7 @@ def _opencode(directory):
                 raise ValueError
             pending[path] = root, current, data
         for path, (root, prior, data) in pending.items():
-            if _existing(root, path) != prior:
-                raise ValueError
+            ws.require(_existing(root, path) == prior)
             ws.atomic_write(path, data, root)
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(f'Cannot install {str(path)!r}.{hint} Check the path and move conflicting files aside before retrying.') from exc
@@ -203,7 +195,10 @@ def _trusted(root):
                     return True
     return False
 
-def _diagnostics(root):
+def _diagnostics(root, checked=None):
+    if ws.caller()[0] == 'opencode':
+        yield 'hooks', 'ok' if checked else 'warn', 'OpenCode doors checked for this call' if checked else 'OpenCode call unchecked'
+        return
     session = os.getenv('CODEX_THREAD_ID')
     seen = ws.cache_get(root, 'hook-seen', 120)  # PreToolUse writes it, and the doctor's own Bash call fires PreToolUse
     under = f' under {python}' if (python := ws.cache_get(root, 'hook-python', 120)) else ''
@@ -233,8 +228,7 @@ def _diagnostics(root):
 
 def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     directory = Path(directory).resolve()
-    if not directory.is_dir() or not os.access(directory, os.W_OK | os.X_OK):
-        raise ValueError(f'Cannot write workspace {str(directory)!r}')
+    ws.require(directory.is_dir() and os.access(directory, os.W_OK | os.X_OK), f'Cannot write workspace {str(directory)!r}')
     for name in (ws.DIR, '.wuwei/cache', '.wuwei/ledger', '.claude', *(('.codex', '.codex/agents', '.codex/rules') if codex else ())):
         _folder(directory, name)
     base = directory / ws.DIR
@@ -244,11 +238,9 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
     if cloud:
         vendor(directory, check=True)
     for path in (p for pattern in ('*', 'memory/*', 'days/*', 'days/*/*', 'days/*/decisions/*') for p in base.glob(pattern)):
-        if path.exists() and not path.resolve().is_relative_to(directory):  # the upgrade copies what it reads here
-            raise ValueError(f'{str(path)!r} leads outside the workspace')
+        ws.require(not path.exists() or path.resolve().is_relative_to(directory), f'{str(path)!r} leads outside the workspace')  # the upgrade copies what it reads here
     for path in (base / 'ledger').glob('*.jsonl'):
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f'Cannot append to {str(path)!r}')
+        ws.require(not path.is_symlink() and path.is_file(), f'Cannot append to {str(path)!r}')
     from wuwei import plan, upgrade
     text = lambda path: path.is_file() and path.read_text(encoding='utf-8')  # noqa: E731
     for path, read in ((base / 'config.toml', lambda _: (ws.retired(directory), ws.config_text(ws.config(directory)))), (base / 'plan.json', lambda _: plan.items(directory)),
@@ -288,7 +280,7 @@ def init(directory, cloud=False, codex=False, rulesets=False, opencode=False):
         done.append(advice)
     return done
 
-def doctor(root):
+def doctor(root, checked=None):
     rows = [('python', 'ok' if sys.version_info >= (3, 11) else 'fail', f'{sys.version.split()[0]} at {sys.executable}')]
     repos = (config := ws.config(root) if root else ws.DEFAULTS)['repos']
     try:  # a REST read, as WUWEI reads: in a cloud session the proxy's token fails auth status (#1062)
@@ -315,7 +307,7 @@ def doctor(root):
     have = json.loads(settings.read_text(encoding='utf-8')).get('permissions', {}) if settings.is_file() else {}
     missing = [r for r in DENY if r not in have.get('deny', [])]
     rows.append(('harness rules', 'ok' if not missing else 'warn', 'present' if not missing else 'run wuwei init'))
-    rows.extend(_diagnostics(root))
+    rows.extend(_diagnostics(root, checked))
     for repo in repos:
         delegated = guards._delegated(root, repo)
         try:

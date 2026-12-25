@@ -5,7 +5,7 @@ read a command lets it through unless it names a door program (the audit still s
 from fnmatch import fnmatchcase
 from functools import reduce
 from itertools import pairwise
-import json, ntpath, os, re, shlex, subprocess
+import contextlib, json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -139,10 +139,9 @@ def deny(reason):
     return {'decision': 'deny', 'reason': reason}
 
 def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also rejects a nonzero exit
-    try:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
         return subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
-    except (OSError, subprocess.SubprocessError):
-        return failed
+    return failed
 
 UNSURE = re.compile(r'[(|]|(?<![&>])&(?![&>])|sh\s+-\w*c\b|\b(then|else|do)\b|&&\s*(cd|pushd)\b[^;\n]*[;\n]')  # a cd that may not move a later push
 def _enter(folder, path):  # where cd, env -C or git -C leads on this OS; Git Bash spells C:/x as /c/x
@@ -344,22 +343,19 @@ def _branch(root, repo):
     return evidence._cached(root, 'default-' + repo.replace('/', '__'), lambda: gh.default_branch(repo), 30)
 
 def _default(root, repo):
-    try:
+    with contextlib.suppress(gh.GhError):
         if repo and (branch := _branch(root, repo)):
             return {branch}
-    except gh.GhError:
-        pass
     return {'main', 'master'}
 
 def _delegated(root, repo):
     if os.environ.get('GH_HOST', 'github.com') != 'github.com' or not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
         return ''
-    try:
+    with contextlib.suppress(gh.GhError, AttributeError, KeyError, TypeError):
         branch = _branch(root, repo)
         return branch if branch and evidence._cached(root, 'policy-pr-' + quote(repo, safe='') + '~' + quote(branch, safe=''),
                                                      lambda: gh.enforces_pr(repo, branch), 30) else ''
-    except (gh.GhError, AttributeError, KeyError, TypeError):
-        return ''
+    return ''
 
 def _sources(cwd, words):  # each symbolic ref's final target, and the ref git resolves each word to; None if git did not finish
     listed = _git(cwd, 'for-each-ref', '--format=%(refname) %(symref)', failed=None)
@@ -423,11 +419,10 @@ def git_push(root, args, cwd, seat=False, remote='', seen=()):  # git 2.43 (refs
 def _first_push(repo, cwd, branch, refspec):
     source = refspec.split(':', 1)[0]
     commit = _git(cwd, '--no-replace-objects', 'cat-file', '-p', source + '^{commit}')
-    try:
+    with contextlib.suppress(gh.GhError):
         return (commit.startswith('tree ') and '\nparent ' not in commit.partition('\n\n')[0]
                 and gh.default_branch(repo) == branch and gh.empty(repo) and not gh.rules(repo, branch))
-    except gh.GhError:
-        return False
+    return False
 
 def _push_repo(cwd, args, command):  # a single explicit push remote, after Git's URL rewrites; none with a helper or submodule recursion set
     words = [a for a in args if a not in ('-u', '--set-upstream')]
@@ -482,11 +477,6 @@ def _read(cwd, path, limit=None):
         return ''
     with file.open(encoding='utf-8', newline='' if limit else None) as stream:
         return stream.read(limit)
-
-def _unique(pairs):
-    if len(result := dict(pairs)) != len(pairs):
-        raise ValueError('duplicate JSON key')
-    return result
 
 def _api_words(args):
     """gh api's options, other words, fields as typed (-XPUT, --method=put, -fk=v), method and endpoint (//, %xx and . read as GitHub does)."""
@@ -564,7 +554,7 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
                 return retry
             try:
                 raw = _read(cwd, files[0], 4097) if files else ''
-                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=_unique, parse_float=int), dict)):
+                if files and (len(raw.encode()) > 4096 or not isinstance(obj := json.loads(raw, object_pairs_hook=ws.unique, parse_float=int), dict)):
                     return retry
                 body = json.dumps(obj, allow_nan=False) if files else '(none)'
             except (OSError, ValueError, RecursionError):
@@ -653,12 +643,10 @@ def ready_door(root, repo, number, body=None, rewrites=False):  # body: the one 
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
     if repo and number is not None and delegate and (branch := _delegated(root, repo)):
-        try:
+        with contextlib.suppress(gh.GhError, KeyError, TypeError):
             if gh.run(['api', f'repos/{repo}/pulls/{number}'])['base']['ref'] == branch:
                 ws.record(root, 'merge.checked', {'pr': f'{repo}#{number}', 'auto': auto, 'delegated': True})
                 return None
-        except (gh.GhError, KeyError, TypeError):
-            pass
     if not repo or number is None:
         return deny('name the PR by number or URL (and --repo when outside its checkout) so WUWEI can read '
                     'its evidence before the merge.')
@@ -783,9 +771,8 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
             return deny(HARNESS)
-        if opencode and program == 'wuwei' and (argv[1:2] in (['seat'], ['init'], ['ask'], ['doctor']) or
-                argv[1:3] in (['plan', 'add'], ['plan', 'view']) or argv[1:2] == ['watch'] and '--help' not in argv):
-            return deny('OpenCode call stamps are unavailable. Run setup outside OpenCode and send owner questions to GitHub.')
+        if opencode and program == 'wuwei' and argv[1:2] == ['seat']:
+            return deny('OpenCode seat admission is unavailable.')
         inside = inside or program in ('cd', 'pushd') and any(records(a, None) for a in argv[1:])
         held = held or program in ('cd', 'pushd') and any(map(harness, argv[1:]))
         if re.search(r'(^wuwei|\0-[^\0-]*m\0?(runpy\0)?(cli\.)?wuwei(\.__main__)?)\0(--\0)?hook(\0|$)', '\0'.join([program, *argv[1:]])):  # literal spellings
@@ -830,13 +817,11 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         if found and found['decision'] == 'deny':
             return found
         soft = found if found and (not soft or soft['decision'] == 'note') else soft  # a note or an ask waits for a later command's refusal
-    try:  # advice must never interrupt a permission decision
+    with contextlib.suppress(OSError, RuntimeError, ValueError):  # advice must never interrupt a permission decision
         if copies and (note := _scratch(root, command, cwd, parts, copies)):
             if soft and soft['decision'] != 'note':
                 return {**soft, 'additionalContext': note}
             return {'decision': 'note', 'reason': (soft['reason'] + '\n' if soft else '') + note}
-    except (OSError, RuntimeError, ValueError):
-        pass
     return soft
 
 def shell_tool(tool, data):

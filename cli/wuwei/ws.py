@@ -27,6 +27,15 @@ except (KeyError, OSError):  # no account entry: nothing lies under /dev/null, s
     PROJECTS = Path('/dev/null/.claude/projects')
 SESSIONS = PROJECTS.parent.parent / '.codex' / 'sessions'
 
+def require(ok, *reason):
+    if not ok:
+        raise ValueError(*reason)
+
+def unique(pairs):  # a decoder callback: a call more in here lowers the nesting Python 3.11 can read
+    if len(obj := dict(pairs)) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return obj
+
 def find(start=None):
     """Find the enclosing workspace by config.toml. Linked worktrees defer to the main checkout."""
     path, read = Path(start or os.getcwd()).resolve(), lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''  # never a FIFO
@@ -48,10 +57,9 @@ def today():
 def local_day():  # the day-end calendar day: the end is local time, so is its day
     return now().astimezone().date().isoformat()
 def day_of(ts):  # the local day of an ISO time: the day key of a report, a checkpoint and the day end ('' when it is no time)
-    try:
+    with contextlib.suppress(ValueError, OverflowError):  # a time at the calendar edge has no local day
         return datetime.datetime.fromisoformat(str(ts).replace('Z', '+00:00')).astimezone().date().isoformat()
-    except (ValueError, OverflowError):  # a time at the calendar edge has no local day
-        return ''
+    return ''
 
 def day_end(root, default=''):
     """Today's local day end (day-end): WUWEI_DAY_END=HH:MM, else default, moved once by today's day.extended row; None when neither reads."""
@@ -64,8 +72,7 @@ def retro_due(root):  # no retro this local day (the report and its retro are na
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
 def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
-    if '..' in (path if root is None else path.relative_to(root)).parts:
-        raise ValueError('parent step in write path')
+    require('..' not in (path if root is None else path.relative_to(root)).parts, 'parent step in write path')
     if root is None:  # by default the file's own folder, made first
         root, _ = path.parent, path.parent.mkdir(parents=True, exist_ok=True)
     if os.mkdir not in os.supports_dir_fd:
@@ -94,8 +101,7 @@ def publish(root, path, body, prior):
     if os.mkdir not in os.supports_dir_fd or '..' in path.relative_to(root).parts:
         raise OSError('descriptor walk unavailable')
     with _parent(root, path, True) as fd:
-        if prior and not prior.issubset(os.listdir(fd)):
-            raise ValueError('skipped verdict suffix')
+        require(not prior or prior.issubset(os.listdir(fd)), 'skipped verdict suffix')
         with open(os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd), 'wb') as out:
             created = os.fstat(out.fileno())
             if os.write(out.fileno(), body) != len(body):
@@ -199,8 +205,7 @@ def set_config(root, key, value):
         value = value.lower() in ('1', 'true', 'on', 'yes')
     elif isinstance(DEFAULTS[key], dict):  # models: "<role>[ <tier>]=<model> <effort>, ..."
         value = {k.strip(): v.strip() for k, _, v in (part.partition('=') for part in value.split(',')) if k.strip() and len(v.split()) > 1}
-    if key == 'allow' and 'repo-settings' in value and 'repo-settings' not in data[key]:
-        raise ValueError(SETTINGS)
+    require(key != 'allow' or 'repo-settings' not in value or 'repo-settings' in data[key], SETTINGS)
     data[key] = value
     write_config(root, data)
     return data
@@ -227,14 +232,13 @@ def _ledgers(root):
     return [path for path in (base / 'ledger.jsonl', *sorted((base / 'ledger').glob('*.jsonl'))) if path.is_file()]
 def _parse(text):
     """The well-formed rows: JSON objects whose ts and kind, where present, are strings and data an object."""
-    rows = []
+    rows, decode, malformed = [], json.JSONDecoder().decode, contextlib.suppress(ValueError)
     for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and all(isinstance(row.get(k, t()), t) for k, t in (('ts', str), ('kind', str), ('data', dict), ('host', str))):
-            rows.append(row)
+        with malformed:
+            row = decode(line)
+            if isinstance(row, dict) and isinstance(row.get('ts', ''), str) and isinstance(row.get('kind', ''), str) and (
+                    isinstance(row.get('data', {}), dict) and isinstance(row.get('host', ''), str)):
+                rows.append(row)
     return rows
 def ledger(root):
     """Every ledger row from every file, oldest first. A malformed row is skipped; verify() reports it."""
@@ -245,9 +249,9 @@ def ledger(root):
     return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
-def _locked(handle, wait=True):
+def _locked(handle, wait=True, shared=False):
     if os.name != 'nt':
-        fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)  # released when the handle closes
+        fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | (0 if wait else fcntl.LOCK_NB))  # released when the handle closes
         yield
         return
     for _ in range(3 if wait else 1):  # one byte far past the rows, so readers never block; each try waits up to 10 seconds
@@ -335,8 +339,7 @@ def native_hosts(root, session):
 def record(root, kind, data):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
-    if path.is_symlink() or not path.parent.resolve().is_relative_to(Path(root).resolve()):
-        raise ValueError(f'Cannot append to {str(path)!r}')
+    require(not path.is_symlink() and path.parent.resolve().is_relative_to(Path(root).resolve()), f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):
         handle.seek(0)
@@ -396,9 +399,9 @@ def active(book):  # Any ledger entry renews a session for a day, including over
     since = (now() - datetime.timedelta(hours=24)).isoformat(timespec='seconds')
     return {who for r in book if r.get('ts', '') >= since and (who := identity(r))[1]}
 
-def answers(root, days=7, personal=False):
+def answers(root, days=7, personal=False, book=None):
     """Return recent answers by normalized question and context lines with pending and unconfirmed answers first."""
-    found, left, done, refused, book = {}, [], set(), [], ledger(root)
+    found, left, done, refused, book = {}, [], set(), [], ledger(root) if book is None else book
     settled, private = settler(book), active(book) if personal else set()
     since = (now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     for row in reversed(book):
@@ -455,10 +458,8 @@ def reading(path):  # names the file whose content the block cannot use
     except (ValueError, AttributeError, TypeError, RecursionError) as exc:
         raise ValueError(f'Cannot read {str(path)!r}: {exc}') from exc
 def read_json(path):  # None for a file that is missing or not JSON, including one nested past the parser's depth
-    try:
+    with contextlib.suppress(OSError, ValueError, RecursionError):
         return json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError):
-        return None
 
 def cache_prune(root, max_age, *patterns):
     for path in (p for pattern in patterns for p in (Path(root) / DIR / 'cache').glob(f'{pattern}.json')):

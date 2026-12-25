@@ -4,12 +4,12 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
+import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
 
-LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'canary')  # per machine, never synced
+LOCAL = ('cache', 'traces.jsonl', 'executable', 'plan.html', 'handover.md', 'canary')  # per machine, never synced
 OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy wins: an owner edit made on GitHub (config.toml never: #1305)
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
@@ -22,10 +22,8 @@ def _git(cwd, *args, env=None, data=None):
 def _text(cwd, *args, **kwargs):
     return _git(cwd, *args, **kwargs).decode().strip()
 def _top(path):
-    try:
+    with contextlib.suppress(RuntimeError, OSError):
         return _text(path, 'rev-parse', '--show-toplevel')
-    except (RuntimeError, OSError):
-        return None
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
     ref = f'refs/heads/{branch}'
