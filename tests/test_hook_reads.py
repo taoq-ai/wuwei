@@ -172,6 +172,7 @@ def test_a_door_read_reaches_no_remote(monkeypatch):
     seen = {}
     guards._git('.', 'rev-parse', 'HEAD')
     assert (seen['GIT_NO_LAZY_FETCH'], seen['GIT_ALLOW_PROTOCOL']) == ('1', 'none')  # each stands in for the other where a Git lacks one
+    assert seen['PATH'] == os.environ['PATH']  # the user's environment stays
 
 
 @pytest.mark.parametrize('missing', ['HEAD', 'HEAD^'])
