@@ -23,13 +23,16 @@ running if the shell goes away. Recover a lost ID from `data.agent` on
 `seat.admitted` in the workspace ledger.
 
 Run join separately in the foreground in the same root session. A running
-job exits nonzero and can be polled again. Success prints the ID and a
-SHA-256 digest. The hook checks that one receipt against the saved call
-and current assignment. Look for `attest` for a gate or `seat.released`
-for a builder. Only then pass `.wuwei/cache/seat-JOB/released/work.bundle`
-and the digest to [the importer](https://github.com/taoq-ai/wuwei/blob/main/examples/box/import_bundle.py).
-A failed job, lost completion callback or expired four-hour reservation
-requires a fresh start. A receipt alone grants no credit.
+job exits nonzero and can be polled again. Retry a GitHub outage with the
+same ID. Join checks the target, assignment and staged bytes before saving
+one claim. Once claimed, even an interrupted job cannot be joined again.
+Check the ledger before starting fresh if the output was lost.
+
+Success prints the job ID and the released path relative to the workspace.
+Exit zero means released and never means PASS. Read the verdict. For a
+builder, use the bundle path and the SHA-256 from `seat.released` with
+[the importer](https://github.com/taoq-ai/wuwei/blob/main/examples/box/import_bundle.py).
+Neither release depends on the shell completion callback.
 
 OpenCode restores planner context after compaction. A root planner can
 receive one idle continuation per session, including across resumes.

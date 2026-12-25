@@ -305,7 +305,7 @@ the green one.
 
 Each gate brief quotes the item's acceptance lines and the verdict repeats the quotes under
 `## Probes` (section 7). Verdicts count only when attested at the sentinel's hand-back or stop, or on the
-planner's verified Codex companion, Claude Code gate or foreground seat join (shape linted, hash, gate, item, head, confidence,
+planner's verified Codex companion, Claude Code gate or stamped seat join (shape linted, hash, gate, item, head, confidence,
 agent recorded). A seat
 attests a path once: a later version of a file it attested records `verdict.rewritten`, no
 attestation, and is sent back to write a new file. A gate's
@@ -530,13 +530,14 @@ prepare and launch, verifies staged inputs and waits for this job's READY
 before recording the start and sending the brief. Preparation and execution
 share 30 minutes and 16 MiB of output. A failed run records an unconfirmed
 seat. Start prints the admitted job ID and leaves the worker in its own session.
-A foreground `wuwei seat join JOB` reports running or returns one receipt.
-Only a matching pair of saved before and successful after records in the same
-root session can release a masked verdict or builder bundle. A missing after
-uses up that receipt. The planner gets context on start and after compaction.
+A stamped `wuwei seat join JOB` reports running or checks the target and
+sealed result, saves a single claim and releases the checked bytes. GitHub
+failure before the claim allows retry. A saved claim consumes the job even
+on interruption. The join prints the job ID and path. Exit zero never means
+PASS. Release is independent of the harness callback. The planner gets context on start and after compaction.
 A quiet root session gets at most one synthetic Stop reminder, with pending reports.
 The CLI consumes the stamp once for that session, call and argv within five seconds.
-Without it, the CLI warns on stderr and withholds seat starts, init, auto-approval, GitHub answer
+Without it, the CLI warns on stderr and withholds seat starts and joins, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer
 writes recheck expiry. Use `wuwei ask` for every owner decision.
 

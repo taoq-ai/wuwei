@@ -35,7 +35,7 @@ Defer H7a and H7b. An OpenCode planner can credit only OpenCode seats in this re
 
 | ID | Change | Test and expected result |
 |---|---|---|
-| H7c | Persist the join records and consume the proof once in hook.py | test_hybrid_gates.py checks the ledger and bundle before and after each callback. Reject absent admission, wrong session, job, role, item, head, receipt or changed verdict, failed persistence and a backgrounded join. Race two joins and replay after. Expect one release per job |
+| H7c | Check CLI release with the ordinary command stamp | test_hybrid_gates.py covers release without a callback, stamp reuse, claim persistence, changed output, target outage and two simultaneous joins. |
 | H8 | Feed context, PostToolUse, reports and idle through hook.py | test_hook.py checks plan.session, restored charter and skill, masked delivery once, no consumption on before, child and interrupted idle, day end and repeated synthetic events |
 
 ## Phase 5. Qualification
@@ -96,16 +96,12 @@ scripted model and the real interactive UI. Never change an owner's configuratio
    callback. Recover a lost job ID from admission. Neither start nor
    notification releases anything.
    - Run `wuwei seat join JOB` in the foreground while the job runs. Expect
-     running status and a prompt nonzero exit. Repeat after completion. Expect zero
-     exit and the bounded receipt. Hold the join's after callback, then lose
-     it. Require no new `attest`, an open gate and no builder bundle release.
-   - On fresh jobs alter admission, child proof or receipt independently. Reject
-     truncation, running metadata despite outer completion, missing, conflicting
-     or nonzero exits and a mismatched or absent `execute.before`.
-     Check the ledger and bundle again. Repeat with the plugin disabled at join.
-   - With intact proof, persist the join's after record, then replay it and
-     repeat the join. Expect one matching attestation per gate or one bundle
-     release per builder, only after persistence, and one masked delivery.
+     running status and a prompt nonzero exit. Repeat after completion. Expect
+     one line with job ID and path. Drop or repeat the callback. Require one
+     attestation or bundle release and one masked delivery.
+   - On fresh jobs change staged bytes, replace files with links, interrupt
+     the release and fill the disk. Check for at most one release of the
+     original bytes. Repeat without a valid CLI stamp and expect no release.
      Keep an unproved route unsupported. A failed core control blocks the pin.
 
 ## Dependencies and execution order

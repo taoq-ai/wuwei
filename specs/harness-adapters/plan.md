@@ -16,7 +16,7 @@ reads the goal and requirement, writes the scored promise and acceptance with
 `plan add`, shows `plan view` and uses H6 for approval. It handles draft, checks,
 review requests and guarded merge itself. Document this path in S8 so it needs
 no separate lead or shepherd launch. Use [start and join](contracts/harness-adapter.md#start-and-join)
-for every seat. Only join must finish in the foreground.
+for every seat. Start join in the foreground with the normal stamp. Its callback is optional.
 
 ## Credit standard
 
@@ -223,23 +223,20 @@ qualify. No builder, nested session or command run inside a box can issue that r
    event with nonzero probe exit remains evidence for the reviewer to assess.
    Before masking, require the exact text SHA256 to match the host-only digest
    of this job's last upstream answer. A match cannot establish probe accuracy.
-3. S7 privately stages the masked candidate or sealed bundle, bound to admission,
-   box and completion, and exposes only a bounded receipt on successful join.
-   H7c in #1396 alone persists and consumes the join proof under the planner
-   lock. Match the original admission and one completed job to this join's
-   root workspace, host, session, before call ID, command, job and successful
-   `execute.after`. Require a consumed join stamp, completed tool and metadata
-   status, no truncation and both exit fields zero ([E](research.md#e-long-shell-calls-and-final-text)).
-   Match the sole receipt to the job and candidate digest. The receipt read
-   falls within the join call. The seat may have finished before join began.
-   Recheck assignment and qualification. After saving both records H7c claims
-   the job once and invokes S6 or releases the bound bundle for B2. Neither
-   CLI call publishes or grants credit. A running poll leaves the job eligible.
-   A missing or failed callback for a receipt, backgrounded join, mismatch,
-   stale proof or replay earns nothing.
-   Bind the first receipt read to that join call so a lost callback cannot
-   turn into a second chance. Refuse concurrent claims.
-   Expire orphaned candidates and require a fresh job after failed proof.
+3. S7 stages the masked verdict or sealed bundle privately. The ready row
+   binds the admission and byte digests. Join requires a normal command stamp
+   and a finished job in the same workspace, host and session. Check the
+   current target outside the planner lock. A GitHub outage leaves the job
+   ready. Under the lock reread the job, reject an existing claim and check
+   the target, assignment, qualification, deadline and staged bytes again.
+   Write and read back `seat.claimed` before using those exact bytes in memory.
+   Call S6 or exclusively copy the bundle and record `seat.released`. A saved
+   claim always consumes the job. Record `seat.unconfirmed` on failure where
+   possible. Return the ID and relative path. Exit zero never means PASS.
+
+   A short join handles the shell timeout without event proof, so only a decision to
+   defend against hostile sessions would bring that proof back and require the separate
+   account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mistakes.md).
 4. Mask secrets and canary before persistence. Recheck plan, assignment and current
    head. Require one strict verdict, unique headers, no path directive, exact Gate,
    Item, PR or repository and full Head, acceptance quotes under Probes, Breaking
@@ -280,21 +277,19 @@ Other rows retain the original estimates. Share charter rendering, `hook.launch_
 | S4 Host exchange | 202 | Measured net including qualification, doctor, provider config, admission, staging, process groups and seat records |
 | S5 Final message | 54 | Decode and validate frames and tools 28, track waits, session and final parts 24, compare upstream digest 2 |
 | S6 Evidence | 74 | Gate and target validation 30, rooted exclusive publication and readback 20, shared finish and report 24 |
-| S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and receipt 16 |
+| S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and release (original estimate 16) |
 | S8 Qualification | 0 | Integration tests, docs and charter changes |
 | Seats total | 542 | One boxed route for all five roles |
 
 B1a-d and B2a-b each add zero WUWEI lines. The administrator supplies and
 versions that host implementation separately. Charge any helper shipped with
-WUWEI to this count. H3a prices the call stamps and before digests. The host
-estimate includes H7c's 46 lines for saving and matching the join records,
-consuming once and dispatching release. S7 provides the result to that code.
+WUWEI to this count. H3a prices the call stamps and before digests. S7 includes the claim and release. H7c adds no separate event proof.
 
 | Shared budget | Runtime lines | Left under 6,600 |
 |---|---:|---:|
 | Main at `3402d22b` | 6,278 | 322 |
 | With S4 (+202) | 6,480 | 120 |
-| With join and release (estimated +160) | 6,640 | 40 over |
+| With join, release and planner events (+164) | 6,644 | 44 over |
 
 The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner

@@ -161,28 +161,18 @@ wuwei seat join JOB
    callback, exit and any later notification earn nothing. Keep admission
    when cleaning up the stamp. Recover a lost job ID from that record.
    Stage the masked candidate privately.
-2. Join is a short foreground call in the same root session. While the job
-   runs, report that and exit nonzero without consuming the job. On successful
-   completion, return the bounded job ID and digest receipt and exit zero.
-   A failed, expired, unknown or consumed job exits nonzero. Neither CLI call
-   publishes a verdict, grants credit or releases a builder bundle.
-3. H7c saves the join's `execute.before` before the CLI runs and persists
-   the matching successful `execute.after` before release. Match workspace,
-   host, root session, join call ID, exact command and [assignment][d6].
-   Require a consumed join stamp and [foreground completion][e1]. Both
-   `status` and `result.metadata.status` must be `completed`. Require
-   `result.metadata.truncated` false and both `result.metadata.exit` and
-   `result.output.exitCode` zero. Match the single receipt in `result.output.output`
-   to the admitted job ID and the digest of one verified result from #1395.
-   The receipt read must fall within the join call. The job runs after
-   admission and may finish before the join begins.
-4. Under the planner lock H7c alone consumes the proof once per job, even on
-   concurrent joins. Recheck the target and qualification. Dispatch #1395's
-   verdict publication or builder bundle release only on success. A missing
-   admission, failed write, missing join callback, backgrounded join, expired
-   candidate or mismatch leaves the gate open and the bundle private.
-   Discard expired or orphaned candidates. On failed completion proof require
-   a fresh job and record masked `seat.unconfirmed` where possible.
+2. Start join in the foreground with the ordinary command stamp in the same
+   root session. A running, failed, dead, expired, unknown or used job exits
+   nonzero. Poll again if running. Join checks the GitHub target outside the
+   lock. An unavailable target leaves the job ready.
+3. Under the plan lock reread the records and check the workspace, host,
+   session, assignment, qualification, deadline and staged digests. Write and
+   read back one `seat.claimed` row. Publish the exact checked bytes from
+   memory. For a builder copy exclusively and record `seat.released`. Any claim
+   consumes the job. Record `seat.unconfirmed` on later failure if possible.
+4. Print JOB, one space and the released path relative to the workspace.
+   Exit zero means released and never means PASS. Missing or repeated
+   `execute.after` events have no effect on release.
 
 For a gate, the planner supplies the path internally after exclusive publication
 and readback of the masked verdict. Use
