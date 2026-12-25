@@ -10,6 +10,19 @@ the evidence, holds the few doors that do not reopen, and asks you only what is 
 
 无为 (wuwei, said woo-way) means "effortless action": work gets done without forcing it.
 
+## Supported harnesses
+
+WUWEI works with GitHub repositories only.
+
+| Harness | Plan and work in person | Builders | Reviewers | Systems |
+| --- | --- | --- | --- | --- |
+| Claude Code | Yes | Yes | Yes | Linux, macOS, Windows |
+| Codex | Yes | Yes | Yes | Linux, macOS, Windows |
+| OpenCode | Yes, with doors | Not yet | Not yet | Linux only |
+
+On Windows, use native Codex builders. Detached jobs need Linux or macOS.
+OpenCode records a seat reservation without starting a worker.
+
 ## The problem it solves
 
 Agents are fast, tireless and literal. They take the shortest path to "done": a merge without the

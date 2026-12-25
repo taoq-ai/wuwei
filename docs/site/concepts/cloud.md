@@ -9,7 +9,7 @@ a fresh clone, so nothing it does not put in git survives.
 In the repository the cloud sessions open, run once:
 
 ```sh
-bin/wuwei init --cloud
+/path/to/wuwei/bin/wuwei init --cloud
 ```
 
 and commit `.claude/` to the default branch. It copies the plugin there: the CLI and the charters in
@@ -22,7 +22,7 @@ stays quiet, so the hooks never run twice.
 
 Cloud sessions run a repository's hooks only when the session holds that one repository. In a
 session with two or more, no WUWEI hook fires: the doors are off, owner answers and gate verdicts
-are not recorded, and `wuwei doctor` warns `hooks: no hook has fired here`. Open a session that
+are not recorded, and `wuwei doctor` warns about missing hooks. Open a session that
 holds only the repository with `.claude/wuwei/`.
 
 Code-host reads are REST, because cloud sessions refuse GraphQL. Review threads come from the

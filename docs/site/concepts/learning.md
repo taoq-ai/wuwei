@@ -31,8 +31,9 @@ gets stricter standards; a gate that never finds anything is a cost to question.
 ## Error budget
 
 From site reliability engineering: when a repository's change failure rate over 28 days (reverts
-and failed production deployments over merges, with at least five merges) goes over 15 percent, every tier in that repository rises
-one step until it recovers. Light changes get the full gate set; standard changes get the goal gate.
+and failed production deployments over merges, with at least five merges) goes over 15 percent, light and smart rise to standard.
+Standard rises to full. The raised tier takes all its gates and keeps any already
+required by the diff. Full stays full. This lasts until the rate recovers.
 
 **Why:** more changes get extra review while failures are frequent. This leaves
 [what you delegate](philosophy.md#responsible-autonomy) unchanged.

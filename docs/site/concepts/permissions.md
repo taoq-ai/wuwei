@@ -1,7 +1,13 @@
 # Harness permissions
 
-Who may call which tool is decided in one place: Claude Code's own permission rules in
-`.claude/settings.json`. WUWEI does not keep a second allow list.
+Your harness decides which tools can run. WUWEI checks calls through hooks.
+[Codex](codex.md) reads exec rules in `.codex/rules/wuwei.rules` after
+`wuwei init --codex`. [OpenCode](opencode.md) uses a forwarder installed
+by `wuwei init --opencode`.
+
+## Claude Code
+
+Claude Code reads `.claude/settings.json`. WUWEI keeps no second allow list.
 
 `wuwei init` merges three sets of rules into the project settings and leaves your own untouched:
 
@@ -18,14 +24,14 @@ specify its repository with `-R` or `--repo` in a plain command.
 Deny rules and WUWEI's hook refusals take precedence over allow rules, so allowing broadly is safe:
 the doors stay held.
 
-## Allowing a tool
+### Allowing a tool
 
 To let the team post to Slack or update Linear, allow the tool the way you always would: answer
 "Yes, don't ask again" on the prompt, or add `mcp__slack` (a whole server) or
 `mcp__linear__save_issue` (one tool) to `permissions.allow`. WUWEI still scans every outward call
 for secrets and the workspace canary, whatever the rules allow.
 
-## Fewer prompts
+### Fewer prompts
 
 If you still see prompts you always approve, Claude Code's `/fewer-permission-prompts` skill reads
 your transcripts and proposes allow rules for them.

@@ -5,7 +5,7 @@ Instructions for coding agents working in this repository.
 - What to build: `docs/design.md`. How to build it: `.specify/memory/constitution.md`. Read both first.
 - Test first. Write the failing test, run it, see it fail, then implement.
 - The 6,600-line runtime cap covers stdlib-only Python 3.11+ under `cli/wuwei/` and exactly one
-  JavaScript forwarder under `hooks/` once added. Run the suite
+  JavaScript forwarder under `hooks/`. Run the suite
   with `python3 -m pytest -q` from the repository root, or `pytest -q` where python3 lacks the
   module. An autouse fixture in `tests/conftest.py` puts a stub `gh` that exits 1 first on PATH
   and clears gh credentials, so the suite makes no real GitHub call; a test that needs answers

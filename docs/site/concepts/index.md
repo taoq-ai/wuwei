@@ -20,7 +20,7 @@ says what each one is, why it is there, and where it lives.
 | [Exceptions that expire](decisions.md#exceptions) | Accepting a gap is a debt, not a pardon | rulings, follow-up items |
 | [ADRs for hard decisions](decisions.md#adrs) | Why a hard decision was taken outlives the session | each repo's own ADR folder |
 | [Hooks as the sensei](hooks.md) | Guidance at the moment beats rules nobody reads | `hooks/hooks.json` |
-| [Harness permissions](permissions.md) | One place for who may call which tool | `.claude/settings.json` |
+| [Harness permissions](permissions.md) | One place for who may call which tool | harness settings |
 | [Andon](doors.md#andon) | Stop one broken stream, not the whole team | `wuwei andon` |
 | [The learning loop](learning.md) | Mistakes become standards; useless rules go | steward, `.wuwei/standards.md` |
 | [Error budget](learning.md#error-budget) | Autonomy is earned by results and lost by escapes | evidence tiers |
@@ -31,6 +31,12 @@ says what each one is, why it is there, and where it lives.
 | [Replay cases](metrics.md#replay-cases) | The auditor itself is held to its past answers | `tests/replay/` |
 | [Many repositories](many-repositories.md) | One process, the shape of each repository | one workspace |
 | [Running on Codex](codex.md) | One process whichever agent does the work | `wuwei init --codex`, `.codex/` |
+| [Running on OpenCode](opencode.md) | Plan with the doors on Linux | `wuwei init --opencode` |
+| [Shadow review](../reference.md#shadow-review) | Compare a trial opinion with your decision offline | `wuwei review --shadow` |
+| [Item lanes](../reference.md#item-lanes) | Assign work to a session lane | `WUWEI_LANE`, `wuwei plan add --lane` |
+| [Digest](../reference.md#digest) | Read changes since the last digest | `wuwei digest` |
+| [Planner trigger](../reference.md#planner-trigger) | Start a pass with a file | `wuwei plan pass --input` |
+| [Unattended merges](../reference.md#unattended-merges) | Let the planner merge eligible PRs | `wuwei watch --shepherd` |
 | [Cloud sessions](cloud.md) | A fresh clone starts where the last session stopped | `wuwei init --cloud`, `wuwei sync`, the `wuwei/state` branch |
 | [Work in progress](watch.md) | Nothing waits on your nudge: PRs and replies keep moving | `/wuwei-watch`, `wuwei owe` |
 | [Finish before starting](watch.md#flow-finish-before-starting) | Too much open at once and nothing closes | the WIP limit and seat ceiling, `/wuwei-close` housekeeping |
