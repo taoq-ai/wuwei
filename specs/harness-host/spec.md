@@ -73,8 +73,8 @@ the warning point, the five-second entry limit and recovery.
   because of an audit error.
 - FR-004 Keep all binding owner answers on the existing GitHub route.
 - FR-005 Under OpenCode require recorded start admission and a checked result.
-  The stamped [join](contracts/planner-host.md#seats-and-stop) verifies the first
-  saved claim before release, independently of its callback. Print the verdict
+  The stamped [join](contracts/planner-host.md#seats-and-stop) must exclusively create the
+  job’s `claim` file before release, independently of its callback. Print the verdict
   path or the bundle and masked report paths. OC-IDLE-WUWEI owns kept-report
   delivery and idle reminders. OpenCode has no idle reminder yet.
 - FR-006 Record host and session on every new row, preserve old ledgers and state

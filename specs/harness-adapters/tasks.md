@@ -122,8 +122,8 @@ affected route disabled.
    data and nested containers. No extra authority or clean claim for a missing check.
 2. `test_planner_writes_verdict` runs each primary at a fixed head through the
    OpenCode planner. Drop or replay the join callback. Verify no file before
-   the saved claim, then exact path, masked bytes, SHA256, one `source=opencode` attest, strict
-   evidence and one delivery. Exercise PASS, FIX, ESCALATE, changed head,
+   the exclusive claim file, then exact path, masked bytes, SHA256, one `source=opencode` attest, strict
+   evidence and one returned verdict path. Exercise PASS, FIX, ESCALATE, changed head,
    wrong gate, item, PR, box, job, duplicate headers, file directive, missing
    acceptance, Breaking or Trust, exhausted suffixes and replaced bytes.
    Verify independent probes, failed mandatory evidence leaving a gap, and no

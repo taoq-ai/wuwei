@@ -23,14 +23,17 @@ running if the shell goes away. Recover a lost ID from `data.agent` on
 `seat.admitted` in the workspace ledger.
 
 Run join separately in the foreground in the same root session. A running
-job exits nonzero and can be polled again. Retry a GitHub outage with the
-same ID. Join checks the target, assignment and staged bytes before saving
-one claim. Once claimed, even an interrupted job cannot be joined again.
+job exits nonzero and can be polled again. Retry a GitHub outage or busy
+plan lock with the same ID. Join checks the target, assignment and staged
+bytes before creating the job's `claim` file. Only the call that creates
+that file can release the result. If it stops before recording the claim,
+the file still consumes the job. A busy ledger delays the release.
 Check the ledger before starting fresh if the output was lost.
 
 Success prints one line with workspace-relative paths. For a reviewer it is
 `JOB VERDICT`. The verdict is the report. For a builder it is
 `JOB BUNDLE REPORT`. Open the last path to read the masked report.
+Join copies the checked report beside the bundle in `released/`.
 Exit zero means released and never means PASS. Read the verdict. For a
 builder, use the bundle path and the SHA-256 from `seat.released` with
 [the importer](https://github.com/taoq-ai/wuwei/blob/main/examples/box/import_bundle.py).

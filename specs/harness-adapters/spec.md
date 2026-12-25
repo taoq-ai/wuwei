@@ -34,7 +34,7 @@ then the runtime checks the brief and the qualified box before sending work. Giv
 a missing box, a wider tool list or a raw launch request, then refuse it.
 Given a long job, when start returns or moves to the background, then retain
 its admission and report its ID. Only a separate foreground join with a single-use stamp
-and the first saved claim can release a result. Its completion callback is optional. A running job returns nonzero and can be joined later.
+can release a result by exclusively creating the job's `claim` file before expiry. Its completion callback is optional. A running job returns nonzero and can be joined later.
 A dead job without completion fails and needs a fresh start.
 
 ### US2. Return a build

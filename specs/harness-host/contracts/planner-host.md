@@ -166,10 +166,13 @@ wuwei seat join JOB
    nonzero. Poll again if running. Join checks the GitHub target outside the
    lock. An unavailable target leaves the job ready.
 3. Under the plan lock reread the records and check the workspace, host,
-   session, assignment, qualification, deadline and staged digests. Write and
-   read back `seat.claimed`. Only the first claim for the job can release, and its timestamp must precede expiry. Publish the exact checked bytes from
-   memory. For a builder copy exclusively and record `seat.released`. Any claim
-   consumes the job. Record `seat.unconfirmed` on later failure if possible.
+   session, assignment, qualification, deadline and staged digests. Validate the verdict and destination before claiming.
+   Only the join that exclusively creates the job's `claim` file can release.
+   Check the full clock immediately before and after creation. The file
+   consumes the job even without a ledger row. Append `seat.claimed`, waiting
+   for the ledger on this and subsequent writes. Publish the checked bytes
+   from memory. For a builder copy the bundle and masked report exclusively
+   to `released/` before recording `seat.released`. Record `seat.unconfirmed` on later failure if possible.
 4. Print one line, `JOB VERDICT` or `JOB BUNDLE REPORT`, with workspace-relative paths.
    Exit zero means released and never means PASS. Missing or repeated
    `execute.after` events have no effect on release.

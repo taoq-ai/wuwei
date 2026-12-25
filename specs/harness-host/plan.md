@@ -165,7 +165,8 @@ Qualify session lookup, event fields, CLI transport and timeouts on the real pin
 Estimated net physical runtime lines by [review item](tasks.md). Count the JS
 source once, check generated parity and charge all Python, including setup text.
 No deletion credit. #1395 owns job admission, execution, private staging,
-the join CLI and shared verdict publication. H7c tests the CLI release.
+the join CLI and shared verdict publication. H7c tests the CLI release. Exclusive creation of the job's `claim` file decides
+which join can release, even if a clock correction changes ledger order.
 
 A short join handles the shell timeout without event proof, so only a decision to
 defend against hostile sessions would bring that proof back and require the separate

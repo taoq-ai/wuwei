@@ -8,7 +8,7 @@
 | FR-002 | Single-use call stamp, CLI warning and effect checks | H2, H3a, H3b, H7c | SC-002 |
 | FR-003 | Cited coverage, synchronous refusal and nonthrowing audit | H4, H5, H8 | SC-001, SC-002 |
 | FR-004 | GitHub decisions, single-login setup and replay | H3b, H6 | SC-003 |
-| FR-005 | Seat proof, delivery and bounded reminder | H7c, H8 | SC-004 |
+| FR-005 | Seat proof, exclusive claim file, report paths and orientation | H7c, H8 | SC-004 |
 | FR-006 | Mixed ledgers, verification, budget and live matrix | H2, H9 | SC-002, SC-004 |
 
 ## Consistency review
@@ -23,7 +23,7 @@
 - B6 proves launch and readback. C1 supplies read-only output. Neither alone
   proves a verdict. [E1](research.md#e1) shows why H7c alone consumes
   the proof once per job. Gate credit and bundle release require the recorded
-  admission, verified child result and the first saved claim from a stamped join.
+  admission, verified child result and exclusive creation of the claim file by a stamped join.
   Release does not depend on a completion callback.
 - [The estimate](plan.md#complexity-tracking) adds 220 lines and 22 for margin
   to the 4,378 base. Including 440 seat lines and 44 for their margin brings

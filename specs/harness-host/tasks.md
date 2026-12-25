@@ -35,7 +35,7 @@ Defer H7a and H7b. An OpenCode planner can credit only OpenCode seats in this re
 
 | ID | Change | Test and expected result |
 |---|---|---|
-| H7c | Check CLI release with the ordinary command stamp | test_hybrid_gates.py covers release without a callback, stamp reuse, claim persistence, changed output, target outage and two simultaneous joins. |
+| H7c | Check CLI release with the ordinary command stamp | test_hybrid_gates.py covers release without a callback, stamp reuse, claim file persistence across a missing row, fractional expiry, changed output, target outage and two simultaneous joins. |
 | H8 | Restore planner orientation on start and compaction | Check plan.session, charter and skill. OC-IDLE-WUWEI takes kept-report delivery, child and interrupted idle, day end and repeated synthetic events. OpenCode has no idle reminder yet. |
 
 ## Phase 5. Qualification

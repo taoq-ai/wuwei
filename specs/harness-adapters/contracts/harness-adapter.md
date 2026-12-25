@@ -84,8 +84,9 @@ credit. Each join has a fresh call ID and stamp. It never waits for the worker.
 | Unknown, dead without completion, failed, expired or consumed | Masked reason, nonzero | No credit or release |
 
 Join uses the normal single-use command stamp. It verifies the target before
-claiming the job. Retry on a temporary GitHub failure. Once `seat.claimed` is
-saved, any interruption requires a fresh job. Exit zero means released and
+claiming the job. Retry on a temporary GitHub failure. Only the join that creates the
+job's `claim` file exclusively can release. The file consumes the job even
+if the process dies before appending `seat.claimed`. Exit zero means released and
 never means PASS. A completed review can say FIX. No callback grants credit.
 See [job lifetime](../plan.md#job-lifetime) and [attestation](../plan.md#attestation).
 
@@ -160,8 +161,9 @@ A host runtime can supply the same command. No WUWEI container dependency.
 
 Bind assignment and expected destination before launch. After verified shutdown
 seal one nonempty regular file named `work.bundle` (up to 64 MiB) in private
-read-only storage for join. Reject extra files, links and special files. Only a saved claim
-can release those same bytes for import. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
+read-only storage for join. Reject extra files, links and special files. After creating the claim file,
+copy the checked bundle and masked report from memory to `released/work.bundle`
+and `released/report` before recording release. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
 configuration, hooks, verdicts or publication instructions.
 
 The host importer uses a disposable bare repository seeded with the assigned base,

@@ -233,11 +233,15 @@ qualify. No builder, nested session or command run inside a box can issue that r
    For a new builder branch, require that it still does not exist. Keep the
    admitted base even if the default branch advances. For an existing branch
    require the original tip. Check verdict shape, quotes and path availability
-   before claiming. Write and read back `seat.claimed`. Only the first claim
-   may release, and its timestamp must precede expiry. Wait for the ledger on
-   subsequent writes. Release the checked bytes from memory.
-   Call S6 or exclusively copy the bundle and record `seat.released`. A saved
-   claim always consumes the job. Record `seat.unconfirmed` on failure where
+   before claiming. Create the private job's `claim` file exclusively with
+   `ws.publish`. Only the creator may release. Compare the full clock with
+   the deadline immediately before creation and again after readback because
+   the process can pause during the filesystem call. Refuse a late result.
+   The file consumes the job even without a row. Ledger timestamps and order
+   cannot change the winner. Append `seat.claimed`. Wait for the ledger on
+   this and later writes. S6 publishes the validated verdict from memory.
+   For a builder exclusively copy both checked byte strings from memory to
+   `released/work.bundle` and `released/report` before recording `seat.released`. Record `seat.unconfirmed` on failure where
    possible. Print `JOB VERDICT` or `JOB BUNDLE REPORT` with relative paths. Exit zero never means PASS.
 
    A short join handles the shell timeout without event proof, so only a decision to
@@ -261,7 +265,7 @@ qualify. No builder, nested session or command run inside a box can issue that r
 
 As built, S6 is `seat.publish(root, admitted, text, claim)`. The admission names the
 file, so choose a suffix before the job runs, counting outstanding admissions
-as occupied. If another writer takes that path before join, refuse before claiming. A crash
+as occupied until expiry or `seat.unconfirmed`. If another writer takes that path before join, refuse before claiming. A crash
 between writing and attesting leaves a file that no later boxed job overwrites or
 adopts. S6 refuses text that masking would change, and text with terminal control
 characters. S7 therefore masks before it calls S6. Where the platform has no
@@ -295,7 +299,7 @@ WUWEI to this count. H3a prices the call stamps and before digests. S7 includes 
 |---|---:|---:|
 | Main at `3402d22b` | 6,278 | 322 |
 | With S4 (+202) | 6,480 | 120 |
-| With join, release and orientation (+165) | 6,645 | 45 over |
+| With join, release and orientation (+171) | 6,651 | 51 over |
 
 The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner
