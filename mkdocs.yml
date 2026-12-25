@@ -71,4 +71,5 @@ nav:
     - Work in progress: concepts/watch.md
     - Cloud sessions: concepts/cloud.md
     - Running on Codex: concepts/codex.md
+    - Running on OpenCode: concepts/opencode.md
   - Reference: reference.md

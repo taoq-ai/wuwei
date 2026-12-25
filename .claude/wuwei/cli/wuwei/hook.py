@@ -1,5 +1,5 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import contextlib, datetime, hashlib, html, json, os, re, shlex, sys, time
+import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -865,13 +865,26 @@ def deliver(root, event, payload, out, said):  # Deliver kept reports and answer
         return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny',
                                        'permissionDecisionReason': note + '\n\nNot sent: the report is above.'}}
     return context(event, (spec.get('additionalContext', '') + '\n\n' + note).strip())
+def _slot(session, token):
+    return 'hook-seen-' + ws._digest({'session': session, 'token': token})
+def fresh(stamp):
+    return 0 <= ws.now().timestamp() - stamp['issued'] <= 5
+def consume(root, session, token, argv=None, call=None):
+    if root and session and re.fullmatch('[a-f0-9]{32}', token):
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError, OverflowError):
+            slot = _slot(session, token)
+            stamp = ws.cache_get(root, slot, float('inf'))
+            if isinstance(stamp, dict) and (call is None or stamp['id'] == call):
+                ws.take(root, ws._cached(root, slot))
+                if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
+                    return stamp
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
-    refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub.'}
+    refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
             or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))
             or not all(re.fullmatch(r'[\w-]+', e[k], re.ASCII) for k in ('sessionID', 'id'))
@@ -897,10 +910,23 @@ def opencode(root, e):
     payload = {'tool_name': tool, 'tool_input': data, 'session_id': e['sessionID'], 'tool_use_id': e['id'], 'cwd': e['directory']}
     text = ''
     with ws.calling(('opencode', e['sessionID'])):
+        if kind == 'after' and isinstance(e.get('token'), str):
+            consume(root, e['sessionID'], e['token'], call=e['id'])
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
                 text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+            elif tool == 'Bash' and data.get('background', False) is False and re.fullmatch(
+                    r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
+                exe, *argv = shlex.split(data['command'])
+                if exe in ('wuwei', str(ws.PLUGIN / 'bin/wuwei')):
+                    token = secrets.token_hex(16)
+                    ws.cache_prune(root, 5, 'hook-seen-*')
+                    if path := ws._cached(root, _slot(e['sessionID'], token)):
+                        stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
+                        ws.atomic_write(path, json.dumps(stamp), root)
+                        return {'kind': kind, 'ok': True, 'text': '', 'token': token}
+                    return refused
         elif e.get('status') == 'completed' and isinstance(result := e.get('result'), dict):
             if tool == 'Bash':
                 output, meta = result.get('output'), result.get('metadata')

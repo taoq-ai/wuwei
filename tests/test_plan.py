@@ -586,3 +586,26 @@ def test_a_failed_plan_reread_stops_the_writer(root, monkeypatch, stage):
             plan.followup(root, 'close it', 'acme/app', 'G-1', 'why')
     assert plan.find(root, 'I-1') is not None
     assert len(plan.items(root)) == (2 if stage == 'approval' else 1)
+
+
+@pytest.mark.parametrize('host', ['opencode', 'claude', 'codex'])
+def test_stamp_approval(root, stamp, monkeypatch, capsys, fake, host):
+    from wuwei import __main__ as cli
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nOutcome: win\n', encoding='utf-8')
+    ws.set_config(root, 'allow', 'auto-approve')
+    if host != 'opencode':
+        monkeypatch.delenv('OPENCODE_SESSION_ID')
+        monkeypatch.setenv('CODEX_THREAD_ID' if host == 'codex' else 'CLAUDE_CODE_SESSION_ID', 'root')
+        monkeypatch.setenv('WUWEI_CALL', 'junk')
+    (root / 'lead.json').write_text(json.dumps([{'id': 'B', 'title': 'batch', 'goal': 'G-1', 'repo': 'acme/app', 'scores': scores()}]), encoding='utf-8')
+    add = ['plan', 'add', 'A', 'one', '--goal', 'G-1', '--repo', 'acme/app', '--value', '5', '--time', '3', '--risk', '2', '--size', '2']
+    for args in (add, ['plan', 'add', '--from', 'lead.json'], ['plan', 'view']):
+        assert cli.main(args) == 0
+        assert capsys.readouterr().err.count('doors are OFF') == int(host == 'opencode')
+        assert all(bool(i['approved']) == (host != 'opencode') for i in plan.items(root))
+    if host == 'opencode':
+        stamp('plan', 'view')
+        assert cli.main(['plan', 'view']) == 0 and all(i['approved'] for i in plan.items(root))
+        add[2] = 'C'
+        stamp(*add)
+        assert cli.main(add) == 0 and plan.find(root, 'C')['approved']
