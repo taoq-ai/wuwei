@@ -173,6 +173,91 @@ def test_a_reviewer_that_still_fails_after_a_reminder_is_let_go_and_recorded(roo
     assert ws.rows(root, 'verdict.missing')
 
 
+@pytest.fixture(params=[False, True], ids=['native', 'by_name'])
+def trace_root(root, monkeypatch, request):
+    if request.param:
+        monkeypatch.setattr(os, 'supports_dir_fd', set())
+        monkeypatch.delattr(os, 'O_NOFOLLOW', raising=False)
+    return root
+
+
+@pytest.mark.parametrize('kind', ['inside', 'outside', 'missing', 'loop', 'folder', 'both', 'junction'])
+def test_post_tool_answers_with_a_linked_trace(trace_root, tmp_path_factory, monkeypatch, kind):
+    root = trace_root
+    folder = root / ws.DIR
+    path = folder / 'traces.jsonl'
+    target = (root if kind == 'inside' else tmp_path_factory.mktemp('other')) / 'log'
+    if kind != 'missing':
+        target.write_text('prior', encoding='utf-8')
+    try:
+        if kind in ('folder', 'both', 'junction'):
+            real = folder.rename(root / 'records')
+            if kind == 'junction':
+                _winapi = pytest.importorskip('_winapi')
+                _winapi.CreateJunction(str(real), str(folder))
+            else:
+                folder.symlink_to(real, target_is_directory=True)
+        if kind not in ('folder', 'junction'):
+            path.symlink_to(path if kind == 'loop' else target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(str(exc))
+    answer = hook.context('PostToolUse', 'received')
+    monkeypatch.setattr(hook, '_replied', lambda *args: answer)
+    assert hook.handle(root, 'PostToolUse', {'tool_name': 'mcp__test__send'}) == answer
+    if kind in ('folder', 'junction'):
+        assert not path.exists()
+    elif kind == 'missing':
+        assert not target.exists()
+    else:
+        assert target.read_text(encoding='utf-8') == 'prior'
+
+
+def test_post_tool_appends_traces(trace_root):
+    root = trace_root
+    for session in ('first', 'second'):
+        hook.handle(root, 'PostToolUse', {'tool_name': 'Read', 'session_id': session})
+    assert [row['session'] for row in ws.traces(root)] == ['first', 'second']
+
+
+@pytest.mark.skipif(os.mkdir not in os.supports_dir_fd, reason='requires directory descriptors')
+def test_trace_keeps_the_open_folder(root, monkeypatch):
+    folder = root / ws.DIR
+    other = root / 'other'
+    other.mkdir()
+
+    def moved(*args, **kwargs):
+        folder.rename(root / 'records')
+        try:
+            folder.symlink_to(other, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            pytest.skip(str(exc))
+        return open(*args, **kwargs)
+
+    monkeypatch.setattr(ws, 'open', moved, raising=False)
+    ws.trace(root, {'tool': 'Read'})
+    assert not (other / 'traces.jsonl').exists()
+
+
+@pytest.mark.skipif(not hasattr(os, 'mkfifo'), reason='requires a FIFO')
+def test_post_tool_skips_a_trace_pipe(root, monkeypatch):
+    path = root / ws.DIR / 'traces.jsonl'
+    try:
+        os.mkfifo(path)
+    except OSError as exc:
+        pytest.skip(str(exc))
+    original = os.open
+
+    def checked(name, flags, *args, **kwargs):
+        if Path(name).name == path.name:
+            assert flags & os.O_NONBLOCK
+        return original(name, flags, *args, **kwargs)
+
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), 'rb', buffering=0) as reader:
+        monkeypatch.setattr(os, 'open', checked)
+        ws.trace(root, {'tool': 'Read'})
+        assert reader.read() == b''
+
+
 def test_post_tool_traces_without_secrets(root):
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'tool_name': 'Bash', 'cwd': str(root),
                                       'tool_input': {'command': 'echo ghp_' + 'a1' * 18},
@@ -187,9 +272,12 @@ def test_post_tool_trace_carries_the_seats_role(root):
     assert ws.traces(root)[0]['role'] == 'sentinel-quality'
 
 
-def test_pre_tool_marks_the_hook_seen_on_every_call(root):
-    hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': 'Read', 'cwd': str(root), 'tool_input': {}})
+@pytest.mark.parametrize('session', ['s1', None])
+def test_pre_tool_marks_the_hook_seen_on_every_call(root, session):
+    hook.handle(root, 'PreToolUse', {'session_id': session, 'tool_name': 'Read', 'cwd': str(root), 'tool_input': {}})
     assert abs(ws.cache_get(root, 'hook-seen', 120) - ws.now().timestamp()) < 5
+    assert ws.cache_get(root, 'hook-python', 120) == f'{hook.sys.executable} {hook.sys.version.split()[0]}'
+    assert len(list((root / ws.DIR / 'cache').glob('hook-session-*.json'))) == int(bool(session))
 
 
 @pytest.mark.parametrize('tool, data, decision', [('mcp__slack__send_message', {'text': 'hi'}, None),
@@ -4394,6 +4482,12 @@ def test_busy_first_answer_defers_the_correction(root, monkeypatch):
     assert not ws.rows(root, 'ruling')
     planner_read(root, 'sessionB')
     assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+def test_opencode_skips_doctor_session_stamps(root):
+    hook.handle(root, 'OpenCode', oc(root))
+    assert ws.cache_get(root, 'hook-seen', 120)
+    assert not list((root / ws.DIR / 'cache').glob('hook-session-*.json'))
 
 
 def oc(root, tool='shell', data=None, **changes):

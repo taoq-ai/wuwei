@@ -1,6 +1,6 @@
 """The workspace: config, the hash-chained ledger, traces and small caches under .wuwei/."""
 
-import contextlib, datetime, hashlib, json, os, re, threading, time, tomllib
+import contextlib, datetime, hashlib, json, os, re, stat, threading, time, tomllib
 from pathlib import Path
 from contextvars import ContextVar
 
@@ -307,6 +307,8 @@ def event_caller(payload, event=None):
 def session_key(payload=None):
     host, session = CALLER.get() or (event_caller(payload) if payload else caller())
     return f'{host}-{session}' if session else None
+def hook_stamp():
+    return 'hook-session-' + _digest({'session': key}) if (key := session_key()) else 'hook-seen'
 def identity(row):
     host, session = row.get('host'), row.get('session')
     if 'host' not in row or host == 'cli':
@@ -435,9 +437,15 @@ def answers(root, days=7, personal=False, book=None):
 
 def trace(root, row):
     path = Path(root) / DIR / 'traces.jsonl'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a', encoding='utf-8') as handle:
-        handle.write(json.dumps({'ts': now().isoformat(timespec='seconds'), **row}, sort_keys=True) + '\n')
+    with contextlib.suppress(OSError, RuntimeError), (_parent(root, path) if os.mkdir in os.supports_dir_fd else contextlib.nullcontext()) as folder:
+        if folder is None:
+            path.parent.mkdir(exist_ok=True)
+            if path.parent.resolve() != Path(root).resolve() / DIR or path.is_symlink():
+                return
+        opener = None if folder is None else lambda p, f: os.open(path.name, f | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=folder)
+        with open(path, 'a', encoding='utf-8', opener=opener) as handle:
+            if stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                handle.write(json.dumps({'ts': now().isoformat(timespec='seconds'), **row}, sort_keys=True) + '\n')
 def traces(root, day=None):
     path = Path(root) / DIR / 'traces.jsonl'
     return [row for row in _parse(path.read_text(encoding='utf-8') if path.is_file() else '') if day is None or day_of(row.get('ts')) == day]
