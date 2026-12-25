@@ -295,3 +295,12 @@ def test_a_hook_syncs_through_a_repository_of_its_own(checkout, tmp_path, monkey
     assert git(checkout.here, 'config', 'core.bare') == 'false' and not git(checkout.here, 'for-each-ref', 'refs/remotes/origin/wuwei')
     sync.pull(checkout.here)  # a sync the user runs stays in the checkout, whole history and all
     assert git(checkout.here, 'rev-list', '--count', 'origin/wuwei/state') == '2'
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='symlink privilege')
+def test_a_linked_sync_folder_is_used_but_not_cleaned(tmp_path, monkeypatch):
+    monkeypatch.setattr(ws, 'PROJECTS', tmp_path / '.claude' / 'projects')
+    (kept := tmp_path / 'elsewhere' / 'notes').mkdir(parents=True)
+    os.utime(kept, (1e9, 1e9))
+    (tmp_path / '.wuwei-sync').symlink_to(kept.parent)
+    assert hook._sync(lambda own: own, 'done') == 'done' and kept.is_dir()

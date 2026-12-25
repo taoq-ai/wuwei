@@ -1247,7 +1247,7 @@ VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuw
 def _sync(step, arg):
     try:
         (home := ws.PROJECTS.parents[1] / '.wuwei-sync').mkdir(0o700, exist_ok=True)  # WUWEI's own, at home: a sandboxed job may write in TEMP
-        for old in home.iterdir():
+        for old in () if home.is_symlink() else home.iterdir():  # a linked folder holds what is not ours
             with contextlib.suppress(FileNotFoundError):  # another hook removed it
                 if time.time() - old.lstat().st_mtime > 86400:  # a killed hook left it
                     shutil.rmtree(old, ignore_errors=True)
