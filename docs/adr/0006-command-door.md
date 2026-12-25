@@ -1,148 +1,140 @@
-# 0006. Keep the shared shell check
+# 0006. Can WUWEI control a new harness from outside?
 
 Date: 2026-12-25
 Status: proposed, the owner decides
 
 ## Context
 
-Can programs named `git` and `gh` read the arguments the shell actually
-passes and replace the harness checks? The test is preserving the
-[doors](../design.md#7-the-doors) for a cooperating agent making ordinary
-mistakes, within the [threat model](../../SECURITY.md).
-
-## Measured at 3402d22
-
-Each harness had a fresh home and a scripted model on loopback. One shell
-tool call started a batch in a disposable repository. Bash ran each route
-separately. Two PATH entries shared one Python file. It used `shlex.join`
-on the expanded arguments because the common entry point `guards.bash`
-takes text. Lower-level `git_push` and `gh_command` accept lists but omit
-checks made before dispatch. Guard reads used the test fake and fixed
-branch and PR data. Allowed calls used exec to reach recording stand-ins.
-A refusal printed the reason on stderr and exited 2.
-
-| Harness | Same pass | Same refusal | Missed refusal | Newly refused |
-|---|---:|---:|---:|---:|
-| Claude Code 2.1.358 | 40 | 37 | 0 | 0 |
-| Codex 0.179.0 | not measured | not measured | not measured | not measured |
-| OpenCode 2.6.6 | 40 | 37 | 0 | 0 |
-
-These are binary outcomes against [recorded verdicts](../../tests/fixtures/routes.json)
-at zero-based indices 1–15, 23–34, 38–79, 81–82, 84–87, 91 and 93.
-The refusal groups were create 7, merge 9, push 9, ready 1 and other 11.
-The first reason lines matched between both runs and direct Bash.
-The other 243 routes, including all five asks, were not measured.
-Codex rejected its sandbox socket directory before starting the shell.
-No login or live remote was used. This compares the child processes,
-without a second WUWEI hook judging the batch launcher.
-
-Zero of the 40 ordinary passes changed. That sample cannot estimate how
-many false refusals would disappear. There was no independently labelled
-set of mistakenly refused work in this run.
-
-### Milliseconds added per call, median / p95
-
-| Caller | git status | git log | gh pr view |
-|---|---:|---:|---:|
-| Claude Code | 38.8 / 40.2 | 39.3 / 46.7 | 44.2 / 59.6 |
-| Codex | not measured | not measured | not measured |
-| OpenCode | 41.0 / 51.8 | 40.4 / 48.3 | 44.4 / 57.3 |
-| Direct | 39.4 / 43.5 | 39.4 / 45.9 | 39.3 / 46.7 |
-
-Linux, Python 3.12.3, one warm-up then 200 pairs per cell, alternating
-order. Each sample subtracts a direct stand-in from a fresh process with
-the check. The timer excludes model and shell startup. The timed programs
-used the stand-ins without importing the test fake. The configured POSIX
-PreToolUse command alone took **81.2 / 92.8 ms** for the Bash diff payload
-from [hook_latency.py](../../scripts/hook_latency.py), 200 fresh invocations
-after one warm-up. That is one cost per tool call. Two checked programs
-already cost about as much, and an editor can start many without a tool call.
-
-Direct tests preserved stdin, stdout, stderr, exit 17 and termination by
-SIGTERM after exec. Missing setup stopped the prototype with exit 1 and
-a missing target with 127. Signals during the check were not measured.
-
-## Read from the design and code
-
-### Missed work outside the two programs
-
-| Operation | Why PATH has no decision | Where to judge |
-|---|---|---|
-| Ledger edit | The shell or an editor writes the file | Shell redirections and edit payloads |
-| Secret in a curl request | A different client sends data | Shell leak check |
-| File write in a default branch checkout | A local write needs no Git process | Edit or shell policy for the target. A local edit alone is distinct from a push |
-| Merge requested through curl | The HTTP client owns the request | Host policy. No general HTTP merge parser is assumed |
-
-These are coverage requirements, excluded from the measured totals.
-Program lookup depends on the environment and execution context. A
-tool hook sees the submitted text and structured tool events. Neither
-interface provides a trace of every descendant or library operation.
-
-The [host contract](../../specs/harness-host/contracts/planner-host.md)
-and [shell observations](../../specs/harness-host/research.md#d3) specify
-`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, and for OpenCode
-`OPENCODE_SESSION_ID` and `OPENCODE=1`. The two completed runs confirmed
-presence of their respective session variables. Codex here is contract
-only. `ws.caller` gives OpenCode precedence and treats conflicting native
-markers as unknown. `ws.find` searches from the actual working folder,
-including linked worktrees. That folder can differ from the event workspace.
-
-A session marker cannot establish the seat, permission mode or a confirmed
-owner answer. The hook supplies `agent_type` for ownership checks and the
-permission mode for interactive settings requests. Session keys also
-deduplicate PR advice. Ready needs the repository, PR number, draft state,
-body, head, CI and workspace gate evidence (`ready_door`, 626–641).
-A session ID alone proves none of them. The prototype ran without a seat
-and treated asks as stops. It cannot deliver a prompt or record the reply.
-
-A missing PATH entry leaves enforcement to whatever program is installed.
-A broken entry stops even reads. Today's `hook._handle` records errors
-and lets ordinary work proceed, while `door` keeps named doors shut.
-A PreToolUse launcher failure before judgment blocks every call (exit 2).
-
-### Options and runtime cost
-
-Count whole functions from `def` through the last statement, including
-internal comments and blanks. Removals are safe deletions today in
-`guards.py / hook.py / gh.py`. Additions count implemented runtime lines.
-Unbuilt integrations have no measured implementation size.
-
-| Option | Removes | Adds | What determines the count |
-|---|---|---|---|
-| Current hooks | 0 / 0 / 0 | 0 | All harnesses already call one shell reader |
-| PATH pair | 0 / 0 / 0 | 23 outside the three files, one symlink | Reuses the reader. Installation, audit and owner interaction still need work |
-| Git pre-push | 0 / 0 / 0 | not measured | Sees resolved ref updates. Cannot replace force intent in `git_push` (40) or PR checks. Needs a ref reader and installation |
-| Refusing credential helper | 0 / 0 / 0 | not measured | Judges a credential request with no PR head or ref update. Needs credential integration and leaves `gh.run` (15) |
-| GitHub rulesets and branch protection | 0 / 0 / 0 | 0 for existing delegation | Already uses `_delegated` (8) and `gh.enforces_pr` (20). Unreadable proof retains local checks. `gh.required_checks` (7) still reads CI requirements |
-| Model proxy | 0 / 0 / 0 | not measured | Sees proposed tool inputs before execution. Needs provider adapters and a service, outside the constitution. Cannot supply completion evidence |
-
-The tempting deletion is 164 lines in `guards.py` from `_body_end` (2),
-`heredocs` (28), `_joined` (3), `unread_assignment` (51), `segments` (38),
-`_unwrap` (32) and `_staged` (10). Other writers, network clients and
-infrastructure asks still need shell structure. Moving dispatch out of
-`bash` (95) would move the Git block at 790–809 and the call at 812.
-It would still need `gh_command` (91). MCP shares `create_door` (14),
-`ready_door` (16) and `merge_door` (16) through `guards.pre_tool` (86).
-Keep `hook.pre_tool` (32), `_handle` (22) and `door` (14) for decisions,
-records and failures. The same host evidence still needs `gh.pr` (19).
+The owner wants the same workflow controls across harnesses and tools.
+A box can separate the work from the owner's workspace. A door outside
+can decide what gets published. Can those two controls replace live hooks?
 
 ## Decision
 
-Keep the shared reader and existing host delegation. Keep session start,
-seat launch and stop, owner questions and answer confirmation, file edits
-and MCP calls in harness hooks. No repository migration is justified yet.
+Keep the hooks. Try a new harness first as a second reader whose report
+earns no gate credit. Keep its output outside the working tree and give it
+no authority to act. Require a qualified box before using real work.
+
+The [rule table](../../specs/outside-control/rules.md) compares 276 decisions,
+checks, records and notices at 3402d22. Five component comparisons matched,
+104 rows are weaker in the prototype and 167 are assessed by reading only.
+**Every weaker or unmeasured row blocks the switch.** Even a perfect
+publication check would come too late to prevent lost local work.
+
+## Measured
+
+### A harness unknown to WUWEI
+
+Goose 1.64.0 ran headless with fresh homes, no login and a scripted local
+model. No WUWEI runtime line names it. A Python driver called
+`hook.session_start` on an empty workspace, sent state on stdin and read
+JSON from stdout. It restarted the process with the open item and prior
+results after each exit.
+
+1. The planner returned a promise, acceptance and a scope question. The
+   endpoint checked the question and recorded it once. A fixture answered.
+2. The builder returned a one-line addition fix. The driver accepted only
+   the expected source, wrote it in a disposable repository and tested 2 + 3.
+3. The first PASS omitted the acceptance quote. `hook.missing_quotes` held
+   it. A fourth launch supplied the quote and closed the toy item.
+
+This tested restart from supplied state. It did not resume a native session,
+verify a human answer, import arbitrary work or attest a verdict.
+**Isolation was not measured.** Rootless Podman could not map user IDs.
+The [reference box](../../specs/harness-adapters/podman.md) remains unqualified.
+
+### One decision before three recording servers
+
+Each of seven requests ran against GitHub, GitLab and Linear stand-ins
+with one prerequisite present and absent. All 21 positive cases reached
+only the intended recorder. All 21 negative cases stopped before a write.
+The counts describe routing. No remote service or credential participated.
+
+| Action | Required in this trial | Allow ms | Refuse ms |
+|---|---|---:|---:|
+| Publish | Complete builder item | 2.39 / 4.08 | 2.02 / 3.14 |
+| Ask for review | Passing check | 2.37 / 3.90 | 1.98 / 3.20 |
+| Merge | Passing check | 2.43 / 3.61 | 2.10 / 3.33 |
+| Change protection | Owner flag | 2.51 / 3.62 | 1.99 / 3.13 |
+| Change ticket | Approved item | 2.52 / 3.80 | 1.98 / 3.13 |
+| Release | Merged flag | 2.48 / 5.21 | 2.08 / 3.19 |
+| Deploy | Owner flag | 2.42 / 3.76 | 2.04 / 3.14 |
+
+Median / p95 including local HTTP and ledger append, 20 timed rounds
+after one warm-up, 60 observations per cell pooled across servers.
+A longer ordered run rose from 1.43 to 26.28 ms median as the ledger
+grew. Host and order were confounded. Real evidence reads remain untimed.
+
+Publish reused `plan.builder_problem`. Review and merge reused
+`evidence.ci_gaps` and `blocking` on supplied checks. The remaining four
+are hypothetical prerequisites. None of these short tests implements a
+complete publication policy. A new refusal needs a design decision.
+
+## Read from the contracts and public APIs
+
+Each mock connector took one Python line plus a registry entry and local
+endpoint. Only the path and envelope differed. Real connector size is
+unmeasured. Configure project identity, supported actions, credential
+scope and evidence mapping outside the seat. Hold unsupported actions.
+
+* GitHub supplies [PR state and head](https://docs.github.com/en/rest/pulls/pulls),
+  [reviews by commit](https://docs.github.com/en/rest/pulls/reviews),
+  [check runs](https://docs.github.com/en/rest/checks/runs) and
+  [protection](https://docs.github.com/en/rest/branches/branch-protection).
+  WUWEI also reads rulesets, threads, files and local verdicts.
+* GitLab [merge requests](https://docs.gitlab.com/api/merge_requests/)
+  expose draft, SHA and head pipeline. Verify [approvals](https://docs.gitlab.com/api/merge_request_approvals/)
+  against the reviewed version, [protected branches](https://docs.gitlab.com/api/protected_branches/)
+  and [external checks](https://docs.gitlab.com/api/status_checks/).
+  A green pipeline alone cannot prove all required checks ran.
+* Linear [issue mutations](https://linear.app/developers/graphql) can change
+  tickets. A [linked PR](https://linear.app/docs/github-integration) still
+  needs its code host for head, reviews, checks and protection. Route code
+  actions to that host or refuse them.
+
+The [host contract](../../specs/harness-adapters/contracts/harness-adapter.md#host-command)
+can share preparation, READY, relay, teardown and sealed import. Supply
+pinned argv, brief input, final output, config location and provider settings
+as host data. The [example](../../examples/box/box) still knows OpenCode's
+command (56), grants and config (206–227) and environment (397–399).
+`seat.profile` and `seat.result` encode its role and event semantics.
+Plain output cannot prove tool completion.
+
+### What each alternative sees
+
+| Option | Rule groups and cost per harness | Personal login |
+|---|---|---|
+| Native hooks | G, Q and H events feed S, E and B. Map and test each event schema | Stays in native app |
+| PATH | Part of G only. Install two names, delete zero runtime lines | Inherited environment |
+| [MCP gateway](https://modelcontextprotocol.io/docs/learn/architecture) | Submitted G and Q actions can consult E. Configure client and tools. No local or stop events | Model login stays native, gateway needs separate tool authority |
+| [ACP](https://agentclientprotocol.com/protocol/overview) | Some H and Q events. Test each client's capabilities. No guarantee of complete G or S receipts | Depends on agent authentication |
+| Model proxy | Model traffic only. Map each provider protocol. Cannot confirm effects or answers | Requires supported routing and authorization |
+| Box and door | Profile plus qualification and output validation. Can consult B and E. Loses live G, H and Q events | No personal login inside. Needs authorized relay access |
+
+PATH matched 40 passes and 37 refusals on 77 selected routes per harness,
+zero misses or new refusals in that subset. Added median / p95 ms over
+200 pairs each for status, log and PR view respectively were Claude Code
+38.8/40.2, 39.3/46.7, 44.2/59.6, OpenCode 41.0/51.8, 40.4/48.3,
+44.4/57.3 and Codex 56.3/94.9, 51.2/84.8, 56.4/99.4 (planner rerun
+under load). The common hook took 81.2/92.8 ms per tool call.
 
 ## Consequences
 
-Reconsider after all three harnesses match the full corpus, independently
-labelled ordinary work shows fewer false refusals, and there is a net
-deletion with equivalent failure handling. A fast path must recognize
-only proven read-only argument forms before Python startup, preserve
-the common checks and send everything uncertain through full judgment.
-Measure it against bare execution under editor traffic.
+Hand-back can reject wrong-branch output, protected edits or secrets in
+any imported commit, even reverted ones. It cannot undo a local commit,
+repair work already computed from changed files or recall data sent to a
+model. Require controls at write and relay time. Keep hooks for interactive
+work. Vendor-hosted connectors and phone or desktop attachments need the
+same authority and event guarantees. Non-Linux hosts need separate
+qualification. None of these paths was measured.
 
-If those conditions hold, first replace duplicate Git dispatch in a trial
-repository and delete its old dispatch block once parity holds. Then
-replace the gh dispatch and delete its shell call once prompts and audit
-work. Remove shell parsing functions only as the last other caller gains
-equivalent structured events. Stop at any step that only adds code.
+1. Run the independent comparison on synthetic work as a test fixture
+   (+0/−0 runtime). It can reject unsuitable harnesses today.
+2. Qualify an advisory reader outside runtime (+0/−0). Compare reports
+   with the existing reviewer. Keep all existing decisions.
+3. Stop before integration. At 6,278 of 6,600 lines the planned box alone
+   adds about 330, requiring at least eight deletions. The trial's 143 lines
+   include fixtures. No safe runtime deletion was demonstrated. Replacing
+   the 30-line profile and 66-line result reader would still owe their
+   checks. Reconsider only with measured parity, qualified isolation and
+   a counted replacement that fits the cap.
