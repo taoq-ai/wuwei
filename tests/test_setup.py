@@ -880,3 +880,25 @@ def test_stamp_entry(root, stamp, monkeypatch, capsys):
     assert json.loads(out)['ok'] and not err
     monkeypatch.setattr(ws, 'cache_get', lambda *a: pytest.fail('no workspace'))
     assert hook.consume(None, 'root', token, []) is None
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux seats')
+def test_box_doctor(root, monkeypatch):
+    from test_seat import install
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 's')
+    folder = root / 'box'
+    folder.mkdir()
+    monkeypatch.setenv('WUWEI_BOX', str(folder))
+
+    def status():
+        return dict((key, detail) for key, _, detail in setup.doctor(root))['seat box']
+
+    assert 'missing' in status() and 'qualify.py' in status()
+    for part in ('box', 'profile.json', 'qualified.json'):
+        install(folder)
+        assert status() == 'qualified'
+        path = folder / part
+        path.write_bytes(b'bad')
+        detail = status()
+        assert 'stale' in detail and part in detail and 'qualify.py' in detail
+        assert path.read_bytes() == b'bad'
