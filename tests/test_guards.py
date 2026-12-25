@@ -4036,7 +4036,8 @@ def test_credit_history_timeout_refuses(root, ahead, monkeypatch):
         return real(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, 'run', run)
-    assert 'retry' in guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason']
+    assert guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason'] == (
+        'push refused: git could not read HEAD history. Check the repository and retry the push.')
 
 
 def test_credit_signed_merge_passes(root, ahead):

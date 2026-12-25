@@ -1,6 +1,7 @@
 """A hook reads a checkout's settings as data: real repositories, and a marker program that writes one file when it starts."""
 import http.server
 import os
+import shlex
 import threading
 from pathlib import Path
 
@@ -8,18 +9,22 @@ import pytest
 
 from conftest import stdin
 from test_sync import clone, git, remote, workspace  # noqa: F401
-from wuwei import hook, sync, ws
+from wuwei import guards, hook, sync, ws
 
+BUNDLE = {'fetch.bundleURI': '{http}', 'credential.helper': '{p}'}  # an address a lazy fetch would read first
 SSH, STEPS = 'ssh://git@127.0.0.1/o/r.git', ('SessionStart', 'Stop')
 PARTIAL = {'core.repositoryFormatVersion': '1', 'extensions.partialClone': 'origin', 'remote.origin.promisor': 'true'}
-# name: (events, checkout settings, protocols the user allows; None is WUWEI's own list). {p} is the marker program, {hooks} a folder that
+# name: (events, checkout settings, the user's GIT_ALLOW_PROTOCOL). {p} is the marker program, {hooks} a folder that
 # holds it as each git hook, {local} a bare repository whose hooks folder does, {include} a file that sets core.sshCommand to it
 CASES = {
     'signature': (['PreToolUse'], {'log.showSignature': 'true', 'gpg.program': '{p}'}, None),
     'lazy-ssh': (['PreToolUse'], {**PARTIAL, 'remote.origin.url': SSH, 'core.sshCommand': '{p}'}, None),
     'lazy-uploadpack': (['PreToolUse'], {**PARTIAL, 'remote.origin.uploadpack': '{p}'}, None),
     'lazy-ext': (['PreToolUse'], {**PARTIAL, 'remote.origin.url': 'ext::{p}', 'protocol.ext.allow': 'always'}, None),
-    'lazy-bundle': (['PreToolUse'], {**PARTIAL, 'fetch.bundleURI': '{http}', 'credential.helper': '{p}'}, None),
+    'lazy-bundle': (['PreToolUse'], {**PARTIAL, **BUNDLE}, None),
+    'lazy-bundle-cert': (['PreToolUse'], {**PARTIAL, **BUNDLE, 'http.sslCert': '{include}', 'http.sslCertPasswordProtected': 'true'}, None),
+    'lazy-bundle-proxy': (['PreToolUse'], {**PARTIAL, **BUNDLE, 'http.proxy': 'http://user@127.0.0.1:1', 'http.proxyAuthMethod': 'basic'}, None),
+    'lazy-bundle-auth': (['PreToolUse'], {**PARTIAL, **BUNDLE, 'http.proactiveAuth': 'basic'}, None),
     'hooks-path': (STEPS, {'core.hooksPath': '{hooks}'}, 'file'),
     'uploadpack': (STEPS, {'remote.origin.uploadpack': '{p}'}, 'file'),
     'receivepack': (['Stop'], {'remote.origin.receivepack': '{p}'}, 'file'),
@@ -33,6 +38,7 @@ CASES = {
     'ext': (STEPS, {'remote.origin.url': 'ext::{p}', 'protocol.ext.allow': 'always'}, None),
     'rewrite': (STEPS, {'remote.origin.url': 'https://127.0.0.1/o/r.git', 'url.ext::{p} .insteadOf': 'https://', 'protocol.ext.allow': 'always'}, None),
     'helper': (STEPS, {'remote.origin.url': '{p}', 'remote.origin.vcs': 'ext', 'protocol.ext.allow': 'always'}, None),
+    'installed-helper': (STEPS, {'remote.origin.url': 'mark::x'}, None),
     'local-hooks': (['Stop'], {'remote.origin.url': '{local}'}, None),
 }
 
@@ -49,6 +55,7 @@ def locked():
     """An HTTP server that asks every caller for a password."""
     class Ask(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            self.server.asked += 1
             self.send_response(401)
             self.send_header('WWW-Authenticate', 'Basic realm="r"')
             self.send_header('Content-Length', '0')
@@ -58,7 +65,8 @@ def locked():
             pass
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Ask)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f'http://127.0.0.1:{server.server_port}/o/r.git'
+    server.asked = 0
+    yield server
     server.shutdown()
     server.server_close()
 
@@ -90,9 +98,11 @@ def checkout(remote, tmp_path, monkeypatch, locked):  # noqa: F811
     for folder in (tmp_path / 'hooks', tmp_path / 'local.git' / 'hooks'):
         for name in ('pre-push', 'reference-transaction', 'pre-receive', 'update', 'post-receive', 'post-update', 'pre-auto-gc'):
             program(folder / name, marker)
-    names = {'p': program(tmp_path / 'program', marker), 'hooks': (tmp_path / 'hooks').as_posix(), 'http': locked,
+    names = {'p': program(tmp_path / 'program', marker), 'hooks': (tmp_path / 'hooks').as_posix(), 'http': f'http://127.0.0.1:{locked.server_port}/o/r.git',
              'local': (tmp_path / 'local.git').as_posix(), 'include': (tmp_path / 'include').as_posix()}
     git(tmp_path, 'config', '--file', names['include'], 'core.sshCommand', names['p'])
+    program(tmp_path / 'bin' / 'git-remote-mark', marker)  # a remote helper the user installed
+    monkeypatch.setenv('PATH', f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
 
     def run(event, settings, user=(), allow=None):
         for where, pairs in ((['--local'], settings), (['--file', str(own)], user)):
@@ -116,7 +126,7 @@ def test_a_hook_starts_no_program_the_checkout_names(checkout, name, event):
         raw.write_text(text.replace('\n\n', '\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n', 1) + '\n',
                        encoding='utf-8', newline='\n')
         git(checkout.here, 'update-ref', 'HEAD', git(checkout.here, 'hash-object', '-t', 'commit', '-w', str(raw)))
-    elif name.startswith('lazy'):  # as in a partial clone: only origin holds the commit
+    elif name.startswith('lazy'):  # a partial clone whose HEAD commit is not here
         (checkout.here / '.git' / 'refs' / 'heads' / 'main').write_text('b' * 40 + '\n', encoding='utf-8', newline='\n')
     assert not checkout(event, settings, allow=allow)
     if allow and event == 'Stop':  # the sync itself went through
@@ -133,19 +143,73 @@ def test_a_hook_follows_the_users_own_settings(checkout, event, settings, user, 
     assert checkout(event, settings, user, allow)
 
 
+@pytest.mark.parametrize('event', STEPS)
+@pytest.mark.parametrize('user, asked', [
+    ({}, True), ({'protocol.http.allow': 'never'}, False), ({'protocol.allow': 'never', 'protocol.https.allow': 'always'}, False)], ids=['none', 'http', 'all'])
+def test_a_hook_sync_keeps_the_users_protocol_policy(checkout, locked, event, user, asked):
+    checkout(event, {'remote.origin.url': '{http}'}, user)
+    assert bool(locked.asked) == asked
+
+
+@pytest.mark.parametrize('url, user', [('ext::{p}', {'protocol.ext.allow': 'always'}), ('{local}', {'protocol.file.allow': 'always'})], ids=['ext', 'file'])
+def test_a_hook_sync_needs_the_environment_to_allow_a_program_or_folder(checkout, url, user):
+    assert not checkout('Stop', {'remote.origin.url': url}, user)
+
+
+def test_a_push_whose_history_only_origin_holds_says_how_to_get_it(remote, tmp_path):  # noqa: F811
+    git(remote, 'config', 'uploadpack.allowFilter', 'true')
+    git(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+    git(tmp_path, 'clone', '-q', '--filter=blob:none', remote.as_uri(), 'partial')
+    work, here = clone(remote, tmp_path / 'work'), tmp_path / 'partial'
+    git(work, 'commit', '-q', '--allow-empty', '-m', 'two')
+    git(work, 'push', '-q', 'origin', 'HEAD:topic')
+    (here / '.git' / 'refs' / 'heads' / 'main').write_text(git(work, 'rev-parse', 'HEAD') + '\n', encoding='utf-8', newline='\n')
+    reason = guards.push_credit(str(here), 'origin')['reason']
+    advice = reason.split('not on this machine, run ')[1].split(' first. ')[0]
+    git(here, *shlex.split(advice)[1:])
+    assert guards.push_credit(str(here), 'origin') is None
+
+
+def test_a_relative_origin_means_the_same_as_in_the_checkout(checkout, tmp_path):
+    home, notes = ws.PROJECTS.parents[1], checkout.here / ws.DIR / 'notes.md'
+    for folder in (tmp_path / 'other.git', home / 'remote.git', home / 'other.git'):  # the last two stand where the hook's repository would find them
+        git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(folder))
+    state = git(checkout.remote, 'rev-parse', 'wuwei/state')
+    for folder in (tmp_path / 'other.git', home / 'remote.git', home / 'other.git'):
+        git(folder, 'update-ref', '-d', 'refs/heads/wuwei/state')
+    addresses = {'remote.origin.url': '../remote.git', 'remote.origin.pushurl': '../other.git'}
+    notes.unlink()
+    checkout('SessionStart', addresses, allow='file')
+    assert notes.read_text(encoding='utf-8') == 'second\n'  # read at the fetch address: the other one has no state yet
+    git(tmp_path / 'other.git', 'update-ref', 'refs/heads/wuwei/state', state)
+    notes.write_text('third\n', encoding='utf-8')
+    checkout('Stop', addresses, allow='file')
+    assert git(tmp_path / 'other.git', 'show', 'wuwei/state:notes.md') == 'third'
+    assert git(checkout.remote, 'rev-parse', 'wuwei/state') == state
+    assert not any(git(home / name, 'for-each-ref', 'refs/heads/wuwei') for name in ('remote.git', 'other.git'))
+
+
 def test_a_hook_syncs_through_a_repository_of_its_own(checkout, tmp_path, monkeypatch):
-    git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(tmp_path / 'other.git'))
+    for name in ('other.git', 'third.git'):
+        git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(tmp_path / name))
+    home = ws.PROJECTS.parents[1]
+    for name in ('.wuwei-sync-killed00', '.wuwei-sync-running0', '.wuwei-backup'):
+        (home / name / 'objects').mkdir(parents=True)
+        if name != '.wuwei-sync-running0':
+            os.utime(home / name, (1e9, 1e9))
     calls, real = [], sync._git
     monkeypatch.setattr(sync, '_git', lambda cwd, *args, **kw: calls.append((Path(cwd), args)) or real(cwd, *args, **kw))
     monkeypatch.setenv('GIT_DIR', str(checkout.here / '.git'))  # as inside a git hook
     base = tmp_path.as_posix() + '/'
-    checkout('Stop', {'remote.origin.url': 'short:remote.git', 'remote.origin.pushurl': 'short:other.git', f'url.{base}.insteadOf': 'short:'}, allow='file')
+    git(checkout.here, 'config', '--add', 'remote.origin.pushurl', 'short:third.git')
+    git(checkout.here, 'config', '--add', 'remote.origin.pushurl', 'short:other.git')
+    checkout('Stop', {'remote.origin.url': 'short:remote.git', f'url.{base}.insteadOf': 'short:'}, allow='file')
     monkeypatch.delenv('GIT_DIR')
-    assert git(tmp_path / 'other.git', 'show', 'wuwei/state:notes.md') == 'third'  # both addresses as the checkout spells them
+    assert [git(tmp_path / name, 'show', 'wuwei/state:notes.md') for name in ('other.git', 'third.git')] == ['third'] * 2  # as the checkout spells them
     assert git(checkout.remote, 'show', 'wuwei/state:notes.md') == 'second'
     assert git(tmp_path / 'other.git', 'log', '-1', '--format=%ae %ce', 'wuwei/state') == 'global@example.org global@example.org'
     [(own, fetch)] = [call for call in calls if call[1][0] == 'fetch']
-    assert own.parent == ws.PROJECTS.parents[1] and not own.exists() and '--depth=1' in fetch
+    assert sorted(p.name for p in home.glob('.wuwei-*')) == ['.wuwei-backup', '.wuwei-sync-running0'] and own.parent == home and not own.exists() and '--depth=1' in fetch
     assert git(checkout.here, 'config', 'core.bare') == 'false' and not git(checkout.here, 'for-each-ref', 'refs/remotes/origin/wuwei')
     sync.pull(checkout.here)  # a sync the user runs stays in the checkout, whole history and all
     assert git(checkout.here, 'rev-list', '--count', 'origin/wuwei/state') == '2'

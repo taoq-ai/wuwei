@@ -4,8 +4,7 @@ so no session drops another's rows; plan.json merges by item, the newest change 
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
 
-import contextlib, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
-from contextvars import ContextVar
+import contextlib, contextvars, errno, hashlib, ntpath, os, re, shutil, subprocess, sys, tempfile, tomllib
 from pathlib import Path
 
 from wuwei import guards, plan, ws
@@ -15,9 +14,9 @@ OWNER = ('goals.md', 'standards.md')  # changed on the branch, the branch copy w
 
 def remote(host=False):  # host: a machine that set WUWEI_SYNC=1; the vendored hook never asks, so it never runs beside the plugin
     return os.environ.get('CLAUDE_CODE_REMOTE') == 'true' or host and os.environ.get('WUWEI_SYNC') == '1'
-OWN = ContextVar('own', default=None)  # the folder of a hook's own repository
+OWN = contextvars.ContextVar('own', default=None)  # the folder of a hook's own repository
 def _git(cwd, *args, env=None, data=None):
-    base = {'GIT_ALLOW_PROTOCOL': 'https:http:ssh:git', **os.environ, 'GIT_DIR': cwd} if cwd == OWN.get() else os.environ
+    base = {**os.environ, 'GIT_DIR': cwd, 'GIT_PROTOCOL_FROM_USER': '0'} if cwd == OWN.get() else os.environ
     done = subprocess.run(['git', *args], cwd=cwd, input=data, capture_output=True, timeout=60, env={**base, **(env or {})})
     if done.returncode:
         raise RuntimeError(_show(done.stderr.decode(errors='replace').strip()) or f'git {args[0]} failed')
@@ -31,8 +30,10 @@ def _repo(top):
     """The checkout, or in a hook a new repository that takes only origin's addresses from it, so git follows the user's own settings alone."""
     if own := OWN.get():
         _git(own, 'init', '-q', '--bare')
-        for key, way in (('url', ()), ('pushurl', ('--push',))):
-            _git(own, 'config', '--', f'remote.origin.{key}', _text(top, 'remote', 'get-url', *way, 'origin'))
+        urls = [(key, url if ':' in url.split('/')[0] else os.path.join(top, url)) for key, way in (('remote.origin.url', ()), ('remote.origin.pushurl', ('--push',)))
+                for url in _text(top, 'remote', 'get-url', *way, '--all', 'origin').splitlines()]  # a folder is relative to the checkout
+        for key, value in (*urls, ('protocol.file.allow', 'never'), ('protocol.ext.allow', 'never')):
+            _git(own, 'config', '--add', '--', key, value)
     return own or top
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
