@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 const judged = globalThis[Symbol.for("wuwei.judged")] ??= new Set() // outlives a plugin reload: a moved session loads the plugin again
 export default { id: "wuwei", async setup(ctx) {
+  const calls = new Map()
   async function send(kind, e) {
     const {sessionID, id, agent, tool, input, codemode, status, result} = e
     let timer
@@ -8,7 +9,13 @@ export default { id: "wuwei", async setup(ctx) {
       new Promise((_, reject) => { timer = setTimeout(reject, 30000) })]).finally(() => clearTimeout(timer))
     const s = reply?.data ?? reply
     if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
-    const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status,
+    const key = JSON.stringify([sessionID, id]), [token, original] = calls.get(key) ?? []
+    if (kind === "after" && token) {
+      calls.delete(key)
+      if (input.command !== `export WUWEI_CALL=${token}; ${original}`) throw Error()
+      input.command = original
+    }
+    const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
       result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
@@ -17,11 +24,16 @@ export default { id: "wuwei", async setup(ctx) {
       child.stdin.on("error", reject).end(body)
     })
     const r = JSON.parse(out)
-    if (r?.kind !== kind || typeof r.text !== "string" || "token" in r) throw Error()
+    if (r?.kind !== kind || typeof r.text !== "string") throw Error()
     if (r.ok !== true && !(kind === "before" && r.ok === false && r.text)) throw Error()
     const known = [sessionID, s.location.directory]
     if (r.workspace !== false) known.forEach(k => judged.add(k))
     else if (known.some(k => judged.has(k))) return "WUWEI doors are OFF. This session's workspace is gone. Restore .wuwei/config.toml or restart OpenCode."
+    if ("token" in r) {
+      if (kind !== "before" || tool !== "shell" || r.text || typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token)) throw Error()
+      calls.set(key, [r.token, input.command])
+      input.command = `export WUWEI_CALL=${r.token}; ` + input.command
+    }
     return r.text
   }
   await ctx.tool.hook("execute.before", async e => {

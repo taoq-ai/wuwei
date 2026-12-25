@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from conftest import verdict_text
+from conftest import HEAD, verdict_text
 from test_guards import TRANSCRIPT_WRITES
 from wuwei import guards, hook, ws
 
@@ -26,7 +26,7 @@ def native(root, monkeypatch):
     parent_path, child_path = folder / 'parent.jsonl', folder / 'child.jsonl'
     def save():
         for path, rows in ((parent_path, parent), (child_path, child)):
-            path.write_text('\n'.join(json.dumps(r) for r in rows) + '\n')
+            path.write_text('\n'.join(json.dumps(r) for r in rows) + '\n', encoding='utf-8')
     monkeypatch.setattr(hook.time, 'sleep', lambda _: None)
     save()
     payload = {'session_id': 'id-1', 'agent_id': 'id-2', 'agent_type': 'builder', 'transcript_path': str(parent_path),
@@ -219,11 +219,18 @@ def test_native_intended_reads_and_literal_percent_names_pass(root, command):
     assert guards.bash(root, command, str(root), 's1') is None
 
 
-def report(native, text, role=None):
+def report(native, text, role=None, model=None):
     payload, parent, child, save = native
     if role:
         payload['agent_type'] = child[0]['payload']['agent_role'] = role
-        parent[1]['payload']['arguments'] = json.dumps({**FIXTURE['spawn_arguments'], 'agent_type': role})
+        brief = f'Item: I-1\nRole: {role}\nHead: {HEAD}'
+        text = f'Head: {HEAD}\n{text}'
+        args = dict(json.loads(parent[1]['payload']['arguments']), agent_type=role, message=brief)
+        parent[1]['payload']['arguments'] = json.dumps(args)
+        child.insert(1, dict(type='response_item', ordinal=100, payload=dict(type='agent_message', author='/root',
+            recipient=child[0]['payload']['agent_path'], content=[dict(type='input_text', text='Payload:\n' + brief)])))
+        hook.handle(Path(payload['cwd']), 'PostToolUse', dict(session_id=payload['session_id'], tool_name='collaborationspawn_agent',
+            model=model, tool_input=dict(args, model='requested-model', reasoning_effort='low'), tool_response=parent[2]['payload']['output']))
     payload['last_assistant_message'] = child[-1]['payload']['last_agent_message'] = text
     child[-2]['payload']['content'][0]['text'] = text
     save()
@@ -233,14 +240,12 @@ def report(native, text, role=None):
 def test_native_gate_attestation_uses_child_own_settings_not_parent(root, native):
     payload, parent, child, save = native
     path = root / '.wuwei/verdicts/I-1/quality.md'
-    path.parent.mkdir(parents=True); path.write_text(verdict_text())
-    report(native, 'Verdict file: .wuwei/verdicts/I-1/quality.md', 'sentinel-quality')
+    path.parent.mkdir(parents=True)
+    path.write_text(verdict_text(), encoding='utf-8')
+    report(native, 'Verdict file: .wuwei/verdicts/I-1/quality.md', 'sentinel-quality', 'parent-model')
     child.insert(1, {'type':'turn_context', 'ordinal': 40, 'payload':{'model':'inherited-parent', 'effort':'low'}})
-    child.insert(2, {'type':'turn_context', 'ordinal': 181, 'payload':{'model':'gpt-child', 'effort':'high'}})
+    child.insert(3, {'type':'turn_context', 'ordinal': 181, 'payload':{'model':'gpt-child', 'effort':'high'}})
     save()
-    hook.handle(root, 'PostToolUse', {'session_id':'id-1', 'tool_name':'spawn_agent', 'model':'parent-model',
-        'tool_input':{'agent_type':'sentinel-quality', 'task_name':'codex_transcript_probe', 'message':'Item: I-1',
-                      'model':'requested-model', 'reasoning_effort':'low'}, 'tool_response':json.dumps({'task_name':'/root/codex_transcript_probe'})})
     hook.handle(root, 'SubagentStop', {**payload, 'model':'stop-model'})
     [attested] = ws.rows(root, 'attest')
     assert attested['data']['recorded_model'] == 'gpt-child'

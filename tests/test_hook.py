@@ -4454,10 +4454,19 @@ def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):
         assert (reply['kind'], reply['ok'], bool(reply['text']), reply.get('workspace')) == ('before', True, refused, None if refused else False)
 
 
-@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei init', 'wuwei ask item', 'wuwei plan add item', 'wuwei plan view',
-                                     'wuwei watch --shepherd', 'env X=yes wuwei doctor'])
-def test_unavailable_opencode_admission(root, command):
-    assert 'stamp' in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))['text']
+@pytest.mark.parametrize('command', ['wuwei seat join job', 'wuwei hook Stop', 'env X=yes wuwei doctor', 'pwd', 'wuwei plan view; pwd',
+                                     'wuwei plan view&&pwd', 'wuwei plan view|cat', 'wuwei plan view>file', 'wuwei plan view\npwd',
+                                     'wuwei plan "$(pwd)"', 'wuwei plan *', '/other/wuwei doctor', 'command wuwei doctor'])
+def test_stamp_only_direct(root, command):
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
+
+
+def test_stamp_foreground_installed(root):
+    import shlex
+    data = {'command': shlex.join([str(ws.PLUGIN / 'bin/wuwei'), 'doctor'])}
+    assert hook.handle(root, 'OpenCode', oc(root, data=data))['token']
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data=dict(data, background=True)))
+    assert 'token' not in hook.handle(root, 'OpenCode', oc(root, data=data, parentID='parent'))
 
 
 @pytest.mark.parametrize('tool,fields', [
@@ -4755,3 +4764,34 @@ def test_warm_stop_reuses_ledger(root, fake, monkeypatch):
     monkeypatch.setattr(ws, 'ledger', read)
     assert 'I-1' in stop(root, planner=False)['reason']
     assert len(calls) <= 5
+
+
+@pytest.mark.skipif(os.name == 'nt' or not shutil.which('bash'), reason='requires POSIX Bash')
+def test_stamp_shell_spellings(root, monkeypatch):
+    import subprocess
+
+    stub, log = root / 'wuwei', root / 'calls'
+    stub.write_text('#!/bin/bash\nprintf "%s\\0" "$@" END >>calls\n', encoding='utf-8')
+    stub.chmod(0o755)
+    monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
+    words = ['acme/app#42', 'a#', "'a'#b", '"a"#', r'a\ b', 'a\\\tb', r'a\ #b', r'\ #', '#start']
+    cases = [('wuwei plan view' + tail, True) for tail in ('', ' ', '\t', '\n', ' \t\n')]
+    cases += [('wuwei evidence acme/app#42', True), ('wuwei plan add A one --pr acme/app#42', True)]
+    for word in words:
+        for quote in ('', "'", '"'):
+            for pos in range(3):
+                args = ['plan', 'view']
+                args.insert(pos, quote + word + quote)
+                cases.append(('wuwei ' + ' '.join(args), bool(quote) or not word.startswith('#')))
+    cases += [(cmd, False) for cmd in ('env wuwei status', 'A=1 wuwei status', 'wuwei status; wuwei plan',
+              'wuwei plan\n ', 'wuwei plan\nwuwei status', 'wuwei plan #', 'wuwei plan >out', 'wuwei plan ~',
+              'wuwei plan *', 'wuwei plan {a,b}', 'wuwei plan "$HOME"', 'wuwei plan $(pwd)', 'wuwei plan "\\q"')]
+    for command, literal in cases:
+        reply = hook.handle(root, 'OpenCode', oc(root, data={'command': command}))
+        log.unlink(missing_ok=True)
+        subprocess.run(['bash', '-c', command], cwd=root, check=True)
+        assert log.exists() and ('token' in reply) == literal, command
+        if literal:
+            *argv, end, empty = log.read_text(encoding='utf-8').split('\0')
+            assert (end, empty) == ('END', '') and 'END' not in argv
+            assert hook.consume(root, 'root', reply['token'], argv), command

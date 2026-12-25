@@ -28,10 +28,10 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    push, fix red CI and request reviews. When `allow` includes `auto-merge`, the
    planner session runs `wuwei watch --shepherd` after the evidence comments.
    Leave holds in place and never arm a later merge in this mode. Otherwise merge
-   when safe as usual. Check finished jobs and
+   when safe. Check finished jobs and
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
-   For background builders use `wuwei background` on Codex (Linux/macOS) or the Claude Code companion.
+   Background builders: `wuwei background` on Codex (Linux/macOS), the companion on Claude Code.
 4. Past day end start no new work. Let workers finish and run `/wuwei-close` if due.
    If nothing started, run `wuwei idle`. On exit 0, Claude Code stops its loop (CronDelete
    or no next ScheduleWakeup). On Codex the owner stops the outside timer.
@@ -40,4 +40,6 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    `wuwei idle` exits 1 or 2, run a plan pass from the goals.
 5. Run `wuwei watch --ack "<one line>"`, silently if nothing changed.
 
-Optional, not a default: Sonnet 5.5 with `effort: medium` for the pass.
+Owner update: `wuwei digest`.
+
+Option, not a default: Sonnet 5.5, `effort: medium`.

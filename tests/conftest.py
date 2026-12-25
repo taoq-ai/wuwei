@@ -344,3 +344,21 @@ def upgraded(root, request):
         path.write_text(json.dumps(dict(value, path=transcript)) if name.startswith('cache') else value)
     assert not ws.verify(root)
     return session
+
+
+@pytest.fixture
+def stamp(root, monkeypatch):
+    import shlex
+
+    from test_hook import oc
+    from wuwei import hook
+    monkeypatch.chdir(root)
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'root')
+    ws.record(root, 'plan.session', {})
+
+    def issue(*argv, call='call'):
+        reply = hook.handle(root, 'OpenCode', oc(root, data={'command': shlex.join(['wuwei', *argv])}, id=call))
+        assert not reply['text']
+        monkeypatch.setenv('WUWEI_CALL', reply['token'])
+        return reply['token']
+    return issue
