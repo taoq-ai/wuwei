@@ -2,6 +2,7 @@
 import http.server
 import os
 import shlex
+import subprocess
 import threading
 from pathlib import Path
 
@@ -156,23 +157,63 @@ def test_a_hook_sync_needs_the_environment_to_allow_a_program_or_folder(checkout
     assert not checkout('Stop', {'remote.origin.url': url}, user)
 
 
-def test_a_push_whose_history_only_origin_holds_says_how_to_get_it(remote, tmp_path):  # noqa: F811
+@pytest.mark.parametrize('url, user', [
+    (None, {'core.hooksPath': '.tools'}), (SSH, {'core.sshCommand': './.tools/pre-push'}), ('git://127.0.0.1/o/r.git', {'core.gitProxy': './.tools/pre-push'}),
+], ids=['hooks', 'ssh', 'proxy'])
+def test_a_hook_sync_never_finds_a_relative_program_of_the_user_in_the_checkout(checkout, tmp_path, url, user):
+    for name in ('pre-push', 'reference-transaction'):
+        program(checkout.here / '.tools' / name, tmp_path / 'marker')
+    assert not checkout('Stop', {'remote.origin.url': url} if url else {}, user, None if url else 'file')
+
+
+def test_a_door_read_reaches_no_remote(monkeypatch):
+    monkeypatch.setattr(guards.subprocess, 'run', lambda argv, env, **kw: seen.update(env) or subprocess.CompletedProcess(argv, 0, b''))
+    seen = {}
+    guards._git('.', 'rev-parse', 'HEAD')
+    assert (seen['GIT_NO_LAZY_FETCH'], seen['GIT_ALLOW_PROTOCOL']) == ('1', 'none')  # each stands in for the other where a Git lacks one
+
+
+@pytest.mark.parametrize('name', ['origin', 'team/upstream', "it's;x"])
+def test_a_push_whose_history_only_a_remote_holds_says_how_to_get_it(remote, tmp_path, name):  # noqa: F811
     git(remote, 'config', 'uploadpack.allowFilter', 'true')
     git(remote, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
     git(tmp_path, 'clone', '-q', '--filter=blob:none', remote.as_uri(), 'partial')
+    git(tmp_path / 'partial', 'config', '--rename-section', 'remote.origin', f'remote.{name}')
+    git(tmp_path / 'partial', 'update-ref', '-d', 'refs/remotes/origin/HEAD')
+    if git(tmp_path / 'partial', 'config', '--default', '', '--get', 'extensions.partialClone'):
+        git(tmp_path / 'partial', 'config', 'extensions.partialClone', name)
     work, here = clone(remote, tmp_path / 'work'), tmp_path / 'partial'
     git(work, 'commit', '-q', '--allow-empty', '-m', 'two')
     git(work, 'push', '-q', 'origin', 'HEAD:topic')
     (here / '.git' / 'refs' / 'heads' / 'main').write_text(git(work, 'rev-parse', 'HEAD') + '\n', encoding='utf-8', newline='\n')
     reason = guards.push_credit(str(here), 'origin')['reason']
     advice = reason.split('not on this machine, run ')[1].split(' first. ')[0]
-    git(here, *shlex.split(advice)[1:])
+    subprocess.run(['sh', '-c', advice], cwd=here, check=True, capture_output=True)
     assert guards.push_credit(str(here), 'origin') is None
     assert 'fetch' not in guards.push_credit(str(tmp_path / 'none'), 'origin')['reason']  # no repository: nothing to fetch into
 
 
+@pytest.mark.parametrize('promisor', [None, 'false'])
+def test_a_whole_clone_that_lacks_history_gets_no_fetch_advice(remote, tmp_path, promisor):  # noqa: F811
+    here = clone(remote, tmp_path / 'here')
+    if promisor:
+        git(here, 'config', 'remote.origin.promisor', promisor)
+    (here / '.git' / 'refs' / 'heads' / 'main').write_text('b' * 40 + '\n', encoding='utf-8', newline='\n')
+    assert guards.push_credit(str(here), 'origin')['reason'] == 'push refused: git could not read HEAD history. Check the repository and retry the push.'
+
+
+def test_a_hook_syncs_a_sha256_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv('WUWEI_SYNC', '1')
+    monkeypatch.setenv('GIT_ALLOW_PROTOCOL', 'file')
+    git(tmp_path, 'init', '-q', '--bare', '--object-format=sha256', 'remote.git')
+    git(tmp_path, 'init', '-q', '--object-format=sha256', 'here')
+    git(tmp_path / 'here', 'remote', 'add', 'origin', (tmp_path / 'remote.git').as_posix())
+    assert hook._sync(sync.push, workspace(tmp_path / 'here')).startswith('pushed')
+    assert len(git(tmp_path / 'remote.git', 'rev-parse', 'wuwei/state')) == 64
+
+
 def test_a_relative_origin_means_the_same_as_in_the_checkout(checkout, tmp_path):
-    home, notes = ws.PROJECTS.parents[1], checkout.here / ws.DIR / 'notes.md'
+    home, notes = ws.PROJECTS.parents[1] / '.wuwei-sync', checkout.here / ws.DIR / 'notes.md'
     for folder in (tmp_path / 'other.git', home / 'remote.git', home / 'other.git'):  # the last two stand where the hook's repository would find them
         git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(folder))
     state = git(checkout.remote, 'rev-parse', 'wuwei/state')
@@ -194,10 +235,12 @@ def test_a_hook_syncs_through_a_repository_of_its_own(checkout, tmp_path, monkey
     for name in ('other.git', 'third.git'):
         git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(tmp_path / name))
     home = ws.PROJECTS.parents[1]
-    for name in ('.wuwei-sync-killed00', '.wuwei-sync-running0', '.wuwei-backup'):
+    for name in ('.wuwei-sync/killed', '.wuwei-sync/running', '.wuwei-sync/gone', '.wuwei-sync-personal'):
         (home / name / 'objects').mkdir(parents=True)
-        if name != '.wuwei-sync-running0':
+        if name != '.wuwei-sync/running':
             os.utime(home / name, (1e9, 1e9))
+    lstat = Path.lstat
+    monkeypatch.setattr(Path, 'lstat', lambda p: (p.name == 'gone' and hook.shutil.rmtree(p)) or lstat(p))  # another hook is faster
     calls, real = [], sync._git
     monkeypatch.setattr(sync, '_git', lambda cwd, *args, **kw: calls.append((Path(cwd), args)) or real(cwd, *args, **kw))
     monkeypatch.setenv('GIT_DIR', str(checkout.here / '.git'))  # as inside a git hook
@@ -210,7 +253,8 @@ def test_a_hook_syncs_through_a_repository_of_its_own(checkout, tmp_path, monkey
     assert git(checkout.remote, 'show', 'wuwei/state:notes.md') == 'second'
     assert git(tmp_path / 'other.git', 'log', '-1', '--format=%ae %ce', 'wuwei/state') == 'global@example.org global@example.org'
     [(own, fetch)] = [call for call in calls if call[1][0] == 'fetch']
-    assert sorted(p.name for p in home.glob('.wuwei-*')) == ['.wuwei-backup', '.wuwei-sync-running0'] and own.parent == home and not own.exists() and '--depth=1' in fetch
+    assert {'killed', 'running', 'gone'} & {p.name for p in (home / '.wuwei-sync').iterdir()} == {'running'} and (home / '.wuwei-sync-personal' / 'objects').is_dir()
+    assert own.parent == home / '.wuwei-sync' and not own.exists() and '--depth=1' in fetch
     assert git(checkout.here, 'config', 'core.bare') == 'false' and not git(checkout.here, 'for-each-ref', 'refs/remotes/origin/wuwei')
     sync.pull(checkout.here)  # a sync the user runs stays in the checkout, whole history and all
     assert git(checkout.here, 'rev-list', '--count', 'origin/wuwei/state') == '2'

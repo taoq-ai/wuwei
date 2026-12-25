@@ -29,7 +29,7 @@ def _top(path):
 def _repo(top):
     """The checkout, or in a hook a new repository that takes only origin's addresses from it, so git follows the user's own settings alone."""
     if own := OWN.get():
-        _git(own, 'init', '-q', '--bare')
+        _git(own, 'init', '-q', '--bare', '--object-format=' + _text(top, 'rev-parse', '--show-object-format'))
         urls = [(key, url if ':' in url.split('/')[0] else os.path.join(top, url)) for key, way in (('remote.origin.url', ()), ('remote.origin.pushurl', ('--push',)))
                 for url in _text(top, 'remote', 'get-url', *way, '--all', 'origin').splitlines()]  # a folder is relative to the checkout
         for key, value in (*urls, ('protocol.file.allow', 'never'), ('protocol.ext.allow', 'never')):

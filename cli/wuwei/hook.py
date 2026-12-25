@@ -1246,9 +1246,12 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 def _sync(step, arg):
     try:
-        for old in filter(lambda p: time.time() - p.lstat().st_mtime > 86400, (home := ws.PROJECTS.parents[1]).glob('.wuwei-sync-????????')):
-            shutil.rmtree(old, ignore_errors=True)  # a killed hook left it
-        with tempfile.TemporaryDirectory(prefix='.wuwei-sync-', dir=home) as own:  # at home: a sandboxed job may write in TEMP
+        (home := ws.PROJECTS.parents[1] / '.wuwei-sync').mkdir(0o700, exist_ok=True)  # WUWEI's own, at home: a sandboxed job may write in TEMP
+        for old in home.iterdir():
+            with contextlib.suppress(FileNotFoundError):  # another hook removed it
+                if time.time() - old.lstat().st_mtime > 86400:  # a killed hook left it
+                    shutil.rmtree(old, ignore_errors=True)
+        with tempfile.TemporaryDirectory(dir=home) as own:
             (context := contextvars.copy_context()).run(sync.OWN.set, own)
             if isinstance(done := context.run(step, arg), str) and '; ' in done:  # a held file, named for the session
                 print(f'wuwei sync: {done}'[:300], file=sys.stderr)

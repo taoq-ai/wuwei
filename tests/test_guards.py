@@ -4035,6 +4035,7 @@ def test_credit_history_timeout_refuses(root, ahead, monkeypatch):
             raise subprocess.TimeoutExpired(argv, 5)
         return real(argv, *args, **kwargs)
 
+    subprocess.run(['git', 'config', 'remote.origin.promisor', 'true'], cwd=ahead / 'c', check=True)  # a partial clone, all of its commits here
     monkeypatch.setattr(subprocess, 'run', run)
     assert guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason'] == (
         'push refused: git could not read HEAD history. Check the repository and retry the push.')

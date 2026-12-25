@@ -643,9 +643,9 @@ When the owner always accepts a recommendation, the steward may propose a rule u
 `retro/<date>.md`, `canary`, `cache/`. The state travels on the `wuwei/state` branch, or the `wuwei/state-<name>` that `WUWEI_STATE_BRANCH` names (any other name is
 refused with the reason), created from an empty tree on its first push (`wuwei
 sync`; pulled at a cloud session's start, pushed at its stops, and the same on a host that sets `WUWEI_SYNC=1`,
-where the vendored copy still waits for a cloud session; a hook syncs through a bare repository it makes for that step in the account's
-home folder, with origin's addresses from the checkout and every other setting from the user's own Git configuration, `protocol.*` policy
-included; an origin in a folder or behind an `ext::` address syncs there only when `GIT_ALLOW_PROTOCOL` allows it, and allowing `file` also
+where the vendored copy still waits for a cloud session; a hook syncs through a bare repository it makes for that step in `~/.wuwei-sync/`,
+a folder of WUWEI's own where it also removes what a killed hook left a day ago, with origin's addresses from the checkout and every other setting from the user's own Git configuration, `protocol.*` policy
+included, though not settings under an `includeIf "gitdir:..."` that matches the checkout; an origin in a folder or behind an `ext::` address syncs there only when `GIT_ALLOW_PROTOCOL` allows it, and allowing `file` also
 runs that folder's own receive hooks, so allow it where sessions cannot choose origin; each push address gets the state, and one that lacks the
 branch's history needs `wuwei sync` by hand first); a verdict file is pushed masked for `guards.SECRETS` and the canary, whether or not a stop read it,
 and any other file holding either stays here and the push names it, and a push never follows a link; on a pull, `goals.md` and `standards.md`
