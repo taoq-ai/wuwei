@@ -177,6 +177,8 @@ For builders and gates, check which version the planner uses.
   `Item: APP-27` and `Head: <full lowercase commit SHA>` on separate lines in its
   final report before `Verdict file: <path>`. WUWEI can check the acceptance
   quotes in the verdict's Probes section only after the encrypted launch.
+  WUWEI cannot read a sealed brief, so the task suffix, report and verdict must
+  agree on the item, and the report and verdict must agree on the head.
 * With v1, put a plain `Item: APP-27` line in the message. For a gate include
   `Role: sentinel-quality` (or its actual role), `Head: <full lowercase commit SHA>`
   and the acceptance quotes. The gate ends with its verdict file line.

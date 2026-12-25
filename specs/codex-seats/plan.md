@@ -12,7 +12,7 @@ The hook cannot inspect the sealed instructions. No account session files were r
 ## Choices
 
 Estimated net runtime lines include the shared v1, diagnostics and stop changes.
-All three keep Claude checks unchanged (4) and pair v1 by call ID and returned
+All three retain the Claude attestation tests (4) and pair v1 by call ID and returned
 agent ID (2). The numbers below refer to the acceptance lines in plan order.
 
 * Choose task_name, about 65 lines. A unique prefix and double underscore
@@ -78,6 +78,23 @@ The model can choose a misleading brief. It cannot manufacture a matching
 child by printing a call. A process with write access to the owner's records
 or permission to run arbitrary hook invocations remains outside this guarantee.
 
+## Gate review
+
+Pair a direct spawn by call ID and returned child identity. A sibling may end
+with a plain-text refusal. Only a matching result supplies evidence. Reject
+duplicate IDs, multiple matches and unknown versions, history modes or fork
+values. V1 defaults to a fresh context and v2 inherits all turns by default.
+Code mode checks one session's ordered receipts and seat starts in the same
+ledger snapshot. Each retry takes a fresh snapshot. A proven path identifies
+the seat on the board even if the latest answer or brief check fails.
+
+For readable messages compare the whole delivered brief. Use the item, role
+and head to name a difference before falling back to a text mismatch. A
+digest alone can establish equality but cannot identify which field changed.
+Recognize labelled lines, list entries and two-column table rows. Identical
+values agree. Blockquotes provide no evidence. A report names exactly one
+verdict file. The same rule applies to native, Claude Code and companion gates.
+
 ## Cost on Linux
 
 Ordinary shell PreToolUse, PostToolUse and Stop take no new import or plan
@@ -91,7 +108,7 @@ versus 138 ms on main. This comparison does not certify the pinned CI limit.
 
 Stream JSON lines, check ordinals throughout, retain relevant row kinds and
 reuse parsed records within a stop until inode, size or modification time
-changes. Retry for up to two seconds. With `ulimit -v 524288` and a 15 s
+changes. Wait up to two seconds between attempts in total, then check the stamps once more without sleeping. With `ulimit -v 524288` and a 15 s
 timeout, two synthetic 64 MiB records of 8 KiB rows took 0.314 s and
 167616 KiB peak RSS for a confirmed builder stop. One large padding row per
 file took 0.355 s and 283228 KiB. A stale report took 2.12 and 2.17 s

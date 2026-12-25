@@ -272,7 +272,7 @@ def test_mismatched_gate_releases_its_seat(root, native):
     assert not board.running(root)
 
 
-def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', ending=''):
+def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', ending='', edit=None):
     stop, parent, child, save = native
     launch, _ = setup_seat(root, native, version, role, 'item' if fault == 'report' else '')
     if fault == 'missing head':
@@ -329,6 +329,8 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
         child[1]['payload']['content'][0]['text'] += '\nchanged'
     if fault == 'fork': args['fork_context'] = True
     if fault == 'unmarked': child[0]['payload'].pop('subagent_history_start_ordinal')
+    if edit:
+        edit(args)
     save()
     if fault != 'pre':
         hook.handle(root, 'PreToolUse', launch)
@@ -338,7 +340,7 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
     if fault == 'agent': result['agent_id'] = 'other'
     if fault != 'post':
         hook.handle(root, 'PostToolUse', dict(launch, tool_response=json.dumps(result)))
-    hook.handle(root, 'SubagentStop', stop)
+    return hook.handle(root, 'SubagentStop', stop)
 
 
 @pytest.mark.parametrize('version', [1, 2])
@@ -532,3 +534,435 @@ def test_nested_repeated_brief(root, native, version):
 def test_v1_brief_supplies_head(root, native):
     code_spawn(root, native, 1, 'legacy', fault='missing head')
     assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
+
+def direct(root, native, version, edit, readable=False):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, version)
+    args = launch['tool_input']
+    if readable and version == 2:
+        args['message'] = f'Item: I-1\nRole: sentinel-quality\nHead: {HEAD}\n> works'
+        child[1]['payload']['content'] = [{'type': 'input_text', 'text': args['message']}]
+    call = parent[1]['payload']
+    edit(args)
+    call['arguments'] = json.dumps(args)
+    save()
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    return hook.handle(root, 'SubagentStop', stop)
+
+
+def refusal(root):
+    assert not ws.rows(root, 'attest')
+    return ws.rows(root, 'seat.unconfirmed')[-1]['data']['reason']
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('order', [1, -1])
+@pytest.mark.parametrize('route', ['nested', 'direct', 'readable'])
+def test_sibling_result(root, native, version, order, route):
+    def edit(args):
+        parent = native[1]
+        n = 81 if order == 1 else 91
+        rows = [
+            {
+                'type': 'response_item',
+                'ordinal': n,
+                'payload': {
+                    'type': 'function_call',
+                    'name': 'spawn_agent',
+                    'call_id': 'another',
+                    'arguments': json.dumps({'agent_type': 'builder'}),
+                },
+            },
+            {
+                'type': 'response_item',
+                'ordinal': n + 1,
+                'payload': {
+                    'type': 'function_call_output',
+                    'call_id': 'another',
+                    'output': 'agent limit reached' if order == 1 else 'tool call rejected by user',
+                },
+            },
+        ]
+        i = 1 if order == 1 else len(parent)
+        parent[i:i] = rows
+
+    if route == 'nested':
+        code_spawn(root, native, version, 'legacy', edit=edit)
+    else:
+        direct(root, native, version, edit, route == 'readable')
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('field', ['item', 'role', 'head', 'text'])
+def test_delivered_field(root, native, version, field):
+    def edit(args):
+        text = args['message']
+        native[2][1]['payload']['content'][0]['text'] = text.replace(
+            {'item': 'I-1', 'role': 'sentinel-quality', 'head': HEAD, 'text': 'works'}[field], 'other'
+        )
+
+    direct(root, native, version, edit, True)
+    assert 'brief ' + field in refusal(root)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('brief', [False, True])
+@pytest.mark.parametrize('style', ['- {}: {}', '| {} | {} |', '1. **{}:** {}'])
+@pytest.mark.parametrize('key,value', [('Item', 'I-2'), ('Role', 'builder'), ('Head', OLD)])
+def test_stated_fields(root, native, version, brief, style, key, value):
+    def edit(args):
+        if brief:
+            args['message'] += '\n' + style.format(key, value)
+            native[2][1]['payload']['content'][0]['text'] = args['message']
+        else:
+            report(native, native[0]['last_assistant_message'] + '\n' + style.format(key, value))
+
+    direct(root, native, version, edit, brief)
+    assert key.lower() in refusal(root)
+
+
+@pytest.mark.parametrize('style', ['* {}: {}', '| {} | {} |'])
+def test_report_rows(root, native, style):
+    def edit(args):
+        report(
+            native,
+            style.format('Item', 'I-1')
+            + '\n'
+            + style.format('Head', HEAD)
+            + '\nVerdict file: .wuwei/verdicts/I-1/quality.md',
+        )
+
+    direct(root, native, 2, edit)
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_last_stamp(root, native, monkeypatch, version):
+    stop = native[0]
+    launch, result = setup_seat(root, native, version)
+    hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+    path = Path(stop['agent_transcript_path'])
+    body = path.read_text(encoding='utf-8')
+    path.write_text('{', encoding='utf-8')
+
+    def elapsed():
+        yield 0
+        path.write_text(body, encoding='utf-8')
+        yield 3
+
+    monkeypatch.setattr(hook.time, 'monotonic', elapsed().__next__)
+    hook.handle(root, 'SubagentStop', stop)
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('route', ['claude', 'companion', 'direct1', 'direct2', 'nested1', 'nested2'])
+@pytest.mark.parametrize('form', ['one', 'relative', 'quote', 'two', 'fence', 'second'])
+def test_exactly_one_verdict_file(root, monkeypatch, request, route, form):
+    from conftest import launched
+    from test_companion import records
+
+    path = root / '.wuwei/verdicts/I-1/quality.md'
+    if route == 'companion':
+        payload, path = records(root, monkeypatch)
+
+    def answer():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(verdict_text(verdict='FIX') + '\n## Probes\n> works\n', encoding='utf-8')
+        other = path.with_name('other.md')
+        other.write_text(path.read_text(encoding='utf-8'), encoding='utf-8')
+        line = f'Verdict file: {other}\n'
+        prefix = {
+            'one': '',
+            'relative': f'Verdict file: {path.relative_to(root)}\n',
+            'quote': '> ' + line,
+            'second': '',
+            'two': line,
+            'fence': '```\n' + line + '```\n',
+        }[form]
+        return prefix + f'Verdict file: {path}' + ('\nVerdict file: missing.md' if form == 'second' else '')
+
+    if route == 'claude':
+        payload = launched(
+            {
+                'session_id': 's1',
+                'agent_id': 'gate',
+                'agent_type': 'sentinel-quality',
+                'last_assistant_message': answer(),
+            }
+        )
+        out = hook.handle(root, 'SubagentStop', payload)
+    elif route == 'companion':
+        (file,) = ws.SESSIONS.rglob('*.jsonl')
+        rows = [json.loads(line) for line in file.read_text(encoding='utf-8').splitlines()]
+        rows[-1]['payload']['content'][0]['text'] = answer()
+        file.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+        out = hook.handle(root, 'PostToolUse', payload)
+    else:
+        seat = request.getfixturevalue('native')
+
+        def edit(args):
+            report(seat, f'Item: I-1\nHead: {HEAD}\n' + answer())
+
+        version = int(route[-1])
+        out = (
+            code_spawn(root, seat, version, 'legacy', edit=edit)
+            if route.startswith('nested')
+            else direct(root, seat, version, edit)
+        )
+    if form in ('two', 'fence', 'second'):
+        assert not ws.rows(root, 'attest')
+        assert 'only your own' in str(out)
+    else:
+        (row,) = ws.rows(root, 'attest')
+        assert row['data']['verdict'] == 'FIX' and row['data']['path'] == path.relative_to(root).as_posix()
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('fault', ['version', 'history', 'fork', 'grandchild', 'ambiguous', 'regular'])
+def test_shape(root, native, monkeypatch, version, fault):
+    stop, parent, child, _save = native
+
+    def edit(args):
+        if fault == 'version':
+            child[0]['payload']['multi_agent_version'] = 'v3'
+        if fault == 'history':
+            parent[0]['payload']['history_mode'] = 'future'
+        if fault == 'fork':
+            args['fork_context' if version == 1 else 'fork_turns'] = 'future'
+        if fault == 'grandchild':
+            parent[0]['payload']['id'] = child[0]['payload']['parent_thread_id'] = 'other'
+        if fault == 'ambiguous':
+            parent.extend(
+                [
+                    dict(row, ordinal=i, payload=dict(row['payload'], call_id='second'))
+                    for i, row in enumerate(parent[1:], 90)
+                ]
+            )
+        if fault == 'regular':
+            path = Path(stop['agent_transcript_path'])
+            original = Path.is_file
+            monkeypatch.setattr(Path, 'is_file', lambda p: p != path and original(p))
+
+    direct(root, native, version, edit)
+    assert {'grandchild': 'parent', 'ambiguous': 'multiple', 'regular': 'unreadable'}.get(fault, fault) in refusal(root)
+
+
+@pytest.mark.parametrize('fault', ['latest', 'digest', 'path'])
+def test_proven_path(root, native, fault):
+    if fault == 'digest':
+        code_spawn(root, native, 2, 'legacy', fault='child')
+    else:
+        launch, result = setup_seat(root, native, 2, bad='latest')
+        if fault == 'path':
+            native[1][2]['payload']['output'] = '{}'
+            native[-1]()
+        hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+        hook.handle(root, 'SubagentStop', native[0])
+    assert bool(board.running(root)) == (fault == 'path')
+
+
+def test_plain_prefix(root, native):
+    def edit(args):
+        args['message'] = 'gAAAA,\n' + args['message']
+        native[2][1]['payload']['content'][0]['text'] = args['message']
+        launch = {'tool_name': 'collaborationspawn_agent', 'tool_input': args}
+        assert not hook.codex(launch, 'PreToolUse', root).get('_sealed')
+
+    direct(root, native, 2, edit, True)
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('fault', ['session', 'order', 'unknown', 'fork', 'type'])
+def test_nested_proof(root, native, monkeypatch, version, fault):
+    original = ws.ledger
+
+    def read(folder):
+        rows = original(folder)
+        receipts = [row for row in rows if row['kind'] == 'spawn.hook']
+        if len(receipts) == 2:
+            if fault == 'session':
+                for row in receipts:
+                    row['session'] = 'another'
+            if fault == 'order':
+                rows.reverse()
+        return rows
+
+    monkeypatch.setattr(ws, 'ledger', read)
+
+    def edit(args):
+        if fault == 'fork':
+            args['fork_turns' if version == 2 else 'fork_context'] = 'invalid'
+        if fault == 'type':
+            native[1][2]['payload']['item']['type'] = 'other'
+
+    code_spawn(root, native, version, 'other' if fault == 'unknown' else 'paginated', edit=edit)
+    assert {'unknown': 'history', 'fork': 'fork', 'type': 'event'}.get(fault, 'spawn') in refusal(root)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('style', ['- {}: {}', '| {} | {} |'])
+def test_readable_rows(root, native, version, style):
+    def edit(args):
+        args['message'] = '\n'.join(
+            [
+                style.format('Item', 'I-1'),
+                style.format('Head', HEAD),
+                style.format('Role', 'sentinel-quality'),
+                '> works',
+                '> Item: I-2',
+            ]
+        )
+        native[2][1]['payload']['content'][0]['text'] = args['message']
+
+    direct(root, native, version, edit, True)
+    assert ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize(
+    'fault',
+    [
+        'duplicate id',
+        'result JSON',
+        'duplicate result',
+        'unknown history',
+        'unknown version',
+        'thread',
+        'event',
+        'boundary',
+    ],
+)
+def test_parent_proof(root, native, version, fault):
+    stop, parent, child, _save = native
+
+    def edit(args):
+        if fault == 'duplicate id':
+            parent.insert(2, dict(parent[1], ordinal=87))
+        if fault == 'duplicate result':
+            parent.append(dict(parent[2], ordinal=90))
+        if fault == 'result JSON':
+            parent[2]['payload']['output'] = 'unreadable'
+        if fault == 'unknown history':
+            child[0]['payload']['history_mode'] = 'future'
+        if fault == 'unknown version':
+            parent[0]['payload']['multi_agent_version'] = 'future'
+        if fault == 'thread':
+            child[0]['payload']['thread_source'] = 'user'
+        if fault == 'event':
+            stop['hook_event_name'] = 'Stop'
+        if fault == 'boundary':
+            child[0]['payload']['subagent_history_start_ordinal'] = True
+
+    direct(root, native, version, edit)
+    assert refusal(root)
+
+
+def test_receipts_arrive_on_retry(root, native, monkeypatch):
+    original = ws.ledger
+    attempts = []
+
+    def read(folder):
+        rows = original(folder)
+        if any(r['kind'] == 'seat.started' for r in rows) and not attempts:
+            attempts.append(True)
+            return [r for r in rows if r['kind'] != 'spawn.hook']
+        return rows
+
+    monkeypatch.setattr(ws, 'ledger', read)
+    code_spawn(root, native, 2, 'paginated')
+    assert attempts and ws.rows(root, 'attest')
+
+
+def test_quoted_item_is_not_a_launch(root, native):
+    launch, _ = setup_seat(root, native, 1)
+    launch['tool_input']['message'] = '> Item: I-1\n> works'
+    assert 'Item: <id>' in str(hook.handle(root, 'PreToolUse', launch))
+
+
+def test_unproven_parent_path(root, native):
+    def edit(args):
+        native[1][0]['payload']['agent_path'] = '/root/planner'
+        native[2][1]['payload']['author'] = '/root/planner'
+
+    direct(root, native, 2, edit)
+    assert 'parent path' in refusal(root)
+    assert board.running(root)
+
+
+def test_sealed_seat_roles(root):
+    data = {'tool_name': 'collaborationspawn_agent', 'tool_input': {'agent_type': 'steward', 'message': 'gAAAAabc='}}
+    assert not hook.codex(data, 'PreToolUse', root).get('_sealed')
+
+
+def test_mixed_receipts(root, native, monkeypatch):
+    original = ws.ledger
+
+    def read(folder):
+        rows = original(folder)
+        for row in rows:
+            if row['kind'] == 'spawn.hook' and row['data']['agent'] is None:
+                row['data']['fresh'] = False
+        return rows
+
+    monkeypatch.setattr(ws, 'ledger', read)
+    code_spawn(root, native, 1, 'legacy')
+    assert 'do not pair' in refusal(root)
+
+
+def test_uuid_is_not_a_path(root, native):
+    def edit(args):
+        native[0]['agent_id'] = native[2][0]['payload']['agent_path']
+    direct(root, native, 2, edit)
+    assert 'UUID' in refusal(root)
+    assert board.running(root)
+
+
+def test_planned_and_advisory_item_lines():
+    data = {'agent_type': 'builder', 'subagent_type': 'builder', 'prompt': 'Read Item: I-1.'}
+    assert hook.asked(data)[0] is None
+    data.update(agent_type='steward', subagent_type='steward')
+    assert hook.asked(data)[0] == 'I-1'
+
+
+@pytest.mark.parametrize('bad', ['id', 'status', 'result'])
+def test_direct_pair_is_required(root, native, bad):
+    def edit(args):
+        parent = native[1]
+        if bad == 'id':
+            parent[2]['payload']['call_id'] = 'another'
+        elif bad == 'status':
+            parent[2]['payload']['output'] = 'agent limit reached'
+        else:
+            parent[2]['payload']['output'] = '{}'
+
+    direct(root, native, 2, edit)
+    assert 'result' in refusal(root)
+
+
+@pytest.mark.parametrize('name,old', [('item', 'I-1'), ('role', 'sentinel-quality'), ('head', HEAD), ('text', 'works')])
+def test_nested_delivered_field(root, native, name, old):
+    def edit(args):
+        native[2][1]['payload']['content'][0]['text'] = args['message'].replace(old, 'other')
+
+    code_spawn(root, native, 1, 'paginated', edit=edit)
+    assert 'brief ' + name in refusal(root)
+
+
+@pytest.mark.parametrize('version', [1, 2])
+def test_inline_gate_brief_item(root, native, version):
+    def edit(args):
+        args['message'] = '> Item: I-2\nReview ' + args['message']
+        native[2][1]['payload']['content'][0]['text'] = args['message']
+
+    direct(root, native, version, edit, True)
+    assert ws.rows(root, 'attest')
+
+
+def test_inline_report_item_is_prose(root, native):
+    def edit(args):
+        report(native, 'Review ' + native[0]['last_assistant_message'])
+
+    direct(root, native, 2, edit)
+    assert 'report item missing' in refusal(root)
