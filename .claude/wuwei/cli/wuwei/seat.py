@@ -257,8 +257,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
 def bounded(path, limit=1_000_000):
     require(path.is_file() and path.resolve() == path and not path.stat().st_mode & 0o022)
     with path.open('rb') as stream:
-        raw = stream.read(limit + 1)
-        require(len(raw) <= limit)
+        require(len(raw := stream.read(limit + 1)) <= limit)
         return raw
 
 
@@ -266,7 +265,7 @@ def qualification():
     folder = Path(os.getenv('WUWEI_BOX', ''))
     part = 'WUWEI_BOX'
     try:
-        require(sys.platform == 'linux' and folder.is_absolute() and folder.resolve() == folder and not folder.stat().st_mode & 0o022)
+        require(sys.platform == 'linux' and folder.resolve() == folder and not folder.stat().st_mode & 0o022)
         part = 'qualified.json'
         pins = json.loads(bounded(folder / part, 4096).decode(), object_pairs_hook=ws.unique)
         require(isinstance(pins, dict) and set(pins) == {'box', 'profile'})
@@ -280,12 +279,12 @@ def qualification():
                 and key[4:].split('#') == value for key, value in models.items()))
         return dict(pins, folder=str(folder)), models.values()
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-        state = 'missing' if not folder.is_absolute() or not os.path.lexists(folder / part) else 'stale'
+        state = 'missing' if not folder.is_absolute() or not os.path.lexists(folder if part == 'WUWEI_BOX' else folder / part) else 'stale'
         raise ValueError(f'seat box {state} {part}, rerun qualify.py on the installation') from None
 
 
 def repository(root, repo, assigned):
-    require(assigned and isinstance(repo, str) and repo == assigned.get('repo') and repo in ws.config(root)['repos']
+    require(assigned and repo == assigned.get('repo') and repo in ws.config(root)['repos']
             and re.fullmatch(r'[\w.-]+/[\w.-]+', repo, re.ASCII) and not {'.', '..'}.intersection(repo.split('/')), 'wrong item repository')
 
 
@@ -299,24 +298,29 @@ LIMIT = 1800
 
 
 def run(root, jobs, admission, brief):
-    """In one dedicated Linux worker, return verified text to join or raise. Never publish."""
+    """In one dedicated Linux worker, return verified, unmasked text to join or raise. Never publish."""
     import ctypes
     data = admission['data']
+    book = ws.ledger(root)
     job, role, head = data.get('agent'), data.get('role'), data.get('head')
     require(sys.platform == 'linux' and isinstance(job, str) and re.fullmatch('[a-f0-9]{32}', job)
             and admission.get('host') == 'opencode' and data.get('workspace') == str(root)
             and type(data.get('deadline')) is float and 0 <= data['deadline'] < 1e11
-            and admission in ws.rows(root, 'seat.admitted') and admission.get('hash') == ws._digest(admission), 'invalid seat admission')
-    require(not any(r['data'].get('agent') == job for r in ws.ledger(root) if r.get('kind') in
+            and admission.get('kind') == 'seat.admitted' and admission in book and admission.get('hash') == ws._digest(admission), 'invalid seat admission')
+    require(not any(r['data'].get('agent') == job for r in book if r.get('kind') in
                     ('seat.started', 'seat.stopped', 'seat.unconfirmed')), 'used seat')
+    terminal = {'agent': job, 'role': role}
     try:
         (jobs / ('.' + job)).mkdir(mode=0o700)
     except FileExistsError:
         raise ValueError('used seat') from None
+    except OSError:
+        with ws.calling(ws.identity(admission)):
+            ws.record(root, 'seat.unconfirmed', terminal)
+        raise ValueError('seat failed to claim job') from None
     end = time.monotonic() + min(LIMIT, data['deadline'] - time.time())
     remaining = 16 << 20
     stopped = interrupted = False
-    phase = 'inputs'
 
     def stop(*_):
         nonlocal interrupted
@@ -342,6 +346,11 @@ def run(root, jobs, admission, brief):
                     child.stdin.close()
                 while readers or not os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
                     check()
+                    if ready and output == ready:
+                        with contextlib.suppress(BlockingIOError):
+                            ws.record(root, 'seat.started', event, wait=False)
+                            output.clear()
+                            ready = b''
                     read, write, _ = select.select(readers, [child.stdin] if pending and not ready else [], [], .02)
                     check()
                     for pipe in read:
@@ -360,10 +369,6 @@ def run(root, jobs, admission, brief):
                             output.extend(chunk)
                             if ready:
                                 require(ready.startswith(output))
-                                if ready == output:
-                                    ws.record(root, 'seat.started', event)
-                                    output.clear()
-                                    ready = b''
                     if write:
                         pending = pending[child.stdin.write(pending[:select.PIPE_BUF]):]
                         if not pending:
@@ -383,6 +388,7 @@ def run(root, jobs, admission, brief):
             return bytes(output)
 
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    mask = os.umask(0o077)
     with ws.calling(ws.identity(admission)):
         try:
             require(signal.getsignal(signal.SIGCHLD) != signal.SIG_IGN)
@@ -399,7 +405,6 @@ def run(root, jobs, admission, brief):
                     target = Path(folder, name)
                     target.parent.mkdir(parents=True)
                     target.write_text(json.dumps(value), encoding='utf-8')
-                phase = 'prepare'
                 call(['prepare', job, role, 'https://github.com/' + data['repo'] + '.git', data['base'], head, data['brief'],
                       Path(folder, 'config'), Path(folder, 'input/data')])
                 for name in files:
@@ -408,19 +413,20 @@ def run(root, jobs, admission, brief):
             require(os.listdir(path / 'config') == ['opencode'])
             require(json.loads(bounded(path / 'meta.json').decode(), object_pairs_hook=ws.unique)
                     == {k: data[k] for k in ('role', 'base', 'head', 'brief')})
-            phase = 'launch or result'
-            model = 'box/' + data['model'] + '#' + data['effort']
             pin = data['box']['profile']
-            stdout = call([job, pin, role, head, model], f'READY {job} {pin} seat-{job}\n'.encode())
+            stdout = call([job, pin, role, head, 'box/' + data['model'] + '#' + data['effort']], f'READY {job} {pin} seat-{job}\n'.encode())
             answer = result(stdout, bounded(path / 'final', 64).decode(), 0)
             check()
             stopped = True
-            return answer
         except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-            raise ValueError('seat interrupted' if interrupted else f'seat failed at {phase}') from None
+            raise ValueError('seat interrupted' if interrupted else 'seat failed, check the box and retry with a fresh job') from None
         finally:
             try:
-                ws.record(root, 'seat.stopped' if stopped else 'seat.unconfirmed', {'agent': job})
+                ws.record(root, 'seat.stopped' if stopped else 'seat.unconfirmed', terminal)
             finally:
+                os.umask(mask)
                 for sig, handler in previous.items():
                     signal.signal(sig, handler)
+    require(not interrupted, 'seat interrupted')
+    require(time.monotonic() < end, 'seat expired')
+    return answer

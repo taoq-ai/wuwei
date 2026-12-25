@@ -1220,6 +1220,10 @@ if sys.argv[1] == 'prepare':
     shutil.copytree(config, path / 'config')
     shutil.copytree(data, path / 'input/data')
     note(path / 'meta.json', json.dumps(dict(role=role, base=base, head=head, brief=brief)))
+    if mode == 'duplicate':
+        meta = path / 'meta.json'
+        raw = meta.read_text(encoding='utf-8')
+        note(meta, raw[:-1] + ',' + raw[1:])
     if mode == 'extra-file':
         note(path / 'input/data/extra', 'unexpected')
     if mode == 'extra':
@@ -1256,6 +1260,8 @@ if mode == 'partial':
     os.write(1, ready[:3])
     time.sleep(.05)
     ready = ready[3:]
+if mode == 'locked':
+    note('pid', str(os.getpid()))
 os.write(1, ready)
 if mode == 'blocked':
     stall()
@@ -1263,7 +1269,13 @@ if mode == 'premature':
     assert sys.stdin.buffer.read(1)
     os.write(1, b' ')
     time.sleep(.05)
-body = sys.stdin.buffer.read()
+if mode == 'locked':
+    first = sys.stdin.buffer.read(1)
+    if first:
+        Path('first').write_bytes(first)
+    body = first + sys.stdin.buffer.read()
+else:
+    body = sys.stdin.buffer.read()
 Path('received').write_bytes(body)
 if mode == 'long-line':
     os.write(1, b'x' * (1 + 2**20))
@@ -1299,7 +1311,7 @@ def reserve(root, start, **kwargs):
 
 @pytest.fixture
 def jobs(root, start, monkeypatch):
-    monkeypatch.setattr(seat, 'LIMIT', 3)
+    monkeypatch.setattr(seat, 'LIMIT', 8)
     path = root / 'jobs'
     path.mkdir(mode=0o700)
     (path / 'frames').write_bytes(replay(*probe()))
@@ -1363,18 +1375,18 @@ def test_generated_qualification(root, start, jobs):
 
 
 @pytest.mark.parametrize('index', range(8))
-def test_ready(root, start, jobs, index, monkeypatch):
-    monkeypatch.setattr(seat, 'LIMIT', 1)
+def test_ready(root, start, jobs, index):
+    import time
+
     row, brief = reserve(root, start)
     job = row['data']['agent']
     pin = hashlib.sha256((root / 'box/profile.json').read_bytes()).hexdigest()
     ready = f'READY {job} {pin} seat-{job}\n'.encode()
     bad = [ready[:i] + b'?' + ready[i+1:] for i in (0, 6, 39, 105, -1)] + [ready * 2, b'\xff', b'x'*4096]
     (jobs / 'case').write_text('bad:' + bad[index].hex(), encoding='utf-8')
-    import time
     before = time.monotonic()
     failed(root, jobs, row, brief)
-    assert time.monotonic() - before < .9
+    assert (jobs / 'launch').exists() and time.monotonic() - before < seat.LIMIT
 
 
 @pytest.mark.parametrize('source', ['other/app', None, False, [], 1, {}])
@@ -1419,22 +1431,34 @@ def test_exchange(root, start, jobs, monkeypatch):
 @pytest.mark.parametrize('case', ['prepare', 'stall', 'close', 'ignore', 'descendant', 'blocked', 'flood', 'late', 'closed', 'exit'])
 def test_exchange_limits(root, start, jobs, monkeypatch, case):
     import time
+    from types import SimpleNamespace
+
     prompt = 'Role: builder\nItem: I-1\n'
     row, brief = reserve(root, start, prompt=prompt.ljust(1_000_000, 'x'))
     (jobs / 'case').write_text(case, encoding='utf-8')
-    monkeypatch.setattr(seat, 'LIMIT', .6)
+    expired = None
+
+    def clock():
+        nonlocal expired
+        now = time.monotonic()
+        if (expired is None and case not in ('flood', 'close', 'exit') and (jobs / 'pid').stat().st_size
+                and (case != 'blocked' or ws.rows(root, 'seat.started'))):
+            expired = now
+        return now + (seat.LIMIT if expired else 0)
+
     before = time.monotonic()
+    (jobs / 'pid').touch()
+    monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=clock, sleep=time.sleep, time=time.time))
     failed(root, jobs, row, brief, case in ('blocked', 'late', 'closed', 'exit'))
-    elapsed = time.monotonic() - before
-    assert elapsed < 2
     if case not in ('flood', 'exit'):
-        assert not Path('/proc', (jobs / 'pid').read_text(encoding='utf-8')).exists()
-    if case in ('ignore', 'blocked', 'stall', 'prepare', 'late', 'closed'):
-        assert elapsed >= .55
+        pid = (jobs / 'pid').read_text(encoding='utf-8')
+        assert pid and not Path('/proc', pid).exists()
+    if case not in ('flood', 'close', 'exit'):
+        assert expired and time.monotonic() - expired < 2
+    else:
+        assert time.monotonic() - before < seat.LIMIT
     if case == 'ignore':
-        assert elapsed >= .78
-    if case in ('flood', 'close', 'exit'):
-        assert elapsed < .55
+        assert time.monotonic() - expired >= .18
 
 
 @pytest.mark.parametrize('delay', [0, .002, .008, .015, .03, .06])
@@ -1619,7 +1643,12 @@ def test_long_line_ends_exchange(root, start, jobs, monkeypatch):
     assert time.monotonic() - before < 1
 
 
-@pytest.mark.parametrize('case', ['expired', 'platform', 'host', 'workspace', 'hash', 'job', 'oid', 'source', 'deadline', 'date', 'type'])
+def replace_admission(monkeypatch, rows):
+    original = ws.ledger
+    monkeypatch.setattr(ws, 'ledger', lambda root: rows + [r for r in original(root) if r['kind'] != 'seat.admitted'])
+
+
+@pytest.mark.parametrize('case', ['expired', 'platform', 'host', 'workspace', 'hash', 'job', 'oid', 'source', 'deadline', 'date', 'type', 'kind'])
 def test_invalid_record(root, start, jobs, case, monkeypatch):
     row, brief = reserve(root, start)
     data = row['data']
@@ -1627,13 +1656,14 @@ def test_invalid_record(root, start, jobs, case, monkeypatch):
         monkeypatch.setattr(seat.sys, 'platform', 'darwin')
     if case == 'host':
         row['host'] = 'claude'
+    if case == 'kind':
+        row['kind'] = 'seat.other'
     for k, v in {'expired': ('deadline', 0), 'workspace': ('workspace', 'other'), 'job': ('agent', '../job'),
                  'source': ('repo', '../other'), 'oid': ('head', 'short'), 'deadline': ('deadline', 'late'), 'date': ('deadline', 1e15), 'type': ('agent', [])}.items():
         if case == k:
             data[v[0]] = v[1]
     row['hash'] = 'bad' if case == 'hash' else ws._digest(row)
-    original = ws.rows
-    monkeypatch.setattr(ws, 'rows', lambda root, kind: [row] if kind == 'seat.admitted' else original(root, kind))
+    replace_admission(monkeypatch, [row])
     with pytest.raises(ValueError):
         seat.run(root, jobs, row, brief)
     assert not (jobs / 'prepared').exists() and not (jobs / 'received').exists()
@@ -1692,8 +1722,7 @@ def test_qualification_path(root, start, jobs, case, monkeypatch):
 
 def test_unknown_admission(root, start, jobs, monkeypatch):
     row, brief = reserve(root, start)
-    original = ws.rows
-    monkeypatch.setattr(ws, 'rows', lambda root, kind: [] if kind == 'seat.admitted' else original(root, kind))
+    replace_admission(monkeypatch, [])
     with pytest.raises(ValueError):
         seat.run(root, jobs, row, brief)
     assert not (jobs / 'prepared').exists()
@@ -1714,8 +1743,7 @@ def test_excess_brief(root, start, jobs, monkeypatch):
     brief = b'x' * 1_000_001
     row['data']['brief'] = hashlib.sha256(brief).hexdigest()
     row['hash'] = ws._digest(row)
-    original = ws.rows
-    monkeypatch.setattr(ws, 'rows', lambda root, kind: [row] if kind == 'seat.admitted' else original(root, kind))
+    replace_admission(monkeypatch, [row])
     failed(root, jobs, row, brief)
     assert not (jobs / 'prepared').exists()
 
@@ -1753,8 +1781,7 @@ def test_bound_field(root, start, jobs, monkeypatch, field):
     from wuwei import plan
     data['inputs'] = ws._digest(seat.inputs(root, data, plan.items(root)[0]))
     row['hash'] = ws._digest(row)
-    original = ws.rows
-    monkeypatch.setattr(ws, 'rows', lambda root, kind: [row] if kind == 'seat.admitted' else original(root, kind))
+    replace_admission(monkeypatch, [row])
     failed(root, jobs, row, brief)
     assert not (jobs / 'prepared').exists()
 
@@ -1763,4 +1790,164 @@ def test_full_brief(root, start, jobs):
     row, brief = reserve(root, start, prompt='Role: builder\nItem: I-1\n'.ljust(1_000_000, 'x'))
     assert seat.run(root, jobs, row, brief) == 'Done'
     assert len(brief) == 1_000_000 and (jobs / 'received').read_bytes() == brief
+    no_credit(root)
+
+
+@pytest.mark.parametrize('action', ['deadline', 'signal', 'release'])
+def test_ready_lock(root, start, jobs, action):
+    import fcntl
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    reserve(root, start)
+    (jobs / 'case').write_text('locked', encoding='utf-8')
+    script = """
+from pathlib import Path
+from wuwei import seat, ws
+root = Path.cwd()
+seat.LIMIT = 2
+record = ws.record
+def mark(root, kind, *args, **kwargs):
+    if kind == 'seat.started':
+        Path('retry' if Path('attempt').exists() else 'attempt').touch()
+    return record(root, kind, *args, **kwargs)
+ws.record = mark
+try:
+    seat.run(root, root / 'jobs', ws.rows(root, 'seat.admitted')[0], Path('.wuwei/briefs/request').read_bytes())
+except ValueError:
+    raise SystemExit(4)
+"""
+    with next((root / ws.DIR / 'ledger').glob('*.jsonl')).open(encoding='utf-8') as ledger:
+        fcntl.flock(ledger, fcntl.LOCK_EX)
+        with subprocess.Popen([sys.executable, '-c', script], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as worker:
+            try:
+                until = time.monotonic() + 5
+                while not (root / 'attempt').exists():
+                    assert time.monotonic() < until
+                    time.sleep(.01)
+                pid = Path('/proc', (jobs / 'pid').read_text(encoding='utf-8'))
+                if action == 'signal':
+                    worker.send_signal(signal.SIGTERM)
+                if action == 'release':
+                    while not (root / 'retry').exists():
+                        assert worker.poll() is None and time.monotonic() < until
+                        time.sleep(.01)
+                else:
+                    began = time.monotonic()
+                    while pid.exists() and time.monotonic() - began < 2.8:
+                        time.sleep(.01)
+                    assert not pid.exists() and worker.poll() is None
+                    if action == 'signal':
+                        assert time.monotonic() - began < 1.5
+                    time.sleep(max(0, began + 2.5 - time.monotonic()))
+                assert not (jobs / 'first').exists()
+                assert not (jobs / 'received').exists()
+            finally:
+                fcntl.flock(ledger, fcntl.LOCK_UN)
+                code = worker.wait(5)
+    assert code == (0 if action == 'release' else 4)
+    assert (jobs / 'first').exists() == (action == 'release')
+    assert len(ws.rows(root, 'seat.started')) == int(action == 'release')
+    assert len(ws.rows(root, 'seat.unconfirmed')) == int(action != 'release')
+    no_credit(root)
+
+
+@pytest.mark.parametrize('sig', ['SIGTERM', 'SIGHUP', 'SIGINT'])
+def test_terminal_signal(root, start, jobs, monkeypatch, sig):
+    import signal
+    row, brief = reserve(root, start)
+    masked = ws.masked
+
+    def interrupt(root):
+        if ws.rows(root, 'seat.started'):
+            os.kill(os.getpid(), getattr(signal, sig))
+        return masked(root)
+
+    monkeypatch.setattr(ws, 'masked', interrupt)
+    with pytest.raises(ValueError, match='interrupted'):
+        seat.run(root, jobs, row, brief)
+    assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
+    no_credit(root)
+
+
+def test_private_mask(root, start, jobs):
+    row, brief = reserve(root, start)
+    saved = os.umask(0o002)
+    try:
+        assert seat.run(root, jobs, row, brief) == 'Done'
+        for path in (jobs / 'received', jobs / row['data']['agent'] / 'meta.json', jobs / 'prepared'):
+            assert not path.stat().st_mode & 0o077
+    finally:
+        assert os.umask(saved) == 0o002
+    no_credit(root)
+
+
+def test_mixed_report(root, start, jobs, monkeypatch):
+    from wuwei import report
+    row, brief = reserve(root, start, role='sentinel-quality')
+    with ws.calling(('claude', 'native')):
+        ws.record(root, 'seat.stopped', {'agent': 'native', 'role': 'builder', 'tokens': 12})
+    assert seat.run(root, jobs, row, brief) == 'Done'
+    monkeypatch.setattr(report, '_repos', lambda _: [])
+    text = report.day(root, found=[])
+    assert 'Seats: builder 1, sentinel-quality 1.' in text and 'tokens by role: builder 12' in text
+
+
+def test_claim_failure(root, start, jobs):
+    from wuwei import board
+    row, brief = reserve(root, start)
+    with ws.calling(('cli', None)):
+        failed(root, jobs / 'absent', row, brief)
+    assert not board.running(root)
+    assert ws.rows(root, 'seat.unconfirmed')[0]['data']['role'] == 'builder'
+
+
+def test_claim_collision(root, start, jobs):
+    row, brief = reserve(root, start)
+    (jobs / ('.' + row['data']['agent'])).mkdir()
+    with pytest.raises(ValueError, match='used seat'):
+        seat.run(root, jobs, row, brief)
+    assert ws.ledger(root) == [row] and not (jobs / 'prepared').exists()
+
+
+def test_duplicate_meta(root, start, jobs):
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text('duplicate', encoding='utf-8')
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'launch').exists()
+
+
+def test_expired_result(root, start, jobs, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    row, brief = reserve(root, start)
+
+    def slow(*args):
+        answer = result(*args)
+        monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 10))
+        return answer
+    monkeypatch.setattr(seat, 'result', slow)
+    failed(root, jobs, row, brief, True)
+
+
+def test_terminal_deadline(root, start, jobs, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    row, brief = reserve(root, start)
+    record = ws.record
+
+    def delayed(root, kind, *args, **kwargs):
+        saved = record(root, kind, *args, **kwargs)
+        if kind == 'seat.stopped':
+            monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 10))
+        return saved
+
+    monkeypatch.setattr(ws, 'record', delayed)
+    with pytest.raises(ValueError, match='expired'):
+        seat.run(root, jobs, row, brief)
+    assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
     no_credit(root)

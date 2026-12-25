@@ -902,3 +902,6 @@ def test_box_doctor(root, monkeypatch):
         detail = status()
         assert 'stale' in detail and part in detail and 'qualify.py' in detail
         assert path.read_bytes() == b'bad'
+    install(folder)
+    folder.chmod(0o775)
+    assert 'stale WUWEI_BOX' in status()
