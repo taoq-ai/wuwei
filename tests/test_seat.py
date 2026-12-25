@@ -896,3 +896,11 @@ def test_start_while_running(root, start, capsys):
     ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder', 'agent': 'job'})
     assert __main__.main(start()[0]) == 2
     assert 'held by session' in capsys.readouterr().err and not ws.rows(root, 'seat.admitted')
+
+
+def test_start_briefs_stay_local(root, start):
+    from wuwei import sync
+
+    start()
+    assert 'briefs/request' not in sync.files(root)
+    assert not sync._plain('briefs/request')
