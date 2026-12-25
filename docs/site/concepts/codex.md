@@ -246,6 +246,9 @@ WUWEI policy, with delivery outcomes still unmeasured.
 
 ## Gates on Codex
 
+Start each native Codex gate fresh with `fork_turns: "none"` (v2) or `fork_context: false` (v1).
+If Codex reports its thread limit, start the next gate as soon as one finishes.
+
 A gate counts only when WUWEI attests its verdict. Claude Agent seats use hand-back or SubagentStop.
 Native Codex gates count only with protected parent/child proof from the account's default
 `.codex/sessions` root. WUWEI checks the child's first metadata, parent, role and

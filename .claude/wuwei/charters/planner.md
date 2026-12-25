@@ -78,6 +78,8 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    A Claude Agent gate attests at hand-back or SubagentStop. Outside auto mode the hand-back
    is refused, so SubagentStop alone attests. Native Codex gates count only with protected
    parent/child proof of launch, role, identity, fork boundary and latest own final report.
+   Start each native Codex gate fresh with `fork_turns: "none"` (v2) or `fork_context: false` (v1).
+   If Codex reports its thread limit, start the next gate as soon as one finishes.
    For a companion gate, run `node <plugin>/scripts/codex-companion.mjs task --background --write`
    with one quoted brief or `"$(cat /absolute/path/brief.md)"`. Keep the file unchanged.
    Give the brief one `Role: sentinel-<gate>` line and `Item: <id>`. Read `result <job-id>`

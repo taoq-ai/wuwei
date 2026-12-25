@@ -40,9 +40,17 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     data = payload.get('tool_input') or {}
+    fork_problem = None
+    if tool := payload.get('_spawn'):
+        v2 = tool == 'collaborationspawn_agent'
+        role = seat_role(data)
+        roles = {role} if role else native_values(str(data['prompt']), 'Role', root)
+        if fresh_spawn(data, v2) is not True and roles & {f'sentinel-{gate}' for gate in verdict.GATES}:
+            setting = 'fork_turns: "none"' if v2 else 'fork_context: false'
+            fork_problem = guards.deny(f'Start each gate fresh with {setting}.')
     launch = payload.get('tool_name') in ('Agent', 'Task')
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
+        if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
         return advise(root, data, crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
