@@ -160,9 +160,11 @@ B1 bounds orphan lifetime independently. A PID or elapsed time alone cannot prov
 
 S4 checks both installed digests at admission and before each verb. It binds
 the rendered role and provider config and the assignment JSON by digest.
-The worker supplies a private jobs root. The two verbs share 1,800 seconds
+The worker supplies a private jobs root. S4 uses umask 077 for both verbs.
+The two verbs share 1,800 seconds
 and 16 MiB of combined output. Each stdout line may use at most 1 MiB.
-Drain stdout and stderr independently while writing the brief.
+At READY retry a busy ledger lock under the same deadline. Send the brief
+only after recording the start. Drain stdout and stderr independently.
 On overflow, timeout, interruption or protocol failure close the exchange,
 signal the host command, allow bounded teardown and reap it. Withhold credit
 even if it later exits zero. B1 alone owns container teardown and its backstop.
@@ -172,9 +174,9 @@ separate from H3a's live hook status. Neither check substitutes for the other.
 
 ## Gate work
 
-Render installed charter bodies via `agents.py`. Supply the plan extract, standards,
-goal, review target, base, diff context and applicable repository requirements as
-data. Replace host plan reads, publication, verdict file and hand-back directions
+Render installed charter bodies via `agents.py`. S4 stages only the assigned
+plan row, base, head and ref in `assignment.json`.
+Replace host plan reads, publication, verdict file and hand-back directions
 with supplied inputs, local commits for builders and one final text verdict for
 sentinels. Preserve [common rules](../../charters/_gate.md), archive copies, delta
 review, failure cases and mandatory reruns. Keep native renders unchanged.
@@ -183,7 +185,7 @@ review, failure cases and mandatory reruns. Keep native renders unchanged.
 - Quality inspects collected tests, reverses guards and reports kills and Simplicity.
 - Security probes changed trust paths, runs applicable scanners and reports Trust.
 - Goal names its own three risks before reading the builder summary, then probes
-  both sets. Stage the summary as a separate input for later reading.
+  both sets. S4 does not stage a separate summary.
 
 Preinstall pinned dependencies, scanner and dated advisory snapshot in the image
 where adequate. Record versions and freshness. A live dependency audit or nested
@@ -273,12 +275,12 @@ Other rows retain the original estimates. Share charter rendering, `hook.launch_
 | S1 Typed Bash | 2 | Refuse a missing or non-string command before dispatch |
 | S2 Role profile | 40 | Share charter assembly 12, grant mapping and config render 28 |
 | S3 Admission | 86 | Parse and check arguments and brief 22, launch and plan checks 18, resolve repo, base, head and destination 26, bind inputs and admission 20 |
-| S4 Host exchange | 196 | Measured net including qualification, doctor, provider config, admission, staging, process groups and seat records |
+| S4 Host exchange | 202 | Measured net including qualification, doctor, provider config, admission, staging, process groups and seat records |
 | S5 Final message | 54 | Decode and validate frames and tools 28, track waits, session and final parts 24, compare upstream digest 2 |
 | S6 Evidence | 74 | Gate and target validation 30, rooted exclusive publication and readback 20, shared finish and report 24 |
 | S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and receipt 16 |
 | S8 Qualification | 0 | Integration tests, docs and charter changes |
-| Seats total | 536 | One boxed route for all five roles |
+| Seats total | 542 | One boxed route for all five roles |
 
 B1a-d and B2a-b each add zero WUWEI lines. The administrator supplies and
 versions that host implementation separately. Charge any helper shipped with
@@ -289,8 +291,8 @@ consuming once and dispatching release. S7 provides the result to that code.
 | Shared budget | Runtime lines | Left under 6,600 |
 |---|---:|---:|
 | Main at `3402d22b` | 6,278 | 322 |
-| With S4 (+196) | 6,474 | 126 |
-| With join and release (estimated +160) | 6,634 | 34 over |
+| With S4 (+202) | 6,480 | 120 |
+| With join and release (estimated +160) | 6,640 | 40 over |
 
 The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner

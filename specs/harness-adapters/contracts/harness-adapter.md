@@ -110,8 +110,8 @@ box <job> <profile> <role> <head> <model>
 1. S3 checks the ref and head repository on GitHub. S4 passes
    `https://github.com/O/N.git` for the admitted O/N, fresh 32-hex job, primary, full OIDs,
    brief digest and private input directories by argument. S2 renders config
-   from installed charters. The planner selects the [review material](../plan.md#gate-work)
-   for the assignment, including any separate summary. Bind these trees by
+   from installed charters. S4 stages [assignment data](../plan.md#gate-work)
+   in `assignment.json`. Bind these trees by
    relative names and content digests. Never send the brief itself at preparation.
    Compare the exact argv, including the resolved source, with the frozen
    admission before dispatch. Refuse missing or changed inputs.
