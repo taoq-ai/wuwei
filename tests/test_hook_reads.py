@@ -240,7 +240,7 @@ FOLDERS = ['o.git', 'x.git', '\u2028.git', 'user/x.git', 'here/~/x.git', 'here/~
 
 @pytest.fixture
 def landed(checkout, tmp_path, monkeypatch):
-    """Empty repositories at every place an address could mean, and which of them got the state since the last look."""
+    """Empty repositories at every place an address could mean, and which of them, or the checkout, got the state since the last look."""
     for name in FOLDERS:
         (tmp_path / name).mkdir(parents=True)
         git(tmp_path / name, 'init', '-q', '--bare')
@@ -248,7 +248,7 @@ def landed(checkout, tmp_path, monkeypatch):
     monkeypatch.setenv('GIT_ALLOW_PROTOCOL', 'file')
 
     def look():
-        found = [name for name in FOLDERS if git(tmp_path / name, 'for-each-ref')]
+        found = [name for name in ('here', *FOLDERS) if git(tmp_path / name, 'for-each-ref', 'refs/heads/wuwei')]
         for name in found:
             git(tmp_path / name, 'update-ref', '-d', 'refs/heads/wuwei/state')
         return found
