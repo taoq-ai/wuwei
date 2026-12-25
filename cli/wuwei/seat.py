@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 from pathlib import Path
+from urllib.parse import quote
 
 from wuwei import agents, board, gh, guards, hook, plan, verdict, ws
 from wuwei.ws import require
@@ -168,17 +169,21 @@ def publish(root, admitted, text):
         return 'verdict target, acceptance or path differs from admission'
 
 
+def branch(root, ref):
+    return guards._git(root, 'check-ref-format', '--branch', ref, failed=None) == ref
+
+
 def target(root, repo, role, item, ref, head):
     if role == 'builder':
-        require(ref == item.lower() and guards._git(root, 'check-ref-format', '--branch', ref, failed=None) == ref, 'wrong builder branch')
+        require(ref == item.lower() and branch(root, ref), 'wrong builder branch')
         default = gh.default_branch(repo)
-        require(default != 'null' and re.fullmatch(r'[\w./-]+', default) and ref != default, 'invalid or default destination')
-        refs = gh.run(['api', f'repos/{repo}/git/matching-refs/heads/{ref}'])
-        require(isinstance(refs, list), 'unreadable target')
+        require(default != 'null' and branch(root, default) and ref != default, 'invalid or default destination')
+        refs = gh.run(['api', f'repos/{repo}/git/matching-refs/heads/{quote(ref, safe="/")}'])
         dest = 'refs/heads/' + ref
+        require(isinstance(refs, list) and all(r['ref'].startswith(dest) for r in refs), 'unreadable target')
         require(not any(r['ref'].startswith(dest + '/') for r in refs), 'branch has a child ref')
         tips = [r['object']['sha'] for r in refs if r['ref'] == dest]
-        base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{default}'])['object']['sha']
+        base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{quote(default, safe="/")}'])['object']['sha']
         require(len(tips) <= 1 and base == head, 'wrong builder head')
         return {'base': base, 'tip': base if tips else None, 'pr': None}
     prs = [p for p in gh.open_prs(repo) if p['headRefName'] == ref and item.lower() in board.names(root, p, repo)]
@@ -200,7 +205,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     text = body.decode()
     lines = [line.strip() for line in text.splitlines()]
     require(role in ROLES and [s for s in lines if s.startswith('Role:')] == ['Role: ' + role], 'wrong seat role')
-    require(role == 'builder' or re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..'), 'invalid gate item')
+    require(role == 'builder' or re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..') and len(item.encode()) <= 255, 'invalid gate item')
     require([s for s in lines if s.startswith('Item:')] == ['Item: ' + item], 'wrong brief item')
 
     def check():
@@ -210,7 +215,8 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     check()
     assigned = plan.find(root, item, strict=True)
     require(assigned and assigned['id'] == item and assigned.get('status') == 'open', 'expected an open plan item')
-    require(repo == assigned.get('repo') and repo in ws.config(root)['repos'] and re.fullmatch(r'[\w.-]+/[\w.-]+', repo), 'wrong item repository')
+    require(repo == assigned.get('repo') and repo in ws.config(root)['repos']
+            and re.fullmatch(r'[\w.-]+/[\w.-]+', repo, re.ASCII) and not {'.', '..'}.intersection(repo.split('/')), 'wrong item repository')
     require(re.fullmatch('[a-f0-9]{40}', head), 'expected a full head')
     try:
         resolved = target(root, repo, role, item, ref, head)

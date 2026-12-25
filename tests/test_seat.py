@@ -653,7 +653,7 @@ esac
     ('acceptance', 'missing acceptance'), ('approved', 'approved'), ('lane', 'lane'), ('status', 'open'),
     ('repo', 'repository'), ('allow', 'repository'), ('ref', 'branch'), ('head', 'head'), ('short', 'head'),
     ('andon', 'andon'), ('default', 'default'), ('quotes', 'quote'), ('changed', 'brief'), ('link', 'brief'),
-    ('private', 'brief'), ('brief role', 'role'), ('brief item', 'item'), ('box', 'box'), ('remote', 'target'),
+    ('private', 'brief'), ('brief role', 'role'), ('brief item', 'item'), ('box', 'box'), ('remote', 'target'), ('prefix', 'target'), ('bad default', 'default'),
     ('hardlink', 'brief'), ('fifo', 'brief'), ('relative', 'box'), ('null', 'default'), ('masked', 'lane'),
     ('case', 'open'), ('gate ref', 'branch'), ('gate head', 'head'), ('secret', 'secret'), ('absent default', 'default'),
 ])
@@ -697,6 +697,11 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
         board.andon(root, 'acme/app', 'wait')
     elif case in ('default', 'absent default'):
         monkeypatch.setenv('DEFAULT', 'i-1' if case == 'default' else '')
+    elif case == 'prefix':
+        monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/wrong'}]))
+    elif case == 'bad default':
+        monkeypatch.setenv('DEFAULT', '../main')
+        monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': HEAD}}]))
     elif case == 'remote':
         monkeypatch.setenv('REFS', '{}')
     elif case == 'box':
@@ -1023,7 +1028,7 @@ def test_start_help(root, start):
     assert '--role' in reply['text'] and len(reply['text'].splitlines()) == 1 and 'token' not in reply
 
 
-@pytest.mark.parametrize('item,repo', [('..', 'acme/app'), ('.', 'acme/app'), ('OP/42', 'acme/app'), ('I-1', 'bad')])
+@pytest.mark.parametrize('item,repo', [('..', 'acme/app'), ('.', 'acme/app'), ('OP/42', 'acme/app'), ('I-1', 'bad'), ('I-1', '../app'), ('I-1', 'acme/.'), ('I-1', 'acme/é'), ('é' * 128, 'acme/app')])
 def test_start_gate_names(root, start, item, repo):
     from wuwei import __main__, plan
 
@@ -1106,3 +1111,43 @@ def test_start_running_after_only_preserves_brief_stamp(root, start, result):
     token = hook.handle(root, 'OpenCode', event)['token']
     hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='completed', result=result))
     assert not hook.consume(root, 'ses_root', token, ['doctor'])
+
+
+@pytest.mark.parametrize('ref', ['op%2f42', 'op%41', 'op%34%32', 'op%', 'op#42', 'op?42', 'op&42', 'op+42', 'opé', 'op/42'])
+@pytest.mark.parametrize('existing', [True, False])
+def test_start_literal_branch(root, start, ref, existing, capsys):
+    from urllib.parse import quote
+
+    from wuwei import __main__, plan
+
+    default = 'main' if existing else ref
+    branch = ref if existing else 'new'
+    (root / 'gh').write_text(f"""#!/usr/bin/env python3
+import json, sys
+from urllib.parse import unquote, urlsplit
+path = sys.argv[2]
+with open('requests', 'a', encoding='utf-8') as log:
+    print(path, file=log)
+name = unquote(urlsplit(path).path.partition('/heads/')[2])
+if path == 'repos/acme/app':
+    print({default!r})
+elif '/matching-refs/' in path:
+    print(json.dumps([dict(ref='refs/heads/' + name, object=dict(sha='{OLD}'))] if name == {ref!r} else []))
+elif name == {default!r}:
+    print(json.dumps(dict(object=dict(sha='{HEAD}'))))
+else:
+    sys.exit(1)
+""", encoding='utf-8')
+    plan.save(root, [dict(plan.items(root)[0], id=branch.upper())])
+    args = start(item=branch.upper(), ref=branch, prompt=f'Role: builder\nItem: {branch.upper()}')[0]
+    code = __main__.main(args)
+    err = capsys.readouterr().err
+    if existing or '?' in ref:
+        assert code == 2 and len(err.splitlines()) == 1 and not ws.ledger(root)
+        assert ('default' if not existing else 'branch' if '?' in ref else 'wrong builder head') in err
+    else:
+        assert code == 0
+        row, = ws.rows(root, 'seat.admitted')
+        assert row['data']['tip'] is None and row['data']['base'] == HEAD
+    if '?' not in ref:
+        assert (root / 'requests').read_text(encoding='utf-8').splitlines()[-1].endswith('/heads/' + quote(ref, safe='/'))
