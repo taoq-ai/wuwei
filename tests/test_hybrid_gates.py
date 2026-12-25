@@ -295,7 +295,7 @@ def test_join_release(root, finished, capsys):
     release = 'attest' if ws.rows(root, 'attest') else 'seat.released'
     row, = ws.rows(root, release)
     path = root / line.split()[1]
-    extra = ' ' + str((folder / 'report').relative_to(root)) if release == 'seat.released' else ''
+    extra = ' ' + str((folder / 'released/report').relative_to(root)) if release == 'seat.released' else ''
     assert line == f'{job} {row["data"]["path"]}{extra}\n'
     assert path.read_bytes() == (folder / 'candidate').read_bytes()
     kinds = [r['kind'] for r in ws.ledger(root)]
@@ -345,14 +345,16 @@ def test_preclaim(root, finished, capsys, fault, monkeypatch):
             patch.setattr(ws, 'ledger', edited)
             if fault == 'workspace':
                 patch.setattr(seat, 'target', lambda *args: pytest.fail('foreign workspace reached GitHub'))
-        poll(root, job, capsys)
+        reason = poll(root, job, capsys)
     assert not ws.rows(root, 'seat.claimed') and not ws.rows(root, 'attest')
     if fault == 'offline':
+        assert 'GitHub' in reason and 'retry' in reason
         poll(root, job, capsys, 'retry', True)
 
 
-@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
-@pytest.mark.parametrize('step', ['claim', 'readback', 'copy', 'record', 'saved'])
+@pytest.mark.parametrize('finished,step', [(role, step) for role in ('builder', 'sentinel-quality')
+                                           for step in ('file', 'claim', 'readback', 'copy', 'record', 'saved')]
+                         + [('builder', 'report')], indirect=['finished'])
 @pytest.mark.parametrize('failure', ['full', 'kill'])
 def test_release_interrupted(root, finished, step, failure, capsys):
     import subprocess
@@ -376,8 +378,12 @@ def save(root, kind, *args, **kwargs):
         stop()
     return result
 ws.record = save
-if step == 'copy':
-    ws.publish = lambda *args: stop()
+publish = ws.publish
+def write(root, path, *args):
+    if step == {'claim': 'file', 'report': 'report'}.get(path.name, 'copy'):
+        stop()
+    return publish(root, path, *args)
+ws.publish = write
 
 raise SystemExit(__main__.main(['seat','join',job]))
 """
@@ -388,18 +394,14 @@ raise SystemExit(__main__.main(['seat','join',job]))
     def rows():
         return ws.rows(root, 'seat.released') + ws.rows(root, 'attest')
     assert len(rows()) == int(step == 'saved')
-    assert len(ws.rows(root, 'seat.claimed')) == int(step != 'claim')
-    if failure == 'full' and step != 'claim':
+    assert len(ws.rows(root, 'seat.claimed')) == int(step not in ('file', 'claim'))
+    assert (folder / 'claim').exists() == (step != 'file')
+    if failure == 'full' and step != 'file':
         assert ws.rows(root, 'seat.unconfirmed')
-    poll(root, job, capsys, 'retry', step == 'claim')
-    assert len(rows()) == int(step in ('claim', 'saved'))
-
-
-def test_lost_claim(root, finished, capsys, monkeypatch):
-    record = ws.record
-    monkeypatch.setattr(ws, 'record', lambda root, kind, *a, **kw: dict(ts=ws.now().isoformat()) if kind == 'seat.claimed' else record(root, kind, *a, **kw))
-    poll(root, finished[0], capsys)
-    assert not ws.rows(root, 'attest')
+    reason = poll(root, job, capsys, 'retry', step == 'file')
+    if step != 'file':
+        assert 'used job' in reason
+    assert len(rows()) == int(step in ('file', 'saved'))
 
 
 def test_other_session(root, finished, capsys, monkeypatch):
@@ -547,22 +549,11 @@ def test_lost_release(root, finished, monkeypatch, capsys):
     poll(root, finished[0], capsys, 'again')
 
 
-def test_claim_lock(root, finished, monkeypatch, capsys):
-    from contextlib import ExitStack
-    from wuwei import seat
-    job, _ = finished
-    target = seat.target
-    with ExitStack() as stack:
-        def locked(*args):
-            current = target(*args)
-            handle = stack.enter_context(next((root / ws.DIR / 'ledger').glob('*.jsonl')).open('rb'))
-            stack.enter_context(ws._locked(handle))
-            return current
-        monkeypatch.setattr(seat, 'target', locked)
-        poll(root, job, capsys)
-    assert not ws.rows(root, 'seat.claimed') and not ws.rows(root, 'attest')
-    monkeypatch.setattr(seat, 'target', target)
-    poll(root, job, capsys, 'again', True)
+def test_busy_plan(root, finished, capsys):
+    with (root / ws.DIR / 'cache/plan.lock').open('rb') as handle, ws._locked(handle):
+        reason = poll(root, finished[0], capsys)
+    assert 'plan lock' in reason and 'retry' in reason and not (finished[1] / 'claim').exists()
+    poll(root, finished[0], capsys, 'again', True)
 
 
 @pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
@@ -571,15 +562,21 @@ def test_claim_uses_checked_bytes(root, finished, monkeypatch, capsys):
     record = ws.record
     file = folder / 'candidate'
     original = file.read_bytes()
+    staged = folder / 'report'
+    report = staged.read_bytes() if staged.exists() else None
 
     def change(root, kind, *args, **kwargs):
         if kind == 'seat.claimed':
             file.chmod(0o600)
             file.write_bytes(b'changed')
+            if report:
+                staged.write_bytes(b'changed')
         return record(root, kind, *args, **kwargs)
 
     monkeypatch.setattr(ws, 'record', change)
-    poll(root, job, capsys, success=True)
+    line = poll(root, job, capsys, success=True)
+    if report:
+        assert (root / line.split()[2]).read_bytes() == report
     assert (root / (ws.rows(root, 'attest') + ws.rows(root, 'seat.released'))[0]['data']['path']).read_bytes() == original
 
 
@@ -610,11 +607,13 @@ def test_during_lookup(root, finished, monkeypatch, capsys, change):
     assert not ws.rows(root, 'attest')
 
 
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
 def test_deadline_at_claim(root, finished, capsys, monkeypatch):
     import datetime
     from wuwei import seat
     original = seat.bounded
-    late = ws.now() + datetime.timedelta(hours=6)
+    deadline = ws.rows(root, 'seat.admitted')[0]['data']['deadline']
+    late = datetime.datetime.fromtimestamp(deadline, datetime.UTC) + datetime.timedelta(microseconds=1)
 
     def advance(path, *args):
         body = original(path, *args)
@@ -624,7 +623,7 @@ def test_deadline_at_claim(root, finished, capsys, monkeypatch):
 
     monkeypatch.setattr(seat, 'bounded', advance)
     poll(root, finished[0], capsys)
-    assert not ws.rows(root, 'seat.claimed')
+    assert not (finished[1] / 'claim').exists() and not ws.rows(root, 'seat.claimed')
 
 
 def test_wrong_directory(root, finished, capsys, monkeypatch):
@@ -688,7 +687,10 @@ def test_join_reason(root, finished, capsys, monkeypatch, fault):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.touch()
     elif fault == 'write':
+        original = ws.publish
         def fail(*args):
+            if args[1].name == 'claim':
+                return original(*args)
             raise OSError('private\nextra')
         monkeypatch.setattr(ws, 'publish', fail)
     else:
@@ -702,32 +704,60 @@ def test_join_reason(root, finished, capsys, monkeypatch, fault):
     assert bool(ws.rows(root, 'seat.claimed')) == (fault == 'write')
 
 
-@pytest.mark.parametrize('fault', ['late', 'race'])
-def test_claim_window(root, finished, capsys, monkeypatch, fault):
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
+@pytest.mark.parametrize('crash', [False, True])
+def test_claim_window(root, finished, capsys, monkeypatch, crash):
     import datetime
     import subprocess
     import sys
     from test_seat import join_event
     from wuwei import plan
-    job, _ = finished
+    job, folder = finished
     token = join_event(root, job, 'second')['token']
-    record = ws.record
-    late = ws.now() + datetime.timedelta(hours=6)
+    publish = ws.publish
+    script = """
+import os, sys
+from wuwei import __main__, ws
+record = ws.record
+def save(root, kind, *args, **kw):
+    if kind == 'seat.claimed' and int(sys.argv[2]):
+        os._exit(51)
+    return record(root, kind, *args, **kw)
+ws.record = save
+raise SystemExit(__main__.main(['seat','join',sys.argv[1]]))
+"""
+    def race(root, path, *args):
+        if path.name == 'claim':
+            Path(plan._held.handle.name).unlink()
+            other = subprocess.run([sys.executable, '-c', script, job, str(int(crash))], timeout=10,
+                                   capture_output=True, env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'), WUWEI_CALL=token))
+            assert other.returncode == (51 if crash else 0)
+            earlier = ws.now() - datetime.timedelta(seconds=3)
+            monkeypatch.setattr(ws, 'now', lambda: earlier)
+        return publish(root, path, *args)
+    monkeypatch.setattr(ws, 'publish', race)
+    poll(root, job, capsys)
+    assert (folder / 'claim').exists() and not ws.rows(root, 'seat.unconfirmed')
+    assert 'used job' in poll(root, job, capsys, 'retry')
+    assert len(ws.rows(root, 'seat.claimed')) == len(ws.rows(root, 'attest') + ws.rows(root, 'seat.released')) == int(not crash)
 
-    def append(root, kind, *args, **kwargs):
-        if kind == 'seat.claimed':
-            if fault == 'late':
-                monkeypatch.setattr(ws, 'now', lambda: late)
-            else:
-                Path(plan._held.handle.name).unlink()
-                subprocess.run([sys.executable, '-m', 'wuwei', 'seat', 'join', job], check=True, timeout=10,
-                               capture_output=True, env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'), WUWEI_CALL=token))
-        return record(root, kind, *args, **kwargs)
-    monkeypatch.setattr(ws, 'record', append)
-    reason = poll(root, job, capsys)
-    assert ('already used' if fault == 'race' else 'expired') in reason
-    assert len(ws.rows(root, 'attest')) == int(fault == 'race')
-    assert bool(ws.rows(root, 'seat.unconfirmed')) == (fault == 'late')
+
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
+@pytest.mark.parametrize('late', [False, True])
+def test_fractional_claim(root, finished, capsys, monkeypatch, late):
+    import datetime
+    job, folder = finished
+    deadline = datetime.datetime.fromtimestamp(ws.rows(root, 'seat.admitted')[0]['data']['deadline'], datetime.UTC)
+    tick = datetime.timedelta(microseconds=1)
+    publish = ws.publish
+    def write(root, path, *args):
+        if path.name == 'claim':
+            monkeypatch.setattr(ws, 'now', lambda: deadline + tick if late else deadline - tick)
+        return publish(root, path, *args)
+    monkeypatch.setattr(ws, 'publish', write)
+    poll(root, job, capsys, success=not late)
+    assert (folder / 'claim').exists()
+    assert len(ws.rows(root, 'attest') + ws.rows(root, 'seat.released')) == int(not late)
 
 
 @pytest.mark.parametrize('finished', ['builder'], indirect=True)
@@ -738,7 +768,8 @@ def test_default_moved(root, finished, capsys):
 
 
 @pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
-def test_busy_release(root, finished, monkeypatch, capsys):
+@pytest.mark.parametrize('when', ['claim', 'release', 'failure'])
+def test_busy_release(root, finished, monkeypatch, capsys, when):
     import subprocess
     import sys
     ws.record(root, 'padding', dict(text='a'*2_000_000))
@@ -758,14 +789,20 @@ for i in range(3):
 """
     record = ws.record
     def append(root, kind, *args, **kwargs):
-        if kind in ('attest', 'seat.released'):
+        if when == 'failure' and kind in ('attest', 'seat.released'):
+            raise OSError('private')
+        if kind in dict(claim=['seat.claimed'], release=['attest', 'seat.released'], failure=['seat.unconfirmed'])[when]:
             with subprocess.Popen([sys.executable, '-c', script], stdout=subprocess.PIPE,
                                   env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as writer:
                 assert writer.stdout.readline().strip() == b'locked'
                 return record(root, kind, *args, **kwargs)
         return record(root, kind, *args, **kwargs)
     monkeypatch.setattr(ws, 'record', append)
-    poll(root, finished[0], capsys, success=True)
+    reason = poll(root, finished[0], capsys, success=when != 'failure')
+    if when == 'failure':
+        assert ws.rows(root, 'seat.unconfirmed') and 'private' not in reason
+        if (finished[1] / 'report').exists():
+            assert reason == 'WUWEI: cannot write or verify seat release\n'
     assert len(ws.rows(root, 'busy')) == 3
 
 
@@ -797,3 +834,91 @@ def test_branch_created(root, finished, capsys, monkeypatch):
     monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha='a'*40))]))
     poll(root, finished[0], capsys)
     assert not ws.rows(root, 'seat.claimed')
+
+
+@pytest.mark.parametrize('fate', ['failed', 'expired', 'dead'])
+def test_free_reservation(root, start, monkeypatch, fate):
+    import datetime
+    from test_seat import reserve
+    from wuwei import seat
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    if fate == 'expired':
+        later = ws.now() + datetime.timedelta(hours=5)
+        monkeypatch.setattr(ws, 'now', lambda: later)
+    elif fate == 'dead':
+        path = seat.folder(root, job)
+        path.mkdir()
+        (path / 'lock').touch()
+    else:
+        ws.record(root, 'seat.unconfirmed', dict(agent=job))
+    other, _ = reserve(root, start, role='sentinel-quality', call='next')
+    assert row['data']['path'] == other['data']['path']
+
+
+@pytest.mark.parametrize('fault', ['link', 'root', 'readonly', 'missing'])
+def test_verdict_parent(root, start, capsys, fault, monkeypatch):
+    from test_seat import reserve, candidate, admitted
+    from wuwei import seat
+    file = root / admitted()['path']
+    file.parent.mkdir(parents=True)
+    if fault == 'missing':
+        file.touch()
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    folder = seat.folder(root, job)
+    folder.mkdir()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role='sentinel-quality'))
+    seat.stage(root, folder, row['data'], candidate())
+    if fault == 'link':
+        file.parent.symlink_to(file.parent.rename(root / 'other'))
+    elif fault == 'root':
+        alias = root / 'alias'
+        alias.symlink_to(root)
+        parent = ws._parent
+        def redirect(base, path, exclusive=False):
+            if path == file:
+                return parent(alias, alias / path.relative_to(base), exclusive)
+            return parent(base, path, exclusive)
+        monkeypatch.setattr(ws, '_parent', redirect)
+    elif fault == 'missing':
+        file.unlink()
+    else:
+        file.parent.chmod(0o500)
+    poll(root, job, capsys)
+    assert not (folder / 'claim').exists() and not ws.rows(root, 'seat.claimed')
+
+
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
+def test_reason_limit(root, finished, monkeypatch, capsys):
+    from wuwei import seat
+    def fail(*args, **kwargs):
+        raise ValueError('x'*20000 + '\nsecond')
+    if (finished[1] / 'report').exists():
+        monkeypatch.setattr(seat, 'target', fail)
+        assert poll(root, finished[0], capsys) == 'WUWEI: ' + 'x'*300 + '\n'
+    else:
+        monkeypatch.setattr(hook, '_finish', lambda *args, **kwargs: 'x'*20000)
+        data = ws.rows(root, 'seat.admitted')[0]['data']
+        assert seat.publish(root, data, (finished[1] / 'candidate').read_text(encoding='utf-8')) == 'x'*300
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+@pytest.mark.parametrize('name', ['work.bundle', 'report'])
+def test_release_occupied(root, finished, capsys, name):
+    job, folder = finished
+    file = folder / 'released' / name
+    file.parent.mkdir()
+    file.write_bytes(b'held')
+    assert 'occupied' in poll(root, job, capsys)
+    assert not (folder / 'claim').exists() and file.read_bytes() == b'held'
+
+
+def test_start_reason_limit(root, start, monkeypatch, capsys):
+    from wuwei import __main__, seat
+    def fail(*args, **kwargs):
+        raise ValueError('x'*20000 + '\nsecond')
+    monkeypatch.setattr(seat, 'admit', fail)
+    assert __main__.main(start()[0]) == 2
+    assert capsys.readouterr().err == 'WUWEI: ' + 'x'*300 + '\n'

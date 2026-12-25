@@ -84,6 +84,8 @@ stub(answer(good))
 await before()
 const token = 'a'.repeat(32), command = 'wuwei doctor'
 event.input.command = command
+event.background = []
+event.input.background = false
 stub(answer({...good,token,text:'refused'}))
 await assert.rejects(before)
 assert.equal(event.input.command,command)
@@ -99,6 +101,8 @@ stub(answer({kind:'after',ok:true,text:''}))
 await after()
 const read = () => JSON.parse(readFileSync('workspace/request','utf-8'))
 assert.equal(read().input.command,command)
+assert.equal(read().background,undefined)
+assert.equal(read().input.background,false)
 assert.equal(read().token,token)
 assert.equal(event.input.command,command)
 await after()

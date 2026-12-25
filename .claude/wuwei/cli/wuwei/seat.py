@@ -1,6 +1,5 @@
 """OpenCode seat profile, completion and planner publication."""
 import contextlib
-from datetime import datetime
 import hashlib
 import io
 import json
@@ -172,7 +171,7 @@ def publish(root, admitted, text, claim=None):
                 return 'path already attested'
             if claim:
                 prior -= {Path(r['data']['path']).name for r in ws.rows(root, 'seat.admitted') if r['data'].get('item') == item and 'path' in r['data']}
-                if problem := claim():
+                if problem := claim(prior):
                     return problem
             ws.publish(root, Path(root) / rel, body, prior)
 
@@ -247,7 +246,9 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         check()
         if role != 'builder':
             require(plan.acceptance(assigned), 'missing gate acceptance')
-            reserved = {r['data'].get('path') for r in ws.rows(root, 'seat.admitted') if r['data'].get('deadline', 0) > ws.now().timestamp()}
+            failed = {r['data'].get('agent') for r in ws.rows(root, 'seat.unconfirmed')}
+            reserved = {r['data'].get('path') for r in ws.rows(root, 'seat.admitted')
+                        if r['data'].get('agent') not in failed and r['data'].get('deadline', 0) > ws.now().timestamp()}
             resolved['path'] = next((p for p in paths(item, role, head) if p not in reserved and not os.path.lexists(root / p)), None)
             require(resolved['path'], 'no free verdict path')
         data = dict(workspace=str(root), call=stamp['id'], argv=stamp['argv'], brief=stamp['brief'], agent=secrets.token_hex(16),
@@ -508,7 +509,7 @@ def state(root, job):
     data = book.get('seat.admitted')
     require(data and data['workspace'] == str(root) and root == Path.cwd(), 'unknown job')
     note = dict(agent=job, role=data['role'])
-    require('seat.claimed' not in book, 'used job')
+    require(not os.path.lexists(path / 'claim') and 'seat.claimed' not in book, 'used job')
     if not {'seat.ready', 'seat.unconfirmed'}.intersection(book) and ws.now().timestamp() < data['deadline']:
         try:
             with os.fdopen(os.open(path / 'lock', os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as handle, ws._locked(handle, wait=False):
@@ -548,33 +549,36 @@ def join(root, job):
         require(hashlib.sha256(report).hexdigest() == ready['report'], 'changed report')
         rel = str((path / 'released/work.bundle').relative_to(root)) if builder else data['path']
         release = dict(agent=job, role=data['role'], path=rel, sha256=ready['sha256'])
-        require(not os.path.lexists(root / rel), 'release path already occupied')
-        require(ws.now().timestamp() < data['deadline'], 'expired job')
-        attempt = secrets.token_hex(16)
+        claimed = False
 
-        def first():
-            return next((r for r in ws.rows(root, 'seat.claimed') if r['data'].get('agent') == job), {})
-
-        def claim():
-            row = ws.record(root, 'seat.claimed', dict(release, attempt=attempt), wait=False)
-            if not row or first() != row:
-                return 'claim missing or job already used'
-            if datetime.fromisoformat(row['ts']).timestamp() >= data['deadline']:
+        def claim(prior):
+            nonlocal claimed
+            with ws._parent(root, root / rel, True) as fd:
+                require(os.access('.', os.W_OK, dir_fd=fd) and prior.issubset(os.listdir(fd)), 'release directory unavailable')
+            if os.path.lexists(root / rel) or builder and os.path.lexists(path / 'released/report'):
+                return 'release path already occupied'
+            if ws.now().timestamp() >= data['deadline']:
                 return 'expired job'
+            ws.publish(root, path / 'claim', b'', set())
+            claimed = True
+            if ws.now().timestamp() >= data['deadline']:
+                return 'expired job'
+            ws.record(root, 'seat.claimed', release)
 
         try:
-            if problem := claim() if builder else publish(root, data, body.decode(), claim):
+            if problem := claim(set()) if builder else publish(root, data, body.decode(), claim):
                 raise ValueError(problem)
             if builder:
                 ws.publish(root, root / rel, body, set())
+                ws.publish(root, path / 'released/report', report, set())
                 ws.record(root, 'seat.released', release)
             require(any(ws.owns(root, row) and release.items() <= row['data'].items() for row in ws.rows(root, 'seat.released' if builder else 'attest')), 'release record missing')
         except Exception as exc:
             with contextlib.suppress(OSError):
-                if first().get('data', {}).get('attempt') == attempt:
+                if claimed:
                     ws.record(root, 'seat.unconfirmed', dict(release, reason='release failed'))
             raise ValueError(str(exc) if isinstance(exc, ValueError) else 'cannot write or verify seat release') from None
-        return job + ' ' + rel + (' ' + str((path / 'report').relative_to(root)) if builder else '')
+        return job + ' ' + rel + (' ' + str((path / 'released/report').relative_to(root)) if builder else '')
 
 
 if __name__ == '__main__':

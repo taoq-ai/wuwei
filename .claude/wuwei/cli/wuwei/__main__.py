@@ -624,7 +624,9 @@ def main(argv=None):
             return 0
         except (ValueError, OSError, TypeError, KeyError, AttributeError, RuntimeError, gh.GhError) as exc:
             reason = str(exc) if type(exc) is ValueError and str(exc) else 'unreadable seat brief or inputs'
-            print('WUWEI:', guards.mask(reason, ws.canary(root)).splitlines()[0], file=sys.stderr)
+            if argv[1:2] == ['join'] and isinstance(exc, (gh.GhError, BlockingIOError)):
+                reason = ('GitHub unavailable' if isinstance(exc, gh.GhError) else 'plan lock busy') + ', retry join with the same job'
+            print('WUWEI:', guards.mask(reason, ws.canary(root)).splitlines()[0][:300], file=sys.stderr)
             return 2
     if argv[:1] == ['--version']:
         print(ws.version())

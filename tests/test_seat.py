@@ -2011,7 +2011,7 @@ def test_lost_start(root, start, capsys, monkeypatch):
         time.sleep(.01)
     assert not (folder / 'lock').read_bytes()
     assert (folder / 'received').read_bytes() == start.path.read_bytes()
-    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle .wuwei/cache/seat-{job}/report\n'
+    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle .wuwei/cache/seat-{job}/released/report\n'
     assert len(ws.rows(root, 'seat.released')) == 1
 
 

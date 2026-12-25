@@ -16,7 +16,7 @@ export default { id: "wuwei", async setup(ctx) {
       input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
-      result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
+      result, parentID: s.parentID ?? null, directory: s.location.directory})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
         {cwd: s.location.directory, timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
