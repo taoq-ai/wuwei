@@ -189,7 +189,7 @@ def target(root, repo, role, item, ref, head):
         tips = [r['object']['sha'] for r in refs if r['ref'] == 'refs/heads/' + ref]
         base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{default}'])['object']['sha']
         require(len(tips) <= 1 and base == head, 'wrong builder head')
-        return dict(base=base, tip=base if tips else None, pr=None)
+        return {'base': base, 'tip': base if tips else None, 'pr': None}
     prs = [p for p in gh.open_prs(repo) if p['headRefName'] == ref and item.lower() in board.names(root, p, repo)]
     require(len(prs) == 1, 'expected one item pull request on this branch')
     pr = prs[0]
@@ -197,7 +197,7 @@ def target(root, repo, role, item, ref, head):
     require(pr['headRefOid'] == head and re.fullmatch('[a-f0-9]{40}', pr['baseRefOid']), 'wrong pull request head or base')
     base = gh.compare(repo, pr['baseRefOid'], head)['merge_base_commit']['sha']
     require(re.fullmatch('[a-f0-9]{40}', base), 'unreadable target base')
-    return dict(base=base, tip=head, pr=pr['number'])
+    return {'base': base, 'tip': head, 'pr': pr['number']}
 
 
 def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
@@ -212,7 +212,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     require(re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..') and [s for s in lines if s.startswith('Item:')] == ['Item: ' + item], 'wrong brief item')
 
     def check():
-        if problem := hook.launch_problem(root, {}, dict(subagent_type=role, prompt=text)):
+        if problem := hook.launch_problem(root, {}, {'subagent_type': role, 'prompt': text}):
             raise ValueError(problem['reason'])
 
     check()

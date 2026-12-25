@@ -595,6 +595,7 @@ def test_native_charter_bytes():
 def start(root, monkeypatch):
     import shlex
     import sys
+
     from wuwei import hook, plan
 
     if sys.platform != 'linux':
@@ -622,19 +623,19 @@ repos/acme/app/compare/{OLD}...{HEAD}) echo '{{"merge_base_commit":{{"sha":"{'c'
 esac
 """, encoding='utf-8')
     (root / 'gh').chmod(0o700)
-    plan.save(root, [dict(id='I-1', repo='acme/app', approved=True, status='open', promise='ship', acceptance=['first'])])
+    plan.save(root, [{'id': 'I-1', 'repo': 'acme/app', 'approved': True, 'status': 'open', 'promise': 'ship', 'acceptance': ['first']}])
     path = root / '.wuwei/briefs/request'
     path.parent.mkdir(mode=0o700)
 
     def issue(role='builder', prompt=None, call='call_1', background=False, **changes):
-        fields = dict(role=role, item='I-1', repo='acme/app', ref='i-1' if role == 'builder' else 'topic',
-                      head=HEAD, model='test', effort='high', brief='request')
+        fields = {'role': role, 'item': 'I-1', 'repo': 'acme/app', 'ref': 'i-1' if role == 'builder' else 'topic',
+                  'head': HEAD, 'model': 'test', 'effort': 'high', 'brief': 'request'}
         fields.update(changes)
         path.write_text(prompt or f'Role: {role}\nItem: I-1\n> first\nprivate café', encoding='utf-8')
         path.chmod(0o600)
         argv = ['seat', 'opencode', *(v for key, value in fields.items() for v in ('--' + key, value))]
-        event = dict(kind='before', sessionID='ses_root', id=call, agent='build', directory=str(root),
-                     parentID=None, codemode=False, tool='shell', input=dict(command=shlex.join(['wuwei', *argv]), background=background))
+        event = {'kind': 'before', 'sessionID': 'ses_root', 'id': call, 'agent': 'build', 'directory': str(root),
+                 'parentID': None, 'codemode': False, 'tool': 'shell', 'input': {'command': shlex.join(['wuwei', *argv]), 'background': background}}
         reply = hook.handle(root, 'OpenCode', event)
         assert not reply['text'], reply
         monkeypatch.setenv('WUWEI_CALL', reply['token'])
@@ -680,7 +681,7 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
         monkeypatch.delenv('WUWEI_CALL')
     elif case == 'holder':
         with ws.calling(('claude', 'other')):
-            ws.record(root, 'seat.started', dict(item='I-1', role='builder', agent='agent'))
+            ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder', 'agent': 'agent'})
     elif case in ('promise', 'acceptance', 'approved', 'lane', 'status'):
         plan.save(root, [{**plan.items(root)[0], case: False}])
     elif case == 'allow':
@@ -711,26 +712,27 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
 
 def test_start_record_and_pending(root, start, monkeypatch, capsys):
     import datetime
+
     from wuwei import __main__, board, hook
 
     argv, event = start(background=True)
     token = os.environ['WUWEI_CALL']
-    early = dict(metadata=dict(status='running'), output=dict(exitCode=None))
+    early = {'metadata': {'status': 'running'}, 'output': {'exitCode': None}}
     hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='completed', result=early))
     assert __main__.main(argv) == 0
     row, = ws.rows(root, 'seat.admitted')
     job = capsys.readouterr().out.strip()
     assert len(job) == 32 and (row['host'], row['session']) == ('opencode', 'ses_root')
     data = row['data']
-    expected = dict(agent=job, workspace=str(root), call='call_1', argv=ws._digest({'argv': argv}),
-                    brief=digest(start.path.read_text(encoding='utf-8')), role='builder', item='I-1', repo='acme/app',
-                    ref='i-1', head=HEAD, base=HEAD, tip=None, pr=None, model='test', effort='high', acceptance=['first'])
+    expected = {'agent': job, 'workspace': str(root), 'call': 'call_1', 'argv': ws._digest({'argv': argv}),
+                'brief': digest(start.path.read_text(encoding='utf-8')), 'role': 'builder', 'item': 'I-1', 'repo': 'acme/app',
+                'ref': 'i-1', 'head': HEAD, 'base': HEAD, 'tip': None, 'pr': None, 'model': 'test', 'effort': 'high', 'acceptance': ['first']}
     assert data.items() >= expected.items() and data['deadline'] > ws.now().timestamp()
     assert row['ts'] and data['plan']
     assert 'private' not in str(row) and token not in str(row)
-    native = dict(session_id='s', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+    native = {'session_id': 's', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
     assert 'held by session' in hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
-    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromtimestamp(data['deadline'], datetime.timezone.utc))
+    monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromtimestamp(data['deadline'], datetime.UTC))
     assert not board.running(root)
 
 
@@ -750,7 +752,7 @@ def test_start_matches_native(root, start, monkeypatch, capsys):
 
     monkeypatch.setenv('WUWEI_LANE', 'different')
     assert __main__.main(start()[0]) == 2
-    native = dict(session_id='s', tool_name='Agent', tool_input=dict(subagent_type='builder', prompt='Item: I-1'))
+    native = {'session_id': 's', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
     assert capsys.readouterr().err.strip() == hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
 
 
@@ -758,7 +760,7 @@ def test_start_race(root, start, monkeypatch):
     import subprocess
     import sys
 
-    monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha=OLD))]))
+    monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': OLD}}]))
     monkeypatch.setenv('PYTHONPATH', str(ws.PLUGIN / 'cli'))
     jobs = [subprocess.Popen([sys.executable, '-m', 'wuwei', *start(call=f'call_{n}', head=OLD)[0]],
                              env=dict(os.environ, RACE=str(n)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8') for n in (1, 2)]
@@ -790,18 +792,18 @@ def test_start_proof(root, start, case, monkeypatch, capsys):
             plan.save(root, [dict(plan.items(root)[0], promise='new')])
         if case == 'offline':
             raise gh.GhError('private')
-        return dict(merge_base_commit=dict(sha=OLD[:7] if case == 'short base' else OLD))
+        return {'merge_base_commit': {'sha': OLD[:7] if case == 'short base' else OLD}}
 
     if case == 'missing criteria':
         plan.save(root, [dict(plan.items(root)[0], acceptance=[])])
     if case == 'null tip':
-        monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha=None))]))
+        monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': None}}]))
     if case == 'permission':
         (root / 'box/qualified.json').unlink()
     monkeypatch.setattr(gh, 'compare', compare)
-    monkeypatch.setattr(gh, 'open_prs', lambda repo: [dict(number=None if case == 'number' else 42, state='OPEN',
-                        headRefName='topic', headRefOid=HEAD, baseRefOid=OLD[:7] if case == 'target' else OLD,
-                        body='' if case == 'unlinked' else 'WUWEI-Item: I-1')])
+    monkeypatch.setattr(gh, 'open_prs', lambda repo: [{'number': None if case == 'number' else 42, 'state': 'OPEN',
+                        'headRefName': 'topic', 'headRefOid': HEAD, 'baseRefOid': OLD[:7] if case == 'target' else OLD,
+                        'body': '' if case == 'unlinked' else 'WUWEI-Item: I-1'}])
     argv, _ = start('builder' if case == 'null tip' else 'sentinel-quality')
     assert __main__.main(argv) == 2
     assert not ws.ledger(root)
@@ -824,22 +826,23 @@ def test_start_stops_holding(root, start):
 
     assert __main__.main(start()[0]) == 0
     data = ws.rows(root, 'seat.admitted')[0]['data']
-    ws.record(root, 'seat.started', dict(agent=data['agent'], role='builder', item='I-1'))
+    ws.record(root, 'seat.started', {'agent': data['agent'], 'role': 'builder', 'item': 'I-1'})
     running, = board.running(root)
     assert 'deadline' not in running
-    ws.record(root, 'seat.stopped', dict(agent=data['agent']))
+    ws.record(root, 'seat.stopped', {'agent': data['agent']})
     assert not board.running(root)
 
 
 @pytest.mark.parametrize('case', ['replay', 'malformed', 'blank', 'binding', 'subdir', 'unsupported'])
 def test_start_entry(root, start, case, monkeypatch, capsys):
     import sys
+
     from wuwei import __main__, hook
 
     argv, event = start()
     if case == 'replay':
         hook.handle(root, 'OpenCode', dict(event, kind='after', token=os.environ['WUWEI_CALL'], status='completed',
-                                          result=dict(metadata=dict(status='completed', exit=1), output=dict(exitCode=1))))
+                                          result={'metadata': {'status': 'completed', 'exit': 1}, 'output': {'exitCode': 1}}))
     elif case == 'binding':
         argv[-3] = 'low'
     elif case == 'subdir':
@@ -890,6 +893,6 @@ def test_start_different_gates(root, start):
 def test_start_while_running(root, start, capsys):
     from wuwei import __main__
 
-    ws.record(root, 'seat.started', dict(item='I-1', role='builder', agent='job'))
+    ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder', 'agent': 'job'})
     assert __main__.main(start()[0]) == 2
     assert 'held by session' in capsys.readouterr().err and not ws.rows(root, 'seat.admitted')

@@ -588,7 +588,7 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and (not ws.owns(root, seat) or seat.get('role') == role and ('deadline' in seat or ws.caller()[0] == 'opencode')):
+        if str(seat.get('item') or '').lower() == item.lower() and (not ws.owns(root, seat) or seat.get('role') == role and ws.caller()[0] == 'opencode'):
             return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):

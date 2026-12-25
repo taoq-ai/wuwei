@@ -498,10 +498,10 @@ def main(argv=None):
         from wuwei import seat
         root = _root()
         try:
-            keys = 'role item repo ref head model effort brief'.split()
+            keys = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
             ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
                        and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
-            record, brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))
+            record, _brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))
             print(record['data']['agent'])
             return 0
         except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError) as exc:
