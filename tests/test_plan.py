@@ -461,10 +461,10 @@ def test_two_writers_in_one_workspace_keep_both_changes(root, monkeypatch, write
             assert attempted.wait(5)
         return write(path, data, *rest)
 
-    def contend(handle):
+    def contend(handle, **options):
         if ready.is_set() and handle.name.endswith('plan.lock'):
             attempted.set()
-        return lock(handle)
+        return lock(handle, **options)
     monkeypatch.setattr(ws, 'atomic_write', held)
     monkeypatch.setattr(ws, '_locked', contend)
     draws = iter([7, 8])

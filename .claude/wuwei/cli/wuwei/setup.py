@@ -198,6 +198,12 @@ def _trusted(root):
 def _diagnostics(root, checked=None):
     host, _ = ws.caller()
     if host == 'opencode':
+        from wuwei import seat
+        try:
+            seat.qualification()
+            yield 'seat box', 'ok', 'qualified'
+        except ValueError as error:
+            yield 'seat box', 'warn', str(error)
         yield 'hooks', 'ok' if checked else 'warn', 'OpenCode doors checked for this call' if checked else 'OpenCode call unchecked'
         return
     session = os.getenv('CODEX_THREAD_ID')

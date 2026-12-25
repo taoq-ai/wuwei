@@ -338,12 +338,12 @@ def native_hosts(root, session):
         hosts.add('codex')
     return hosts
 
-def record(root, kind, data):
+def record(root, kind, data, wait=True):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
     require(not path.is_symlink() and path.parent.resolve().is_relative_to(Path(root).resolve()), f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle):
+    with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle, wait=wait):
         handle.seek(0)
         mine = _parse(text := handle.read())
         if text and not text.endswith('\n'):

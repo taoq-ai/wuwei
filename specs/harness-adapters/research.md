@@ -362,6 +362,20 @@ Not run: OpenRouter or any live provider, a production image, real socat, rg,
 SELinux, a quota, a supervisor for a killed launcher, a real charter, and a
 forged write to the output handle placed after the real final answer.
 
+## S4 exchange prototype, 2026-12-25
+
+The Linux stand-in took 70 ms to prepare, print READY, receive 1,000,000 bytes
+and return stdout and stderr separately. With one 400 ms deadline, 1 MiB of
+combined output and 100 ms of grace, elapsed times through reap were 405 ms
+for stalled prepare, 405 for stalled launch, 506 for ignored TERM, 61 for early
+stdout close, 68 for stderr overflow, 405 for unread stdin and 58 for TERM
+to the caller. One run each, without containers.
+
+The exchange alone took 83 physical Python lines including imports. Allow 79
+after reuse, plus the [plan's](plan.md#constitution-and-runtime-budget) 46 for
+qualification, doctor and staging, 12 for provider config, 11 for seat records
+and 3 for the head repository check. That puts S4 near 151 lines, above 140.
+
 ## Scope of the evidence
 
 C1 measured three readers. C4 measured an auto-approved builder. The

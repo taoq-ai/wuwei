@@ -29,8 +29,8 @@ with the trusted interpreter. Nothing in this folder is ever mounted.
 | `qualified.json` | `{"box": <SHA256 of box>, "profile": <SHA256 of profile.json>}`, written by the host's qualification suite after it passes |
 
 The command refuses to start a box unless both digests in `qualified.json` match
-the installed bytes. WUWEI compares the same file with the profile digest it
-passes. Changing the launcher, image, endpoint, model map or policy therefore
+the installed bytes. WUWEI compares both digests before each verb and passes the profile digest.
+Changing the launcher, image, endpoint, model map or policy therefore
 needs a new qualification. Use an account policy at the provider that rejects
 unapproved routing and retention.
 
@@ -45,7 +45,8 @@ builds `<jobs>/<job>` and fails if it exists. `job` is 32 fresh hex characters.
 by commit into a new repository on branch `work` with no remote, no hooks, no
 alternates and empty Git configuration. `config` is the folder the planner
 rendered for this role, holding `opencode/opencode.json`. Optional `data` holds
-review material. Both are copied. A link or special file in either is refused.
+`assignment.json` with the plan row, base, head and ref for WUWEI jobs.
+Both are copied. A link or special file in either is refused.
 
 The config is refused unless it denies every tool and then allows exactly
 `read`, `glob`, `grep` and `shell`, globally and for the agent named after the
@@ -57,9 +58,11 @@ formatting and updates. The command does not check those, and qualification chec
 only the outcome of one builder and one gate. The exact wire inventory of all roles is a later
 [release check](tasks.md#release-checks), `test_boxed_tool_surface`.
 
-`box <job> <profile> <role> <head> <model>` runs the prepared job once. It
-checks the qualification and the prepared job, creates the container and then
-prints `READY <job> <profile> <box-id>` on stdout. It reads the brief from
+`box <job> <profile> <role> <head> <model>` runs the prepared job once.
+The box allows null effort, but WUWEI requires every entry to map
+`box/M#E` exactly to `[M, E]` with a non-null effort.
+The command checks the qualification and the prepared job, creates the container and then
+prints `READY <job> <profile> seat-<job>` on stdout. It reads the brief from
 stdin to the end, refuses it unless its SHA256 is the one given to `prepare`,
 and starts the box with it. From then on stdout carries only the harness's
 JSON lines.

@@ -1,10 +1,17 @@
 """OpenCode seat profile, completion and planner publication."""
+import contextlib
 import hashlib
 import io
 import json
 import os
 import re
 import secrets
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -15,7 +22,7 @@ ROLES = ('builder', *('sentinel-' + gate for gate in verdict.GATES))
 TOOLS = {'Read': 'read', 'Glob': 'glob', 'Grep': 'grep', 'Bash': 'shell'}
 
 
-def profile(plugin, role):
+def profile(plugin, role, model=None, effort=None):
     """Render the primary and its permissions for the box launcher."""
     builder = role == 'builder'
     require(role in ROLES, 'unknown seat role')
@@ -44,7 +51,16 @@ def profile(plugin, role):
     else:
         replace('This is the one verdict path', 'its `Verdict file:` line.', 'Return one final text verdict in this format. Do not write a verdict file.')
     agent = {'mode': 'primary', 'description': role, 'permissions': rules, 'system': body}
-    return {'default_agent': role, 'permissions': rules, 'agents': {role: agent}}
+    config = {'default_agent': role, 'permissions': rules, 'agents': {role: agent}}
+    if model is not None:
+        limits = {'capabilities': {'tools': True}, 'limit': {'context': 100000, 'output': 8000},
+                  'variants': [{'id': effort, 'body': {'reasoning_effort': effort}}]}
+        provider = {'package': '@opencode/ai/providers/openai-compatible', 'models': {model: limits},
+                    'settings': {'baseURL': 'http://127.0.0.1:8123/v1', 'apiKey': 'the-relay-holds-the-key'}}
+        config.update(model='box/' + model, providers={'box': provider}, update='disable', share='disabled', snapshots=False,
+                      formatter=False, lsp=False, plugins=['-opencode.provider.ollama', '-opencode.provider.lmstudio', '-opencode.provider.vllm'],
+                      policies=[{'action': 'plugin.use', 'resource': '*', 'effect': 'deny'}])
+    return config
 
 
 def result(stdout: bytes, digest: str, exit_code: int) -> str:
@@ -191,6 +207,7 @@ def target(root, repo, role, item, ref, head):
     pr = prs[0]
     require(pr['state'] == 'OPEN' and type(pr['number']) is int and pr['number'] > 0, 'unreadable target pull request')
     require(pr['headRefOid'] == head and re.fullmatch('[a-f0-9]{40}', pr['baseRefOid']), 'wrong pull request head or base')
+    require(pr['headRepository'] == repo, 'wrong head repository')
     base = gh.compare(repo, pr['baseRefOid'], head)['merge_base_commit']['sha']
     require(re.fullmatch('[a-f0-9]{40}', base), 'unreadable target base')
     return {'base': base, 'tip': head, 'pr': pr['number']}
@@ -198,8 +215,6 @@ def target(root, repo, role, item, ref, head):
 
 def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     require(root == Path.cwd(), 'start at the workspace root')
-    box = Path(os.getenv('WUWEI_BOX', ''))
-    require(box.is_absolute() and (box / 'qualified.json').is_file(), 'seat box is not set up')
     body = hook.read_brief(root, brief)
     require(hashlib.sha256(body).hexdigest() == stamp.get('brief'), 'seat brief changed')
     text = body.decode()
@@ -215,8 +230,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     check()
     assigned = plan.find(root, item, strict=True)
     require(assigned and assigned['id'] == item and assigned.get('status') == 'open', 'expected an open plan item')
-    require(repo == assigned.get('repo') and repo in ws.config(root)['repos']
-            and re.fullmatch(r'[\w.-]+/[\w.-]+', repo, re.ASCII) and not {'.', '..'}.intersection(repo.split('/')), 'wrong item repository')
+    repository(root, repo, assigned)
     require(re.fullmatch('[a-f0-9]{40}', head), 'expected a full head')
     try:
         resolved = target(root, repo, role, item, ref, head)
@@ -224,7 +238,6 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         raise ValueError('unreadable GitHub target') from None
     with plan.lock(root) as rows:
         require(assigned in rows, 'plan item changed')
-        require(repo in ws.config(root)['repos'], 'repository not allowed')
         check()
         if role != 'builder':
             require(plan.acceptance(assigned), 'missing gate acceptance')
@@ -233,6 +246,187 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         data = dict(workspace=str(root), call=stamp['id'], argv=stamp['argv'], brief=stamp['brief'], agent=secrets.token_hex(16),
                     deadline=ws.now().timestamp() + board.STALE_HOURS * 3600, role=role, item=item, repo=repo, ref=ref, head=head, model=model,
                     effort=effort, acceptance=plan.acceptance(assigned), plan=ws._digest(assigned), **resolved)
+        data['box'], models = qualification()
         raw = json.dumps([ws.caller(), data], ensure_ascii=False)
         require(guards.mask(raw, ws.canary(root)) == raw, 'secret in admission')
+        require([model, effort] in models, 'unsupported seat model or effort')
+        data['inputs'] = ws._digest(inputs(root, data, assigned))
         return ws.record(root, 'seat.admitted', data), body
+
+
+def bounded(path, limit=1_000_000):
+    require(path.is_file() and path.resolve() == path and not path.stat().st_mode & 0o022)
+    with path.open('rb') as stream:
+        require(len(raw := stream.read(limit + 1)) <= limit)
+        return raw
+
+
+def qualification():
+    folder = Path(os.getenv('WUWEI_BOX', ''))
+    part = 'WUWEI_BOX'
+    try:
+        require(sys.platform == 'linux' and folder.resolve() == folder and not folder.stat().st_mode & 0o022)
+        part = 'qualified.json'
+        pins = json.loads(bounded(folder / part, 4096).decode(), object_pairs_hook=ws.unique)
+        require(isinstance(pins, dict) and set(pins) == {'box', 'profile'})
+        for part in ('box', 'profile.json'):
+            path = folder / part
+            require(part != 'box' or os.access(path, os.X_OK))
+            raw = bounded(path)
+            require(hashlib.sha256(raw).hexdigest() == pins[part.split('.')[0]])
+        models = json.loads(raw.decode(), object_pairs_hook=ws.unique)['models']
+        require(isinstance(models, dict) and models and all(re.fullmatch(r'box/[a-zA-Z0-9._/-]{1,200}#[a-zA-Z0-9_-]{1,40}', key)
+                and key[4:].split('#') == value for key, value in models.items()))
+        return dict(pins, folder=str(folder)), models.values()
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        state = 'missing' if not folder.is_absolute() or not os.path.lexists(folder if part == 'WUWEI_BOX' else folder / part) else 'stale'
+        raise ValueError(f'seat box {state} {part}, rerun qualify.py on the installation') from None
+
+
+def repository(root, repo, assigned):
+    require(assigned and repo == assigned.get('repo') and repo in ws.config(root)['repos']
+            and re.fullmatch(r'[\w.-]+/[\w.-]+', repo, re.ASCII) and not {'.', '..'}.intersection(repo.split('/')), 'wrong item repository')
+
+
+def inputs(root, data, assigned):
+    repository(root, data['repo'], assigned)
+    return {'config/opencode/opencode.json': profile(ws.PLUGIN, data['role'], data['model'], data['effort']),
+            'input/data/assignment.json': dict(plan=assigned, base=data['base'], head=data['head'], ref=data['ref'])}
+
+
+LIMIT = 1800
+
+
+def run(root, jobs, admission, brief):
+    """In one dedicated Linux worker, return verified, unmasked text to join or raise. Never publish."""
+    import ctypes
+    data = admission['data']
+    book = ws.ledger(root)
+    job, role, head = data.get('agent'), data.get('role'), data.get('head')
+    require(sys.platform == 'linux' and isinstance(job, str) and re.fullmatch('[a-f0-9]{32}', job)
+            and admission.get('host') == 'opencode' and data.get('workspace') == str(root)
+            and type(data.get('deadline')) is float and 0 <= data['deadline'] < 1e11
+            and admission.get('kind') == 'seat.admitted' and admission in book and admission.get('hash') == ws._digest(admission), 'invalid seat admission')
+    require(not any(r['data'].get('agent') == job for r in book if r.get('kind') in
+                    ('seat.started', 'seat.stopped', 'seat.unconfirmed')), 'used seat')
+    terminal = {'agent': job, 'role': role}
+    try:
+        (jobs / ('.' + job)).mkdir(mode=0o700)
+    except FileExistsError:
+        raise ValueError('used seat') from None
+    except OSError:
+        with ws.calling(ws.identity(admission)):
+            ws.record(root, 'seat.unconfirmed', terminal)
+        raise ValueError('seat failed to claim job') from None
+    end = time.monotonic() + min(LIMIT, data['deadline'] - time.time())
+    remaining = 16 << 20
+    stopped = interrupted = False
+
+    def stop(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    def check():
+        require(not interrupted and time.monotonic() < end)
+
+    def call(args, ready=b''):
+        nonlocal remaining
+        pins, models = qualification()
+        require(pins == data['box'] and [data['model'], data['effort']] in models)
+        check()
+        pending = memoryview(brief) if ready else None
+        output = bytearray()
+        line = 0
+        env = {'PATH': '/usr/bin:/bin', 'HOME': str(ws.PROJECTS.parents[1]), 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}'}
+        with subprocess.Popen([Path(pins['folder']) / 'box', *args], cwd=jobs, env=env, start_new_session=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as child:
+            readers = [child.stdout, child.stderr]
+            try:
+                if not ready:
+                    child.stdin.close()
+                while readers or not os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                    check()
+                    if ready and output == ready:
+                        with contextlib.suppress(BlockingIOError):
+                            ws.record(root, 'seat.started', event, wait=False)
+                            output.clear()
+                            ready = b''
+                    read, write, _ = select.select(readers, [child.stdin] if pending and not ready else [], [], .02)
+                    check()
+                    for pipe in read:
+                        chunk = pipe.read(65536)
+                        if not chunk:
+                            require(pipe != child.stdout or not (ready or pending))
+                            readers.remove(pipe)
+                            continue
+                        remaining -= len(chunk)
+                        require(remaining >= 0)
+                        if pipe == child.stdout:
+                            require(ready or not pending)
+                            first, separator, last = chunk.partition(b'\n')
+                            require(line + len(first) + len(separator) <= 1 << 20)
+                            line = len(last.rsplit(b'\n', 1)[-1]) if separator else line + len(chunk)
+                            output.extend(chunk)
+                            if ready:
+                                require(ready.startswith(output))
+                    if write:
+                        pending = pending[child.stdin.write(pending[:select.PIPE_BUF]):]
+                        if not pending:
+                            child.stdin.close()
+            finally:
+                # WNOWAIT keeps the group ID ours until the last signal, even after early exit.
+                os.killpg(child.pid, signal.SIGTERM)
+                until = time.monotonic() + .2
+                while time.monotonic() < until and not os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                    time.sleep(.01)
+                os.killpg(child.pid, signal.SIGKILL)
+                code = child.wait()
+                with contextlib.suppress(ChildProcessError):
+                    while True:
+                        os.waitpid(-child.pid, 0)
+            require(code == 0)
+            return bytes(output)
+
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    mask = os.umask(0o077)
+    with ws.calling(ws.identity(admission)):
+        try:
+            require(signal.getsignal(signal.SIGCHLD) != signal.SIG_IGN)
+            require(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0)  # PR_SET_CHILD_SUBREAPER
+            require(0 < len(brief) <= hook.BRIEF_LIMIT and hashlib.sha256(brief).hexdigest() == data['brief'])
+            require(all(isinstance(data[k], str) and re.fullmatch('[a-f0-9]{40}', data[k]) for k in ('base', 'head')))
+            event = dict(agent=job, role=role, item=data['item'], head=head, model=data['model'], effort=data['effort'], box='seat-' + job)
+            files = inputs(root, data, plan.find(root, data['item'], strict=True))
+            require(ws._digest(files) == data['inputs'])
+            path = jobs / job
+            require(not os.path.lexists(path))
+            with tempfile.TemporaryDirectory(dir=jobs) as folder:
+                for name, value in files.items():
+                    target = Path(folder, name)
+                    target.parent.mkdir(parents=True)
+                    target.write_text(json.dumps(value), encoding='utf-8')
+                call(['prepare', job, role, 'https://github.com/' + data['repo'] + '.git', data['base'], head, data['brief'],
+                      Path(folder, 'config'), Path(folder, 'input/data')])
+                for name in files:
+                    require(os.listdir((path / name).parent) == [Path(name).name])
+                    require(bounded(path / name) == json.dumps(files[name]).encode())
+            require(os.listdir(path / 'config') == ['opencode'])
+            require(json.loads(bounded(path / 'meta.json').decode(), object_pairs_hook=ws.unique)
+                    == {k: data[k] for k in ('role', 'base', 'head', 'brief')})
+            pin = data['box']['profile']
+            stdout = call([job, pin, role, head, 'box/' + data['model'] + '#' + data['effort']], f'READY {job} {pin} seat-{job}\n'.encode())
+            answer = result(stdout, bounded(path / 'final', 64).decode(), 0)
+            check()
+            stopped = True
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            raise ValueError('seat interrupted' if interrupted else 'seat failed, check the box and retry with a fresh job') from None
+        finally:
+            try:
+                ws.record(root, 'seat.stopped' if stopped else 'seat.unconfirmed', terminal)
+            finally:
+                os.umask(mask)
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
+    require(not interrupted, 'seat interrupted')
+    require(time.monotonic() < end, 'seat expired')
+    return answer

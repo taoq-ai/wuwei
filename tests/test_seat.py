@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import HEAD, OLD, verdict_text
-from wuwei import evidence, setup, verdict, ws
+from wuwei import evidence, seat, setup, verdict, ws
 from wuwei.seat import profile, result
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'opencode'
@@ -605,7 +605,7 @@ def start(root, monkeypatch):
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'ses_root')
     monkeypatch.setenv('WUWEI_BOX', str(root / 'box'))
     (root / 'box').mkdir()
-    (root / 'box/qualified.json').write_text('{}', encoding='utf-8')
+    install(root / 'box')
     monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
     (root / 'gh').write_text(f"""#!/bin/sh
 echo "$2" >> requests
@@ -619,7 +619,7 @@ repos/acme/app|repos/acme/other)
     test -f 1 && test -f 2 || exit 1
   fi
   echo "${{DEFAULT-main}}";;
-repos/acme/app/pulls*) echo '[{{"number":42,"state":"open","head":{{"ref":"topic","sha":"{HEAD}"}},"base":{{"ref":"release","sha":"{OLD}"}},"body":"WUWEI-Item: I-1"}}]';;
+repos/acme/app/pulls*) echo '[{{"number":42,"state":"open","head":{{"repo":{{"full_name":"acme/app"}},"ref":"topic","sha":"{HEAD}"}},"base":{{"ref":"release","sha":"{OLD}"}},"body":"WUWEI-Item: I-1"}}]';;
 repos/acme/app/compare/{OLD}...{HEAD}) echo '{{"merge_base_commit":{{"sha":"{'c'*40}"}}}}';;
 *) exit 1;;
 esac
@@ -862,7 +862,7 @@ def test_start_proof(root, start, case, monkeypatch, capsys):
     monkeypatch.setattr(gh, 'compare', compare)
     monkeypatch.setattr(gh, 'open_prs', lambda repo: [{'number': {'number': None, 'bool': True, 'zero': 0}.get(case, 42),
                         'state': 'CLOSED' if case == 'closed' else 'OPEN',
-                        'headRefName': 'topic', 'headRefOid': HEAD, 'baseRefOid': OLD[:7] if case == 'target' else OLD,
+                        'headRepository': 'acme/app', 'headRefName': 'topic', 'headRefOid': HEAD, 'baseRefOid': OLD[:7] if case == 'target' else OLD,
                         'body': '' if case == 'unlinked' else 'WUWEI-Item: I-1'}] * (2 if case == 'duplicate' else 1))
     argv, _ = start('builder' if case in ('null tip', 'tips') else 'sentinel-quality')
     assert __main__.main(argv) == 2
@@ -1012,9 +1012,9 @@ def test_start_brief_limit(root, start):
 
     _, event = start()
     with start.path.open('r+b') as brief:
-        brief.truncate(1024 * 1024)
+        brief.truncate(1_000_000)
         assert hook.handle(root, 'OpenCode', event)['token']
-        brief.truncate(1024 * 1024 + 1)
+        brief.truncate(1_000_000 + 1)
     reply = hook.handle(root, 'OpenCode', event)
     assert 'token' not in reply and 'brief' in reply['text'] and not ws.ledger(root)
 
@@ -1194,3 +1194,760 @@ def test_reservation_clock_range(monkeypatch, error):
 
     monkeypatch.setattr(board.datetime, 'datetime', Clock)
     assert board.seat_state({'reserved': True, 'deadline': 1e30}) == 'reserved'
+
+
+HOST = r'''#!/usr/bin/python3
+import hashlib, json, os, shutil, signal, sys, time
+from pathlib import Path
+
+mode = Path('case').read_text(encoding='utf-8')
+assert set(os.environ) <= {'PATH', 'HOME', 'XDG_RUNTIME_DIR', 'LC_CTYPE'}
+def note(name, text):
+    Path(name).write_text(text, encoding='utf-8')
+
+def stall():
+    note('pid', str(os.getpid()))
+    time.sleep(20)
+
+if sys.argv[1] == 'prepare':
+    _, _, job, role, source, base, head, brief, config, data = sys.argv
+    assert not sys.stdin.buffer.read()
+    note('prepared', json.dumps(sys.argv[2:]))
+    if mode == 'prepare':
+        stall()
+    path = Path(job)
+    path.mkdir()
+    shutil.copytree(config, path / 'config')
+    shutil.copytree(data, path / 'input/data')
+    note(path / 'meta.json', json.dumps(dict(role=role, base=base, head=head, brief=brief)))
+    if mode == 'duplicate':
+        meta = path / 'meta.json'
+        raw = meta.read_text(encoding='utf-8')
+        note(meta, raw[:-1] + ',' + raw[1:])
+    if mode == 'extra-file':
+        note(path / 'input/data/extra', 'unexpected')
+    if mode == 'extra':
+        note(path / 'config/plugin.js', 'extra')
+    if mode in ('meta.json', 'config/opencode/opencode.json', 'input/data/assignment.json'):
+        note(path / mode, '{}')
+    if mode == 'replace':
+        Path(__file__).write_bytes(b'changed')
+    sys.exit(int(mode == 'fail'))
+
+_, job, pin, role, head, model = sys.argv
+note('launch', json.dumps(sys.argv[1:]))
+if mode == 'close':
+    note('pid', str(os.getpid()))
+    os.close(1)
+    time.sleep(20)
+if mode == 'flood':
+    while True:
+        os.write(2, b'x' * 8192)
+if mode == 'descendant':
+    if not os.fork():
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        stall()
+    sys.exit()
+if mode == 'ignore':
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    stall()
+if mode == 'stall':
+    stall()
+ready = f'READY {job} {pin} seat-{job}\n'.encode()
+if mode.startswith('bad:'):
+    ready = bytes.fromhex(mode[4:])
+if mode == 'partial':
+    os.write(1, ready[:3])
+    time.sleep(.05)
+    ready = ready[3:]
+if mode == 'locked':
+    note('pid', str(os.getpid()))
+os.write(1, ready)
+if mode == 'blocked':
+    stall()
+if mode == 'premature':
+    assert sys.stdin.buffer.read(1)
+    os.write(1, b' ')
+    time.sleep(.05)
+if mode == 'locked':
+    first = sys.stdin.buffer.read(1)
+    if first:
+        Path('first').write_bytes(first)
+    body = first + sys.stdin.buffer.read()
+else:
+    body = sys.stdin.buffer.read()
+Path('received').write_bytes(body)
+if mode == 'long-line':
+    os.write(1, b'x' * (1 + 2**20))
+    stall()
+if mode == 'late':
+    stall()
+note(Path(job) / 'final', '0' * 64 if mode == 'bad-final' else hashlib.sha256(b'Done').hexdigest())
+os.write(2, b'diagnostic')
+os.write(1, Path('frames').read_bytes())
+if mode == 'closed':
+    os.close(1)
+    os.close(2)
+    stall()
+sys.exit(int(mode == 'exit'))
+'''
+
+
+def install(folder):
+    host = folder / 'box'
+    host.write_text(HOST, encoding='utf-8')
+    host.chmod(0o700)
+    raw = json.dumps({'models': {'box/test#high': ['test', 'high']}})
+    (folder / 'profile.json').write_text(raw, encoding='utf-8')
+    (folder / 'qualified.json').write_text(json.dumps({'box': digest(HOST), 'profile': digest(raw)}), encoding='utf-8')
+
+
+def reserve(root, start, **kwargs):
+    from wuwei import hook
+    argv, _ = start(**kwargs)
+    stamp = hook.consume(root, 'ses_root', os.environ['WUWEI_CALL'], argv)
+    return seat.admit(root, stamp, **dict(zip(hook.SEAT_KEYS, argv[3::2])))
+
+
+@pytest.fixture
+def jobs(root, start, monkeypatch):
+    monkeypatch.setattr(seat, 'LIMIT', 8)
+    path = root / 'jobs'
+    path.mkdir(mode=0o700)
+    (path / 'frames').write_bytes(replay(*probe()))
+    (path / 'case').write_text('ok', encoding='utf-8')
+    return path
+
+
+def no_credit(root):
+    assert not ws.rows(root, 'attest') and not (root / '.wuwei/verdicts').exists()
+    assert all(r['kind'].startswith('seat.') for r in ws.ledger(root))
+    assert 'private café' not in str(ws.ledger(root))
+
+
+def failed(root, jobs, row, brief, delivered=False):
+    with pytest.raises(ValueError, match='seat failed'):
+        seat.run(root, jobs, row, brief)
+    if not delivered:
+        assert not (jobs / 'received').exists()
+    assert not ws.rows(root, 'seat.stopped')
+    ended, = ws.rows(root, 'seat.unconfirmed')
+    assert ended['data']['agent'] == row['data']['agent']
+    assert len(ws.rows(root, 'seat.started')) == int(delivered)
+    no_credit(root)
+
+
+@pytest.mark.parametrize('case', ['box', 'profile.json', 'qualified.json', 'missing', 'env', 'brief', 'reuse',
+                                  'replace', 'fail', 'extra', 'meta.json', 'config/opencode/opencode.json', 'input/data/assignment.json'])
+def test_no_code_without_confinement(root, jobs, start, monkeypatch, case):
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text(case, encoding='utf-8')
+    if case == 'missing':
+        (root / 'box/box').unlink()
+    if case == 'env':
+        monkeypatch.setenv('WUWEI_BOX', str(root))
+    if case in ('box', 'profile.json', 'qualified.json'):
+        with (root / 'box' / case).open('ab') as stream:
+            stream.write(b'x')
+    if case == 'reuse':
+        (jobs / row['data']['agent']).mkdir()
+    failed(root, jobs, row, brief + b'!' if case == 'brief' else brief)
+    if case not in ('replace', 'fail', 'extra', 'meta.json', 'config/opencode/opencode.json', 'input/data/assignment.json'):
+        assert not (jobs / 'prepared').exists()
+    assert not (jobs / 'launch').exists()
+
+
+def test_generated_qualification(root, start, jobs):
+    path = root / 'box/qualified.json'
+    raw = path.read_bytes()
+    pins = json.loads(raw)
+    path.write_text(json.dumps(list(pins)), encoding='utf-8')
+    with pytest.raises(ValueError, match='qualified.json'):
+        reserve(root, start)
+    for bad in [b'\xff', raw.ljust(4097), b' ' * 2**20 + raw, raw[:-1] + b',' + raw[1:], *(
+            json.dumps(value).encode() for value in [None, [], {}, True, 123, *({k: v} for k, v in pins.items()),
+                *(dict(pins, **{k: v}) for k in pins for v in [None, [], 1, {}, False, '0'*64])])]:
+        path.write_bytes(bad)
+        with pytest.raises(ValueError, match='box'):
+            reserve(root, start)
+    assert not ws.ledger(root) and not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+@pytest.mark.parametrize('index', range(8))
+def test_ready(root, start, jobs, index):
+    import time
+
+    row, brief = reserve(root, start)
+    job = row['data']['agent']
+    pin = hashlib.sha256((root / 'box/profile.json').read_bytes()).hexdigest()
+    ready = f'READY {job} {pin} seat-{job}\n'.encode()
+    bad = [ready[:i] + b'?' + ready[i+1:] for i in (0, 6, 39, 105, -1)] + [ready * 2, b'\xff', b'x'*4096]
+    (jobs / 'case').write_text('bad:' + bad[index].hex(), encoding='utf-8')
+    before = time.monotonic()
+    failed(root, jobs, row, brief)
+    assert (jobs / 'launch').exists() and time.monotonic() - before < seat.LIMIT
+
+
+@pytest.mark.parametrize('source', ['other/app', None, False, [], 1, {}])
+def test_gate_repository(root, start, jobs, source):
+    script = root / 'gh'
+    script.write_text(script.read_text(encoding='utf-8').replace('{"full_name":"acme/app"}', json.dumps({'full_name': source} if isinstance(source, str) else source)), encoding='utf-8')
+    with pytest.raises(ValueError, match='repository'):
+        reserve(root, start, role='sentinel-quality')
+    assert not ws.ledger(root) and not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+def test_exchange(root, start, jobs, monkeypatch):
+    from wuwei import plan
+    for repo, role in [('acme/app', 'sentinel-quality'), ('acme/other', 'builder')]:
+        plan.save(root, [dict(plan.items(root)[0], repo=repo)])
+        ws.write_config(root, {**ws.DEFAULTS, 'repos': [repo]})
+        row, brief = reserve(root, start, role=role, repo=repo)
+        job = row['data']['agent']
+        monkeypatch.setenv('OPENCODE_CONFIG', 'other')
+        (root / 'opencode.json').write_text('{"mcp":{}}', encoding='utf-8')
+        with ws.calling(('cli', None)):
+            assert seat.run(root, jobs, row, brief) == 'Done'
+        args = json.loads((jobs / 'prepared').read_bytes())
+        assert args[:-2] == [job, role, f'https://github.com/{repo}.git', HEAD if role == 'builder' else 'c'*40, HEAD, hashlib.sha256(brief).hexdigest()]
+        pin = hashlib.sha256((root / 'box/profile.json').read_bytes()).hexdigest()
+        assert json.loads((jobs / 'launch').read_bytes()) == [job, pin, role, HEAD, 'box/test#high']
+        assert (jobs / 'received').read_bytes() == brief
+        config = json.loads((jobs / job / 'config/opencode/opencode.json').read_bytes())
+        assert config['model'] == 'box/test' and config['providers']['box']['models']['test']['variants'][0]['id'] == 'high'
+        assert 'mcp' not in config and config['permissions'] == profile(ws.PLUGIN, role)['permissions']
+        (jobs / 'received').unlink()
+        with pytest.raises(ValueError):
+            seat.run(root, jobs, row, brief)
+        assert not (jobs / 'received').exists()
+        events = [r for r in ws.ledger(root) if r['data'].get('agent') == job]
+        assert [r['kind'] for r in events] == ['seat.admitted', 'seat.started', 'seat.stopped']
+        assert all(ws.identity(r) == ('opencode', 'ses_root') for r in events)
+        no_credit(root)
+
+
+@pytest.mark.parametrize('case', ['prepare', 'stall', 'close', 'ignore', 'descendant', 'blocked', 'flood', 'late', 'closed', 'exit'])
+def test_exchange_limits(root, start, jobs, monkeypatch, case):
+    import time
+    from types import SimpleNamespace
+
+    prompt = 'Role: builder\nItem: I-1\n'
+    row, brief = reserve(root, start, prompt=prompt.ljust(1_000_000, 'x'))
+    (jobs / 'case').write_text(case, encoding='utf-8')
+    expired = None
+
+    def clock():
+        nonlocal expired
+        now = time.monotonic()
+        if (expired is None and case not in ('flood', 'close', 'exit') and (jobs / 'pid').stat().st_size
+                and (case != 'blocked' or ws.rows(root, 'seat.started'))):
+            expired = now
+        return now + (seat.LIMIT if expired else 0)
+
+    before = time.monotonic()
+    (jobs / 'pid').touch()
+    monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=clock, sleep=time.sleep, time=time.time))
+    failed(root, jobs, row, brief, case in ('blocked', 'late', 'closed', 'exit'))
+    if case not in ('flood', 'exit'):
+        pid = (jobs / 'pid').read_text(encoding='utf-8')
+        assert pid and not Path('/proc', pid).exists()
+    if case not in ('flood', 'close', 'exit'):
+        assert expired and time.monotonic() - expired < 2
+    else:
+        assert time.monotonic() - before < seat.LIMIT
+    if case == 'ignore':
+        assert time.monotonic() - expired >= .18
+
+
+@pytest.mark.parametrize('delay', [0, .002, .008, .015, .03, .06])
+def test_interrupt(root, start, jobs, delay):
+    import signal
+    import subprocess
+    import sys
+    import time
+    reserve(root, start)
+    (jobs / 'case').write_text('stall', encoding='utf-8')
+    script = """
+from pathlib import Path
+from wuwei import seat, ws
+import time
+root = Path.cwd()
+popen = seat.subprocess.Popen
+def mark_launch(args, **kw):
+    child = popen(args, **kw)
+    if args[1] != 'prepare':
+        Path('spawned').write_text(str(child.pid), encoding='utf-8')
+        time.sleep(.025)
+    return child
+seat.subprocess.Popen = mark_launch
+try:
+    seat.run(root, root / 'jobs', ws.rows(root, 'seat.admitted')[0], Path('.wuwei/briefs/request').read_bytes())
+except ValueError:
+    raise SystemExit(4)
+"""
+    with subprocess.Popen([sys.executable, '-c', script], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as process:
+        try:
+            until = time.monotonic() + 3
+            while not (root / 'spawned').exists():
+                assert time.monotonic() < until
+                time.sleep(.001)
+            time.sleep(delay)
+            process.send_signal(signal.SIGTERM)
+            assert process.wait(3) == 4
+        finally:
+            process.kill()
+    assert len(ws.rows(root, 'seat.unconfirmed')) == 1
+    assert not (jobs / 'received').exists()
+    assert not Path('/proc', (root / 'spawned').read_text(encoding='utf-8')).exists()
+    no_credit(root)
+
+
+def test_planner_killed(root, start, jobs):
+    """The worker has its own session. Kill its real parent and wait for the worker here."""
+    import ctypes
+    import signal
+    import subprocess
+    import sys
+    import time
+    reserve(root, start)
+    (jobs / 'case').write_text('descendant', encoding='utf-8')
+    script = """
+import os
+from pathlib import Path
+from wuwei import seat, ws
+if pid := os.fork():
+    Path('worker').write_text(str(pid), encoding='utf-8')
+    import signal
+    signal.pause()
+os.setsid()
+seat.LIMIT = 1
+root = Path.cwd()
+try:
+    seat.run(root, root / 'jobs', ws.rows(root, 'seat.admitted')[0], Path('.wuwei/briefs/request').read_bytes())
+except ValueError:
+    raise SystemExit(4)
+"""
+    assert ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0
+    with subprocess.Popen([sys.executable, '-c', script], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as planner:
+        until = time.monotonic() + 4
+        try:
+            while not (jobs / 'pid').exists():
+                assert time.monotonic() < until
+                time.sleep(.005)
+        finally:
+            planner.kill()
+        assert planner.wait() == -signal.SIGKILL
+        worker = int((root / 'worker').read_text(encoding='utf-8'))
+        while not (status := os.waitpid(worker, os.WNOHANG))[0]:
+            assert time.monotonic() < until
+            time.sleep(.01)
+        assert os.waitstatus_to_exitcode(status[1]) == 4
+    assert not Path('/proc', (jobs / 'pid').read_text(encoding='utf-8')).exists()
+    assert not (jobs / 'received').exists() and len(ws.rows(root, 'seat.unconfirmed')) == 1
+    no_credit(root)
+
+
+@pytest.mark.parametrize('case', ['model', 'effort', 'mode', 'folder', 'link', 'pin', 'execute', 'tool'])
+def test_bad_installation(root, start, jobs, case, monkeypatch):
+    folder = root / 'box'
+    if case == 'link':
+        host = folder / 'box'
+        host.symlink_to(host.rename(folder / 'other'))
+    if case == 'mode':
+        (folder / 'box').chmod(0o777)
+    if case == 'folder':
+        folder.chmod(0o777)
+    if case == 'pin':
+        (folder / 'qualified.json').chmod(0o666)
+    if case == 'execute':
+        (folder / 'box').chmod(0o600)
+    if case == 'tool':
+        grants = seat.agents.grants(ws.PLUGIN)
+        grants['builder'].append('other')
+        monkeypatch.setattr(seat.agents, 'grants', lambda _: grants)
+    with pytest.raises(ValueError):
+        reserve(root, start, **({case: 'other'} if case in ('model', 'effort') else {}))
+    assert not ws.ledger(root) and not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+@pytest.mark.parametrize('key', ['repo', 'base', 'head', 'role', 'model', 'effort', 'agent', 'inputs', 'deadline', 'workspace'])
+def test_changed_assignment(root, start, jobs, key):
+    row, brief = reserve(root, start)
+    row['data'][key] = 'other'
+    row['hash'] = ws._digest(row)
+    with pytest.raises(ValueError):
+        seat.run(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists() and not (jobs / 'received').exists()
+    no_credit(root)
+
+
+@pytest.mark.parametrize('case', ['plan', 'removed', 'allow', 'pin', 'same', 'extra-file', 'stale', 'overlong', 'unterminated', 'stdout', 'bad-final'])
+def test_boundary(root, start, jobs, case, monkeypatch):
+    from wuwei import plan
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text(case, encoding='utf-8')
+    if case == 'removed':
+        plan.save(root, [])
+    if case == 'plan':
+        plan.save(root, [dict(plan.items(root)[0], promise='changed')])
+    if case == 'allow':
+        ws.write_config(root, {**ws.DEFAULTS, 'repos': []})
+    if case in ('same', 'pin'):
+        folder = root / 'other'
+        folder.mkdir()
+        install(folder)
+        monkeypatch.setenv('WUWEI_BOX', str(folder))
+        if case == 'pin':
+            host = folder / 'box'
+            host.write_text(HOST + '\n', encoding='utf-8')
+            path = folder / 'qualified.json'
+            path.write_text(json.dumps(dict(json.loads(path.read_bytes()), box=digest(HOST + '\n'))), encoding='utf-8')
+    if case == 'stale':
+        monkeypatch.setattr(seat, 'LIMIT', -1)
+    if case == 'overlong':
+        (jobs / 'frames').write_bytes(b' ' * (1 << 20) + replay(*probe()))
+    if case == 'unterminated':
+        (jobs / 'frames').write_bytes(replay(*probe()).rstrip())
+    if case == 'stdout':
+        (jobs / 'frames').write_bytes(b' ' * (17 << 20))
+    failed(root, jobs, row, brief, case in ('overlong', 'unterminated', 'stdout', 'bad-final'))
+    if case in ('same', 'pin', 'plan', 'removed', 'allow', 'stale'):
+        assert not (jobs / 'prepared').exists()
+
+
+@pytest.mark.parametrize('case', ['unknown', 'nested', 'extra', 'type', 'empty', 'variant'])
+def test_unqualified_profile(root, start, jobs, case):
+    path = root / 'box/profile.json'
+    models = {'unknown': {'test': ['test', 'high']}, 'nested': {'box/test#high': [{}]},
+              'extra': {'box/test#high': ['test', 'high', 'extra']}, 'type': [1], 'empty': {},
+              'variant': {'box/test#high': ['test', 'low']}}
+    raw = json.dumps({'models': models[case]})
+    path.write_text(raw, encoding='utf-8')
+    (root / 'box/qualified.json').write_text(json.dumps(dict(box=digest(HOST), profile=digest(raw))), encoding='utf-8')
+    with pytest.raises(ValueError, match='profile.json'):
+        reserve(root, start)
+    assert not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+def test_long_line_ends_exchange(root, start, jobs, monkeypatch):
+    import time
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text('long-line', encoding='utf-8')
+    monkeypatch.setattr(seat, 'LIMIT', 2)
+    before = time.monotonic()
+    failed(root, jobs, row, brief, True)
+    assert time.monotonic() - before < 1
+
+
+def replace_admission(monkeypatch, rows):
+    original = ws.ledger
+    monkeypatch.setattr(ws, 'ledger', lambda root: rows + [r for r in original(root) if r['kind'] != 'seat.admitted'])
+
+
+@pytest.mark.parametrize('case', ['expired', 'platform', 'host', 'workspace', 'hash', 'job', 'oid', 'source', 'deadline', 'date', 'type', 'kind'])
+def test_invalid_record(root, start, jobs, case, monkeypatch):
+    row, brief = reserve(root, start)
+    data = row['data']
+    if case == 'platform':
+        monkeypatch.setattr(seat.sys, 'platform', 'darwin')
+    if case == 'host':
+        row['host'] = 'claude'
+    if case == 'kind':
+        row['kind'] = 'seat.other'
+    for k, v in {'expired': ('deadline', 0), 'workspace': ('workspace', 'other'), 'job': ('agent', '../job'),
+                 'source': ('repo', '../other'), 'oid': ('head', 'short'), 'deadline': ('deadline', 'late'), 'date': ('deadline', 1e15), 'type': ('agent', [])}.items():
+        if case == k:
+            data[v[0]] = v[1]
+    row['hash'] = 'bad' if case == 'hash' else ws._digest(row)
+    replace_admission(monkeypatch, [row])
+    with pytest.raises(ValueError):
+        seat.run(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists() and not (jobs / 'received').exists()
+    if case in ('platform', 'host', 'workspace', 'hash', 'job', 'deadline', 'date', 'type'):
+        assert not list(jobs.glob('.*'))
+    no_credit(root)
+
+
+def test_replayed_after_cleanup(root, start, jobs):
+    row, brief = reserve(root, start)
+    failed(root, jobs, row, brief + b'?')
+    other = root / 'fresh'
+    other.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match='used seat'):
+        seat.run(root, other, row, brief)
+    assert not list(other.iterdir()) and len(ws.rows(root, 'seat.unconfirmed')) == 1
+    no_credit(root)
+
+
+def test_partial_ready(root, start, jobs):
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text('partial', encoding='utf-8')
+    assert seat.run(root, jobs, row, brief) == 'Done'
+    assert (jobs / 'received').read_bytes() == brief
+    no_credit(root)
+
+
+@pytest.mark.parametrize('case', ['unavailable', 'unsafe', 'symlink', 'relative', 'wrong platform', 'fifo'])
+def test_qualification_path(root, start, jobs, case, monkeypatch):
+    folder = root / 'box'
+    if case == 'unavailable':
+        monkeypatch.delenv('WUWEI_BOX')
+    if case == 'unsafe':
+        path = folder / 'qualified.json'
+        path.write_text(json.dumps(dict(json.loads(path.read_bytes()), other='unexpected')), encoding='utf-8')
+    if case == 'symlink':
+        (root / 'link').symlink_to(folder)
+        monkeypatch.setenv('WUWEI_BOX', str(root / 'link'))
+    if case == 'relative':
+        monkeypatch.setenv('WUWEI_BOX', 'box')
+    if case == 'wrong platform':
+        monkeypatch.setattr(seat.sys, 'platform', 'darwin')
+    if case == 'fifo':
+        original = Path.open
+        def regular(path, *args, **kwargs):
+            assert path != folder / 'box'
+            return original(path, *args, **kwargs)
+        monkeypatch.setattr(Path, 'open', regular)
+        (folder / 'box').unlink()
+        os.mkfifo(folder / 'box', 0o700)
+    part = 'WUWEI_BOX' if case in ('unavailable', 'wrong platform', 'symlink', 'relative') else 'box'
+    with pytest.raises(ValueError, match=part):
+        seat.qualification()
+    no_credit(root)
+
+
+def test_unknown_admission(root, start, jobs, monkeypatch):
+    row, brief = reserve(root, start)
+    replace_admission(monkeypatch, [])
+    with pytest.raises(ValueError):
+        seat.run(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+def test_subreaper_required(root, start, jobs, monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    row, brief = reserve(root, start)
+    monkeypatch.setattr(ctypes, 'CDLL', lambda _: SimpleNamespace(prctl=lambda *args: -1))
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists()
+
+
+def test_excess_brief(root, start, jobs, monkeypatch):
+    row, _ = reserve(root, start)
+    brief = b'x' * 1_000_001
+    row['data']['brief'] = hashlib.sha256(brief).hexdigest()
+    row['hash'] = ws._digest(row)
+    replace_admission(monkeypatch, [row])
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists()
+
+
+def test_output_before_delivery_finishes(root, start, jobs):
+    row, brief = reserve(root, start, prompt='Role: builder\nItem: I-1\n' + 'x'*900000)
+    (jobs / 'case').write_text('premature', encoding='utf-8')
+    failed(root, jobs, row, brief, True)
+    assert not (jobs / 'received').exists()
+
+
+def test_override_flag(root, start, jobs, capsys):
+    from wuwei import __main__
+    argv, _ = start()
+    assert __main__.main(argv + ['--box', 'other']) == 2
+    assert 'private' not in str(capsys.readouterr()) and not ws.ledger(root)
+    assert not (jobs / 'prepared').exists()
+    no_credit(root)
+
+
+def test_ignored_exit(root, start, jobs, monkeypatch):
+    import signal
+    row, brief = reserve(root, start)
+    original = signal.getsignal
+    monkeypatch.setattr(signal, 'getsignal', lambda sig: signal.SIG_IGN if sig == signal.SIGCHLD else original(sig))
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists()
+
+
+@pytest.mark.parametrize('field', ['base', 'model'])
+def test_bound_field(root, start, jobs, monkeypatch, field):
+    row, brief = reserve(root, start)
+    data = row['data']
+    data[field] = 'bad'
+    from wuwei import plan
+    data['inputs'] = ws._digest(seat.inputs(root, data, plan.items(root)[0]))
+    row['hash'] = ws._digest(row)
+    replace_admission(monkeypatch, [row])
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'prepared').exists()
+
+
+def test_full_brief(root, start, jobs):
+    row, brief = reserve(root, start, prompt='Role: builder\nItem: I-1\n'.ljust(1_000_000, 'x'))
+    assert seat.run(root, jobs, row, brief) == 'Done'
+    assert len(brief) == 1_000_000 and (jobs / 'received').read_bytes() == brief
+    no_credit(root)
+
+
+@pytest.mark.parametrize('action', ['deadline', 'signal', 'release'])
+def test_ready_lock(root, start, jobs, action):
+    import fcntl
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    reserve(root, start)
+    (jobs / 'case').write_text('locked', encoding='utf-8')
+    script = """
+from pathlib import Path
+from wuwei import seat, ws
+root = Path.cwd()
+seat.LIMIT = 2
+record = ws.record
+def mark(root, kind, *args, **kwargs):
+    if kind == 'seat.started':
+        Path('retry' if Path('attempt').exists() else 'attempt').touch()
+    return record(root, kind, *args, **kwargs)
+ws.record = mark
+try:
+    seat.run(root, root / 'jobs', ws.rows(root, 'seat.admitted')[0], Path('.wuwei/briefs/request').read_bytes())
+except ValueError:
+    raise SystemExit(4)
+"""
+    with next((root / ws.DIR / 'ledger').glob('*.jsonl')).open(encoding='utf-8') as ledger:
+        fcntl.flock(ledger, fcntl.LOCK_EX)
+        with subprocess.Popen([sys.executable, '-c', script], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as worker:
+            try:
+                until = time.monotonic() + 5
+                while not (root / 'attempt').exists():
+                    assert time.monotonic() < until
+                    time.sleep(.01)
+                pid = Path('/proc', (jobs / 'pid').read_text(encoding='utf-8'))
+                if action == 'signal':
+                    worker.send_signal(signal.SIGTERM)
+                if action == 'release':
+                    while not (root / 'retry').exists():
+                        assert worker.poll() is None and time.monotonic() < until
+                        time.sleep(.01)
+                else:
+                    began = time.monotonic()
+                    while pid.exists() and time.monotonic() - began < 2.8:
+                        time.sleep(.01)
+                    assert not pid.exists() and worker.poll() is None
+                    if action == 'signal':
+                        assert time.monotonic() - began < 1.5
+                    time.sleep(max(0, began + 2.5 - time.monotonic()))
+                assert not (jobs / 'first').exists()
+                assert not (jobs / 'received').exists()
+            finally:
+                fcntl.flock(ledger, fcntl.LOCK_UN)
+                code = worker.wait(5)
+    assert code == (0 if action == 'release' else 4)
+    assert (jobs / 'first').exists() == (action == 'release')
+    assert len(ws.rows(root, 'seat.started')) == int(action == 'release')
+    assert len(ws.rows(root, 'seat.unconfirmed')) == int(action != 'release')
+    no_credit(root)
+
+
+@pytest.mark.parametrize('sig', ['SIGTERM', 'SIGHUP', 'SIGINT'])
+def test_terminal_signal(root, start, jobs, monkeypatch, sig):
+    import signal
+    row, brief = reserve(root, start)
+    masked = ws.masked
+
+    def interrupt(root):
+        if ws.rows(root, 'seat.started'):
+            os.kill(os.getpid(), getattr(signal, sig))
+        return masked(root)
+
+    monkeypatch.setattr(ws, 'masked', interrupt)
+    with pytest.raises(ValueError, match='interrupted'):
+        seat.run(root, jobs, row, brief)
+    assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
+    no_credit(root)
+
+
+def test_private_mask(root, start, jobs):
+    row, brief = reserve(root, start)
+    saved = os.umask(0o002)
+    try:
+        assert seat.run(root, jobs, row, brief) == 'Done'
+        for path in (jobs / 'received', jobs / row['data']['agent'] / 'meta.json', jobs / 'prepared'):
+            assert not path.stat().st_mode & 0o077
+    finally:
+        assert os.umask(saved) == 0o002
+    no_credit(root)
+
+
+def test_mixed_report(root, start, jobs, monkeypatch):
+    from wuwei import report
+    row, brief = reserve(root, start, role='sentinel-quality')
+    with ws.calling(('claude', 'native')):
+        ws.record(root, 'seat.stopped', {'agent': 'native', 'role': 'builder', 'tokens': 12})
+    assert seat.run(root, jobs, row, brief) == 'Done'
+    monkeypatch.setattr(report, '_repos', lambda _: [])
+    text = report.day(root, found=[])
+    assert 'Seats: builder 1, sentinel-quality 1.' in text and 'tokens by role: builder 12' in text
+
+
+def test_claim_failure(root, start, jobs):
+    from wuwei import board
+    row, brief = reserve(root, start)
+    with ws.calling(('cli', None)):
+        failed(root, jobs / 'absent', row, brief)
+    assert not board.running(root)
+    assert ws.rows(root, 'seat.unconfirmed')[0]['data']['role'] == 'builder'
+
+
+def test_claim_collision(root, start, jobs):
+    row, brief = reserve(root, start)
+    (jobs / ('.' + row['data']['agent'])).mkdir()
+    with pytest.raises(ValueError, match='used seat'):
+        seat.run(root, jobs, row, brief)
+    assert ws.ledger(root) == [row] and not (jobs / 'prepared').exists()
+
+
+def test_duplicate_meta(root, start, jobs):
+    row, brief = reserve(root, start)
+    (jobs / 'case').write_text('duplicate', encoding='utf-8')
+    failed(root, jobs, row, brief)
+    assert not (jobs / 'launch').exists()
+
+
+def test_expired_result(root, start, jobs, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    row, brief = reserve(root, start)
+
+    def slow(*args):
+        answer = result(*args)
+        monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 10))
+        return answer
+    monkeypatch.setattr(seat, 'result', slow)
+    failed(root, jobs, row, brief, True)
+
+
+def test_terminal_deadline(root, start, jobs, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    row, brief = reserve(root, start)
+    record = ws.record
+
+    def delayed(root, kind, *args, **kwargs):
+        saved = record(root, kind, *args, **kwargs)
+        if kind == 'seat.stopped':
+            monkeypatch.setattr(seat, 'time', SimpleNamespace(monotonic=lambda: time.monotonic() + 10))
+        return saved
+
+    monkeypatch.setattr(ws, 'record', delayed)
+    with pytest.raises(ValueError, match='expired'):
+        seat.run(root, jobs, row, brief)
+    assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
+    no_credit(root)
