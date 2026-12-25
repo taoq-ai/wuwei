@@ -1132,22 +1132,11 @@ def opencode(root, e):
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
-    if kind in ('context', 'compact', 'idle'):
+    if kind in ('context', 'compact'):
         text, sid = '', e.get('sessionID')
         if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
             with ws.calling(('opencode', sid)):
-                payload = dict(session_id=sid)
-                if kind != 'idle':
-                    text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
-                    if any(ws.owns(root, r) for r in ws.rows(root, 'idle.held')) and (late := deliver(root, 'Stop', payload, None, [])):
-                        text += '\n' + late['reason']
-                elif e.get('interrupted') is False and type(e.get('background')) is int and e['background'] == 0 and planner(root) and not any(
-                        ws.owns(root, r) for r in ws.rows(root, 'idle.held') + board.running(root)):
-                    reminder = stop(root, payload)
-                    with plan.lock(root):
-                        if not any(ws.owns(root, r) for r in ws.rows(root, 'idle.held')) and (out := deliver(root, 'Stop', payload, reminder, [])):
-                            ws.record(root, 'idle.held', {})
-                            text = out['reason']
+                text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
         return dict(kind=kind, ok=True, text=text)
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
@@ -1181,7 +1170,7 @@ def opencode(root, e):
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
-                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))[:SESSION_CAP]
             elif tool == 'Bash' and re.fullmatch(
                     r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
                 exe, *argv = shlex.split(data['command'])

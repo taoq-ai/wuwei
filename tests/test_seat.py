@@ -644,7 +644,7 @@ esac
         return argv, event
 
     issue.launch = seat.launch
-    monkeypatch.setattr(seat, 'launch', lambda root, row, brief: row['data']['agent'])
+    monkeypatch.setattr(seat, 'launch', lambda root, data, brief: ws.record(root, 'seat.admitted', data))
     issue.path = path
     return issue
 
@@ -2009,8 +2009,9 @@ def test_lost_start(root, start, capsys, monkeypatch):
         if ws.rows(root, 'seat.ready'):
             break
         time.sleep(.01)
+    assert not (folder / 'lock').read_bytes()
     assert (folder / 'received').read_bytes() == start.path.read_bytes()
-    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle\n'
+    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle .wuwei/cache/seat-{job}/report\n'
     assert len(ws.rows(root, 'seat.released')) == 1
 
 
@@ -2166,3 +2167,45 @@ def test_replace_abandoned(root, start):
     fresh, _ = reserve(root, start, call='fresh')
     assert fresh['data']['agent'] != old
     assert [r['data']['agent'] for r in ws.rows(root, 'seat.stopped')] == [old]
+
+
+@pytest.mark.parametrize('fault', ['folder', 'spawn', 'visible'])
+def test_launch_window(root, start, monkeypatch, capsys, fault):
+    from wuwei import __main__, board
+    args, _ = start()
+    monkeypatch.setattr(seat, 'launch', start.launch)
+    job = 'd' * 32
+    monkeypatch.setattr(seat.secrets, 'token_hex', lambda n: job)
+    path = seat.folder(root, job)
+    if fault == 'folder':
+        path.mkdir()
+    record = ws.record
+
+    def append(root, kind, *args, **kwargs):
+        row = record(root, kind, *args, **kwargs)
+        if kind == 'seat.admitted' and fault == 'visible':
+            with pytest.raises(ValueError, match='running'):
+                seat.state(root, job)
+        return row
+
+    original = seat.subprocess.Popen
+    def fail(args, **kw):
+        if kw.get('start_new_session'):
+            raise OSError('spawn')
+        return original(args, **kw)
+
+    monkeypatch.setattr(ws, 'record', append)
+    monkeypatch.setattr(seat.subprocess, 'Popen', fail)
+    assert __main__.main(args) == 2
+    assert len(ws.rows(root, 'seat.admitted')) == int(fault != 'folder')
+    if fault != 'folder':
+        assert not (path / 'lock').read_bytes()
+    assert not board.running(root)
+
+
+@pytest.mark.parametrize('job', ['a'*31, 'x'*32, 'a'*32 + ' extra'])
+def test_join_shape(root, start, job):
+    from wuwei import guards
+    assert 'admission is unavailable' in str(guards.bash(root, 'wuwei seat join ' + job, str(root), 'ses_root'))
+    with pytest.raises(ValueError, match='unknown job'):
+        seat.folder(root, job)

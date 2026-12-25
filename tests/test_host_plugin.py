@@ -161,7 +161,7 @@ def test_planner_events(tmp_path):
     cli = tmp_path / 'stub'
     cli.write_text("""#!/bin/sh
 cat >request
-echo "{\\"kind\\":\\"$(cat kind)\\",\\"ok\\":true,\\"text\\":\\"note\\"}"
+cat reply
 """, encoding='utf-8')
     cli.chmod(0o700)
     module = (ws.PLUGIN / 'hooks/wuwei.js').read_text(encoding='utf-8').replace('"WUWEI_BIN"', json.dumps(str(cli)))
@@ -174,14 +174,15 @@ const hooks = {}, sent = [], hook = (k,f)=>hooks[k]=f
 const get = async()=>({id:'s',location:{directory:process.cwd()}})
 await plugin.setup({tool:{hook},session:{hook,get,synthetic:e=>sent.push(e)}})
 for (const kind of ['context','compact']) {
-  writeFileSync('kind',kind)
+  writeFileSync('reply',JSON.stringify({kind,ok:true,text:'note'}))
   if (kind==='compact') await hooks.compaction({sessionID:'s'})
   const system=[]
   await hooks.context({sessionID:'s',system})
   assert.deepEqual(system,[{type:'text',text:'note'}])
 }
-writeFileSync('kind','idle')
-await hooks['experimental.idle']({sessionID:'s',background:[]})
-assert.equal(JSON.parse(readFileSync('request')).interrupted,false)
-assert.deepEqual(sent,[{sessionID:'s',text:'note'}])
+writeFileSync('reply',JSON.stringify({kind:'context',ok:true,text:'',workspace:false}))
+const system=[]
+await hooks.context({sessionID:'s',system})
+assert.deepEqual(system,[])
+assert.equal(hooks['experimental.idle'],undefined)
 """)

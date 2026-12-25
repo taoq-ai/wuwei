@@ -1,5 +1,6 @@
 """OpenCode seat profile, completion and planner publication."""
 import contextlib
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -137,7 +138,7 @@ def paths(item, role, head):
         yield stem + (f'-{n}' if n > 1 else '') + '.md'
 
 
-def publish(root, admitted, text):
+def publish(root, admitted, text, claim=None):
     """Return one masked problem or None after attesting the admitted job."""
     try:
         role, item, rel = admitted['role'], admitted['item'], admitted['path']
@@ -163,15 +164,16 @@ def publish(root, admitted, text):
                 return 'repository, PR or head differs from admission'
             if hook.missing_quotes(root, item, probes, admitted['acceptance']):
                 return 'missing acceptance quote under Probes'
-            prior = set()
-            for path in paths(item, role, admitted['head']):
-                if rel == path:
-                    break
-                prior.add(Path(path).name)
-            else:
+            names = list(paths(item, role, admitted['head']))
+            if rel not in names:
                 return 'unexpected verdict path'
+            prior = {Path(p).name for p in names[:names.index(rel)]}
             if any(r['data'].get('path') == rel for r in ws.rows(root, 'attest')):
                 return 'path already attested'
+            if claim:
+                prior -= {Path(r['data']['path']).name for r in ws.rows(root, 'seat.admitted') if r['data'].get('item') == item and 'path' in r['data']}
+                if problem := claim():
+                    return problem
             ws.publish(root, Path(root) / rel, body, prior)
 
         problem = hook._finish(root, {'agent_id': admitted['agent']}, role, item, 'opencode', rel, body, lambda: 'a fresh job', save, canary=canary)
@@ -189,7 +191,7 @@ def branch(root, ref):
     return guards._git(root, 'check-ref-format', '--branch', ref, failed=None) == ref
 
 
-def target(root, repo, role, item, ref, head):
+def target(root, repo, role, item, ref, head, joining=False):
     if role == 'builder':
         require(ref == item.lower() and branch(root, ref), 'wrong builder branch')
         default = gh.default_branch(repo)
@@ -199,7 +201,7 @@ def target(root, repo, role, item, ref, head):
         require(isinstance(refs, list) and all(r['ref'].startswith(dest) for r in refs), 'unreadable target')
         require(not any(r['ref'].startswith(dest + '/') for r in refs), 'branch has a child ref')
         tips = [r['object']['sha'] for r in refs if r['ref'] == dest]
-        base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{quote(default, safe="/")}'])['object']['sha']
+        base = tips[0] if tips else head if joining else gh.run(['api', f'repos/{repo}/git/ref/heads/{quote(default, safe="/")}'])['object']['sha']
         require(len(tips) <= 1 and base == head, 'wrong builder head')
         return {'base': base, 'tip': base if tips else None, 'pr': None}
     prs = [p for p in gh.open_prs(repo) if p['headRefName'] == ref and item.lower() in board.names(root, p, repo)]
@@ -245,7 +247,8 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         check()
         if role != 'builder':
             require(plan.acceptance(assigned), 'missing gate acceptance')
-            resolved['path'] = next((p for p in paths(item, role, head) if not os.path.lexists(root / p)), None)
+            reserved = {r['data'].get('path') for r in ws.rows(root, 'seat.admitted') if r['data'].get('deadline', 0) > ws.now().timestamp()}
+            resolved['path'] = next((p for p in paths(item, role, head) if p not in reserved and not os.path.lexists(root / p)), None)
             require(resolved['path'], 'no free verdict path')
         data = dict(workspace=str(root), call=stamp['id'], argv=stamp['argv'], brief=stamp['brief'], agent=secrets.token_hex(16),
                     deadline=ws.now().timestamp() + board.STALE_HOURS * 3600, role=role, item=item, repo=repo, ref=ref, head=head, model=model,
@@ -255,7 +258,7 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
         require(guards.mask(raw, ws.canary(root)) == raw, 'secret in admission')
         require([model, effort] in models, 'unsupported seat model or effort')
         data['inputs'] = ws._digest(inputs(root, data, assigned))
-        return ws.record(root, 'seat.admitted', data), body
+        return launch(root, data, body), body
 
 
 def bounded(path, limit=1_000_000):
@@ -443,18 +446,24 @@ def folder(root, job):
     return path
 
 
-def launch(root, admission, brief):
-    job = admission['data']['agent']
+def launch(root, data, brief):
+    job = data['agent']
     path = folder(root, job)
     path.mkdir(mode=0o700)
     with (path / 'lock').open('x+b') as handle, ws._locked(handle):
-        handle.write(brief)
-        handle.seek(0)
-        fd = handle.fileno()
-        subprocess.Popen([sys.executable, '-S', '-m', 'wuwei.seat', root, job, str(fd)], cwd=ws.PLUGIN / 'cli',
-                         env={'WUWEI_BOX': admission['data']['box']['folder']},
-                         pass_fds=(fd,), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return job
+        row = ws.record(root, 'seat.admitted', data)
+        try:
+            handle.write(brief)
+            handle.seek(0)
+            fd = handle.fileno()
+            subprocess.Popen([sys.executable, '-S', '-m', 'wuwei.seat', root, job, str(fd)], cwd=ws.PLUGIN / 'cli',
+                             env={'WUWEI_BOX': data['box']['folder']},
+                             pass_fds=(fd,), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            ws.record(root, 'seat.unconfirmed', dict(agent=job, role=data['role'], reason='launch failed'))
+            handle.truncate(0)
+            raise
+    return row
 
 
 def work(job, fd):
@@ -475,16 +484,13 @@ def work(job, fd):
 
 def stage(root, path, data, answer):
     job = data['agent']
-    report = guards.mask(answer, ws.canary(root)).encode()
-    body = report
+    body = report = guards.mask(answer, ws.canary(root)).encode()
     if data['role'] == 'builder':
-        out = path / job / 'out'
-        bundle = out / 'work.bundle'
-        require(out.resolve() == out and os.listdir(out) == [bundle.name] and bundle.lstat().st_nlink == 1)
+        bundle = path / job / 'out/work.bundle'
+        require(bundle.parent.resolve() == bundle.parent and os.listdir(bundle.parent) == [bundle.name] and bundle.lstat().st_nlink == 1)
         require(body := bounded(bundle, 64 << 20))
         ws.publish(root, path / 'report', report, set())
-    candidate = path / 'candidate'
-    ws.publish(root, candidate, body, set())
+    ws.publish(root, candidate := path / 'candidate', body, set())
     candidate.chmod(0o400)
     ws.record(root, 'seat.ready', dict(agent=job, admission=ws._digest(data), sha256=hashlib.sha256(body).hexdigest(),
                                         report=hashlib.sha256(report).hexdigest()))
@@ -527,7 +533,7 @@ def state(root, job):
 def join(root, job):
     with plan.lock(root, wait=False):
         data, ready = state(root, job)
-    current = target(root, *(data[k] for k in ('repo', 'role', 'item', 'ref', 'head')))
+    current = target(root, *(data[k] for k in ('repo', 'role', 'item', 'ref', 'head')), True)
     with plan.lock(root, wait=False):
         require((data, ready) == state(root, job) and ready['admission'] == ws._digest(data), 'changed job')
         require(current.items() <= data.items() and qualification()[0] == data['box'], 'changed target or box')
@@ -541,23 +547,34 @@ def join(root, job):
         report = bounded(path / 'report', 16 << 20) if builder else body
         require(hashlib.sha256(report).hexdigest() == ready['report'], 'changed report')
         rel = str((path / 'released/work.bundle').relative_to(root)) if builder else data['path']
-        claim = dict(agent=job, role=data['role'], path=rel, sha256=ready['sha256'])
+        release = dict(agent=job, role=data['role'], path=rel, sha256=ready['sha256'])
+        require(not os.path.lexists(root / rel), 'release path already occupied')
         require(ws.now().timestamp() < data['deadline'], 'expired job')
+        attempt = secrets.token_hex(16)
+
+        def first():
+            return next((r for r in ws.rows(root, 'seat.claimed') if r['data'].get('agent') == job), {})
+
+        def claim():
+            row = ws.record(root, 'seat.claimed', dict(release, attempt=attempt), wait=False)
+            if not row or first() != row:
+                return 'claim missing or job already used'
+            if datetime.fromisoformat(row['ts']).timestamp() >= data['deadline']:
+                return 'expired job'
+
         try:
-            require(ws.record(root, 'seat.claimed', claim, wait=False) in ws.rows(root, 'seat.claimed'))
+            if problem := claim() if builder else publish(root, data, body.decode(), claim):
+                raise ValueError(problem)
             if builder:
                 ws.publish(root, root / rel, body, set())
-                ws.record(root, 'seat.released', claim, wait=False)
-            elif problem := publish(root, data, body.decode()):
-                raise ValueError(problem)
-            require(any(ws.owns(root, row) and claim.items() <= row['data'].items() for row in ws.rows(root, 'seat.released' if builder else 'attest')))
-            hook._keep_report(root, dict(agent_id=job), data['role'], report.decode())
-        except Exception:
+                ws.record(root, 'seat.released', release)
+            require(any(ws.owns(root, row) and release.items() <= row['data'].items() for row in ws.rows(root, 'seat.released' if builder else 'attest')), 'release record missing')
+        except Exception as exc:
             with contextlib.suppress(OSError):
-                if 'seat.claimed' in history(root, job):
-                    ws.record(root, 'seat.unconfirmed', dict(claim, reason='release failed'), wait=False)
-            raise ValueError('seat release failed') from None
-        return job + ' ' + rel
+                if first().get('data', {}).get('attempt') == attempt:
+                    ws.record(root, 'seat.unconfirmed', dict(release, reason='release failed'))
+            raise ValueError(str(exc) if isinstance(exc, ValueError) else 'cannot write or verify seat release') from None
+        return job + ' ' + rel + (' ' + str((path / 'report').relative_to(root)) if builder else '')
 
 
 if __name__ == '__main__':

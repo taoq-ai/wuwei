@@ -16,8 +16,7 @@ export default { id: "wuwei", async setup(ctx) {
       input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
-      result, parentID: s.parentID ?? null, directory: s.location.directory, background: Array.isArray(e.background) ? e.background.length : undefined,
-      interrupted: kind === "idle" ? e.interrupted ?? e.signal?.aborted ?? false : undefined})
+      result, parentID: s.parentID ?? null, directory: s.location.directory, background: e.background?.length})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
         {cwd: s.location.directory, timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
@@ -29,7 +28,7 @@ export default { id: "wuwei", async setup(ctx) {
     if (r.ok !== true && !(kind === "before" && r.ok === false && r.text)) throw Error()
     const known = [sessionID, s.location.directory]
     if (r.workspace !== false) known.forEach(k => judged.add(k))
-    else if (known.some(k => judged.has(k))) return "WUWEI doors are OFF. This session's workspace is gone. Restore .wuwei/config.toml or restart OpenCode."
+    else if (kind === "before" && known.some(k => judged.has(k))) return "WUWEI doors are OFF. This session's workspace is gone. Restore .wuwei/config.toml or restart OpenCode."
     if ("token" in r) {
       if (kind !== "before" || tool !== "shell" || r.text || typeof r.token !== "string" || !/^[a-f0-9]{32}$/.test(r.token)) throw Error()
       calls.set(key, [r.token, input.command])
@@ -48,9 +47,5 @@ export default { id: "wuwei", async setup(ctx) {
   await ctx.session.hook?.("context", audit(async e => {
     const text = await send(compact.delete(e.sessionID) ? "compact" : "context", {sessionID:e.sessionID})
     if (text) e.system.push({type:"text",text})
-  }))
-  await ctx.session.hook?.("experimental.idle", audit(async e => {
-    const text = await send("idle", e)
-    if (text) await ctx.session.synthetic({sessionID:e.sessionID,text})
   }))
 }}

@@ -294,8 +294,9 @@ def test_join_release(root, finished, capsys):
     line = poll(root, job, capsys, success=True)
     release = 'attest' if ws.rows(root, 'attest') else 'seat.released'
     row, = ws.rows(root, release)
-    path = root / line.removeprefix(job + ' ').rstrip()
-    assert line == f'{job} {row["data"]["path"]}\n'
+    path = root / line.split()[1]
+    extra = ' ' + str((folder / 'report').relative_to(root)) if release == 'seat.released' else ''
+    assert line == f'{job} {row["data"]["path"]}{extra}\n'
     assert path.read_bytes() == (folder / 'candidate').read_bytes()
     kinds = [r['kind'] for r in ws.ledger(root)]
     assert kinds.index('seat.claimed') < kinds.index(release)
@@ -351,7 +352,7 @@ def test_preclaim(root, finished, capsys, fault, monkeypatch):
 
 
 @pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
-@pytest.mark.parametrize('step', ['claim', 'readback', 'copy', 'record', 'report'])
+@pytest.mark.parametrize('step', ['claim', 'readback', 'copy', 'record', 'saved'])
 @pytest.mark.parametrize('failure', ['full', 'kill'])
 def test_release_interrupted(root, finished, step, failure, capsys):
     import subprocess
@@ -371,14 +372,13 @@ def save(root, kind, *args, **kwargs):
     if (kind == 'seat.claimed' and step == 'claim') or (kind in ('attest', 'seat.released') and step == 'record'):
         stop()
     result = record(root, kind, *args, **kwargs)
-    if kind == 'seat.claimed' and step == 'readback':
+    if (kind == 'seat.claimed' and step == 'readback') or (kind in ('attest', 'seat.released') and step == 'saved'):
         stop()
     return result
 ws.record = save
 if step == 'copy':
     ws.publish = lambda *args: stop()
-if step == 'report':
-    hook._keep_report = lambda *args: stop()
+
 raise SystemExit(__main__.main(['seat','join',job]))
 """
     token = join_event(root, job)['token']
@@ -387,17 +387,17 @@ raise SystemExit(__main__.main(['seat','join',job]))
     assert proc.returncode == (-9 if failure == 'kill' else 2) and not proc.stdout, proc
     def rows():
         return ws.rows(root, 'seat.released') + ws.rows(root, 'attest')
-    assert len(rows()) == int(step == 'report')
+    assert len(rows()) == int(step == 'saved')
     assert len(ws.rows(root, 'seat.claimed')) == int(step != 'claim')
     if failure == 'full' and step != 'claim':
         assert ws.rows(root, 'seat.unconfirmed')
     poll(root, job, capsys, 'retry', step == 'claim')
-    assert len(rows()) == int(step in ('claim', 'report'))
+    assert len(rows()) == int(step in ('claim', 'saved'))
 
 
 def test_lost_claim(root, finished, capsys, monkeypatch):
     record = ws.record
-    monkeypatch.setattr(ws, 'record', lambda root, kind, *a, **kw: {} if kind == 'seat.claimed' else record(root, kind, *a, **kw))
+    monkeypatch.setattr(ws, 'record', lambda root, kind, *a, **kw: dict(ts=ws.now().isoformat()) if kind == 'seat.claimed' else record(root, kind, *a, **kw))
     poll(root, finished[0], capsys)
     assert not ws.rows(root, 'attest')
 
@@ -437,23 +437,6 @@ def test_root_orientation(root, kind):
     assert 'planner.md' in result['text'] and ('SKILL.md' in result['text']) == (kind == 'compact')
 
 
-def test_idle_once(root, finished, capsys, monkeypatch):
-    ws.record(root, 'plan.session', dict(session='ses_root'))
-    job, _ = finished
-    poll(root, job, capsys, success=True)
-    idle = dict(kind='idle', sessionID='ses_root', parentID=None, directory=str(root), background=0, interrupted=False)
-    with monkeypatch.context() as patch:
-        patch.setattr(hook, 'stop', lambda *args: pytest.fail('uncertain idle reached Stop'))
-        for bad in [dict(parentID='root'), dict(background=1), dict(interrupted=True), dict(interrupted=None), dict(background=False)]:
-            assert not hook.handle(root, 'OpenCode', dict(idle, **bad))['text']
-    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
-    reply = hook.handle(root, 'OpenCode', idle)
-    assert job in reply['text'] and 'day ended' in reply['text']
-    monkeypatch.setattr(hook, 'stop', lambda *args: pytest.fail('second continuation'))
-    assert not hook.handle(root, 'OpenCode', idle)['text']
-    assert len(ws.rows(root, 'idle.held')) == 1
-
-
 @pytest.mark.parametrize('seed', range(8))
 def test_generated_join_history(root, start, capsys, seed):
     import random
@@ -481,15 +464,6 @@ def test_generated_join_history(root, start, capsys, seed):
         assert len(ws.rows(root, 'attest')) <= len(ws.rows(root, 'seat.claimed')) <= 1
         assert not ws.rows(root, 'seat.unconfirmed') or not ws.rows(root, 'attest')
     handle.close()
-
-
-def test_late_report_after_idle(root, finished, capsys):
-    job, _ = finished
-    ws.record(root, 'idle.held', {})
-    poll(root, job, capsys, success=True)
-    event = dict(kind='context', sessionID='ses_root', directory=str(root), parentID=None)
-    assert job in hook.handle(root, 'OpenCode', event)['text']
-    assert job not in hook.handle(root, 'OpenCode', event)['text']
 
 
 @pytest.mark.parametrize('finished', ['builder'], indirect=True)
@@ -591,6 +565,7 @@ def test_claim_lock(root, finished, monkeypatch, capsys):
     poll(root, job, capsys, 'again', True)
 
 
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
 def test_claim_uses_checked_bytes(root, finished, monkeypatch, capsys):
     job, folder = finished
     record = ws.record
@@ -605,7 +580,7 @@ def test_claim_uses_checked_bytes(root, finished, monkeypatch, capsys):
 
     monkeypatch.setattr(ws, 'record', change)
     poll(root, job, capsys, success=True)
-    assert (root / ws.rows(root, 'attest')[0]['data']['path']).read_bytes() == original
+    assert (root / (ws.rows(root, 'attest') + ws.rows(root, 'seat.released'))[0]['data']['path']).read_bytes() == original
 
 
 @pytest.mark.parametrize('change', ['record', 'expiry', 'assignment', 'claim'])
@@ -678,4 +653,147 @@ def test_builder_report(root, finished, capsys):
     job, folder = finished
     (folder / 'report').write_bytes(b'changed')
     poll(root, job, capsys)
+    assert not ws.rows(root, 'seat.claimed')
+
+
+@pytest.mark.parametrize('bad', [dict(directory='/'), dict(sessionID=1), dict(sessionID='a/b'), dict(parentID='root')])
+def test_context_shape(root, bad):
+    event = dict(kind='context', sessionID='root', parentID=None, directory=str(root))
+    assert not hook.handle(root, 'OpenCode', event | bad)['text']
+
+
+def test_two_reviews(root, finished, start, capsys):
+    from test_seat import reserve, candidate
+    from wuwei import seat
+    row, _ = reserve(root, start, role='sentinel-quality', call='next')
+    data = row['data']
+    job = data['agent']
+    path = seat.folder(root, job)
+    path.mkdir()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role=data['role']))
+    seat.stage(root, path, data, candidate())
+    poll(root, job, capsys, success=True)
+    poll(root, finished[0], capsys, 'other', True)
+    assert len({r['data']['path'] for r in ws.rows(root, 'attest')}) == 2
+
+
+@pytest.mark.parametrize('fault', ['occupied', 'quote', 'shape', 'write'])
+def test_join_reason(root, finished, capsys, monkeypatch, fault):
+    from wuwei import seat
+    job, folder = finished
+    data = ws.rows(root, 'seat.admitted')[0]['data']
+    if fault == 'occupied':
+        file = root / data['path']
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    elif fault == 'write':
+        def fail(*args):
+            raise OSError('private\nextra')
+        monkeypatch.setattr(ws, 'publish', fail)
+    else:
+        file = folder / 'candidate'
+        text = file.read_text(encoding='utf-8')
+        file.unlink()
+        seat.stage(root, folder, data, text.replace('> first', '') if fault == 'quote' else 'bad')
+    reason = poll(root, job, capsys)
+    assert len(reason.splitlines()) == 1 and 'private' not in reason
+    assert dict(occupied='occupied', quote='quote', shape='shape', write='write')[fault] in reason
+    assert bool(ws.rows(root, 'seat.claimed')) == (fault == 'write')
+
+
+@pytest.mark.parametrize('fault', ['late', 'race'])
+def test_claim_window(root, finished, capsys, monkeypatch, fault):
+    import datetime
+    import subprocess
+    import sys
+    from test_seat import join_event
+    from wuwei import plan
+    job, _ = finished
+    token = join_event(root, job, 'second')['token']
+    record = ws.record
+    late = ws.now() + datetime.timedelta(hours=6)
+
+    def append(root, kind, *args, **kwargs):
+        if kind == 'seat.claimed':
+            if fault == 'late':
+                monkeypatch.setattr(ws, 'now', lambda: late)
+            else:
+                Path(plan._held.handle.name).unlink()
+                subprocess.run([sys.executable, '-m', 'wuwei', 'seat', 'join', job], check=True, timeout=10,
+                               capture_output=True, env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'), WUWEI_CALL=token))
+        return record(root, kind, *args, **kwargs)
+    monkeypatch.setattr(ws, 'record', append)
+    reason = poll(root, job, capsys)
+    assert ('already used' if fault == 'race' else 'expired') in reason
+    assert len(ws.rows(root, 'attest')) == int(fault == 'race')
+    assert bool(ws.rows(root, 'seat.unconfirmed')) == (fault == 'late')
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+def test_default_moved(root, finished, capsys):
+    gh = root / 'gh'
+    gh.write_text(gh.read_text(encoding='utf-8').replace('a'*40, 'b'*40), encoding='utf-8')
+    poll(root, finished[0], capsys, success=True)
+
+
+@pytest.mark.parametrize('finished', ['builder', 'sentinel-quality'], indirect=True)
+def test_busy_release(root, finished, monkeypatch, capsys):
+    import subprocess
+    import sys
+    ws.record(root, 'padding', dict(text='a'*2_000_000))
+    script = """
+import time
+from pathlib import Path
+from wuwei import ws
+parse = ws._parse
+def slow(text):
+    if i == 0:
+        print('locked', flush=True)
+    time.sleep(.15)
+    return parse(text)
+ws._parse = slow
+for i in range(3):
+    ws.record(Path.cwd(), 'busy', dict(i=i))
+"""
+    record = ws.record
+    def append(root, kind, *args, **kwargs):
+        if kind in ('attest', 'seat.released'):
+            with subprocess.Popen([sys.executable, '-c', script], stdout=subprocess.PIPE,
+                                  env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli'))) as writer:
+                assert writer.stdout.readline().strip() == b'locked'
+                return record(root, kind, *args, **kwargs)
+        return record(root, kind, *args, **kwargs)
+    monkeypatch.setattr(ws, 'record', append)
+    poll(root, finished[0], capsys, success=True)
+    assert len(ws.rows(root, 'busy')) == 3
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+def test_large_report(root, finished, capsys):
+    from wuwei import seat
+    job, folder = finished
+    for name in ('candidate', 'report'):
+        (folder / name).unlink()
+    seat.stage(root, folder, ws.rows(root, 'seat.admitted')[0]['data'], 'summary ' + 'word '*220000)
+    line = poll(root, job, capsys, success=True)
+    assert (root / line.split()[2]).stat().st_size == 1100008
+    for kind in ('context', 'compact'):
+        reply = hook.handle(root, 'OpenCode', dict(kind=kind, sessionID='ses_root', directory=str(root), parentID=None))
+        assert len(json.dumps(reply).encode()) < 1048576 and 'word word' not in reply['text']
+
+
+def test_bounded_refusal(root, monkeypatch):
+    event = dict(kind='before', sessionID='root', id='id', tool='shell', agent='build', parentID=None,
+                 input=dict(command='pwd'), codemode=False, directory=str(root))
+    refusal = dict(permissionDecision='deny', permissionDecisionReason='界'*200000)
+    monkeypatch.setattr(hook, 'pre_tool', lambda *args: dict(hookSpecificOutput=refusal))
+    reply = hook.handle(root, 'OpenCode', event)
+    assert reply['text'] and len(json.dumps(reply).encode()) < 1048576
+
+
+@pytest.mark.parametrize('finished', ['builder'], indirect=True)
+def test_branch_created(root, finished, capsys, monkeypatch):
+    monkeypatch.setenv('REFS', json.dumps([dict(ref='refs/heads/i-1', object=dict(sha='a'*40))]))
+    poll(root, finished[0], capsys)
     assert not ws.rows(root, 'seat.claimed')
