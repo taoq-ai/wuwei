@@ -35,9 +35,10 @@ Run `wuwei doctor` inside Codex. There, `wuwei init --codex` gives the same
 warnings. Outside a session, setup only lists what to check. Neither command
 edits Codex settings.
 
-- If no WUWEI hook fired here in two minutes, review the five WUWEI hooks in
-  `/hooks` and approve those you trust. Review changes again after upgrades.
-  A recent hook shows activity, but cannot prove that all five are approved.
+- If WUWEI's PreToolUse hook has not fired in this Codex session in the last
+  two minutes, review the five WUWEI hooks in `/hooks` and approve those you
+  trust. Review changes again after upgrades.
+  A recent PreToolUse call cannot prove that all five hooks are approved.
 - If project trust is unconfirmed, review the workspace first. Trust lets Codex
   load its project settings, agents and rules. If you want that, start Codex in
   this folder and accept its trust prompt. Doctor looks for a trusted entry for this folder in

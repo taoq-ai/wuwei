@@ -187,9 +187,12 @@ def test_post_tool_trace_carries_the_seats_role(root):
     assert ws.traces(root)[0]['role'] == 'sentinel-quality'
 
 
-def test_pre_tool_marks_the_hook_seen_on_every_call(root):
-    hook.handle(root, 'PreToolUse', {'session_id': 's1', 'tool_name': 'Read', 'cwd': str(root), 'tool_input': {}})
+@pytest.mark.parametrize('session', ['s1', None])
+def test_pre_tool_marks_the_hook_seen_on_every_call(root, session):
+    hook.handle(root, 'PreToolUse', {'session_id': session, 'tool_name': 'Read', 'cwd': str(root), 'tool_input': {}})
     assert abs(ws.cache_get(root, 'hook-seen', 120) - ws.now().timestamp()) < 5
+    assert ws.cache_get(root, 'hook-python', 120) == f'{hook.sys.executable} {hook.sys.version.split()[0]}'
+    assert len(list((root / ws.DIR / 'cache').glob('hook-session-*.json'))) == int(bool(session))
 
 
 @pytest.mark.parametrize('tool, data, decision', [('mcp__slack__send_message', {'text': 'hi'}, None),
@@ -4394,6 +4397,12 @@ def test_busy_first_answer_defers_the_correction(root, monkeypatch):
     assert not ws.rows(root, 'ruling')
     planner_read(root, 'sessionB')
     assert [r['data']['breaking'] for r in ws.rows(root, 'ruling')] == [False, True]
+
+
+def test_opencode_skips_doctor_session_stamps(root):
+    hook.handle(root, 'OpenCode', oc(root))
+    assert ws.cache_get(root, 'hook-seen', 120)
+    assert not list((root / ws.DIR / 'cache').glob('hook-session-*.json'))
 
 
 def oc(root, tool='shell', data=None, **changes):

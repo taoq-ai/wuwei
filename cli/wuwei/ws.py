@@ -307,6 +307,8 @@ def event_caller(payload, event=None):
 def session_key(payload=None):
     host, session = CALLER.get() or (event_caller(payload) if payload else caller())
     return f'{host}-{session}' if session else None
+def hook_stamp():
+    return 'hook-session-' + _digest({'session': key}) if (key := session_key()) else 'hook-seen'
 def identity(row):
     host, session = row.get('host'), row.get('session')
     if 'host' not in row or host == 'cli':
