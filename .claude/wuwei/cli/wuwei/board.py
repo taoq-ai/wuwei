@@ -187,6 +187,10 @@ def compute(root, everything=False, refs_only=False, digest=None):
     busy, cap = queue(root, out, open_items)
     return team(root, out, running(root, hosted=True), [evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap))
 
+def seat_state(seat):
+    if 'deadline' in seat:
+        return 'reserved until ' + datetime.datetime.fromtimestamp(seat['deadline'], datetime.UTC).strftime('%Y-%m-%d %H:%M:%S UTC')
+    return 'running'
 def team(root, out, live, limits, scoped=False):
     prs = [r for r in out if r['pr']]
     crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
@@ -206,7 +210,7 @@ def team(root, out, live, limits, scoped=False):
         if re.fullmatch(r'[\w-]+', session) and len(ws.native_hosts(root, session)) > 1:
             duties.append(evidence.gap(f'ambiguous pending report or answer for session {session}: check transcripts, prefix the session in the filename with claude. or codex.', actionable=False))
     return head * bool(duties) + [{**r, 'gaps': r['gaps'] + [  # first: the Stop and session start cut from the end
-        evidence.gap(f'{s.get("role")} running in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
+        evidence.gap(f'{s.get("role")} {seat_state(s)} in session {s["session"]}', actionable=False) for s in live if str(s.get('item') or '').lower() == str(r['item']).lower()]} for r in out]  # the holder of each item
 
 def limit(root, name, default):  # the owner's last '<name>: <n>' line in .wuwei/standards.md, a date before it allowed, else the planner's default
     try:

@@ -601,22 +601,24 @@ def start(root, monkeypatch):
     if sys.platform != 'linux':
         pytest.skip('OpenCode seats require Linux')
     monkeypatch.chdir(root)
+    monkeypatch.delenv('RACE', raising=False)
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'ses_root')
     monkeypatch.setenv('WUWEI_BOX', str(root / 'box'))
     (root / 'box').mkdir()
     (root / 'box/qualified.json').write_text('{}', encoding='utf-8')
     monkeypatch.setenv('PATH', str(root) + os.pathsep + os.environ['PATH'])
     (root / 'gh').write_text(f"""#!/bin/sh
+echo "$2" >> requests
 case "$2" in
-repos/acme/app)
+repos/acme/*/git/matching-refs/heads/*) echo "${{REFS-[]}}";;
+repos/acme/*/git/ref/heads/main) echo '{{"object":{{"sha":"{HEAD}"}}}}';;
+repos/acme/app|repos/acme/other)
   if test -n "$RACE"; then
     touch "$RACE"
     for step in $(seq 1 300); do test -f 1 && test -f 2 && break; sleep 0.01; done
     test -f 1 && test -f 2 || exit 1
   fi
   echo "${{DEFAULT-main}}";;
-repos/acme/app/git/matching-refs/heads/i-1) echo "${{REFS-[]}}";;
-repos/acme/app/git/ref/heads/main) echo '{{"object":{{"sha":"{HEAD}"}}}}';;
 repos/acme/app/pulls*) echo '[{{"number":42,"state":"open","head":{{"ref":"topic","sha":"{HEAD}"}},"base":{{"ref":"release","sha":"{OLD}"}},"body":"WUWEI-Item: I-1"}}]';;
 repos/acme/app/compare/{OLD}...{HEAD}) echo '{{"merge_base_commit":{{"sha":"{'c'*40}"}}}}';;
 *) exit 1;;
@@ -652,7 +654,8 @@ esac
     ('repo', 'repository'), ('allow', 'repository'), ('ref', 'branch'), ('head', 'head'), ('short', 'head'),
     ('andon', 'andon'), ('default', 'default'), ('quotes', 'quote'), ('changed', 'brief'), ('link', 'brief'),
     ('private', 'brief'), ('brief role', 'role'), ('brief item', 'item'), ('box', 'box'), ('remote', 'target'),
-    ('gate ref', 'branch'), ('gate head', 'head'), ('secret', 'secret'), ('absent default', 'default'),
+    ('hardlink', 'brief'), ('fifo', 'brief'), ('relative', 'box'), ('null', 'default'), ('masked', 'lane'),
+    ('case', 'open'), ('gate ref', 'branch'), ('gate head', 'head'), ('secret', 'secret'), ('absent default', 'default'),
 ])
 def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
     from wuwei import __main__, board, plan
@@ -667,6 +670,8 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
         options.update(ref='other')
     if case == 'gate head':
         options.update(head=OLD)
+    if case == 'case':
+        options.update(item='i-1', prompt='Role: builder\nItem: i-1')
     if case == 'short':
         options.update(head=HEAD[:7])
     if case == 'secret':
@@ -684,6 +689,8 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
             ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder', 'agent': 'agent'})
     elif case in ('promise', 'acceptance', 'approved', 'lane', 'status'):
         plan.save(root, [{**plan.items(root)[0], case: False}])
+    elif case == 'repo':
+        ws.write_config(root, {**ws.DEFAULTS, 'repos': ['acme/app', 'acme/other']})
     elif case == 'allow':
         ws.write_config(root, {**ws.DEFAULTS, 'repos': ['acme/other']})
     elif case == 'andon':
@@ -691,9 +698,22 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
     elif case in ('default', 'absent default'):
         monkeypatch.setenv('DEFAULT', 'i-1' if case == 'default' else '')
     elif case == 'remote':
-        monkeypatch.setenv('REFS', 'unreadable')
+        monkeypatch.setenv('REFS', '{}')
     elif case == 'box':
         monkeypatch.delenv('WUWEI_BOX')
+    elif case == 'masked':
+        (root / ws.DIR / 'canary').write_text('private-lane', encoding='utf-8')
+        monkeypatch.setenv('WUWEI_LANE', 'private-lane')
+    elif case == 'null':
+        monkeypatch.setenv('DEFAULT', 'null')
+        monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': HEAD}}]))
+    elif case == 'relative':
+        monkeypatch.setenv('WUWEI_BOX', 'box')
+    elif case == 'hardlink':
+        (root / 'second').hardlink_to(start.path)
+    elif case == 'fifo':
+        start.path.unlink()
+        os.mkfifo(start.path, 0o600)
     elif case == 'private':
         start.path.chmod(0o644)
     elif case in ('changed', 'link'):
@@ -707,7 +727,9 @@ def test_start_refusal(root, start, case, reason, monkeypatch, capsys):
     assert __main__.main(argv) == 2
     out, err = capsys.readouterr()
     assert not out and len(err.splitlines()) == 1 and reason in err and 'ghp_' not in err
-    assert ws.ledger(root) == before
+    assert ws.ledger(root) == before and 'private-lane' not in err
+    if case in ('allow', 'short', 'case', 'repo', 'holder'):
+        assert not (root / 'requests').exists()
 
 
 def test_start_record_and_pending(root, start, monkeypatch, capsys):
@@ -731,7 +753,11 @@ def test_start_record_and_pending(root, start, monkeypatch, capsys):
     assert row['ts'] and data['plan']
     assert 'private' not in str(row) and token not in str(row)
     native = {'session_id': 's', 'tool_name': 'Agent', 'tool_input': {'subagent_type': 'builder', 'prompt': 'Item: I-1'}}
-    assert 'held by session' in hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
+    reason = hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
+    rows = board.team(root, [{'item': 'I-1', 'pr': None, 'gaps': []}], board.running(root), [])
+    until = datetime.datetime.fromtimestamp(data['deadline'], datetime.UTC).strftime('%Y-%m-%d %H:%M:%S UTC')
+    assert 'held by session' in reason and 'stops' not in reason
+    assert all('reserved until ' + until in text for text in (reason, rows[-1]['gaps'][0]['text']))
     monkeypatch.setattr(ws, 'now', lambda: datetime.datetime.fromtimestamp(data['deadline'], datetime.UTC))
     assert not board.running(root)
 
@@ -756,18 +782,36 @@ def test_start_matches_native(root, start, monkeypatch, capsys):
     assert capsys.readouterr().err.strip() == hook.handle(root, 'PreToolUse', native)['hookSpecificOutput']['permissionDecisionReason']
 
 
-def test_start_race(root, start, monkeypatch):
+@pytest.mark.parametrize('tail', ['normal', 'complete', 'cut'])
+def test_start_race(root, start, monkeypatch, tail):
     import subprocess
     import sys
 
     monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': OLD}}]))
     monkeypatch.setenv('PYTHONPATH', str(ws.PLUGIN / 'cli'))
-    jobs = [subprocess.Popen([sys.executable, '-m', 'wuwei', *start(call=f'call_{n}', head=OLD)[0]],
-                             env=dict(os.environ, RACE=str(n)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8') for n in (1, 2)]
+    ws.record(root, 'plan.pass', {})
+    path = next((root / ws.DIR / 'ledger').glob('*.jsonl'))
+    if tail != 'normal':
+        line = path.read_bytes()
+        path.write_bytes(line[:-1] if tail == 'complete' else line[:5])
+    # Both processes have passed the gh barrier. Widen the gap after the last hold check.
+    script = """
+import time
+from wuwei import __main__, ws
+record = ws.record
+def delayed(*args):
+    time.sleep(0.4)
+    return record(*args)
+ws.record = delayed
+raise SystemExit(__main__.main())
+"""
+    calls = [(start(call=f'call_{n}', head=OLD)[0], dict(os.environ, RACE=str(n))) for n in (1, 2)]
+    jobs = [subprocess.Popen([sys.executable, '-c', script, *argv], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, encoding='utf-8') for argv, env in calls]
     messages = [p.communicate(timeout=15) for p in jobs]
     assert sorted(p.returncode for p in jobs) == [0, 2], messages
     row, = ws.rows(root, 'seat.admitted')
-    assert row['data']['tip'] == OLD
+    assert row['data']['tip'] == OLD and (row['data']['agent'], '') in [(out.strip(), err) for out, err in messages]
 
 
 def test_start_before_private_id(root, start):
@@ -782,29 +826,36 @@ def test_start_before_private_id(root, start):
     assert not ws.ledger(root)
 
 
-@pytest.mark.parametrize('case', ['target', 'short base', 'number', 'unlinked', 'missing criteria', 'changed', 'offline', 'null tip', 'permission'])
+@pytest.mark.parametrize('case', ['empty error', 'target', 'short base', 'number', 'unlinked', 'missing criteria', 'changed', 'offline', 'null tip', 'permission', 'duplicate', 'closed', 'bool', 'zero', 'allow changed', 'tips'])
 def test_start_proof(root, start, case, monkeypatch, capsys):
     from wuwei import __main__, gh, plan
 
     def compare(*args):
         assert getattr(plan._held, 'handle', None) is None or plan._held.handle.closed
+        if case == 'allow changed':
+            ws.write_config(root, {**ws.DEFAULTS, 'repos': []})
         if case == 'changed':
             plan.save(root, [dict(plan.items(root)[0], promise='new')])
+        if case == 'empty error':
+            raise ValueError()
         if case == 'offline':
             raise gh.GhError('private')
         return {'merge_base_commit': {'sha': OLD[:7] if case == 'short base' else OLD}}
 
     if case == 'missing criteria':
         plan.save(root, [dict(plan.items(root)[0], acceptance=[])])
+    if case == 'tips':
+        monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': HEAD}}] * 2))
     if case == 'null tip':
         monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1', 'object': {'sha': None}}]))
     if case == 'permission':
         (root / 'box/qualified.json').unlink()
     monkeypatch.setattr(gh, 'compare', compare)
-    monkeypatch.setattr(gh, 'open_prs', lambda repo: [{'number': None if case == 'number' else 42, 'state': 'OPEN',
+    monkeypatch.setattr(gh, 'open_prs', lambda repo: [{'number': {'number': None, 'bool': True, 'zero': 0}.get(case, 42),
+                        'state': 'CLOSED' if case == 'closed' else 'OPEN',
                         'headRefName': 'topic', 'headRefOid': HEAD, 'baseRefOid': OLD[:7] if case == 'target' else OLD,
-                        'body': '' if case == 'unlinked' else 'WUWEI-Item: I-1'}])
-    argv, _ = start('builder' if case == 'null tip' else 'sentinel-quality')
+                        'body': '' if case == 'unlinked' else 'WUWEI-Item: I-1'}] * (2 if case == 'duplicate' else 1))
+    argv, _ = start('builder' if case in ('null tip', 'tips') else 'sentinel-quality')
     assert __main__.main(argv) == 2
     assert not ws.ledger(root)
     err = capsys.readouterr().err
@@ -850,14 +901,16 @@ def test_start_entry(root, start, case, monkeypatch, capsys):
     elif case == 'unsupported':
         monkeypatch.setattr(sys, 'platform', 'darwin')
     else:
-        argv[3 if case == 'malformed' else -3] = 'test' if case == 'malformed' else ''
         if case == 'malformed':
             argv[2] = '--model'
+        else:
+            argv[-3] = ''
         import shlex
         event['input']['command'] = shlex.join(['wuwei', *argv])
         monkeypatch.setenv('WUWEI_CALL', hook.handle(root, 'OpenCode', event)['token'])
     assert __main__.main(argv) == 2
-    assert len(capsys.readouterr().err.splitlines()) == 1
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1 and (case != 'unsupported' or 'Linux' in err)
     assert not ws.ledger(root)
 
 
@@ -912,4 +965,138 @@ def test_start_ignores_incomplete_seat_rows(root):
     book = [{'host': 'opencode', 'session': 's', 'kind': kind, 'ts': ws.now().isoformat(), 'data': data}
             for kind in ('seat.admitted', 'seat.started') for data in ({}, {'agent': []}, {'agent': 'a', 'deadline': None})]
     book.append({'kind': 'seat.admitted', 'host': 'opencode', 'session': 's', 'data': {'agent': 'incomplete'}})
+    book.append({'kind': 'other', 'host': 'opencode', 'session': 's', 'data': {'agent': 'other', 'deadline': ws.now().timestamp() + 60}})
+    book.append({'kind': 'seat.admitted', 'host': 'claude', 'session': 's', 'data': {'agent': 'wrong', 'deadline': ws.now().timestamp() + 60}})
     assert [seat['agent'] for seat in board.running(root, book=book)] == ['a']
+
+
+@pytest.mark.parametrize('ref', ['x.lock', '.hidden', 'i..2', 'i-2.', '-dash', 'i-2', 'op/42'])
+def test_start_destination(root, start, ref, capsys):
+    from wuwei import __main__, hook, plan
+
+    item = ref.upper()
+    plan.save(root, [dict(plan.items(root)[0], id=item)])
+    prompt = f'Role: builder\nItem: {item}'
+    with ws.calling(('claude', 'native')):
+        assert not hook.launch_problem(root, {}, {'subagent_type': 'builder', 'prompt': prompt})
+    code = __main__.main(start(item=item, ref=ref, prompt=prompt)[0])
+    if ref in ('i-2', 'op/42'):
+        assert code == 0
+        row, = ws.rows(root, 'seat.admitted')
+        assert (row['data']['item'], row['data']['ref']) == (item, ref)
+    else:
+        assert code == 2 and 'branch' in capsys.readouterr().err and not ws.ledger(root)
+        assert not (root / 'requests').exists()
+
+
+def test_start_child_branch(root, start, monkeypatch):
+    from wuwei import __main__
+
+    monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-1/topic', 'object': {'sha': OLD}}]))
+    assert __main__.main(start()[0]) == 2 and not ws.ledger(root)
+
+
+def test_start_brief_limit(root, start):
+    from wuwei import hook
+
+    _, event = start()
+    with start.path.open('r+b') as brief:
+        brief.truncate(1024 * 1024)
+        assert hook.handle(root, 'OpenCode', event)['token']
+        brief.truncate(1024 * 1024 + 1)
+    reply = hook.handle(root, 'OpenCode', event)
+    assert 'token' not in reply and 'brief' in reply['text'] and not ws.ledger(root)
+
+
+def test_start_help(root, start):
+    from wuwei import hook
+
+    _, event = start()
+    event['input']['command'] = 'wuwei seat opencode --help'
+    reply = hook.handle(root, 'OpenCode', event)
+    assert '--role' in reply['text'] and len(reply['text'].splitlines()) == 1 and 'token' not in reply
+
+
+@pytest.mark.parametrize('item,repo', [('..', 'acme/app'), ('.', 'acme/app'), ('OP/42', 'acme/app'), ('I-1', 'bad')])
+def test_start_gate_names(root, start, item, repo):
+    from wuwei import __main__, plan
+
+    plan.save(root, [dict(plan.items(root)[0], id=item, repo=repo)])
+    ws.write_config(root, {**ws.DEFAULTS, 'repos': [repo]})
+    argv, _ = start('sentinel-quality', item=item, repo=repo, prompt=f'Role: sentinel-quality\nItem: {item}\n> first')
+    assert __main__.main(argv) == 2 and not (root / 'requests').exists() and not ws.ledger(root)
+
+
+def test_start_exhausted_paths(root, start, monkeypatch):
+    from wuwei import __main__, seat
+
+    path = root / admitted()['path']
+    path.parent.mkdir(parents=True)
+    path.write_text('used', encoding='utf-8')
+    monkeypatch.setattr(seat, 'paths', lambda *args: [admitted()['path']])
+    assert __main__.main(start('sentinel-quality')[0]) == 2 and not ws.ledger(root)
+
+
+def test_start_prefix_is_not_the_destination(root, start, monkeypatch):
+    from wuwei import __main__
+
+    monkeypatch.setenv('REFS', json.dumps([{'ref': 'refs/heads/i-10', 'object': {'sha': OLD}}]))
+    assert __main__.main(start()[0]) == 0
+    assert ws.rows(root, 'seat.admitted')[0]['data']['tip'] is None
+
+
+@pytest.mark.parametrize('case', ['fifo', 'platform', 'linked root'])
+def test_start_before_file(root, start, case, monkeypatch):
+    import sys
+
+    from wuwei import hook
+
+    _, event = start()
+    if case == 'platform':
+        monkeypatch.setattr(sys, 'platform', 'darwin')
+    elif case == 'fifo':
+        start.path.unlink()
+        os.mkfifo(start.path, 0o600)
+    else:
+        link = root / 'alias'
+        link.symlink_to(root, target_is_directory=True)
+        with pytest.raises(OSError):
+            hook.read_brief(link, 'request')
+        return
+    reply = hook.handle(root, 'OpenCode', event)
+    assert 'token' not in reply and 'brief' in reply['text']
+
+
+@pytest.mark.parametrize('case', ['action', 'value'])
+def test_start_argument_shape(root, start, case, monkeypatch, capsys):
+    from wuwei import __main__, hook
+
+    argv, _ = start()
+    # Isolate the CLI parser even for shapes that the hook would never stamp.
+    stamp = hook.consume(root, 'ses_root', os.environ['WUWEI_CALL'], argv)
+    monkeypatch.setattr(hook, 'consume', lambda *args: stamp)
+    if case == 'action':
+        argv[1] = 'other'
+    else:
+        argv.pop()
+    assert __main__.main(argv) == 2 and 'invalid seat arguments' in capsys.readouterr().err
+    assert not ws.ledger(root)
+
+
+def test_start_native_same_session(root, start):
+    from wuwei import hook
+
+    with ws.calling(('claude', 'native')):
+        ws.record(root, 'seat.started', {'item': 'I-1', 'role': 'builder', 'agent': 'a'})
+        assert not hook.launch_problem(root, {}, {'subagent_type': 'builder', 'prompt': 'Item: I-1'})
+
+
+@pytest.mark.parametrize('result', [None, {}, {'metadata': {'status': 'running'}}])
+def test_start_running_after_only_preserves_brief_stamp(root, start, result):
+    from wuwei import hook
+
+    _, event = start()
+    event['input']['command'] = 'wuwei doctor'
+    token = hook.handle(root, 'OpenCode', event)['token']
+    hook.handle(root, 'OpenCode', dict(event, kind='after', token=token, status='completed', result=result))
+    assert not hook.consume(root, 'ses_root', token, ['doctor'])

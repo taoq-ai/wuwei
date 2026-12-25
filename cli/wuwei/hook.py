@@ -589,7 +589,7 @@ def launch_problem(root, payload, data):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
         if str(seat.get('item') or '').lower() == item.lower() and (not ws.owns(root, seat) or seat.get('role') == role and ws.caller()[0] == 'opencode'):
-            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
+            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} {board.seat_state(seat)}): leave it to that session.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
             return guards.deny(problem)
@@ -1106,6 +1106,18 @@ def consume(root, session, token, argv=None, call=None, running=False):
                 ws.take(root, ws._cached(root, slot))
                 if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
+def read_brief(root, name):
+    ws.require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
+    with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
+            os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        ws.require(S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
+        body = stream.read(1024 * 1024 + 1)
+        ws.require(len(body) <= 1024 * 1024, 'seat brief exceeds 1 MiB')
+        return body
+
+
+SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
@@ -1157,9 +1169,10 @@ def opencode(root, e):
                     if path := ws._cached(root, _slot(e['sessionID'], token)):
                         stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
                         if start:
-                            from wuwei import seat
+                            if argv[2:] == ['--help']:
+                                return dict(refused, text='Usage: wuwei seat opencode ' + ' '.join(f'--{k} {k.upper()}' for k in SEAT_KEYS))
                             try:
-                                stamp['brief'] = hashlib.sha256(seat.read_brief(root, argv[-1])).hexdigest()
+                                stamp['brief'] = hashlib.sha256(read_brief(root, argv[-1])).hexdigest()
                             except (OSError, ValueError):
                                 return dict(refused, text='WUWEI: unreadable private seat brief')
                         ws.atomic_write(path, json.dumps(stamp), root)

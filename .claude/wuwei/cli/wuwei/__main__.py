@@ -264,7 +264,7 @@ def _day(root):
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
-    why = [f'{s.get("role")} seat running for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
+    why = [f'{s.get("role")} seat {board.seat_state(s)} for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
     if why and ws.session_key():
         why = ['work in progress']
@@ -498,7 +498,7 @@ def main(argv=None):
         from wuwei import seat
         root = _root()
         try:
-            keys = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
+            keys = hook.SEAT_KEYS
             ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
                        and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
             record, _brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))

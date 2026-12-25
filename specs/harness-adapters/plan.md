@@ -86,7 +86,7 @@ without coercion or echoing invalid input ([Q2](https://github.com/taoq-ai/wuwei
 
 Use the [literal start arguments](contracts/harness-adapter.md#start-and-join).
 H3a binds the root `execute.before` to the command. S3 adds the digest of
-`.wuwei/briefs/ID` (private regular file, ASCII letters, digits, underscores
+`.wuwei/briefs/ID` (private regular file up to 1 MiB, ASCII letters, digits, underscores
 and hyphens in ID). S3 requires its own live entry stamp, reads that file
 once without following links and checks the same digest. Keep the exact bytes
 for delivery. Require one matching role and item. Reuse `hook.launch_problem`
@@ -98,6 +98,10 @@ the lane check. Unreadable proof stops admission.
 
 Resolve O/N against the item and allowed repositories. For builders verify the
 assigned non-default branch (the lowercase item ID) and starting SHA.
+Git checks the branch name. A slash in a builder ID is valid. Only gates need
+a single filename component. Reject any child branch in the matching refs.
+Known limit: that lookup cannot see an existing parent such as `op` for `op/42`.
+Git can still refuse creation at publication.
 Use the remote tip, or the default branch tip for a new branch. Bind that SHA
 as the bundle base and record the destination tip or absence separately.
 For gates resolve the branch to the item's pushed PR head and take

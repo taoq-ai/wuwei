@@ -5,8 +5,6 @@ import json
 import os
 import re
 import secrets
-import stat
-import sys
 from pathlib import Path
 
 from wuwei import agents, board, gh, guards, hook, plan, verdict, ws
@@ -170,23 +168,16 @@ def publish(root, admitted, text):
         return 'verdict target, acceptance or path differs from admission'
 
 
-def read_brief(root, name):
-    require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
-    with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
-            os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
-        return stream.read()
-
-
 def target(root, repo, role, item, ref, head):
     if role == 'builder':
+        require(ref == item.lower() and guards._git(root, 'check-ref-format', '--branch', ref, failed=None) == ref, 'wrong builder branch')
         default = gh.default_branch(repo)
         require(default != 'null' and re.fullmatch(r'[\w./-]+', default) and ref != default, 'invalid or default destination')
-        require(ref == item.lower(), 'wrong builder branch')
         refs = gh.run(['api', f'repos/{repo}/git/matching-refs/heads/{ref}'])
         require(isinstance(refs, list), 'unreadable target')
-        tips = [r['object']['sha'] for r in refs if r['ref'] == 'refs/heads/' + ref]
+        dest = 'refs/heads/' + ref
+        require(not any(r['ref'].startswith(dest + '/') for r in refs), 'branch has a child ref')
+        tips = [r['object']['sha'] for r in refs if r['ref'] == dest]
         base = tips[0] if tips else gh.run(['api', f'repos/{repo}/git/ref/heads/{default}'])['object']['sha']
         require(len(tips) <= 1 and base == head, 'wrong builder head')
         return {'base': base, 'tip': base if tips else None, 'pr': None}
@@ -204,12 +195,13 @@ def admit(root, stamp, role, item, repo, ref, head, model, effort, brief):
     require(root == Path.cwd(), 'start at the workspace root')
     box = Path(os.getenv('WUWEI_BOX', ''))
     require(box.is_absolute() and (box / 'qualified.json').is_file(), 'seat box is not set up')
-    body = read_brief(root, brief)
+    body = hook.read_brief(root, brief)
     require(hashlib.sha256(body).hexdigest() == stamp.get('brief'), 'seat brief changed')
     text = body.decode()
     lines = [line.strip() for line in text.splitlines()]
     require(role in ROLES and [s for s in lines if s.startswith('Role:')] == ['Role: ' + role], 'wrong seat role')
-    require(re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..') and [s for s in lines if s.startswith('Item:')] == ['Item: ' + item], 'wrong brief item')
+    require(role == 'builder' or re.fullmatch(r'[\w.-]+', item) and item not in ('.', '..'), 'invalid gate item')
+    require([s for s in lines if s.startswith('Item:')] == ['Item: ' + item], 'wrong brief item')
 
     def check():
         if problem := hook.launch_problem(root, {}, {'subagent_type': role, 'prompt': text}):
