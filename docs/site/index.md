@@ -14,14 +14,14 @@ the evidence, holds the few doors that do not reopen, and asks you only what is 
 
 WUWEI works with GitHub repositories only.
 
-| Harness | Plan and work in person | Builders | Reviewers | Systems |
+| Harness | Plan and work in a session | Builders | Reviewers | Systems |
 | --- | --- | --- | --- | --- |
 | Claude Code | Yes | Yes | Yes | Linux, macOS, Windows |
 | Codex | Yes | Yes | Yes | Linux, macOS, Windows |
 | OpenCode | Yes, with doors | Not yet | Not yet | Linux only |
 
-On Windows, use native Codex builders. Detached jobs need Linux or macOS.
-OpenCode records a seat reservation without starting a worker.
+Codex background jobs need Linux or macOS. On Windows, Codex builders run as native agents
+in the session.
 
 ## The problem it solves
 

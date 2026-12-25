@@ -23,20 +23,21 @@ doors that do not reopen, and asks you only what is yours.</p>
 无为 (wuwei, said woo-way) means "effortless action": work gets done without forcing it.
 ## What it is
 
-You set goals and approve the plan. A lead ranks work, builders write tests and code,
-reviewers check changes and a shepherd follows pull requests to merge. WUWEI checks
-the evidence on each PR and guards against sending secrets.
+A plugin for coding agents that turns your session into a team. You set goals and approve the
+plan. A lead ranks the work, builders write code test first, reviewers check each change and a
+shepherd takes pull requests to merge. WUWEI checks the evidence on each pull request, refuses
+force pushes and guards against sending secrets.
 
 WUWEI works with GitHub repositories only.
 
-| Harness | Plan and work in person | Builders | Reviewers | Systems |
+| Harness | Plan and work in a session | Builders | Reviewers | Systems |
 | --- | --- | --- | --- | --- |
 | Claude Code | Yes | Yes | Yes | Linux, macOS, Windows |
 | Codex | Yes | Yes | Yes | Linux, macOS, Windows |
 | OpenCode | Yes, with doors | Not yet | Not yet | Linux only |
 
-On Windows, use native Codex builders. Detached jobs need Linux or macOS.
-OpenCode records a seat reservation without starting a worker.
+Codex background jobs need Linux or macOS. On Windows, Codex builders run as native agents
+in the session.
 
 ## Quickstart
 
@@ -67,15 +68,20 @@ WUWEI=$(find ~/.claude/plugins -type f -path '*/bin/wuwei' | sort | tail -n 1)
 `/path/to/wuwei/bin/wuwei init --opencode`. Set up
 [GitHub answers](https://taoq-ai.github.io/wuwei/concepts/opencode/) before planning.
 
-Open the project in your harness. Run `wuwei doctor` there and check the hooks line.
-Start the `wuwei-run` skill (`/wuwei-run` in Claude Code and OpenCode). Review the
-goals and approve or change the ranked plan. Use `wuwei-close` for the report and, where seats run, the retro.
-In Claude Code, `/loop 20m /wuwei-watch` checks open work while you are away.
+**Then work.** Open the project in your harness, run `wuwei doctor` there and check the hooks line.
+
+```text
+/wuwei-run      # proposes goals and ranked work; you approve or change it
+/wuwei-close    # when you stop: the report, and a retro where seats ran
+```
+
+In Codex, start the skills of the same name. In Claude Code, `/loop 20m /wuwei-watch` checks open
+work while you are away.
 
 ## What changes for you
 
-- **Fewer questions.** Questions about scope, goals, plans, trust, infrastructure and other [owner decisions](https://taoq-ai.github.io/wuwei/concepts/decisions/#asking-the-owner) reach you,
-  each tagged with its kind (`one-way:`, `scope:` ...).
+- **Fewer questions.** Only [decisions that are yours](https://taoq-ai.github.io/wuwei/concepts/decisions/#asking-the-owner) reach you: scope, goals, the plan, trust, infrastructure and
+  what is hard to undo. Each is tagged with its kind (`one-way:`, `scope:` ...).
 - **Changes go through a PR.** WUWEI defers to verified GitHub branch rules and guards the default branch when it cannot verify them. Force pushes are refused.
 - **A refusal is not an error.** It lists what is missing, and the team closes the gap.
 
