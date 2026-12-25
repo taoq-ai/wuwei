@@ -826,7 +826,7 @@ def test_start_before_private_id(root, start):
     assert not ws.ledger(root)
 
 
-@pytest.mark.parametrize('case', ['empty error', 'target', 'short base', 'number', 'unlinked', 'missing criteria', 'changed', 'offline', 'null tip', 'permission', 'duplicate', 'closed', 'bool', 'zero', 'allow changed', 'tips'])
+@pytest.mark.parametrize('case', ['removed', 'empty error', 'target', 'short base', 'number', 'unlinked', 'missing criteria', 'changed', 'offline', 'null tip', 'permission', 'duplicate', 'closed', 'bool', 'zero', 'allow changed', 'tips'])
 def test_start_proof(root, start, case, monkeypatch, capsys):
     from wuwei import __main__, gh, plan
 
@@ -842,6 +842,10 @@ def test_start_proof(root, start, case, monkeypatch, capsys):
             raise gh.GhError('private')
         return {'merge_base_commit': {'sha': OLD[:7] if case == 'short base' else OLD}}
 
+    if case == 'removed':
+        # The item disappears between the native launch check and target resolution.
+        items = iter([plan.items(root)[0], None])
+        monkeypatch.setattr(plan, 'find', lambda *args, **kwargs: next(items))
     if case == 'missing criteria':
         plan.save(root, [dict(plan.items(root)[0], acceptance=[])])
     if case == 'tips':
@@ -860,6 +864,8 @@ def test_start_proof(root, start, case, monkeypatch, capsys):
     assert not ws.ledger(root)
     err = capsys.readouterr().err
     assert len(err.splitlines()) == 1 and 'private' not in err
+    if case == 'removed':
+        assert 'open plan item' in err
 
 
 def test_start_reuses_publication_names(root, start):
