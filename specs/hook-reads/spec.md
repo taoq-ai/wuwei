@@ -6,6 +6,6 @@ A hook runs with the user's rights and reads a checkout the session can write. I
 
 - When a session starts, calls a tool or stops, no program named by the checkout's settings starts.
 - The user's own global Git settings still apply to the automatic sync: credentials, SSH command, identity, hooks and protocol policy. Settings under an `includeIf "gitdir:..."` that matches the checkout do not.
-- The automatic sync talks to origin over HTTPS, HTTP, SSH or the git protocol, where the user's policy allows it. A user who keeps origin in a folder sets `GIT_ALLOW_PROTOCOL` for the hook, which also lets that folder's own receive hooks run. A relative folder means the same as in the checkout.
+- The automatic sync talks to origin over HTTPS, HTTP, SSH or the git protocol, where the user's policy allows it. A user who keeps origin in a folder sets `GIT_ALLOW_PROTOCOL` for the hook, which also lets that folder's own receive hooks run. An address means the same as in the checkout. One that cannot be carried over exactly, such as an address with a newline, stops the sync with a message.
 - `wuwei sync`, run by hand, works in the checkout with the checkout's settings.
 - Every door gives the same decision and the same reason, with one exception. A push whose history is not on the machine is refused, and in a partial clone the reason gives the command that fetches it from the remote its settings name.

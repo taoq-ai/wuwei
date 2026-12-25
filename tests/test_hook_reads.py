@@ -234,6 +234,53 @@ def test_a_relative_origin_means_the_same_as_in_the_checkout(checkout, tmp_path)
     assert not any(git(home / name, 'for-each-ref', 'refs/heads/wuwei') for name in ('remote.git', 'other.git'))
 
 
+FOLDERS = ['o.git', 'x.git', '\u2028.git', 'user/x.git', 'here/~/x.git', 'here/~x.git', 'here/-x.git', 'x/x/o.git',
+           *['x.git ', 'here/a:b.git', 'here/a/b:c.git'] * (os.name != 'nt')]  # Windows has no such names
+
+
+@pytest.fixture
+def landed(checkout, tmp_path, monkeypatch):
+    """Empty repositories at every place an address could mean, and which of them got the state since the last look."""
+    for name in FOLDERS:
+        (tmp_path / name).mkdir(parents=True)
+        git(tmp_path / name, 'init', '-q', '--bare')
+    monkeypatch.setenv('HOME', str(tmp_path / 'user'))
+    monkeypatch.setenv('GIT_ALLOW_PROTOCOL', 'file')
+
+    def look():
+        found = [name for name in FOLDERS if git(tmp_path / name, 'for-each-ref')]
+        for name in found:
+            git(tmp_path / name, 'update-ref', '-d', 'refs/heads/wuwei/state')
+        return found
+    return look
+
+
+@pytest.mark.parametrize('key', ['remote.origin.url', 'remote.origin.pushurl'])
+@pytest.mark.parametrize('url, there', [
+    ('', None), ('~/x.git', 'user/x.git'), ('~x.git', None), ('-x.git', None), ('./-x.git', 'here/-x.git'), ('../x.git', 'x.git'), ('../x.git ', 'x.git '),
+    (' ../x.git', None), ('../\u2028.git', '\u2028.git'), ('a:b.git', None), ('a/b:c.git', 'here/a/b:c.git'),
+], ids=['empty', 'home', 'tilde', 'dash', 'dash-folder', 'relative', 'space-after', 'space-before', 'separator', 'colon', 'colon-in-folder'])
+def test_a_hook_sync_sends_where_a_push_in_the_checkout_does(checkout, tmp_path, landed, key, url, there):
+    if there and there not in FOLDERS:
+        pytest.skip('Windows has no such names')
+    git(checkout.here, 'config', 'remote.origin.url', '../o.git')
+    git(checkout.here, 'config', '--replace-all', '--', key, url)
+    subprocess.run(['git', 'push', '-q', 'origin', 'HEAD:refs/heads/wuwei/state'], cwd=checkout.here, capture_output=True)
+    plain = landed()  # an empty push address: some Git versions refuse, newer ones take the fetch address
+    assert plain == [there] if there else not plain or not url
+    checkout('Stop', {})
+    assert landed() == plain
+
+
+@pytest.mark.parametrize('url, user', [('../x.git\n../o.git', {}), ('{base}/o.git', {'url.{base}/x/.insteadOf': '{base}/'})], ids=['newline', 'rewritten-twice'])
+@pytest.mark.parametrize('key', ['remote.origin.url', 'remote.origin.pushurl'])
+def test_a_hook_sync_stops_at_an_address_it_cannot_carry_over(checkout, tmp_path, landed, capsys, key, url, user):
+    base = tmp_path.as_posix()
+    git(checkout.here, 'config', 'remote.origin.url', '../o.git')
+    checkout('Stop', {key: url.replace('{base}', base)}, {k.replace('{base}', base): v.replace('{base}', base) for k, v in user.items()})
+    assert not landed() and 'cannot be carried over exactly' in capsys.readouterr().err
+
+
 def test_a_hook_syncs_through_a_repository_of_its_own(checkout, tmp_path, monkeypatch):
     for name in ('other.git', 'third.git'):
         git(tmp_path, 'clone', '-q', '--bare', str(checkout.remote), str(tmp_path / name))

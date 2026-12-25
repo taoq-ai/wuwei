@@ -30,10 +30,16 @@ def _repo(top):
     """The checkout, or in a hook a new repository that takes only origin's addresses from it, so git follows the user's own settings alone."""
     if own := OWN.get():
         _git(own, 'init', '-q', '--bare', '--object-format=' + _text(top, 'rev-parse', '--show-object-format'))
-        urls = [(key, url if ':' in url.split('/')[0] else os.path.join(top, url)) for key, way in (('remote.origin.url', ()), ('remote.origin.pushurl', ('--push',)))
-                for url in _text(top, 'remote', 'get-url', *way, '--all', 'origin').splitlines()]  # a folder is relative to the checkout
-        for key, value in (*urls, ('protocol.file.allow', 'never'), ('protocol.ext.allow', 'never')):
-            _git(own, 'config', '--add', '--', key, value)
+        for key, way in (('remote.origin.url', ()), ('remote.origin.pushurl', ('--push',))):
+            read = 'remote', 'get-url', *way, '--all', 'origin'
+            urls = [url if url[:1] in ('', '~', '-') or ':' in url.split('/')[0] else os.path.join(top, url)  # git's own rule: a local path, relative to the checkout
+                    for url in os.fsdecode(_git(top, *read)).split('\n')[:-1]]
+            for url in urls:
+                _git(own, 'config', '--add', '--', key, url)
+            if _git(top, 'config', '--default', '', '--get', key, '\n') != b'\n' or _git(own, *read) != os.fsencode('\n'.join((*urls, ''))):
+                raise RuntimeError(f'{key} cannot be carried over exactly')  # it holds a newline, or git reads it back changed
+        for name in ('file', 'ext'):
+            _git(own, 'config', f'protocol.{name}.allow', 'never')
     return own or top
 def _fetch(top, branch):
     """The state branch's commit after a fetch, or None when origin has no such branch; a failed read of origin raises."""
