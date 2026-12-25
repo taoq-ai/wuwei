@@ -1,6 +1,6 @@
 """The board: each open plan item, its pull request and what it still lacks. The shepherd merges only on a fresh read."""
 
-import contextlib, concurrent.futures, datetime, os, re, sys, time
+import contextlib, concurrent.futures, datetime, itertools, os, re, sys, time
 from pathlib import Path
 
 from wuwei import evidence, gh, guards, plan, view, ws
@@ -175,7 +175,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
     out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'waiting on {why}', actionable=False, owner=True)] + [ignored(d) for d in skipped if d.get('ask') in why]}
             for i in plan.items(root) if i.get('status') == 'parked' and (why := str(i.get('reason') or '')).startswith('owner: ')]  # wuwei ask parked it
     if digest and not ws.session_key():
-        digest['waits'].update({d['id']: f"{d['question']} {d['url']}" for r in ws.rows(root, 'ask.posted') if not (d := r['data']).get('item') and d['id'] not in said})
+        digest['waits'].update({d['id']: (when(r['ts']), d['question'], d['url']) for r in ws.rows(root, 'ask.posted') if not (d := r['data']).get('item') and d['id'] not in said})
     out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
     out = answers + flow(root, out, held, digest)  # owed replies stay first
     busy, cap = queue(root, out, open_items)
@@ -340,10 +340,24 @@ def clean(value, limit=2000):
 
 def digest(root, since=None):
     canary = ws.canary(root)
-    def short(value, width, minimum=0):
-        text = clean(guards.mask(value, canary), len(value))
-        cut = text.rfind(' ', max(1, minimum), width-3)
-        return text if len(text) <= width else text[:cut if cut > 0 else width-3] + '...'
+    url = re.compile(r'https?://[^\s<>]+')
+    def cut(value, width=60):
+        return value if len(value) <= width else value[:width-3] + '...'
+    def line(title, reason, ref='', item='', prefix=''):
+        title, reason, ref, item = (clean(guards.mask(v, canary), len(v)) for v in (title, reason, ref, item))
+        prose = url.sub('', reason).strip()
+        suffix = f' ({cut(item)})' if item else ''
+        links = ([ref] if ref else []) + url.findall(reason)
+        budget = 299 - len(prefix) - len(suffix) - min(40, len(prose))
+        tail = ' '.join(links)
+        while len(tail) > budget:
+            links.remove(max(reversed(links), key=len))
+            tail = ' '.join(links + ['see ' + cut(item or ref)])
+        room = 299 - len(tail) - len(suffix) - len(prefix)
+        result = prose[:room] if room < 43 else cut(prose, min(140, room))
+        width = min(60, room - len(result) - 2)
+        label = title if len(title) <= width else (title[:width-3].rpartition(' ')[0] or title[:width-3]) + '...' if width > 3 else ''
+        return prefix + ' '.join(filter(None, (label + ':' if label and reason else label, result, tail))) + suffix
     ws.require(path := ws._cached(root, 'digest', '.lock'), 'unsafe digest lock')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8') as handle, ws._locked(handle):
@@ -359,44 +373,29 @@ def digest(root, since=None):
         items = {i['id']: i for i in plan.items(root)}
         repos = set(ws.config(root)['repos']) | {i['repo'] for i in items.values() if i.get('repo') and (i.get('status', 'open') == 'open' or (when(i.get('changed')) or now) >= lower)}
         seen = {h for mark in marks for h in mark['sent']}
-        waits, stale, failed, merges, results = {}, {}, set(), {}, {}
+        waits, stale, failed, merges = {}, {}, set(), {}
         for repo in sorted(repos):
             try:
                 for pr in gh.merged_prs(repo, lower.astimezone(datetime.UTC).isoformat()):
                     ref = f'{repo}#{pr["number"]}'
                     if (token := ws._digest({'ref': ref})) not in seen and (mine is None or ('unplanned', ref) in mine or names(root, pr, repo) & {str(i).lower() for i in mine}):
                         title = re.sub(r'\[([^]]*)\]\([^)]*\)', r'\1', pr['title'])
-                        merges[token] = (when(pr['mergedAt']), f'Merged: {short(title, 123)} https://github.com/{repo}/pull/{pr["number"]}')
+                        merges[token] = (when(pr['mergedAt']), line(title, '', f'https://github.com/{repo}/pull/{pr["number"]}', prefix='Merged: '))
             except gh.GhError:
                 failed.add(repo)
-        entries = [(stamp, (k,), line) for k, (stamp, line) in merges.items()]
+        entries = [(stamp, k, line) for k, (stamp, line) in merges.items()]
         started = {key for key, i in items.items() if i.get('job')}
         for r in book:
             d, kind = r.get('data', {}), r.get('kind')
             item = d.get('id') or d.get('item')
-            result = kind == 'item.run' or (kind == 'item.done' or kind == 'item.open' and d.get('work')) and items.get(str(item), {}).get('kind') == 'run'
+            result = (kind == 'item.done' or kind == 'item.open' and d.get('work')) and items.get(str(item), {}).get('kind') == 'run'
             if result or kind == 'seat.started' and d.get('role') == 'builder':
                 started.add(item)
             if result and not (d.get('job') or d.get('registration')) and (mine is None or item in mine) and when(r['ts']) >= start and r['hash'] not in seen and (reason := d.get('reason', '').strip()):
-                results.setdefault(item, []).append((when(r['ts']), r['hash'], guards.mask(reason, canary)))
-        url = re.compile(r'https?://[^\s<>]+')
-        for item, group in results.items():
-            title, prose = short(items.get(item, {}).get('title', 'Run'), 80), url.sub('', group[-1][2]).strip()
-            room = 294 - len(title) - len(item)
-            budget = room - min(63, len(prose))
-            limit = budget if item in items else 300 - min(64, len(prose) + bool(prose))
-            tokens, links = [], []
-            for _, token, note in reversed(group):
-                urls = list(dict.fromkeys(links + url.findall(note)))
-                if tokens and len(' '.join(urls)) > budget:
-                    break
-                tokens.append(token)
-                links = [u if len(u) <= limit else f'link too long, see {item}' for u in urls]
-            tail = ' '.join(links) if len(' '.join(links)) <= limit else f'link too long, see {item}'
-            line = (f'{title}:', short(prose, room-len(tail), 60), tail, f'({item})') if len(tail) <= budget else (short(prose, max(0, 299-len(tail)), 60), tail)
-            entries.append((group[0][0], tokens, ' '.join(filter(None, line))))
+                entries.append((when(r['ts']), r['hash'], line(items[item]['title'], reason, item=item)))
         rows = compute(root, digest={'waits': waits, 'failed': failed, 'started': started})
-        visible = personal(root, rows, book=book, mine=mine)
+        waits = {k: (stamp, line('', question, link)) for k, (stamp, question, link) in waits.items()}
+        visible = sorted(personal(root, rows, book=book, mine=mine), key=lambda r: (when(r.get('last')) or now, r.get('event', ''), r['item']))
         for r in {(r['pr'] or r['item'], r.get('delay')): r for r in visible}.values():
             item = r['item']
             reason = r.get('delay') or next((g['text'] for g in r['gaps'] if g['owner'] and g['text'] != 'awaiting plan approval'), '')
@@ -405,20 +404,22 @@ def digest(root, since=None):
                 token = ws._digest({'repo': items.get(item, {}).get('repo')}) + ws._digest({'alert': reason, 'ref': link, 'event': r.get('delay') and (r['last'], r['event'])})
                 if r.get('delay'):
                     reason += f' ({r["event"]} {when(r["last"]).astimezone(datetime.UTC):%d %b %H:%M} UTC)'
-                (stale if r.get('delay') else waits)[token] = f'{short(r["title"], 80)}: {reason} {link}'
-        alerts = ({'offline': 'merges unknown'} if failed else {}) | waits | stale
+                stamp = when(r.get('last') or items.get(item, {}).get('changed')) or now
+                (stale if r.get('delay') else waits)[token] = (stamp, line(r['title'], reason, link if r['pr'] else cut(item)))
+        if failed:
+            waits['offline'] = (start, 'merges unknown')
+        alerts = waits | stale
         old = set(prev.get('waits', []))
         unknown = {ws._digest({'repo': repo}) for repo in failed}
         kept = old & alerts.keys() | {k for k in old if k[:64] in unknown}
-        entries.sort(key=lambda e: e[0])
-        cap = 12 - min(4, len(alerts.keys() - old))
-        entries[cap:cap] = [(now, (k,), v) for k, v in alerts.items() if k not in old]
-        shown = entries[:12]
+        groups = [entries] + [[(stamp, k, text) for k, (stamp, text) in group.items() if k not in old] for group in (waits, stale)]
+        ordered = [e for turn in itertools.zip_longest(*(sorted(g, key=lambda e: e[0]) for g in groups)) for e in turn if e]
+        shown = ordered[:12]
         if shown:
-            note = '\n'.join(short(line, 300) for _, _, line in shown)
-            print((note + (f'\n{len(entries)-12} left out' if len(entries) > 12 else '')).encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), flush=True)
+            note = '\n'.join(text for _, _, text in shown)
+            print((note + (f'\n{len(ordered)-12} left out' if len(ordered) > 12 else '')).encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), flush=True)
         if since is None and (shown or kept != old or not prev or now - when(prev['at']) >= hour):
-            delivered = {h for _, tokens, _ in shown for h in tokens}
+            delivered = {h for _, h, _ in shown}
             bound = lower if failed else min([now - hour] + [merges[k][0] for k in merges.keys() - delivered])
             ws.record(root, 'digest', {'scope': key, 'start': start.isoformat(), 'at': now.isoformat(), 'lower': bound.isoformat(), 'order': len(marks)+1,
                                        'sent': sorted(delivered - alerts.keys()), 'waits': sorted(kept | (delivered & alerts.keys()))})

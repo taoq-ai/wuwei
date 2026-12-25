@@ -16,7 +16,7 @@ A preview can reconcile a plan even though it leaves the delivery mark alone.
 The digest separately reads merges for configured repositories, open work and
 items changed in the read window, including recently closed items.
 
-Use explicit run records and work on run items with substantive evidence.
+Read substantive evidence from `plan run` and `plan done` on run items.
 Blank completions, session registrations and job starts leave the result intact.
 Old registrations without a marker can still appear. Keep independent run
 evidence alongside a merge. The ledger cannot distinguish a merge-only note
@@ -40,24 +40,29 @@ independent clones cannot share a local lock.
 Check run hashes back to the first window. A synced run stamped before the
 latest mark still appears once. Earlier history needs `--since` with an ISO
 time (UTC by default). This previews results and current waits without moving
-the mark. Mask before escaping and cutting. Show up to 12 entries of at most
-300 characters each. Merges and result groups share a queue ordered by their
-oldest pending event. Reserve up to four places for new alerts, owner waits
-before stalls. Either group can fill unused places. Count lines beyond twelve.
-Flush the selected lines and record only the tokens they represent.
+the mark.
 
-Use the newest unseen result per item. Cap its title at 80 characters and
-keep the first 60 characters of prose if present. Keep links whole, then
-the item ID. A standalone ledger result can give up its default label and
-ID to fit a full link. For links that cannot fit, print “link too long,
-see <item ID>” and record the result. Add older results while all their links
-fit. The first one that does not fit leads the item's next message if no new
-result arrives. Even a backlog of oversized links drains on quiet polls.
+## Six delivery rules
 
-A cleared alert loses its token. A stall includes the reported event time and
-kind in its token, so activity between reads can start a new stall. A merge
-or result stays delivered. shortcut: the set of delivered hashes grows with
-history. Revisit retention if loading the ledger slows scheduled polls.
+1. Each merge or result has its own token and line. Two runs of one item
+   keep their own evidence and their own places in the queue.
+2. Flush stdout before recording exactly the new tokens printed. Unprinted
+   entries stay pending while relevant. Count entries beyond twelve.
+3. Three lists take turns, one line at a time. Merges and results share the
+   first list, owner waits take the second and stalls the third. Each runs
+   oldest first. Skip empty lists. With `k` older pending entries in its list,
+   an entry gets a turn within `k // 4 + 1` successful polls.
+4. Mask and escape data before fitting a line to 300 characters. Give whole
+   links and the ID priority, then up to 140 characters of result and 60 of
+   title. Replace links that displace the first 40 result characters with
+   `see <ID>`.
+   Show IDs through 60 characters intact, otherwise the first 57 plus `...`. Tokens use full IDs.
+5. For each PR take the latest event among its stalled rows, ordered by
+   time then kind. Include both in the token. A cleared alert loses its token.
+6. When nothing is new, print nothing and exit 0.
+
+A merge or result stays delivered. shortcut: the set of delivered hashes grows
+with history. Revisit retention if loading the ledger slows scheduled polls.
 
 Use the board's visible evidence for stalls in both status modes and the digest.
 Flow applies the four-hour threshold, approval, dependencies and holds. Queueing
