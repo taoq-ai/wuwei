@@ -904,3 +904,12 @@ def test_start_briefs_stay_local(root, start):
     start()
     assert 'briefs/request' not in sync.files(root)
     assert not sync._plain('briefs/request')
+
+
+def test_start_ignores_incomplete_seat_rows(root):
+    from wuwei import board
+
+    book = [{'host': 'opencode', 'session': 's', 'kind': kind, 'ts': ws.now().isoformat(), 'data': data}
+            for kind in ('seat.admitted', 'seat.started') for data in ({}, {'agent': []}, {'agent': 'a', 'deadline': None})]
+    book.append({'kind': 'seat.admitted', 'host': 'opencode', 'session': 's', 'data': {'agent': 'incomplete'}})
+    assert [seat['agent'] for seat in board.running(root, book=book)] == ['a']
