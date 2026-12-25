@@ -314,7 +314,7 @@ def test_run_owed_and_holds(root, fake, digest, monkeypatch):
     write_plan(root, items)
     ws.record(root, 'item.open', {'id': 'owed'})
     now += datetime.timedelta(hours=6)
-    assert digest() == 'owed: stalled: run still owed (item opened 24 Dec 12:12 UTC) owed\n'
+    assert digest() == 'owed: stalled: run still owed (item open 24 Dec 12:12 UTC) owed\n'
 
 
 @pytest.mark.parametrize('case', ['clean', 'draft', 'red', 'owner'])
@@ -381,7 +381,7 @@ def test_old_run_started_work(root, fake, digest, monkeypatch):
     main(['plan', 'run', 'I-1', '--reason', 'first attempt'])
     later = ws.now() + datetime.timedelta(days=2)
     monkeypatch.setattr(ws, 'now', lambda: later)
-    assert 'stale: run unfinished (run recorded' in digest()
+    assert 'stale: run unfinished (item open' in digest()
 
 
 def test_four_owner_slots_and_result_retry(root, fake, digest):
@@ -402,7 +402,7 @@ def test_job_start_is_work_without_result(root, fake, digest, monkeypatch):
     assert digest() == ''
     later = ws.now() + datetime.timedelta(hours=6)
     monkeypatch.setattr(ws, 'now', lambda: later)
-    assert 'stale: run unfinished (job registered' in digest()
+    assert 'stale: run unfinished (item open' in digest()
     ws.record(root, 'item.open', {'id': 'X', 'work': True, 'reason': 'old format'})
     assert digest() == 'Export: old format (X)\n'
 
@@ -416,14 +416,15 @@ def test_newest_includes_done_and_keeps_merge_evidence(root, fake, digest):
     assert digest() == ''
 
 
-def test_stale_work_does_not_consume_owner_slots(root, fake, digest, monkeypatch):
+def test_stale_work_gets_an_alert_slot(root, fake, digest, monkeypatch):
     stamp = ws.now()
     write_plan(root, [{'id': 'S', 'title': 'task', 'repo': 'acme/app', 'host': 'session', 'session': 'worker', 'added': stamp.isoformat()}])
     monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=6))
     for n in range(12):
         merged(fake, n+1)
-    assert digest().count('Merged:') == 12
-    assert 'stale:' in digest()
+    first = digest()
+    assert first.count('Merged:') == 11 and 'stale:' in first
+    assert digest().count('Merged:') == 1
     assert digest() == ''
 
 
@@ -434,10 +435,14 @@ def test_evidence_survives(root, fake, digest, case):
     main(['plan', 'run', 'X', '--reason', 'passed ' * 25 + urls[0] if case == 'long' else 'first ' + urls[0]])
     if case in ('links', 'overflow'):
         main(['plan', 'run', 'X', '--reason', 'second ' + urls[1]])
+    evidence_hash = ws.rows(root, 'item.open')[0]['hash']
     if case in ('done', 'session'):
         main(['plan', case, 'X', *(['worker'] if case == 'session' else [])])
     out = digest()
     assert len(out.splitlines()[0]) <= 300
+    if case in ('done', 'session'):
+        assert out == f'Export: first {urls[0]} (X)\n'
+        assert ws.rows(root, 'digest')[-1]['data']['sent'] == [evidence_hash]
     if case in ('links', 'overflow'):
         assert urls[1] in out and 'second' in out and 'first' not in out
     if case == 'overflow':
@@ -536,8 +541,9 @@ def clean_pr(root, fake, monkeypatch):
 def test_stall_capacity(root, fake, clean_pr, digest):
     for n in range(12):
         merged(fake, n+1, 'other')
-    assert digest().endswith('1 left out\n')
-    assert 'stalled: approved' in digest()
+    first = digest()
+    assert first.endswith('1 left out\n') and 'stalled: approved' in first
+    assert digest().count('Merged:') == 1
     assert digest() == ''
 
 
@@ -657,7 +663,7 @@ def test_session_event(root, fake, digest, monkeypatch):
     write_plan(root, [{'id': 'X', 'title': 'Export', 'repo': 'acme/app', 'host': 'session'}])
     main(['plan', 'session', 'X', 'worker'])
     monkeypatch.setattr(ws, 'now', lambda: stamp + datetime.timedelta(hours=7))
-    assert 'session registered' in digest()
+    assert 'item open' in digest()
 
 
 def test_unreadable_board_cannot_infer_missing_pr(root, fake, digest, monkeypatch):
@@ -670,15 +676,26 @@ def test_unreadable_board_cannot_infer_missing_pr(root, fake, digest, monkeypatc
 
 
 def test_old_pending_merge_keeps_read_window(root, fake, digest, monkeypatch):
-    stamp = ws.now()
+    stamp = ws.now().replace(microsecond=0)
+    calls = []
+    read = gh.merged_prs
+
+    def track(repo, since):
+        calls.append(board.when(since))
+        return read(repo, since)
+
+    monkeypatch.setattr(gh, 'merged_prs', track)
     monkeypatch.setattr(ws, 'now', lambda: stamp)
     for n in range(12):
         merged(fake, n+1)
     merged(fake, 13)
     fake.prs['13']['mergedAt'] = (stamp - datetime.timedelta(hours=6)).isoformat()
+    for n in range(1, 13):
+        fake.prs[str(n)]['mergedAt'] = (stamp - datetime.timedelta(hours=7)).isoformat()
     assert digest().endswith('1 left out\n')
     assert '/pull/13' in digest()
     assert digest() == ''
+    assert calls == [stamp - datetime.timedelta(hours=h) for h in (24, 6, 1)]
 
 
 def test_open_repo_read_outlives_plan_edit(root, fake, digest):
@@ -693,5 +710,112 @@ def test_link_only_and_too_long(root, fake, digest):
     ws.record(root, 'item.run', {'id': 'R', 'reason': url})
     assert digest() == url + '\n'
     token = ws.record(root, 'item.run', {'id': 'R', 'reason': url + 'b'})['hash']
-    assert digest() == '1 left out\n'
-    assert all(token not in m['data']['sent'] for m in ws.rows(root, 'digest'))
+    assert 'link too long, see R' in digest()
+    assert token in ws.rows(root, 'digest')[-1]['data']['sent']
+    assert digest() == ''
+
+
+def test_long_result_and_older_link(root, fake, digest):
+    write_plan(root, [{'id': 'X', 'title': 'Long description ' * 21, 'repo': 'acme/app'}])
+    main(['plan', 'run', 'X', '--reason', 'ok https://good.org/result'])
+    reason = 'FAILED ' + 'x' * 310
+    main(['plan', 'run', 'X', '--reason', reason + ' https://example.org/' + 'a' * 281])
+    out = digest()
+    assert reason[:60] in out and 'link too long, see X' in out
+    assert 'https://good.org/result' in out and len(out.rstrip()) <= 300
+    assert len(out.split(': FAILED')[0]) <= 80 and digest() == ''
+
+
+@pytest.mark.parametrize('link', ['', ' https://example.org/run'])
+def test_failed_not_hidden(root, fake, digest, link):
+    write_plan(root, [{'id': 'X', 'title': 'Long description ' * 21}])
+    ws.record(root, 'item.run', {'id': 'X', 'reason': 'FAILED' + link})
+    assert 'FAILED' + link + ' (X)' in digest()
+    assert digest() == ''
+
+
+def test_burst(root, fake, clean_pr, digest, monkeypatch):
+    import re
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    merged(fake, 100, 'other')
+    stamp += datetime.timedelta(seconds=1)
+    ws.record(root, 'item.run', {'id': 'X', 'reason': 'ok https://good.org/result'})
+    messages = []
+    for poll in range(5):
+        for n in range(101 + 12*poll, 113 + 12*poll):
+            stamp += datetime.timedelta(seconds=1)
+            merged(fake, n, 'other')
+        fake.prs = dict(reversed(list(fake.prs.items())))
+        messages.append(digest())
+    assert messages[0].splitlines()[:2] == ['Merged: feat: change 100 https://github.com/acme/app/pull/100',
+                                           'Run: ok https://good.org/result (X)']
+    assert 'stalled: approved' in messages[0]
+    messages.append(digest())
+    text = ''.join(messages)
+    assert text.count('stalled: approved') == text.count('good.org/result') == 1
+    assert list(map(int, re.findall(r'Merged: .*?/pull/(\d+)', text))) == list(range(100, 161))
+    assert digest() == ''
+
+
+def test_stall_between_polls(root, fake, clean_pr, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    assert 'stalled: approved' in digest()
+    for _ in range(2):
+        ws.record(root, 'pr.raised', {'pr': 'acme/app#42'})
+        stamp += datetime.timedelta(hours=6)
+        assert 'stalled: approved' in digest()
+        assert digest() == ''
+
+
+def test_unplanned_pr_in_scope(root, fake, digest):
+    merged(fake, 7, 'other')
+    with ws.calling(('claude', 'east')):
+        ws.record(root, 'plan.session', {})
+        ws.record(root, 'pr.raised', {'pr': 'acme/app#7'})
+        assert '/pull/7' in digest()
+    with ws.calling(('claude', 'west')):
+        assert digest() == ''
+
+
+def test_pr_approval_independent_of_plan(root, fake, clean_pr, digest):
+    write_plan(root, [{'id': 'I-1', 'title': 'Change', 'repo': 'acme/app', 'tier': 'standard', 'approved': False}])
+    assert 'stalled: approved' in digest()
+
+
+def test_stall_kind_without_clock_change(root, fake, clean_pr, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    for kind in ('raised', 'updated'):
+        with monkeypatch.context() as patch:
+            patch.setattr(ws, 'now', lambda: stamp - datetime.timedelta(hours=4))
+            ws.record(root, 'pr.' + kind, {'pr': 'acme/app#42'})
+        assert 'stalled: approved' in digest()
+        assert digest() == ''
+
+
+def test_long_link_alongside_short_one(root, fake, digest):
+    url = 'https://example.org/result'
+    ws.record(root, 'item.run', {'id': 'R', 'reason': f'FAILED {url} https://example.org/' + 'a' * 310})
+    assert digest() == f'Run: FAILED {url} link too long, see R (R)\n'
+    assert digest() == ''
+
+
+def test_joint_link_limit(root, fake, digest):
+    links = ['https://example.org/' + c * 150 for c in 'ab']
+    ws.record(root, 'item.run', {'id': 'R', 'reason': 'failed ' + ' '.join(links)})
+    assert digest() == 'Run: failed link too long, see R (R)\n'
+    assert digest() == ''
+
+
+def test_oldest_result_sets_queue_position(root, fake, digest, monkeypatch):
+    stamp = ws.now()
+    monkeypatch.setattr(ws, 'now', lambda: stamp)
+    ws.record(root, 'item.run', {'id': 'X', 'reason': 'started checks'})
+    stamp += datetime.timedelta(seconds=1)
+    merged(fake, 1)
+    stamp += datetime.timedelta(seconds=1)
+    ws.record(root, 'item.run', {'id': 'X', 'reason': 'completed checks'})
+    assert digest() == 'Run: completed checks (X)\nMerged: feat: change 1 https://github.com/acme/app/pull/1\n'
+    assert digest() == ''

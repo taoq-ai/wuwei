@@ -41,15 +41,23 @@ Check run hashes back to the first window. A synced run stamped before the
 latest mark still appears once. Earlier history needs `--since` with an ISO
 time (UTC by default). This previews results and current waits without moving
 the mark. Mask before escaping and cutting. Show up to 12 entries of at most
-300 characters each. Show merges first, then run results, owner questions and
-owner waits, then stalled work. Reserve up to four of the twelve places for
-new owner questions and waits, one per entry. Return unused places to results.
-Choose one ordered prefix, flush it and record only the tokens on those lines.
-A merge or result stays delivered. A resolved wait or stall loses its token.
-Unprinted entries remain eligible next time if they still apply. Group results
-by item, newest prose first, reserving room for full evidence URLs. A result
-whose links do not fit retains its token for a later message. A single record
-with over 300 characters of links cannot fit and stays pending.
+300 characters each. Merges and result groups share a queue ordered by their
+oldest pending event. Reserve up to four places for new alerts, owner waits
+before stalls. Either group can fill unused places. Count lines beyond twelve.
+Flush the selected lines and record only the tokens they represent.
+
+Use the newest unseen result per item. Cap its title at 80 characters and
+keep the first 60 characters of prose if present. Keep links whole, then
+the item ID. A standalone ledger result can give up its default label and
+ID to fit a full link. For links that cannot fit, print “link too long,
+see <item ID>” and record the result. Add older results while all their links
+fit. The first one that does not fit leads the item's next message if no new
+result arrives. Even a backlog of oversized links drains on quiet polls.
+
+A cleared alert loses its token. A stall includes the reported event time and
+kind in its token, so activity between reads can start a new stall. A merge
+or result stays delivered. shortcut: the set of delivered hashes grows with
+history. Revisit retention if loading the ledger slows scheduled polls.
 
 Use the board's visible evidence for stalls in both status modes and the digest.
 Flow applies the four-hour threshold, approval, dependencies and holds. Queueing

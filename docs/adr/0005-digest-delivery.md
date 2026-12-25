@@ -18,7 +18,11 @@ A scheduled sender needs a short message and a way to skip quiet passes.
 Use one command. After stdout flushes, record only the entries printed.
 A missed update is cheap to recover. Empty stdout and exit 0 mean nothing
 changed. Otherwise a successful read returns one plain-text message with up
-to twelve entries and a count of omitted entries when needed. The first
+to twelve entries and a count of omitted entries when needed. Merges and
+results share the queue oldest first. Reserve up to four places for new
+alerts, owner waits first. Either group may use spare places. A result with
+an oversized link counts as delivered with a pointer to the item. Older
+results whose links cannot join that line remain pending. The first
 read failure reports unknown merges. Unchanged outages stay quiet.
 An inclusive ISO `--since <time>` previews the interval without moving the mark.
 

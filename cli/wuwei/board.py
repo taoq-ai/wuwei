@@ -234,11 +234,8 @@ def flow(root, out, held=(), digest=None):
     rows, goals = plan.items(root), view.goals(root)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
-    def event(kind, data):
-        if kind == 'item.open':
-            return 'job registered' if data.get('job') else 'session registered' if data.get('registration') else 'run recorded' if data.get('work') else 'item opened'
-        return kind.replace('seat.', str(data.get('role', 'seat')) + ' ').replace('.', ' ')
-    last = {key.lower(): (r.get('ts'), event(r.get('kind', ''), r['data'])) for r in ws.ledger(root) for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
+    last = {key.lower(): (r.get('ts'), r.get('kind', '').replace('seat.', str(r['data'].get('role', 'seat')) + ' ').replace('.', ' ')) for r in ws.ledger(root)
+            for field in ('id', 'item', 'pr')[not plan.names_item(r):] if isinstance(key := r.get('data', {}).get(field), str)}
     days = {row['item']: (ws.now() - start).days for row in sorted(out, key=lambda r: str(r.get('opened')), reverse=True)
             if (start := when(row.get('opened')))}  # the first PR's age is the last written
     for row in out:
@@ -343,9 +340,10 @@ def clean(value, limit=2000):
 
 def digest(root, since=None):
     canary = ws.canary(root)
-    def short(value, width=280):
+    def short(value, width, minimum=0):
         text = clean(guards.mask(value, canary), len(value))
-        return text if len(text) <= width else (text[:width-3].rpartition(' ')[0] or text[:width-3]) + '...'
+        cut = text.rfind(' ', max(1, minimum), width-3)
+        return text if len(text) <= width else text[:cut if cut > 0 else width-3] + '...'
     ws.require(path := ws._cached(root, 'digest', '.lock'), 'unsafe digest lock')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8') as handle, ws._locked(handle):
@@ -371,7 +369,7 @@ def digest(root, since=None):
                         merges[token] = (when(pr['mergedAt']), f'Merged: {short(title, 123)} https://github.com/{repo}/pull/{pr["number"]}')
             except gh.GhError:
                 failed.add(repo)
-        entries = [((k,), line) for k, (_, line) in merges.items()]
+        entries = [(stamp, (k,), line) for k, (stamp, line) in merges.items()]
         started = {key for key, i in items.items() if i.get('job')}
         for r in book:
             d, kind = r.get('data', {}), r.get('kind')
@@ -380,46 +378,47 @@ def digest(root, since=None):
             if result or kind == 'seat.started' and d.get('role') == 'builder':
                 started.add(item)
             if result and not (d.get('job') or d.get('registration')) and (mine is None or item in mine) and when(r['ts']) >= start and r['hash'] not in seen and (reason := d.get('reason', '').strip()):
-                results.setdefault(item, []).append((r['hash'], guards.mask(reason, canary)))
-        url, omitted = re.compile(r'https?://[^\s<>]+'), 0
+                results.setdefault(item, []).append((when(r['ts']), r['hash'], guards.mask(reason, canary)))
+        url = re.compile(r'https?://[^\s<>]+')
         for item, group in results.items():
+            title, prose = short(items.get(item, {}).get('title', 'Run'), 80), url.sub('', group[-1][2]).strip()
+            room = 294 - len(title) - len(item)
+            budget = room - min(63, len(prose))
+            limit = budget if item in items else 300 - min(64, len(prose) + bool(prose))
             tokens, links = [], []
-            for token, note in reversed(group):
+            for _, token, note in reversed(group):
                 urls = list(dict.fromkeys(links + url.findall(note)))
-                if len(' '.join(urls)) > 300:
+                if tokens and len(' '.join(urls)) > budget:
                     break
                 tokens.append(token)
-                links = urls
-            omitted += len(tokens) < len(group)
-            if tokens:
-                label = f'{items.get(item, {}).get("title", "Run")}: {url.sub("", group[-1][1]).strip()}'
-                tail = ' '.join([*links, f'({item})'])
-                entries.append((tokens, f'{short(label, 299-len(tail))} {tail}' if len(tail) < 296 else ' '.join(links)))
+                links = [u if len(u) <= limit else f'link too long, see {item}' for u in urls]
+            tail = ' '.join(links) if len(' '.join(links)) <= limit else f'link too long, see {item}'
+            line = (f'{title}:', short(prose, room-len(tail), 60), tail, f'({item})') if len(tail) <= budget else (short(prose, max(0, 299-len(tail)), 60), tail)
+            entries.append((group[0][0], tokens, ' '.join(filter(None, line))))
         rows = compute(root, digest={'waits': waits, 'failed': failed, 'started': started})
-        for r in personal(root, rows, book=book, mine=mine):
+        visible = personal(root, rows, book=book, mine=mine)
+        for r in {(r['pr'] or r['item'], r.get('delay')): r for r in visible}.values():
             item = r['item']
             reason = r.get('delay') or next((g['text'] for g in r['gaps'] if g['owner'] and g['text'] != 'awaiting plan approval'), '')
             if reason:
                 link = 'https://github.com/' + r['pr'].replace('#', '/pull/') if r['pr'] else item
-                token = ws._digest({'repo': items.get(item, {}).get('repo')}) + ws._digest({'alert': reason, 'ref': link})
+                token = ws._digest({'repo': items.get(item, {}).get('repo')}) + ws._digest({'alert': reason, 'ref': link, 'event': r.get('delay') and (r['last'], r['event'])})
                 if r.get('delay'):
                     reason += f' ({r["event"]} {when(r["last"]).astimezone(datetime.UTC):%d %b %H:%M} UTC)'
                 (stale if r.get('delay') else waits)[token] = f'{short(r["title"], 80)}: {reason} {link}'
-        if failed:
-            waits = {'offline': 'merges unknown', **waits}
-        alerts = waits | stale
+        alerts = ({'offline': 'merges unknown'} if failed else {}) | waits | stale
         old = set(prev.get('waits', []))
         unknown = {ws._digest({'repo': repo}) for repo in failed}
         kept = old & alerts.keys() | {k for k in old if k[:64] in unknown}
-        cap = 12 - min(4, len(waits.keys() - old))
-        entries[cap:cap] = [((k,), v) for k, v in alerts.items() if k not in old]
+        entries.sort(key=lambda e: e[0])
+        cap = 12 - min(4, len(alerts.keys() - old))
+        entries[cap:cap] = [(now, (k,), v) for k, v in alerts.items() if k not in old]
         shown = entries[:12]
-        omitted += len(entries) - len(shown)
-        if shown or omitted:
-            note = '\n'.join(short(line, 300) for _, line in shown)
-            print((note + (f'\n{omitted} left out' if omitted else '')).lstrip('\n').encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), flush=True)
+        if shown:
+            note = '\n'.join(short(line, 300) for _, _, line in shown)
+            print((note + (f'\n{len(entries)-12} left out' if len(entries) > 12 else '')).encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), flush=True)
         if since is None and (shown or kept != old or not prev or now - when(prev['at']) >= hour):
-            delivered = {h for tokens, _ in shown for h in tokens}
+            delivered = {h for _, tokens, _ in shown for h in tokens}
             bound = lower if failed else min([now - hour] + [merges[k][0] for k in merges.keys() - delivered])
             ws.record(root, 'digest', {'scope': key, 'start': start.isoformat(), 'at': now.isoformat(), 'lower': bound.isoformat(), 'order': len(marks)+1,
                                        'sent': sorted(delivered - alerts.keys()), 'waits': sorted(kept | (delivered & alerts.keys()))})
