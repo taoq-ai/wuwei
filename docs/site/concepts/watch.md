@@ -23,13 +23,13 @@ none of them closes, and too many seats at once slows every turn. So the planner
 limit, as advice:
 
 - **WIP limit, default 4.** An item is in progress while it has an open PR, a running builder or a
-  registered Codex job. A new item starts only while fewer than four are in progress across the
+  running Codex job. A new item starts only while fewer than four are in progress across the
   workspace. Fix rounds, gates, shepherd work and merges on open PRs always come first.
-- **Seat ceiling, default 8.** At most eight seats run at once in a session.
+- **Seat ceiling, default 8.** The planner aims for at most eight seats in a session.
 - **You decide.** Ask for more and the planner tells you the cost once (slower turns, rate limits
   sooner, more notifications in the session), then does it. It records your number as a dated
   `WIP limit: <n>` or `Seat ceiling: <n>` line in `.wuwei/standards.md`, which holds until you
-  change it. WUWEI advises; it never refuses a start.
+  change it. These limits are advisory.
 - **The numbers learn.** At each close the steward measures peak live seats, peak items in
   progress, starts against merges per day, and tool-call duration by live seat count. It
   re-derives the WIP limit by Little's law (merges per day times PR lead time) and the ceiling
@@ -43,16 +43,20 @@ reports the cache size. A process the session did not start is named to you once
 
 ## Who runs it
 
-The plugin runs no background process; Claude Code's own scheduling does:
+The harness or a scheduler runs the pass. There is no watch daemon.
+Use `wuwei watch --due` for one check or `wuwei watch --wait` to wait for work.
+[OpenCode](opencode.md) checks tool calls only. Run watch in the foreground.
+
+In Codex, [use an outside timer](codex.md#schedule-a-watch-pass) to resume the planner.
 
 | Where | How |
 | --- | --- |
-| Your machine | `/loop 20m /wuwei-watch` in the session |
+| Claude Code on your machine | `/loop 20m /wuwei-watch` in the session |
 | Claude Code cloud | an hourly routine running `/wuwei-watch` in the workspace repository, and a GitHub PR subscription on each open PR so reviews and CI wake the session between passes |
 
-Hooks cannot wake an idle session: they fire only on events inside a running one. They still do
-their part: in a planner session the Stop hook does not let a turn end while someone waits on a
-reply, and a send closes the reply it answers. A watch session is a planner session once it runs a
+Hooks fire only in a running session. In Claude Code and Codex the Stop hook
+reminds the planner once about new actionable work, including owed replies.
+A confirmed send closes the reply it answers. A watch session is a planner session once it runs a
 plan pass or launches a seat for an item. Until then its Stop stays quiet (see [hooks](hooks.md)).
 
 A planner can collect an answer for a parked item in its lane once the holder goes silent.
@@ -66,7 +70,7 @@ work because it changes the item to a run.
 `wuwei owe <thread link> "<what was asked>" --who <name> --within 4h` records that someone is
 waiting. It sits on the board as `reply owed to <name> in <thread>, due <time>`, and as `overdue`
 once past due. When the team sends a message into that thread through a connected tool, the
-PostToolUse hook reads the send tool's result. A receipt (`ok` true, a message `ts`, a message link,
+post-call hook reads the send tool's result. A receipt (`ok` true, a message `ts`, a message link,
 a permalink or an `html_url`) closes the reply by itself: the evidence is the send, not someone
 remembering to tick a box. An explicit failure (`isError` true or `ok` false) leaves the reply open.
 A result with neither keeps it open and adds `sent via <tool> without a delivery receipt` to its
@@ -79,8 +83,7 @@ The report shows replies owed, closed, open and overdue, and the median response
 When `.wuwei/standards.md` names where the team asks for reviews (`Review requests: Slack
 #eng-reviews`), every ready PR the team raises owes one post there with its link. Until a send
 naming the PR is recorded, or someone other than the author has reviewed it, the PR carries
-`review not requested in <place>` on the board, and in a planner session the Stop hook does not let
-the turn end on it.
+`review not requested in <place>` on the board, and the Stop hook reminds the planner in Claude Code and Codex.
 It is a duty, not a safety gap: it never holds the merge. A post made outside the session is
 recorded with `wuwei sent owner/repo#n <link to the post>`. A 0.34 workspace's `review_channel`
 becomes that line on upgrade.

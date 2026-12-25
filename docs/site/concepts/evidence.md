@@ -16,7 +16,7 @@ head or did not.
 | A test in the diff, or `No test: <reason>` | code changes | safety | test first is the cheapest defect filter there is |
 | Under about 400 changed lines, or `Size: <reason>` | every PR, generated files aside | process | small batches fail less and are reviewed better |
 | `Rollback: <how to undo>` | full tier, or `owner_paths` touched | process | a change you cannot undo deserves a plan for undoing it |
-| The spec engine's steps, judged by their artifacts at the head | standard and full, when the repo has `.specify/` or `openspec/` | process at standard, safety at full | the agreement about what to build is part of the change |
+| The spec engine's steps, judged by their artifacts at the head | standard, full and complex smart items with `.specify/` or `openspec/` | process at standard, safety at full and complex smart | the agreement about what to build is part of the change |
 | A breaking change: an `Announcement:` link, then the owner's confirmation at the head | a declared break, or one the arch gate finds | safety | clients you break should hear it from you first, and you decide whether it ships |
 | The gates the diff needs, passed before the PR turned ready | the diff, under the tier's ceiling | safety | independent review before anyone else reads the code, and only the reviews the change calls for |
 | CI green | every PR | safety | the repository's own checks |
@@ -90,6 +90,7 @@ that, and WUWEI read only the checks that reported.
 ## The spec engine
 
 When a repository uses a spec engine, its steps are part of the evidence at `standard` and `full`.
+Complex `smart` items use the standard artifacts and missing steps block the merge.
 WUWEI does not watch the steps run; it reads their artifacts at the PR head, in every feature
 directory the diff touches, so a later commit that only updates `tasks.md` still counts.
 

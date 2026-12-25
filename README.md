@@ -23,47 +23,65 @@ doors that do not reopen, and asks you only what is yours.</p>
 无为 (wuwei, said woo-way) means "effortless action": work gets done without forcing it.
 ## What it is
 
-A plugin for Claude Code (and Codex) that turns your session into a team: a lead plans, builders
-write code test first, reviewers check each change, a shepherd takes pull requests to merge. You
-set goals and approve the plan. WUWEI checks each PR's evidence and defers default-branch writes and merges to GitHub when
-GitHub requires a PR with no bypass. It guards force pushes and outbound secrets, and only asks you what is
-yours.
+A plugin for coding agents that turns your session into a team. You set goals and approve the
+plan. A lead ranks the work, builders write code test first, reviewers check each change and a
+shepherd takes pull requests to merge. WUWEI checks the evidence on each pull request, refuses
+force pushes and guards against sending secrets.
+
+WUWEI works with GitHub repositories only.
+
+| Harness | Plan and work in a session | Builders | Reviewers | Systems |
+| --- | --- | --- | --- | --- |
+| Claude Code | Yes | Yes | Yes | Linux, macOS, Windows |
+| Codex | Yes | Yes | Yes | Linux, macOS, Windows |
+| OpenCode | Yes, with doors | Early, in a seat box | Early, in a seat box | Linux only |
+
+Codex background jobs need Linux or macOS. On Windows, Codex builders run as native agents
+in the session.
 
 ## Quickstart
 
 Needs Python 3.11+, Git, and the [GitHub CLI](https://cli.github.com/) signed in (`gh auth login`),
 in a project hosted on GitHub.
 
-**1. Install** in Claude Code, then restart it:
+Choose your harness. Run setup from the project root. Use the full path to the
+installed `bin/wuwei` wherever the examples say `wuwei`.
+
+**Claude Code**. Install and restart.
 
 ```text
 /plugin marketplace add taoq-ai/wuwei
 /plugin install wuwei@wuwei
 ```
 
-**2. Set up your project.** The CLI lives inside the plugin, not on your PATH:
-
 ```sh
 cd your-project
 WUWEI=$(find ~/.claude/plugins -type f -path '*/bin/wuwei' | sort | tail -n 1)
-"$WUWEI" init     # creates .wuwei/ and adds permission rules to .claude/settings.json
-"$WUWEI" doctor   # fix any "fail"; "warn" on doors just means no branch protection on GitHub
+"$WUWEI" init
 ```
 
-**3. Work.** Open Claude Code in the project:
+**Codex**. Run `codex plugin marketplace add taoq-ai/wuwei`, then
+`codex plugin add wuwei@wuwei`. Run `wuwei init --codex` and review the
+[hook and project settings](https://taoq-ai.github.io/wuwei/concepts/codex/#check-setup).
+
+**OpenCode**. From a shell outside the session, use a full WUWEI checkout to run
+`/path/to/wuwei/bin/wuwei init --opencode`. Set up
+[GitHub answers](https://taoq-ai.github.io/wuwei/concepts/opencode/) before planning.
+
+**Then work.** Open the project in your harness, run `wuwei doctor` there and check the hooks line.
 
 ```text
-/wuwei-run      # proposes goals and ranked work; you answer Approve or Change
-/wuwei-close    # end of day: report and retro in .wuwei/
+/wuwei-run      # proposes goals and ranked work; you approve or change it
+/wuwei-close    # when you stop: the report, and a retro where seats ran
 ```
 
-Between the two, the team builds, reviews and merges. Optional: `/loop 20m /wuwei-watch` keeps work
-moving while you are away.
+In Codex, start the skills of the same name. In Claude Code, `/loop 20m /wuwei-watch` checks open
+work while you are away.
 
 ## What changes for you
 
-- **Fewer questions.** Only hard-to-undo, scope, goal, trust and infrastructure decisions reach you,
-  each tagged with its kind (`one-way:`, `scope:` ...).
+- **Fewer questions.** Only [decisions that are yours](https://taoq-ai.github.io/wuwei/concepts/decisions/#asking-the-owner) reach you: scope, goals, the plan, trust, infrastructure and
+  what is hard to undo. Each is tagged with its kind (`one-way:`, `scope:` ...).
 - **Changes go through a PR.** WUWEI defers to verified GitHub branch rules and guards the default branch when it cannot verify them. Force pushes are refused.
 - **A refusal is not an error.** It lists what is missing, and the team closes the gap.
 
@@ -76,35 +94,37 @@ write a ruleset.
 ## For agents installing WUWEI
 
 1. Check for Python 3.11+ (`python3 --version`; `WUWEI_PYTHON` names another), `gh auth status`, and a GitHub `origin`.
-2. The plugin install is a slash command; if you cannot run it, ask the user to.
-3. Locate the CLI with `find ~/.claude/plugins -type f -path '*/bin/wuwei'`. Never assume it is on
-   PATH. Once set up, each session prints it as `WUWEI CLI: <path>`.
-4. Run `<path> init` then `<path> doctor` from the repository root (exit 0 ok, 1 warnings, 2 fail; a `note` row never changes it).
+2. Follow the quickstart for the active harness. Ask the user to run any install command you cannot run.
+3. Use the installed CLI path. Claude Code and Codex show `WUWEI CLI: <path>` at session start. OpenCode writes it into `.opencode/commands/wuwei-run.md`.
+4. Run the matching `init` command, then `doctor` in the session (exit 0 ok, 1 warnings, 2 fail). A `note` row never changes the exit code.
 5. Never edit `.wuwei/plan.json` or `.wuwei/ledger/` by hand. The `wuwei-rules` skill explains the rules.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
-| `wuwei: command not found` | Use the full path from step 2. |
+| `wuwei: command not found` | Use the full path from the quickstart. |
 | `no .wuwei/config.toml here or above` | Run `init` from the project root. |
 | `fail gh` in `doctor` | `gh auth login` |
-| `warn hooks` in `doctor` | No hook has fired, so nothing is enforced or recorded. Locally, check `/plugin` and restart; in the cloud, open a session that holds only this repository. |
-| `/wuwei-run` not recognised | Check `/plugin`, then restart Claude Code. |
+| Claude Code warns about hooks or cannot find `/wuwei-run` | Check `/plugin` and restart. In the cloud, open a session with just this repository. |
+| Codex warns about hooks | Review `/hooks` and project trust, then run `wuwei doctor` again. |
+| OpenCode says OFF or lacks `/wuwei-run` | Stop the pass. Check `/plugins`, rerun setup outside the session and restart. |
+| A repository warning in `doctor` | Check that GitHub rules are readable and require a PR without bypass. |
 
-Codex, cloud sessions and several repositories: see [getting started](https://taoq-ai.github.io/wuwei/getting-started/).
+See [getting started](https://taoq-ai.github.io/wuwei/getting-started/) for cloud sessions and multiple repositories.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `status` | Your board. `status --json` keeps every lane and session. `status --all` also includes process gaps |
-| `evidence` | The gaps of one PR; `--record` saves it as a replay case |
-| `plan` | `show`, `add`, `park`, `drop`, `done`, `pass` |
-| `report` | The day report; `--dora` for the DORA keys |
-| `close` | Checkpoint the day |
-| `andon` | Pull or clear the cord on one repository |
-| `init`, `doctor`, `config`, `verify`, `agents` | Set up, check, seven config keys, the ledger chain, the role agents |
+| `wuwei doctor` | Check setup and branch rules |
+| `wuwei plan` | Read the ranked plan |
+| `wuwei status` | See your board. Add `--all` for all sessions and process gaps |
+| `wuwei evidence owner/repo#42` | Find gaps in one PR |
+| `wuwei digest` | See new merges, results and waits |
+| `wuwei report` | Read the day report |
+
+[All commands, flags and configuration](https://taoq-ai.github.io/wuwei/reference/)
 
 ## Learn more
 

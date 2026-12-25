@@ -1,7 +1,7 @@
 # 0006. Can WUWEI control a new harness from outside?
 
 Date: 2026-12-25
-Status: proposed, the owner decides
+Status: accepted, 2026-12-25
 
 ## Decision
 

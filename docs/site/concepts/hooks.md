@@ -3,10 +3,14 @@
 A good teacher shows the form before the move, watches without commenting on every step, corrects
 on the spot, and is strict where it matters. WUWEI's hooks play that role.
 
+Claude Code and Codex use the five lifecycle hooks below. In [OpenCode](opencode.md),
+`hooks/wuwei.js` forwards tool calls before and after execution. Start the planner
+with `/wuwei-run` and check the doors there.
+
 | Stage | When | What happens |
 | --- | --- | --- |
-| Teach | before a move | the session starts with the way of working, the Decisions and Done rules, where the planner charter, goals and standards are, and the board; before `gh pr create`, the PR standard with a ready body |
-| Watch | during | every tool call is traced, silently |
+| Teach | before a move | the session starts with the way of working, the Decisions and Done rules, where the planner charter, goals and standards are, and the planner board for planners; before `gh pr create`, the PR standard with a ready body |
+| Watch | during | with telemetry enabled, tool calls are traced, silently |
 | Correct | right after | a new PR is told what it still lacks; a one-way answer is turned into an ADR note |
 | Stop | where it matters | the doors; a malformed verdict sent back; one reminder when the team tries to stop with work it can close |
 | Stay quiet | when all is well | no notes, no reminders, a short report |
@@ -17,9 +21,12 @@ on the spot, and is strict where it matters. WUWEI's hooks play that role.
 | --- | --- |
 | SessionStart | orientation within Claude Code's 10,000-character cap on hook context: the CLI path, the way of working, `_common.md` Decisions and Done, the paths of the planner charter, goals and `.wuwei/standards.md`, answers visible here from the last 7 days (those not recorded first, with their reason), the board with how many items it left out; at every start, compaction included. After a compaction the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Every session gets the andons. Only planners get a board and, for open work, the first line of the handover. |
 | PreToolUse | the doors; the PR standard once per session before `gh pr create`; owner questions without a class sent back, and a question you answered in the last 7 days sent back with your answer; a seat launch for an item another live session holds sent back, naming that session |
-| PostToolUse | a trace per call; a `wuwei plan pass` (its command, or the CLI's `plan pass recorded` reply) marks the session a planner session (`plan.session`); what a new PR lacks; owner answers kept as `answer.pending`, then recorded as prompts, rulings, exceptions once the session transcript shows them (on the planner's next call, before its doors, since Claude Code writes the answer after the hook) |
+| PostToolUse | a trace per call when telemetry is on; a `wuwei plan pass` (its command, or the CLI's `plan pass recorded` reply) marks the session a planner session (`plan.session`); what a new PR lacks; owner answers kept as `answer.pending`, then recorded as prompts, rulings, exceptions once the session transcript shows them (on the planner's next call, before its doors, since Claude Code writes the answer after the hook) |
 | SubagentStop | every seat's stop recorded with its tokens and confidence; a sentinel's verdict linted and attested, masked for secrets and the canary first; only when the session transcript shows the seat's launch |
 | Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed; once to arm the watch for waiting work; never a loop |
+
+For Codex, see [native launch and answer checks](codex.md). The following
+`tool_result` and handback details apply to Claude Code.
 
 **Why the transcript:** a hand-made hook call could otherwise write a ruling or a seat stop the owner never gave.
 An answer or stop the transcript does not show is recorded as `answer.unconfirmed` or
@@ -40,7 +47,7 @@ report once. When a task notification in the session transcript already holds th
 the hook gives a one-line pointer to the kept file instead of the text: a queued notification can
 still be dropped (the kill-agents chord, an interrupt), so the planner always has a way to the report.
 
-In a cloud session, SessionStart also pulls the `wuwei/state` branch and Stop pushes what changed;
+In a Claude Code cloud session, SessionStart also pulls the `wuwei/state` branch and Stop pushes what changed;
 see [cloud sessions](cloud.md).
 
 ## Why hooks and not only skills

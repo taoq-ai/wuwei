@@ -22,7 +22,9 @@
     "hooks",
     "spec-driven",
     "engineering-process",
-    "codex"
+    "claude-code",
+    "codex",
+    "opencode"
   ],
   "icon": "./.claude-plugin/icon.png"
 }
