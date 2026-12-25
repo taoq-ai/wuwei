@@ -316,11 +316,11 @@ after each green step, so a restart loses at most one step.
 
 ## 7. The doors
 
-Check the plan on an Agent builder launch with an `Item:` line and before recording
+Check the plan on an Agent builder launch with an `Item:` line or an encrypted Codex task name and before recording
 `wuwei background <file> --item <id>` or `wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
 acceptance line, refuse with the item and repair command on one line. Record no job.
-Bash text never triggers this check. Refuse an Agent gate brief missing any plan acceptance
-line quoted verbatim with `> `. An unreadable plan or a hook error while checking a launch
+Bash text never triggers this check. Refuse a readable Agent gate brief missing any plan acceptance
+line quoted verbatim with `> `. For encrypted Codex launches check the quotes at the verdict only. An unreadable plan or a hook error while checking a launch
 closes the door. A verdict needs the same quotes under `## Probes`. An unreadable plan,
 missing verdict quotes or missing quotes in a verified external brief prevent attestation.
 
@@ -514,8 +514,29 @@ type and Agent tool_use and the session transcript holds that tool_use, and a ga
 hand-back and its stop, counts only as that seat transcript holds it: the payload's text when it is the
 transcript's last report (an earlier one is a replay), else the transcript's last report (a PreToolUse payload names no seat transcript,
 so the hook reads the one beside the session's). Else `seat.unconfirmed`, with no attestation. Native Codex stops can count from account-derived
-`.codex/sessions`: first child metadata and fork boundary, a correlated parent spawn call/result,
-role, native UUID and canonical task path must match the last own final report. The real
+`.codex/sessions`. Match the first child metadata to the stop's parent, role and UUID.
+Exclude inherited rows. For a direct call, pair the parent's spawn and result by
+call ID using the v1 child ID or the v2 canonical task path.
+
+Code mode gives a nested spawn its own `exec-` UUID. Require exactly one admitted
+PreToolUse followed by one PostToolUse for that ID in this session. The two
+`spawn.hook` rows bind the fork choice and a digest of role, task name, item and
+brief. The second names the returned child. Check the child's opening input
+against the digest. For paginated history also require the parent's completed
+collaboration item (v1) or start activity (v2) for that ID and child. Legacy
+history keeps the v2 start activity and drops the v1 spawn event. Only legacy v1
+relies on hooks alone on the parent side. The script can choose the instructions
+and print an invented result. Neither its text nor its output supplies a hook,
+a child record or a start event. As with other hooks, a process with the owner's
+access can forge local files or invoke the hook program itself.
+
+A gate needs one matching start in that session. For readable briefs
+use the item, role and full head there. For encrypted v2 launches, resolve the
+task name suffix after `__` to one plan ID (lowercase, punctuation becomes
+underscores). Use it for the same seat checks and advice as a readable item.
+Compare the encrypted token and require the latest own report to repeat the
+item and full head. Check acceptance quotes in the verdict for these gates.
+The file's item, head and gate must agree before attestation. The real
 SubagentStop supplies completion; any later available task_complete must agree. Child recorded
 model/effort comes from its own turn_context and does not claim provider resolution. Reports reuse
 the existing store and exact native notification proof.

@@ -194,7 +194,7 @@ def test_planner_read_counts_once(root, fake, monkeypatch, action, capsys):
 @pytest.mark.parametrize('fault', ['missing job', 'id', 'kind', 'sessionId', 'status', 'threadId', 'request',
                                    'fake command', 'unpaired', 'sidechain', 'id prefix', 'no item', 'builder',
                                    'missing rollout', 'metadata', 'child', 'edited', 'earlier user',
-                                   'later answer', 'commentary', 'trailing text', 'gate', 'item', 'nested thread',
+                                   'later answer', 'commentary', 'gate', 'item', 'nested thread',
                                    'fix round', 'inline role', 'indented role', 'two roles', 'duplicate', 'ambiguous',
                                    'session metadata', 'wrong content', 'split command', 'wrong role'])
 def test_broken_proof_stays_unconfirmed(root, monkeypatch, fault):
@@ -280,3 +280,9 @@ def test_planner_read_forms(root, monkeypatch, command):
     hook.handle(root, 'PostToolUse', payload)
     row, = ws.rows(root, 'attest')
     assert row['data']['agent'] == JOB
+
+
+def test_plain_verdict_line_with_following_text(root, monkeypatch):
+    payload, path = records(root, monkeypatch, 'trailing text')
+    hook.handle(root, 'PostToolUse', payload)
+    assert ws.rows(root, 'attest')[0]['data']['path'] == path.relative_to(root).as_posix()
