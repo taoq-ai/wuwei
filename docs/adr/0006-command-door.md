@@ -3,52 +3,64 @@
 Date: 2026-12-25
 Status: proposed, the owner decides
 
-## Context
-
-The owner wants the same workflow controls across harnesses and tools.
-A box can separate the work from the owner's workspace. A door outside
-can decide what gets published. Can those two controls replace live hooks?
-
 ## Decision
 
-Keep the hooks. Try a new harness first as a second reader whose report
-earns no gate credit. Keep its output outside the working tree and give it
-no authority to act. Require a qualified box before using real work.
+**Keep the hooks. No role has full parity yet.**
+Unattended builders lose tool completion evidence (S91). Reviewers also
+need proof of the files they judged (G837). Use new readers for advice only.
+An unattended planner can restart, but cannot observe internal compaction
+(H989) or all tool events (H737). Owner replies need direct proof (Q854).
+Interactive users still need native mode (G549) and live tool events (H1016).
+All unmeasured checks retain their hooks.
 
-The [rule table](../../specs/outside-control/rules.md) compares 276 decisions,
-checks, records and notices at 3402d22. Five component comparisons matched,
-104 rows are weaker in the prototype and 167 are assessed by reading only.
-**Every weaker or unmeasured row blocks the switch.** Even a perfect
-publication check would come too late to prevent lost local work.
+## Context
+
+The [rule table](../../specs/outside-control/rules.md) separates design
+from trial coverage. Of 280 rows, 218 can use the same judgment, 10 gain
+stronger evidence and 16 harness proofs become redundant. Seven judgments
+come later and 29 lose information. **33 rows ran, 247 were read.**
+These counts include individual checks within the same request.
 
 ## Measured
 
 ### A harness unknown to WUWEI
 
-Goose 1.64.0 ran headless with fresh homes, no login and a scripted local
-model. No WUWEI runtime line names it. A Python driver called
-`hook.session_start` on an empty workspace, sent state on stdin and read
-JSON from stdout. It restarted the process with the open item and prior
-results after each exit.
+Goose 1.64.0 ran headless against a scripted local model. No WUWEI
+runtime line names it. The driver sent session orientation and item state
+on stdin and read JSON back. It restarted with saved state after each exit.
 
-1. The planner returned a promise, acceptance and a scope question. The
-   endpoint checked the question and recorded it once. A fixture answered.
-2. The builder returned a one-line addition fix. The driver accepted only
-   the expected source, wrote it in a disposable repository and tested 2 + 3.
-3. The first PASS omitted the acceptance quote. `hook.missing_quotes` held
-   it. A fourth launch supplied the quote and closed the toy item.
+The plan produced one recorded scope question with a fixture answer.
+The driver applied the expected one-line fix and tested 2 + 3. The first
+review lacked the acceptance quote. `hook.missing_quotes` held it until
+the fourth launch returned the quote. No native resume, verified human
+answer or verdict attestation was tested.
 
-This tested restart from supplied state. It did not resume a native session,
-verify a human answer, import arbitrary work or attest a verdict.
-**Isolation was not measured.** Rootless Podman could not map user IDs.
-The [reference box](../../specs/harness-adapters/podman.md) remains unqualified.
+The planner repeated all four launches in a digest-pinned Python 3.12
+slim image with a read-only root, writable disposable copy, networking
+disabled, all capabilities dropped and one model socket. The toy workflow
+worked under those flags. No breakout test, resource limits or provider
+login were involved. This does not qualify the [reference box](../../specs/harness-adapters/podman.md).
+
+### Outside checks against the existing rules
+
+Ten local GitHub fixtures ran full `evidence.gaps`, `ready_door` and
+`merge_door`. Each door held eight and allowed two. All 19 paired hook
+decisions matched. The remaining body rewrite case ran directly. An open
+thread held only merge. Missing checks held both.
+
+The reference importer accepted clean work and refused a protected edit,
+wrong bundle branch, protected generated file and synthetic secret removed
+in a later commit. A stale plan digest, active andon, second planner claiming
+a reserved item and empty success all held. The planners ran sequentially.
+A synthetic secret stopped before a recording list. Real relay filtering
+remains unmeasured.
 
 ### One decision before three recording servers
 
-Each of seven requests ran against GitHub, GitLab and Linear stand-ins
-with one prerequisite present and absent. All 21 positive cases reached
-only the intended recorder. All 21 negative cases stopped before a write.
-The counts describe routing. No remote service or credential participated.
+Local and boxed runs agreed on all 42 cases. The outside driver sent
+seven actions to GitHub, GitLab and Linear stand-ins. All 21 positive cases
+reached only the intended recorder. All 21 negative cases stopped before
+a write. No remote service or credential participated.
 
 | Action | Required in this trial | Allow ms | Refuse ms |
 |---|---|---:|---:|
@@ -60,7 +72,7 @@ The counts describe routing. No remote service or credential participated.
 | Release | Merged flag | 2.48 / 5.21 | 2.08 / 3.19 |
 | Deploy | Owner flag | 2.42 / 3.76 | 2.04 / 3.14 |
 
-Median / p95 including local HTTP and ledger append, 20 timed rounds
+Local median / p95 including HTTP and ledger append, 20 timed rounds
 after one warm-up, 60 observations per cell pooled across servers.
 A longer ordered run rose from 1.43 to 26.28 ms median as the ledger
 grew. Host and order were confounded. Real evidence reads remain untimed.
@@ -72,10 +84,12 @@ complete publication policy. A new refusal needs a design decision.
 
 ## Read from the contracts and public APIs
 
-Each mock connector took one Python line plus a registry entry and local
-endpoint. Only the path and envelope differed. Real connector size is
-unmeasured. Configure project identity, supported actions, credential
-scope and evidence mapping outside the seat. Hold unsupported actions.
+[Estimated connector costs](../../specs/outside-control/rules.md#counting-assumptions)
+are **230–350 Python lines for GitLab** and **70–135 for Linear tickets**.
+GitHub has 174 lines of functions in `gh.py`. Twelve functions in
+`evidence.py` reference the host module. Share policy, map the facts.
+Configure project, credential scope, supported actions and evidence mapping.
+Refuse unsupported actions.
 
 * GitHub supplies [PR state and head](https://docs.github.com/en/rest/pulls/pulls),
   [reviews by commit](https://docs.github.com/en/rest/pulls/reviews),
@@ -92,49 +106,40 @@ scope and evidence mapping outside the seat. Hold unsupported actions.
   needs its code host for head, reviews, checks and protection. Route code
   actions to that host or refuse them.
 
-The [host contract](../../specs/harness-adapters/contracts/harness-adapter.md#host-command)
-can share preparation, READY, relay, teardown and sealed import. Supply
-pinned argv, brief input, final output, config location and provider settings
-as host data. The [example](../../examples/box/box) still knows OpenCode's
-command (56), grants and config (206–227) and environment (397–399).
-`seat.profile` and `seat.result` encode its role and event semantics.
-Plain output cannot prove tool completion.
+## How to build the next seat steps
 
-### What each alternative sees
+Keep the [host contract](../../specs/harness-adapters/contracts/harness-adapter.md#host-command).
+Move the [example's](../../examples/box/box) launch argv (56), config path,
+grant mapping (206–227), environment (397–399) and output format selector
+into a qualified installation profile. Keep grant checks and charter policy
+in code. At this revision `seat.py` admits jobs. Launch lives in the example.
+Estimated profile size falls from 30 to 24 lines, file total 238 to 232.
 
-| Option | Rule groups and cost per harness | Personal login |
-|---|---|---|
-| Native hooks | G, Q and H events feed S, E and B. Map and test each event schema | Stays in native app |
-| PATH | Part of G only. Install two names, delete zero runtime lines | Inherited environment |
-| [MCP gateway](https://modelcontextprotocol.io/docs/learn/architecture) | Submitted G and Q actions can consult E. Configure client and tools. No local or stop events | Model login stays native, gateway needs separate tool authority |
-| [ACP](https://agentclientprotocol.com/protocol/overview) | Some H and Q events. Test each client's capabilities. No guarantee of complete G or S receipts | Depends on agent authentication |
-| Model proxy | Model traffic only. Map each provider protocol. Cannot confirm effects or answers | Requires supported routing and authorization |
-| Box and door | Profile plus qualification and output validation. Can consult B and E. Loses live G, H and Q events | No personal login inside. Needs authorized relay access |
+**Collect with a validated event reader. Publish from a sealed result.**
+Keep `seat.result` (50–115) for the current format. The box can prove
+launch, output bytes, exit and teardown. Plain output plus exit cannot
+prove tool completion, truncation, call order or a terminal answer.
+Require equivalent evidence from each new format before granting credit.
+Keep publication independent of events. Recheck target, digest, verdict
+or bundle and expected destination before any write.
 
-PATH matched 40 passes and 37 refusals on 77 selected routes per harness,
-zero misses or new refusals in that subset. Added median / p95 ms over
-200 pairs each for status, log and PR view respectively were Claude Code
-38.8/40.2, 39.3/46.7, 44.2/59.6, OpenCode 41.0/51.8, 40.4/48.3,
-44.4/57.3 and Codex 56.3/94.9, 51.2/84.8, 56.4/99.4 (planner rerun
-under load). The common hook took 81.2/92.8 ms per tool call.
+## Alternatives
+
+[Hooks, PATH, MCP, ACP and a model proxy](../../specs/outside-control/rules.md#what-each-alternative-sees)
+see different parts of the workflow. PATH matched all 77 selected cases
+in each of three harnesses but left all shell checks in use. Gateways see
+submitted requests. Only live events show local tool use and user interaction.
 
 ## Consequences
 
-Hand-back can reject wrong-branch output, protected edits or secrets in
-any imported commit, even reverted ones. It cannot undo a local commit,
-repair work already computed from changed files or recall data sent to a
-model. Require controls at write and relay time. Keep hooks for interactive
-work. Vendor-hosted connectors and phone or desktop attachments need the
-same authority and event guarantees. Non-Linux hosts need separate
-qualification. None of these paths was measured.
+Discarding private commits costs rework without touching the owner's tree.
+Discarding a changed file cannot repair a review computed from it. Freeze
+review inputs. Check model traffic before forwarding. Vendor connectors,
+attached phone and desktop clients and non-Linux hosts remain unmeasured.
 
-1. Run the independent comparison on synthetic work as a test fixture
-   (+0/−0 runtime). It can reject unsuitable harnesses today.
+1. Reuse the synthetic comparison as a fixture (+0/−0 runtime).
 2. Qualify an advisory reader outside runtime (+0/−0). Compare reports
-   with the existing reviewer. Keep all existing decisions.
-3. Stop before integration. At 6,278 of 6,600 lines the planned box alone
-   adds about 330, requiring at least eight deletions. The trial's 143 lines
-   include fixtures. No safe runtime deletion was demonstrated. Replacing
-   the 30-line profile and 66-line result reader would still owe their
-   checks. Reconsider only with measured parity, qualified isolation and
-   a counted replacement that fits the cap.
+   without granting credit.
+3. At 6,278 of 6,600 lines, the planned 330 lines need eight deletions.
+   Even the estimated six-line profile saving leaves two to find before
+   any connector. Require a counted replacement and measured parity first.
