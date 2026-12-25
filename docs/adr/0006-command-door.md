@@ -5,13 +5,21 @@ Status: proposed, the owner decides
 
 ## Decision
 
-**Keep the hooks. No role has full parity yet.**
-Unattended builders lose tool completion evidence (S91). Reviewers also
-need proof of the files they judged (G837). Use new readers for advice only.
-An unattended planner can restart, but cannot observe internal compaction
-(H989) or all tool events (H737). Owner replies need direct proof (Q854).
-Interactive users still need native mode (G549) and live tool events (H1016).
-All unmeasured checks retain their hooks.
+**Bring a new harness in as an unattended builder or reviewer, in the box,
+with every outward action through one door. Keep the hooks where they run
+today, and for planners and people who work in a harness themselves.**
+
+WUWEI can start a harness it has no code for, resume its work, record its
+questions and hold its hand-back. It cannot yet do this with every rule as
+strong as today, so nothing moves off hooks now. A role moves only when each
+of its rules has been measured as equal or stronger.
+
+| Who | Can control move outside? | What blocks it |
+|---|---|---|
+| Unattended builder | Yes, after more work | Proof that its tools finished (S62 to S105) |
+| Unattended reviewer | Yes, after more work | The same proof, and review files it cannot change (G837) |
+| Unattended planner | Not yet | It can restart, but compaction (H989) and native questions and launches (H1016) are invisible |
+| Person in the harness | No | Permission mode (G549) and live tool events (H1016) |
 
 ## Context
 
@@ -20,6 +28,20 @@ from trial coverage. Of 280 rows, 218 can use the same judgment, 10 gain
 stronger evidence and 16 harness proofs become redundant. Seven judgments
 come later and 29 lose information. **33 rows ran, 247 were read.**
 These counts include individual checks within the same request.
+
+The 29 lost rows are five different things:
+
+* Six read a command because it could reach a door (G435, G678, G731, G740,
+  G797, G916). A box without a login or a network has no door to reach, and
+  the door judges the result that is submitted.
+* Four are for the box to settle: fixed settings, read-only review files,
+  its own grants, and records kept outside (G770, G837, S30, G803).
+* Eleven need the harness to report its tool calls: complete output, order,
+  end reason, cost and traces (S62 to S105, H26, H477, H737). A harness that
+  cannot report them can advise, but its work earns no credit.
+* Seven concern live sessions and messages (G549, H790, H803, H989, H1016,
+  H1099, H1128).
+* One is advice about scratch copies (G717).
 
 ## Measured
 
@@ -137,9 +159,10 @@ Discarding a changed file cannot repair a review computed from it. Freeze
 review inputs. Check model traffic before forwarding. Vendor connectors,
 attached phone and desktop clients and non-Linux hosts remain unmeasured.
 
-1. Reuse the synthetic comparison as a fixture (+0/−0 runtime).
-2. Qualify an advisory reader outside runtime (+0/−0). Compare reports
-   without granting credit.
-3. At 6,278 of 6,600 lines, the planned 330 lines need eight deletions.
-   Even the estimated six-line profile saving leaves two to find before
-   any connector. Require a counted replacement and measured parity first.
+1. Finish the boxed seat for the first harness. Keep its launch command,
+   settings, grants and output format in the installation, not in the code.
+2. Add a second harness with a new installation and one output reader (the
+   first is 66 lines). Until its rules are measured, it advises only.
+3. Put a second code host behind the door. The estimate for GitLab does not
+   fit the runtime budget of 6,600 lines beside the boxed seat, so it needs
+   its own decision on where connectors live.
