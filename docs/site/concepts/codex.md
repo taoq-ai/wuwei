@@ -12,10 +12,10 @@ codex plugin marketplace add taoq-ai/wuwei
 codex plugin add wuwei@wuwei
 ```
 
-Then, in the directory that owns the workspace:
+From the workspace root, use the full path to the installed CLI:
 
 ```sh
-bin/wuwei init --codex
+/path/to/wuwei/bin/wuwei init --codex
 ```
 
 That writes what a Codex plugin cannot carry:

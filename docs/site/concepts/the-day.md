@@ -13,6 +13,9 @@ flowchart LR
     checkpoint -- "standards, vaccines, proposals" --> pass
 ```
 
+Claude Code and Codex can run the full team. In [OpenCode](opencode.md) you
+work with the planner and answer on GitHub. Worker reservations stop at admission.
+
 ## Goals and the plan view
 
 Your goals live in `.wuwei/goals.md`: outcome, measure, target, date and priority. They set the
@@ -20,8 +23,8 @@ direction the lead ranks against.
 
 Each plan pass ends with the plan as a picture: `wuwei plan view` writes `.wuwei/plan.html` (light
 and dark, readable on a phone) with the ranking formula, the estimated build hours (one WSJF size
-point is one hour), and a card per goal with its items by score. Then one question: approve or
-change. New items wait on the board as `awaiting plan approval` until you approve; work you already
+point is one hour), and a card per goal with its items by score. By default you approve or
+request changes. See [automatic approvals](../reference.md#allow-options). New items wait on the board as `awaiting plan approval` until you approve; work you already
 approved keeps running. The question carries a digest of the items it shows: when another item is
 added, or a shown item changes, before you answer, your Approve approves nothing and the planner
 shows you the plan again. An approved item whose repository, goal, tier, title, promise or
@@ -70,7 +73,7 @@ the claim leaves that item with the working planner. Other items remain availabl
 at the same moment can pick the same item before either claim lands. A pass without a session
 ID can read the handover but never claims work.
 
-The lead does the thinking in a pass. It reads every source it can reach (issues, red checks,
+Where seats run, the lead prepares the pass. It reads every source it can reach (issues, red checks,
 review threads, follow-ups, regressions), returns only ready candidates (a promise, acceptance
 scenarios, the repository and files), and red-teams the plan: it names the riskiest item and the
 cheapest way to learn early whether it works, and ranks that learning first.
@@ -103,7 +106,7 @@ Each board row shows its class and the hours since its last event. A PR idle 4 h
 seat on its item shows `stale` with its last event, first in its class. A WSJF item's time
 criticality rises one Fibonacci step per day its first PR is open.
 
-An item can wait on another: `wuwei plan add <id> --after <other>`. While the other is open, the
+An item can wait on another: give `wuwei plan add` the option `--after <other>`. While the other is open, the
 board shows `waiting on <other>`, the Stop reminder leaves it out, and the other's score adds the
 waiting item's cost of delay. A wait that would close a cycle (an item waiting on itself, or on an
 item that already waits on it) is refused.
@@ -113,9 +116,8 @@ to done, in class order, keeps work flowing.
 
 ## Checkpoints
 
-A close (`/wuwei-close`) writes the report for the day so far and launches the steward for the
-retro. It locks nothing: the next plan pass reopens the day. A second checkpoint starts with what
-changed since the first. There is no end time.
+The `wuwei-close` skill writes the report so far and, where seats run, launches the steward for the retro. It locks nothing: the next plan pass reopens the day. A second checkpoint starts with what
+changed since the first. A configured `WUWEI_DAY_END` tells the planner when to stop starting seats.
 
 **Why:** you stop when you stop. A checkpoint gives you the picture whenever you want it without
 pretending the day has a fixed shape.
@@ -124,11 +126,12 @@ pretending the day has a fixed shape.
 
 Each item has a tier that sets how much evidence it needs:
 
-| Tier | For | Gates |
+| Tier | For | Typical gates for code |
 | --- | --- | --- |
 | light | a trivial, local change | quality |
-| standard | the default | arch, quality, security |
+| smart | the default | [selected from the domain and diff](evidence.md#the-smart-tier) |
+| standard | changes needing a fixed ceiling | arch, quality, security |
 | full | contracts, schemas, boundaries, auth, secrets, agent tooling, infrastructure | arch, quality, security, goal |
 
 When unsure, the lead goes up. A repository over its [error budget](learning.md#error-budget) raises
-every tier one step, and a light item whose code touches a trust path is raised to standard.
+light and smart to standard and standard to full. A light item whose code touches a trust path also rises to standard.

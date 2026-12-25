@@ -47,9 +47,8 @@ sets out what you can delegate and when. The [error budget](learning.md#error-bu
 
 ## No wrappers
 
-WUWEI never stands between the model and its tools. There is no `wuwei merge` the model must use
-instead of `gh pr merge`, no `wuwei worktree` instead of `git worktree`. The model uses git, gh and
-the repository's tools directly. WUWEI's own commands only read and record.
+The team uses `gh pr merge`, `git worktree` and the repository's tools directly.
+WUWEI can also post owner questions, sync work and request eligible merges when enabled.
 
 ## Budgets keep it small
 
