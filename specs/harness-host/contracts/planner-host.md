@@ -157,7 +157,7 @@ wuwei seat join JOB
    role, item, lane, duplicate work, andon, acceptance and target as in #1395.
    Before dispatch, record admission against the job with workspace, host, root
    session, start call ID, time, command and brief digests and the fields above.
-   The start can run past ten minutes or move to the [background][e1]. Its
+   The worker can run past ten minutes even if the start moves to the [background][e1]. Its
    callback, exit and any later notification earn nothing. Keep admission
    when cleaning up the stamp. Recover a lost job ID from that record.
    Stage the masked candidate privately.
@@ -186,14 +186,15 @@ wuwei seat join JOB
 
 For a gate, the planner supplies the path internally after exclusive publication
 and readback of the masked verdict. Use
-[`hook._verdict_problem`][hook] as the single `attest` writer. Check role,
+[`hook._finish`][hook] as the single `attest` writer. Check role,
 item, quotes, PR, head, timing, file hash and rewrite rules. Keep top-level
 planner `host` and `session`. In `data`, bind `agent` to the job in `seat.started`
 and `source` to `opencode`. Record `role`, `gate`, `item`, `pr`, full `head`,
 relative `path`, `sha256`, `verdict` and `confidence` with the existing model,
 effort and finding fields. Builders earn no gate credit.
 Keep a masked report once through `_keep_report`. Return it via `deliver` at
-root Stop. Never discard it on a before callback that cannot display it.
+root Stop. After the one idle continuation, return new reports in the next
+root context. Never discard a report on a before callback that cannot display it.
 A hand-back, tool notification or partial stream is progress only. Never
 synthesize a native SubagentStop or turn a local reply into a pass.
 

@@ -402,6 +402,30 @@ def test_join_process_race(root, finished):
     assert len(ws.rows(root, 'seat.receipt')) == len(ws.rows(root, 'attest')) == 1
 
 
+@pytest.mark.parametrize('kind', ['context', 'compact'])
+def test_root_orientation(root, kind):
+    event = dict(kind=kind, sessionID='root', parentID=None, directory=str(root))
+    result = hook.handle(root, 'OpenCode', event)
+    assert 'planner.md' in result['text'] and ('SKILL.md' in result['text']) == (kind == 'compact')
+
+
+def test_idle_once(root, finished, capsys, monkeypatch):
+    ws.record(root, 'plan.session', dict(session='ses_root'))
+    job, _ = finished
+    hook.handle(root, 'OpenCode', poll(root, job, capsys, success=True))
+    idle = dict(kind='idle', sessionID='ses_root', parentID=None, directory=str(root), background=0, interrupted=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(hook, 'stop', lambda *args: pytest.fail('uncertain idle reached Stop'))
+        for bad in [dict(parentID='root'), dict(background=1), dict(interrupted=True), dict(interrupted=None), dict(background=False)]:
+            assert not hook.handle(root, 'OpenCode', dict(idle, **bad))['text']
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    reply = hook.handle(root, 'OpenCode', idle)
+    assert job in reply['text'] and 'day ended' in reply['text']
+    monkeypatch.setattr(hook, 'stop', lambda *args: pytest.fail('second continuation'))
+    assert not hook.handle(root, 'OpenCode', idle)['text']
+    assert len(ws.rows(root, 'idle.held')) == 1
+
+
 @pytest.mark.parametrize('seed', range(8))
 def test_generated_join_history(root, start, capsys, seed):
     import random
@@ -499,6 +523,15 @@ def test_silent_record_loss(root, finished, capsys, monkeypatch, which):
         monkeypatch.setattr(ws, 'record', record)
         hook.handle(root, 'OpenCode', event)
     assert not ws.rows(root, 'attest') and not (path / 'released').exists()
+
+
+def test_late_report_after_idle(root, finished, capsys):
+    job, _ = finished
+    ws.record(root, 'idle.held', {})
+    hook.handle(root, 'OpenCode', poll(root, job, capsys, success=True))
+    event = dict(kind='context', sessionID='ses_root', directory=str(root), parentID=None)
+    assert job in hook.handle(root, 'OpenCode', event)['text']
+    assert job not in hook.handle(root, 'OpenCode', event)['text']
 
 
 @pytest.mark.parametrize('finished', ['builder'], indirect=True)
