@@ -63,9 +63,40 @@ def setup_seat(root, native, version, role='sentinel-quality', bad='', fresh=Fal
     return launch, result['output']
 
 
+@pytest.mark.parametrize('options,allowed', [
+    ({}, False), (dict(fork_turns='all'), False), (dict(fork_turns='none'), True),
+    (dict(fork_turns='none', fork_context=True), False), (dict(fork_turns='none', fork_context=False), True),
+])
+def test_plain_v2_gate(root, native, options, allowed):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, 2)
+    launch['tool_name'] = 'spawn_agent'
+    args = launch['tool_input']
+    args.update(options, message=f'Role: sentinel-quality\nItem: I-1\nHead: {HEAD}\n> works')
+    parent[1]['payload']['arguments'] = json.dumps(args)
+    child[1]['payload']['content'] = [dict(type='input_text', text=args['message'])]
+    save()
+    out = str(hook.handle(root, 'PreToolUse', launch))
+    if 'permissionDecision' not in out:
+        hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+        hook.handle(root, 'SubagentStop', stop)
+    gaps = evidence.gate_gaps(root, 'acme/app', 'I-1', ['quality'], HEAD, ref='acme/app#42')
+    if allowed:
+        assert ws.rows(root, 'attest') and not gaps
+    else:
+        assert not ws.rows(root, 'attest') and 'quality' in str(gaps)
+        assert 'fork_turns: "none"' in out
+
+
+def test_lookup_can_quote_gate_role(root, native):
+    launch, _ = setup_seat(root, native, 2)
+    launch['tool_input'].update(agent_type='explorer', message='Find this example:\nRole: sentinel-quality')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', launch))
+
+
 @pytest.mark.parametrize('version,options', [
     (2, {}), (2, dict(fork_turns='all')), (2, dict(fork_turns=3)), (2, dict(fork_turns=None)),
-    (1, dict(fork_context=True)), (1, dict(fork_context=0)),
+    (1, dict(fork_context=False, fork_turns='all')), (1, dict(fork_context=True)), (1, dict(fork_context=0)),
 ])
 @pytest.mark.parametrize('brief_only', [False, True])
 def test_gate_needs_fresh_history(root, native, version, options, brief_only):
@@ -359,7 +390,11 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
     if edit:
         edit(args)
     save()
-    if fault != 'pre':
+    if fault in ('fork', 'unmarked'):  # Pre-upgrade launch, paired with the real PostToolUse below.
+        with ws.calling(ws.event_caller(launch, 'PreToolUse')):
+            payload = hook.codex(launch, 'PreToolUse', root)
+            hook.spawn_hook(root, payload, payload['tool_input'])
+    elif fault != 'pre':
         hook.handle(root, 'PreToolUse', launch)
     if fault == 'session': launch['session_id'] = 'second-session'
     if fault == 'different id': launch['tool_use_id'] = cid[:-1] + '9'
@@ -392,6 +427,8 @@ def test_nested_refusal(root, native, version, mode, fault):
     assert not ws.rows(root, 'attest')
     reason = ws.rows(root, 'seat.unconfirmed')[-1]['data']['reason']
     assert 'missing or ambiguous' not in reason
+    if fault in ('fork', 'unmarked'):
+        assert 'fork boundary missing' in reason
     if fault == 'report':
         assert 'report item' in reason
 
