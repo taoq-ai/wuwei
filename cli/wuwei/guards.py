@@ -139,8 +139,9 @@ def deny(reason):
     return {'decision': 'deny', 'reason': reason}
 
 def _git(cwd, *args, failed=''):  # failed on launch error or timeout. None also rejects a nonzero exit
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': 'none'}  # no read reaches a remote, a lazy fetch included
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        return subprocess.run(['git', '-C', cwd, *args], capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
+        return subprocess.run(['git', '-C', cwd, *args], env=env, capture_output=True, timeout=5, check=failed is None).stdout.decode('utf-8', 'replace').strip()
     return failed
 
 UNSURE = re.compile(r'[(|]|(?<![&>])&(?![&>])|sh\s+-\w*c\b|\b(then|else|do)\b|&&\s*(cd|pushd)\b[^;\n]*[;\n]')  # a cd that may not move a later push
@@ -365,10 +366,11 @@ def _sources(cwd, words):  # each symbolic ref's final target, and the ref git r
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
 def push_credit(cwd, remote):
-    # Only HEAD. Other branches, tags and work pushed from another branch are outside this check.
-    log = _git(cwd, '--no-replace-objects', 'log', '--encoding=UTF-8', '-z', '--format=%h%x00%B', 'HEAD', '--not', '--remotes', '--', failed=None)
+    # Only HEAD. Other branches, tags and work pushed from another branch are outside this check. rev-list, unlike log, follows no display setting.
+    log = _git(cwd, '--no-replace-objects', 'rev-list', '--encoding=UTF-8', '--format=%h%x00%B%x00', 'HEAD', '--not', '--remotes', '--', failed=None)
     if log is None and _git(cwd, 'rev-parse', '--revs-only', 'HEAD', failed=None) != '':  # an unborn HEAD has no revision
-        return {**deny('push refused: git could not read HEAD history. Check the repository and retry the push.'), 'commit': None}
+        return {**deny('push refused: git could not read HEAD history. If commits are missing on this machine, fetch them first from the remote that has them. '
+                       'Check the repository and retry the push.'), 'commit': None}
     for sha, message in re.findall(r'([a-f0-9]+)\0([^\0]*)\0', log or ''):
         if reason := evidence.credit(message):
             return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch {remote} '+refs/heads/*:refs/remotes/{remote}/*' "
