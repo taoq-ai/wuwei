@@ -1,5 +1,5 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, time
+import contextlib, contextvars, datetime, hashlib, html, json, os, re, secrets, shlex, shutil, sys, tempfile, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -25,8 +25,13 @@ def context(event, text):
     return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
 def pre_tool(root, payload):
     try:  # the doctor's hooks row reads it; a failed stamp never changes the guards' decision
-        ws.cache_put(root, 'hook-seen', ws.now().timestamp())
-        ws.cache_put(root, 'hook-python', f'{sys.executable} {sys.version.split()[0]}')  # the doctor names the launcher's choice
+        seen = ws.cache_put(root, 'hook-seen', ws.now().timestamp())
+        python = ws.cache_put(root, 'hook-python', f'{sys.executable} {sys.version.split()[0]}')
+        name = ws.hook_stamp()
+        if name != 'hook-seen' and ws.caller()[0] != 'opencode':
+            if ws.cache_get(root, name, float('inf')) is None:
+                ws.cache_prune(root, 86400, 'hook-session-*')
+            ws.cache_put(root, name, dict(seen=seen, python=python))
     except Exception as exc:
         print(f'wuwei hook PreToolUse: the hook-seen stamp failed: {exc}'[:300], file=sys.stderr)
     role = str(payload.get('agent_type', '')).rsplit(':', 1)[-1]  # the harness's, never the message's
@@ -35,9 +40,17 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     data = payload.get('tool_input') or {}
+    fork_problem = None
+    if tool := payload.get('_spawn'):
+        v2 = tool == 'collaborationspawn_agent'
+        roles = {seat_role(data)} if data.get('agent_type') else native_values(str(data['prompt']), 'Role', root)
+        versions = (True, False) if 'fork_turns' in data and 'fork_context' in data else (v2,)
+        if roles & {f'sentinel-{gate}' for gate in verdict.GATES} and any(fresh_spawn(data, v) is not True for v in versions):
+            setting = ' and '.join('fork_turns: "none"' if v else 'fork_context: false' for v in versions)
+            fork_problem = guards.deny(f'Start each gate fresh with {setting}.')
     launch = payload.get('tool_name') in ('Agent', 'Task')
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
+        if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
         return advise(root, data, crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
@@ -206,8 +219,8 @@ def nested_event(before, launches, meta, call, task, role):
     if task:
         ws.require(item['kind'] == 'started' and item['agent_thread_id'] == meta['id'] and item['agent_path'] == task)
 def report_lines(text):
-    for raw in text.splitlines():
-        if not raw.lstrip().startswith('>'):
+    for physical in text.split('\n'):
+        for raw in (() if physical.lstrip().startswith('>') else physical.splitlines()):
             yield raw, re.sub(r'^(?:[-+*]|[0-9]+[.)])\s+', '', raw.strip()).strip('|').strip()
 def unmark(text):
     return re.sub(r'^(\*\*|__|\*|_|`)(.+)\1$', r'\2', text)
@@ -487,12 +500,12 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
-ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> and name only your own.'
+ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> outside code fences and name only your own.'
 def verdict_path(root, text):
     paths, fence, outside = {}, '', False
     for raw, line in report_lines(text):
         if marker := re.match(r'`{3,}|~{3,}', line):
-            fence = '' if fence and marker[0].startswith(fence) else fence or marker[0]
+            fence = '' if fence and marker[0].startswith(fence) and not line[marker.end():].strip() else fence or marker[0]
         if re.match(r'[\W_]*verdict file', line, re.IGNORECASE):
             if not (match := re.fullmatch(r'Verdict file:[ \t]+(?![`*\[])(\S+)', raw.rstrip())):
                 return None
@@ -590,12 +603,17 @@ def launch_problem(root, payload, data):
         if role == 'builder' and (lane := plan.lane_problem(planned)):
             return guards.deny(lane)
     for seat in board.running(root) if item else ():
-        if str(seat.get('item') or '').lower() == item.lower() and not ws.owns(root, seat):
-            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} running): leave it to that session, or launch after its seat stops.')
+        if str(seat.get('item') or '').lower() == item.lower() and (not ws.owns(root, seat) or seat.get('role') == role and ws.caller()[0] == 'opencode'):
+            return guards.deny(f'item {item} is held by session {seat["session"]} ({seat.get("role")} seat {seat.get("agent")} {board.seat_state(seat)}): leave it to that session.')
     if role == 'builder':
         if problem := plan.builder_problem(item, planned):
             return guards.deny(problem)
-        if ws.session_key():
+        if ws.caller()[0] == 'opencode':
+            if planned.get('approved') is not True:
+                return guards.deny('item not approved')
+            if planned['repo'] in board.andons(root):
+                return guards.deny('andon on repository')
+        elif ws.session_key():
             ws.cache_put(root, launch_key(payload, item), True)
     if role.startswith('sentinel-') and not payload.get('_sealed') and (missing := missing_quotes(root, item, str(data.get('prompt', '')), plan.acceptance(planned))):
         return guards.deny(missing)
@@ -1014,6 +1032,8 @@ def codex(payload, event='PostToolUse', root=None):  # Map edits, launches and q
         ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
         prompt = data.get('message') or ''
+        if data.get('task_name'):
+            tool = 'collaborationspawn_agent'
         if tool == 'collaborationspawn_agent' and SEALED.fullmatch(str(prompt)) and (role == 'builder' or role.startswith('sentinel-')):
             key = launch_key(payload, ['task', role, data.get('task_name')])
             item = (ws.cache_get(root, key, 6 * 3600) if event == 'PostToolUse' else None) or task_item(root, data.get('task_name'))
@@ -1094,15 +1114,28 @@ def _slot(session, token):
     return 'hook-seen-' + ws._digest({'session': session, 'token': token})
 def fresh(stamp):
     return 0 <= ws.now().timestamp() - stamp['issued'] <= 5
-def consume(root, session, token, argv=None, call=None):
+def consume(root, session, token, argv=None, call=None, running=False):
     if root and session and re.fullmatch('[a-f0-9]{32}', token):
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, OverflowError):
             slot = _slot(session, token)
             stamp = ws.cache_get(root, slot, float('inf'))
-            if isinstance(stamp, dict) and (call is None or stamp['id'] == call):
+            if isinstance(stamp, dict) and (call is None or stamp['id'] == call and not (running and 'brief' in stamp)):
                 ws.take(root, ws._cached(root, slot))
                 if re.fullmatch(r'[\w-]+', stamp['id'], re.ASCII) and stamp['argv'] == ws._digest({'argv': argv}) and fresh(stamp):
                     return stamp
+BRIEF_LIMIT = 1_000_000
+def read_brief(root, name):
+    ws.require(sys.platform == 'linux' and re.fullmatch(r'[\w-]+', name, re.ASCII), 'invalid brief ID')
+    with ws._parent(root, root / ws.DIR / 'briefs' / name, exclusive=True) as folder, os.fdopen(
+            os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        ws.require(S_ISREG(info.st_mode) and not info.st_mode & 0o077 and info.st_nlink == 1, 'expected a private brief')
+        body = stream.read(BRIEF_LIMIT + 1)
+        ws.require(len(body) <= BRIEF_LIMIT, f'seat brief exceeds {BRIEF_LIMIT:,} bytes')
+        return body
+
+
+SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
 def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
@@ -1136,19 +1169,30 @@ def opencode(root, e):
     text = ''
     with ws.calling(('opencode', e['sessionID'])):
         if kind == 'after' and isinstance(e.get('token'), str):
-            consume(root, e['sessionID'], e['token'], call=e['id'])
+            running = isinstance(result := e.get('result'), dict) and isinstance(meta := result.get('metadata'), dict) and meta.get('status') == 'running'
+            consume(root, e['sessionID'], e['token'], call=e['id'], running=running)
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
                 text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
-            elif tool == 'Bash' and data.get('background', False) is False and re.fullmatch(
+            elif tool == 'Bash' and re.fullmatch(
                     r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
                 exe, *argv = shlex.split(data['command'])
                 if exe in ('wuwei', str(ws.PLUGIN / 'bin/wuwei')):
+                    start = argv[:2] == ['seat', 'opencode']
+                    if not start and data.get('background', False) is not False:
+                        return {'kind': kind, 'ok': True, 'text': ''}
                     token = secrets.token_hex(16)
                     ws.cache_prune(root, 5, 'hook-seen-*')
                     if path := ws._cached(root, _slot(e['sessionID'], token)):
                         stamp = {'id': e['id'], 'issued': ws.now().timestamp(), 'argv': ws._digest({'argv': argv})}
+                        if start:
+                            if argv[2:] == ['--help']:
+                                return dict(refused, text='Usage: wuwei seat opencode ' + ' '.join(f'--{k} {k.upper()}' for k in SEAT_KEYS))
+                            try:
+                                stamp['brief'] = hashlib.sha256(read_brief(root, argv[-1])).hexdigest()
+                            except (OSError, ValueError):
+                                return dict(refused, text='WUWEI: unreadable private seat brief')
                         ws.atomic_write(path, json.dumps(stamp), root)
                         return {'kind': kind, 'ok': True, 'text': '', 'token': token}
                     return refused
@@ -1212,8 +1256,15 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 def _sync(step, arg):
     try:
-        if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
-            print(f'wuwei sync: {done}'[:300], file=sys.stderr)
+        (home := ws.PROJECTS.parents[1] / '.wuwei-sync').mkdir(0o700, exist_ok=True)  # WUWEI's own, at home: a sandboxed job may write in TEMP
+        for old in () if home.is_symlink() else home.iterdir():  # a linked folder holds what is not ours
+            with contextlib.suppress(FileNotFoundError):  # another hook removed it
+                if time.time() - old.lstat().st_mtime > 86400:  # a killed hook left it
+                    shutil.rmtree(old, ignore_errors=True)
+        with tempfile.TemporaryDirectory(dir=home) as own:
+            (context := contextvars.copy_context()).run(sync.OWN.set, own)
+            if isinstance(done := context.run(step, arg), str) and '; ' in done:  # a held file, named for the session
+                print(f'wuwei sync: {done}'[:300], file=sys.stderr)
         return done
     except Exception as exc:  # the state sync fails open; the next Stop tries again
         print(f'wuwei sync: {exc}'[:300], file=sys.stderr)

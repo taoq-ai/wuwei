@@ -44,7 +44,8 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    states the one path. Before launching a builder, write the promise and measurable acceptance
    lines into the plan yourself. In every gate
    brief quote each acceptance line verbatim on its own line prefixed with `> `.
-   On Codex (Linux/macOS), follow the Codex guide: `wuwei background job.json --item <id>`,
+   For native Codex builders, follow `docs/site/concepts/codex.md`, including the task suffix
+   and `Item: <id>` brief field. For background jobs on Codex (Linux/macOS), use `wuwei background job.json --item <id>`,
    then escalate only `wuwei background job.json < brief.md`. On Claude Code register a
    companion builder with `wuwei plan run <id> --job <job file>` (the `jobs/<job id>.json`
    beside its `Log:`). Check the board before launching again. Read the `HANDOFF.md`, answer
@@ -73,11 +74,16 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    ready. After
    review comments, a small fix off risky paths needs no gate; a larger one is re-read by the one
    gate `wuwei evidence` names.
+   Start each native Codex gate fresh with `fork_turns: "none"` (v2) or `fork_context: false` (v1).
+   If Codex reports its thread limit, start the next gate as soon as one finishes.
    A seat report that missed its hand-back comes as a WUWEI note on your next tool call or stop;
    do not message the seat for it (a message refused that way carried work: send it again).
    A Claude Agent gate attests at hand-back or SubagentStop. Outside auto mode the hand-back
    is refused, so SubagentStop alone attests. Native Codex gates count only with protected
    parent/child proof of launch, role, identity, fork boundary and latest own final report.
+   Follow `docs/site/concepts/codex.md` for the native task suffix and report fields.
+   End with plain lines `Item: <id>`, `Head: <full lowercase commit SHA>` and
+   `Verdict file: <path>`, outside code fences, naming only the gate's own verdict.
    For a companion gate, run `node <plugin>/scripts/codex-companion.mjs task --background --write`
    with one quoted brief or `"$(cat /absolute/path/brief.md)"`. Keep the file unchanged.
    Give the brief one `Role: sentinel-<gate>` line and `Item: <id>`. Read `result <job-id>`
