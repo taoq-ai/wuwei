@@ -1,0 +1,2039 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Responsible autonomy for agent teams. A process auditor that reads the evidence, holds the few doors that do not reopen, and asks you only what is yours.">
+      
+      
+        <meta name="author" content="TaoQ AI Labs">
+      
+      
+        <link rel="canonical" href="https://taoq-ai.github.io/wuwei/reference/">
+      
+      
+        <link rel="prev" href="../concepts/opencode/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Reference - WUWEI</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="WUWEI" class="md-header__button md-logo" aria-label="WUWEI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            WUWEI
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="teal" data-md-color-accent="cyan"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/taoq-ai/wuwei" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/wuwei
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Getting started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../concepts/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Reference
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="WUWEI" class="md-nav__button md-logo" aria-label="WUWEI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    WUWEI
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/taoq-ai/wuwei" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    taoq-ai/wuwei
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../concepts/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/philosophy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Philosophy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/the-day/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The day
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The team and its charters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models and effort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/doors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The doors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/decisions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decisions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hooks, the sensei
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/permissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Harness permissions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/learning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Learning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/metrics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Report, telemetry and DORA
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/many-repositories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Many repositories
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/watch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Work in progress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/cloud/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud sessions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/codex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on Codex
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../concepts/opencode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running on OpenCode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setup-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#planner-trigger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Planner trigger
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Owner questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-replies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Owner replies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#day-end" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Day end
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#digest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Digest
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opencode-seat-admission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenCode seat admission
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shadow-review" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shadow review
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#item-lanes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Item lanes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#allow-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Allow options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unattended-merges" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unattended merges
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pr-body-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PR body lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verdict-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verdict format
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setup-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#planner-trigger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Planner trigger
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Owner questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-replies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Owner replies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#day-end" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Day end
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#digest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Digest
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opencode-seat-admission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenCode seat admission
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shadow-review" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shadow review
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#item-lanes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Item lanes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#allow-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Allow options
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unattended-merges" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unattended merges
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pr-body-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PR body lines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verdict-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verdict format
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="reference">Reference<a class="headerlink" href="#reference" title="Permanent link">&para;</a></h1>
+<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wuwei init [dir] [--cloud] [--codex] [--opencode] [--rulesets]</code></td>
+<td>Create the workspace and merge Claude Code settings. See <a href="#setup-options">setup options</a>.</td>
+</tr>
+<tr>
+<td><code>wuwei background &lt;path&gt; --item &lt;id&gt;</code></td>
+<td>Register a new Codex builder job file on Linux or macOS.</td>
+</tr>
+<tr>
+<td><code>wuwei background &lt;path&gt; &lt; brief.md</code></td>
+<td>Start the registered job with a brief on stdin. See <a href="../concepts/codex/">Codex</a>.</td>
+</tr>
+<tr>
+<td><code>wuwei seat opencode</code></td>
+<td><a href="#opencode-seat-admission">Reserve a seat</a> in OpenCode on Linux. No worker starts.</td>
+</tr>
+<tr>
+<td><code>wuwei --help</code>, <code>wuwei &lt;command&gt; --help</code></td>
+<td>Show usage. Ask for seat help inside OpenCode.</td>
+</tr>
+<tr>
+<td><code>wuwei sent owner/repo#n &lt;link&gt;</code></td>
+<td>Record a review request posted outside the session</td>
+</tr>
+<tr>
+<td><code>wuwei sync</code></td>
+<td>Pull, then push <code>.wuwei/</code> on the <code>wuwei/state</code> branch</td>
+</tr>
+<tr>
+<td><code>wuwei doctor</code></td>
+<td>Install, workspace, ledger, harness rules, and each door's strength per repository</td>
+</tr>
+<tr>
+<td><code>wuwei plan [--json]</code></td>
+<td>The ranked plan; <code>--json</code> for machines</td>
+</tr>
+<tr>
+<td><code>wuwei plan show &lt;id&gt;</code></td>
+<td>One item as JSON, promise and acceptance included</td>
+</tr>
+<tr>
+<td><code>wuwei plan add &lt;id&gt; "&lt;title&gt;" --goal G-n --repo owner/name --value 5 --time 3 --risk 2 --size 2</code></td>
+<td>Add or update an item. All four scores are required. See <a href="#plan-options">plan options</a>.</td>
+</tr>
+<tr>
+<td><code>wuwei plan add --from &lt;file&gt;</code></td>
+<td>Add the lead's candidates (<code>.wuwei/candidates.json</code>): a list, or <code>{"candidates": [...]}</code>, each with an <code>id</code>, a <code>title</code> and all four scores. A wrong shape or a missing <code>id</code> or <code>title</code> adds nothing. A candidate with missing scores stops the import there, and the ones before it stay in the plan</td>
+</tr>
+<tr>
+<td><code>wuwei plan restore &lt;id&gt;</code></td>
+<td>Reopen a parked or dropped item</td>
+</tr>
+<tr>
+<td><code>wuwei plan park &lt;id&gt; --reason "..."</code></td>
+<td>Park the item. Use <code>wuwei plan drop</code> or <code>wuwei plan done</code> with the same arguments to drop or finish it.</td>
+</tr>
+<tr>
+<td><code>wuwei plan run &lt;id&gt; --reason "&lt;what ran, what it showed&gt;"</code></td>
+<td>Record run evidence for an operations item; refused without <code>--reason</code> or <code>--job</code></td>
+</tr>
+<tr>
+<td><code>wuwei plan run &lt;id&gt; --job &lt;job file&gt;</code></td>
+<td>Register a Codex companion job file; the board shows its state (running, completed with the HANDOFF path, failed, asked a question, or <code>job state unreadable</code>)</td>
+</tr>
+<tr>
+<td><code>wuwei plan session &lt;id&gt; &lt;session id&gt;</code></td>
+<td>Record the builder session of an open <code>--host session</code> item; while the item is open the board counts it as a live builder seat and names the session, and with no PR and no event for four hours shows the row stale; refused for an item with host <code>agent</code> or a done, parked or dropped item</td>
+</tr>
+<tr>
+<td><code>wuwei plan pass --reason "..."</code></td>
+<td>Show the handover, claim one item on takeover with a session ID and reopen the day</td>
+</tr>
+<tr>
+<td><code>wuwei plan pass --input FILE</code></td>
+<td>Start an unattended pass from <code>/wuwei-run &lt;file&gt;</code> with a <a href="https://github.com/taoq-ai/wuwei/blob/main/docs/design.md#planner-trigger-input">planner trigger</a></td>
+</tr>
+<tr>
+<td><code>wuwei plan view [--html]</code></td>
+<td>The plan as a view: writes <code>.wuwei/plan.html</code>, prints a summary and the question line (<code>--html</code> prints the page). Beside the build hours it shows an AI estimate: open size points times this workspace's seat wall-clock per size point (builders and gates of items merged in the last 28 days), unmeasured below 5 items</td>
+</tr>
+<tr>
+<td><code>wuwei status [--json]</code></td>
+<td>Text shows your items in this lane. <code>--json</code> and shells without a session ID keep the whole board. Use <code>--all</code> to include process gaps. Past the WIP limit, an approved item with no PR shows <code>queued</code></td>
+</tr>
+<tr>
+<td><code>wuwei review --shadow</code></td>
+<td>Compare an offline opinion with your own decision on one PR head (trial)</td>
+</tr>
+<tr>
+<td><code>wuwei evidence owner/repo#n [--json] [--record DIR]</code></td>
+<td>List safety gaps and exit 1 if any remain. Use <code>--record DIR</code> to save a replay case.</td>
+</tr>
+<tr>
+<td><code>wuwei report [--day YYYY-MM-DD]</code></td>
+<td>The day report</td>
+</tr>
+<tr>
+<td><code>wuwei report --dora [--window 28]</code></td>
+<td>The DORA keys per repository</td>
+</tr>
+<tr>
+<td><code>wuwei close</code></td>
+<td>Write the day report and a handover for open work</td>
+</tr>
+<tr>
+<td><code>wuwei andon owner/repo --reason "..."</code> / <code>--clear</code></td>
+<td>Pull or clear the cord on one repository</td>
+</tr>
+<tr>
+<td><code>wuwei ask [&lt;id&gt;] "&lt;class: question&gt;" [--option &lt;label&gt;] ... --recommend &lt;label&gt; [--repo &lt;owner/name&gt;] [--key &lt;key&gt;]</code></td>
+<td>Post an <a href="#owner-questions">owner question</a> on GitHub and park the linked item.</td>
+</tr>
+<tr>
+<td><code>wuwei answers [--key &lt;key&gt;] [--json]</code></td>
+<td>Each question asked with no item: its key or ID, your answer's label or none, and the URL. <code>--json</code> adds the options, the recommendation and the answer's time, author and URL. Other tools read questions and answers here and post through <code>wuwei ask</code>, never in the ledger</td>
+</tr>
+<tr>
+<td><code>wuwei owe &lt;thread link&gt; "&lt;what&gt;" --who &lt;name&gt; [--within 4h]</code></td>
+<td>Record a reply someone is waiting for. Use <code>--due &lt;ISO&gt;</code> for an absolute deadline.</td>
+</tr>
+<tr>
+<td><code>wuwei watch [--record "&lt;summary&gt;"]</code></td>
+<td>Collect <a href="#owner-replies">owner replies</a>, show the last pass and replies owed, or record a pass.</td>
+</tr>
+<tr>
+<td><code>wuwei watch --shepherd</code></td>
+<td>Request <a href="#unattended-merges">unattended merges</a> for eligible PRs with <code>auto-merge</code> enabled.</td>
+</tr>
+<tr>
+<td><code>wuwei watch --wait [--max 1h]</code></td>
+<td>Wait for a job, seat, owner answer, reply deadline, planned PR change, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d.</td>
+</tr>
+<tr>
+<td><code>wuwei watch --due</code></td>
+<td>Check once and list pending reasons. A planner sees every unheld ID in its lane once, in score order. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered.</td>
+</tr>
+<tr>
+<td><code>wuwei watch --ack "&lt;summary&gt;"</code></td>
+<td>Record the scheduled pass silently and acknowledge the last observation. Run plain watch during an active pass to handle day-end notices and extensions.</td>
+</tr>
+<tr>
+<td><code>wuwei status --all</code></td>
+<td>Every lane and session, including process fit. Plain status and watch show your own work.</td>
+</tr>
+<tr>
+<td><code>wuwei digest [--since &lt;time&gt;]</code></td>
+<td>Show <a href="#digest">changes and waits</a>.</td>
+</tr>
+<tr>
+<td><code>wuwei idle</code></td>
+<td>Write the handover for open work and exit 0 when no seat runs, no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with <code>checkpoint</code> or <code>full close due</code> (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why</td>
+</tr>
+<tr>
+<td><code>wuwei watch --extend 1h --source "&lt;where&gt;"</code></td>
+<td>Extend the day once by <code>1h</code> or <code>3h</code> at the owner's request (<code>WUWEI_DAY_END</code>, else 17:00). See <a href="#day-end">day end</a> for GitHub notices and OpenCode.</td>
+</tr>
+<tr>
+<td><code>wuwei config [key value]</code></td>
+<td>Show, or set one of the seven keys; setting runs in your own session only, a seat is refused</td>
+</tr>
+<tr>
+<td><code>wuwei verify</code></td>
+<td>Check the ledger's hash chain</td>
+</tr>
+<tr>
+<td><code>wuwei agents [check]</code>, <code>wuwei agents build</code></td>
+<td>Check or build the role agents from the charters</td>
+</tr>
+<tr>
+<td><code>wuwei --version</code></td>
+<td>The plugin version</td>
+</tr>
+<tr>
+<td><code>wuwei hook &lt;event&gt;</code></td>
+<td>Called by the harness only</td>
+</tr>
+</tbody>
+</table>
+<h2 id="setup-options">Setup options<a class="headerlink" href="#setup-options" title="Permanent link">&para;</a></h2>
+<p><code>wuwei init</code> creates <code>.wuwei/</code> and merges allow, deny and ask rules into
+<code>.claude/settings.json</code>. See <a href="../getting-started/">getting started</a>.</p>
+<ul>
+<li><code>--cloud</code> copies the plugin into <code>.claude/</code> for Claude Code web sessions.</li>
+<li><code>--codex</code> writes role agents and door rules into <code>.codex/</code>.</li>
+<li><code>--opencode</code> installs the Linux forwarder, project command and skills.</li>
+<li><code>--rulesets</code> creates a default-branch PR ruleset without bypass in each configured
+  repository with no rulesets. It requires a PR and preserves required checks. The new ruleset
+  requires zero approvals. Setup uses the active
+  <code>gh</code> token. Push a root commit first in an empty repository.</li>
+</ul>
+<h2 id="plan-options">Plan options<a class="headerlink" href="#plan-options" title="Permanent link">&para;</a></h2>
+<p><code>wuwei plan add</code> updates an existing ID in place. Changing the promise or acceptance
+clears approval. Use <code>--lane</code> to choose an <a href="#item-lanes">item lane</a>.</p>
+<ul>
+<li>Supply <code>--why</code>, <code>--promise</code> and one <code>--accept</code> per scenario. All four scores of the workspace's
+  ranking are required: <code>--value</code>, <code>--time</code>, <code>--risk</code>, <code>--size</code> for WSJF (the default; each 1, 2, 3, 5, 8, 13 or 20) or
+  <code>--reach</code>, <code>--impact</code>, <code>--confidence</code>, <code>--effort</code> for RICE.</li>
+<li>Choose <code>smart</code> (default), <code>light</code>, <code>standard</code> or <code>full</code>. Give <code>--domain "clear: evidence"</code> with one line of
+  evidence for <code>clear</code>, <code>complicated</code> or <code>complex</code>. Use <code>--in-doubt</code> if the promise may be wrong.</li>
+<li>Choose <code>--class</code> from <code>expedite</code>, <code>fixed-date</code>, <code>standard</code> and <code>intangible</code>.
+  Only one expedite item can be open. Repeat <code>--after &lt;id&gt;</code> for dependencies.
+  Missing items and cycles are refused.</li>
+<li><code>--host</code> accepts only <code>agent</code> (default, a native seat) or <code>session</code> (a separate
+  builder session). It selects the builder only. Gates stay with the planner.</li>
+<li>Link a taken-over PR without a footer with <code>--pr owner/repo#n</code>. Otherwise the
+  board reports <code>PR owner/repo#n not linked</code>.</li>
+</ul>
+<h2 id="planner-trigger">Planner trigger<a class="headerlink" href="#planner-trigger" title="Permanent link">&para;</a></h2>
+<p>Use <code>wuwei plan pass --input FILE</code> without <code>--reason</code>. Supply UTF-8 JSON inside the
+workspace, up to 65,536 bytes. For example, <code>{"reason":"scheduled check"}</code>.
+Optional fields are <code>source</code> and <code>intake</code> (a list of objects with <code>link</code> and <code>text</code>).
+Repeating identical input on the same local day prints <code>already read</code>.</p>
+<h2 id="owner-questions">Owner questions<a class="headerlink" href="#owner-questions" title="Permanent link">&para;</a></h2>
+<p>Use <code>wuwei ask</code> from the planner in Codex or with <code>owner-on-github</code> in <code>allow</code>.
+Set <code>WUWEI_OWNER</code> to the owner's login. Point <code>GH_CONFIG_DIR</code> at a separate
+writer's gh config, such as a GitHub App's. Seats cannot ask.</p>
+<p>Start with an <a href="../concepts/decisions/#asking-the-owner">owner class</a>. Repeat
+<code>--option</code> for the labels and use <code>--recommend</code> to pick one. Questions starting
+with <code>one-way:</code>, <code>trust:</code> or <code>owner review:</code> require the item's open PR and an
+approving review at its head. Only these can omit labels. A recommendation is required.</p>
+<p>WUWEI mentions the owner in one comment on the item's open PR, then falls back
+to its issue (numeric ID or <code>issue</code> field), then a workspace issue it tries to pin.
+For plan approval and goal completion omit the ID to use that workspace issue.
+With no item ID, use <code>--repo</code> to choose a configured repository instead of the first in <code>repos</code>.
+An unconfigured repository is refused. Repeating <code>--key</code>, even concurrently,
+returns the first URL without posting again.</p>
+<p>The ledger records the question as <code>ask.posted</code>. The item waits on the board
+with reason <code>owner: &lt;class&gt; &lt;url&gt;</code>.</p>
+<h2 id="owner-replies">Owner replies<a class="headerlink" href="#owner-replies" title="Permanent link">&para;</a></h2>
+<p>In Codex or with <code>owner-on-github</code>, <code>wuwei watch</code> checks open questions.
+It records a valid answer like a session answer, with the URL, author and
+PR head where applicable, then restores the item.</p>
+<p>Reply after the question with exactly <code>&lt;label&gt; &lt;question id&gt;</code>. WUWEI ignores
+blank lines and quoted lines starting with <code>&gt;</code>. Edited replies do not count.
+For <code>one-way:</code>, <code>trust:</code> and <code>owner review:</code>, approve the PR at the requested
+head. If the head moves, ask again. The board shows why a reply was ignored.
+WUWEI keeps no ignored reply text.</p>
+<p>The reply must come from <code>WUWEI_OWNER</code> or an authorized extra login.
+Set <code>WUWEI_ANSWERER_PLAN</code> for plans, <code>WUWEI_ANSWERER_GOAL</code> for goal completion
+or <code>WUWEI_ANSWERER_SCOPE</code> for scope on an item with an open goal.
+Each setting names one extra login. The writer's login never counts.
+WUWEI reads it once per pass. Set <code>WUWEI_BOT_LOGIN</code> if an App token cannot
+read <code>GET /user</code>. Without a writer login no answers are read.</p>
+<h2 id="day-end">Day end<a class="headerlink" href="#day-end" title="Permanent link">&para;</a></h2>
+<p>Seats cannot run <code>wuwei watch</code>. Set <code>WUWEI_DAY_END</code> to a local time in <code>HH:MM</code>.
+With <code>owner-on-github</code>, watch posts a notice in the last 30 minutes and reads
+the owner's Extend answer. Past the end it says to start no new seats.
+In OpenCode, answer that notice to extend the day. Direct <code>--extend</code> is refused.</p>
+<h2 id="digest">Digest<a class="headerlink" href="#digest" title="Permanent link">&para;</a></h2>
+<p>Run <code>wuwei digest</code> for new merges, run results and waits in your scope.
+The first digest looks back one day. An unchanged digest is silent.
+Use <code>--since</code> with an ISO time to preview without advancing the mark. See <a href="https://github.com/taoq-ai/wuwei/blob/main/docs/adr/0005-digest-delivery.md">delivery and retries</a>.</p>
+<h2 id="opencode-seat-admission">OpenCode seat admission<a class="headerlink" href="#opencode-seat-admission" title="Permanent link">&para;</a></h2>
+<p>Inside <a href="../concepts/opencode/">OpenCode</a>, run <code>wuwei seat opencode --help</code> for
+the required order. Use the workspace root and a qualified box.</p>
+<div class="highlight"><pre><span></span><code>wuwei seat opencode --role ROLE --item ID --repo OWNER/NAME --ref BRANCH --head SHA --model MODEL --effort LEVEL --brief NAME
+</code></pre></div>
+<p>Use <code>builder</code> or a sentinel role, the open plan ID, the full head SHA and a
+qualified model and effort. For a builder the branch is the lowercase item ID.
+For a reviewer use the linked PR branch.</p>
+<p>Put the brief in <code>.wuwei/briefs/NAME</code>, readable by you alone. The name takes letters,
+digits, <code>_</code> and <code>-</code>. The brief needs one <code>Role:</code> line and one <code>Item:</code> line that match the
+command. A reviewer's brief also quotes each acceptance line of the item on a line of its
+own, after a greater-than sign and one space, for example <code>&gt; test passes</code>. A builder's item must be approved and have a promise and
+acceptance lines.</p>
+<p>Success records <code>seat.admitted</code> and prints the agent ID. No worker starts.</p>
+<h2 id="shadow-review">Shadow review<a class="headerlink" href="#shadow-review" title="Permanent link">&para;</a></h2>
+<p>This command is a trial. The exchange and JSON formats may change.
+Run <code>wuwei review --shadow &lt; snapshot.json 3&lt; reply.json</code> on Linux or macOS.
+The caller supplies one UTF-8 JSON object with these fields.</p>
+<ul>
+<li><code>repo</code> (owner/name), <code>number</code> (positive integer), <code>head</code> (40 hex digits),
+  <code>title</code> and <code>body</code> (strings, body may be empty).</li>
+<li><code>diff</code> and <code>context</code> are arrays of numbered lines such as
+  <code>{"file":"main.py","line":12,"text":"+return total"}</code>. Keep the change
+  marker in diff text. Use positive line numbers and repository-relative paths.</li>
+<li><code>evidence</code> is the complete array from <code>wuwei evidence owner/repo#n --json</code>.</li>
+</ul>
+<p>The first stdout line contains the review <code>method</code>, reply <code>schema</code> and snapshot
+as untrusted <code>data</code>. The caller can read that line, obtain a reply, write it to
+descriptor 3 and close the writer. WUWEI calls no model or network service.
+The reply is one UTF-8 JSON object of at most 1 MiB, for example
+<code>{"head":"0123456789abcdef0123456789abcdef01234567","findings":[]}</code>.
+The reply must name the same head, ignoring hex letter case.
+Each finding needs a supplied <code>file</code> and <code>line</code> pair, a concrete <code>failure</code> string,
+<code>severity</code> (low, medium, high or critical) and <code>state</code> (proven, refuted or open).</p>
+<p>Read the final JSON line for <code>head</code>, <code>opinion</code>, <code>reason</code>, <code>findings</code>, <code>gaps</code> and
+<code>eligible</code>. At medium or higher, any proven finding means <code>fix</code>, otherwise
+an open lead means <code>hold</code>. All other valid replies mean <code>approve</code>. Only approval
+with no gaps is eligible. A malformed reply, wrong head or unreadable channel
+gives a hold with a reason. Invalid snapshots and Windows produce just the
+hold line. Ignore unknown keys. On <code>hold</code>, nonempty <code>findings</code> means an open
+lead and empty <code>findings</code> means the run failed, so skip it in comparisons.
+Use the opinion for comparison only. This command can neither vote
+nor merge and changes no gate.</p>
+<h2 id="item-lanes">Item lanes<a class="headerlink" href="#item-lanes" title="Permanent link">&para;</a></h2>
+<p>Set <code>WUWEI_LANE</code> before starting a session so its hooks and commands inherit the
+same lane. New items belong to that lane. Sessions without a setting and older
+items without a lane use <code>default</code>.</p>
+<p>To queue work for another session, include <code>--lane b</code> in <code>wuwei plan add</code>.
+With <code>--from</code>, this flag overrides each candidate's optional string <code>lane</code>. Updating an
+item without specifying a lane keeps its current lane.</p>
+<p><code>wuwei plan</code> and <code>wuwei status --all</code> show all items and label named lanes. Only the owning lane can launch
+a builder, register a job with <code>wuwei plan run &lt;id&gt; --job</code>,
+or record a hosted builder with <code>wuwei plan session</code>.</p>
+<p>Give builders a plain <code>Item: &lt;id&gt;</code> line. Copy the full plan ID, including any spaces or
+punctuation. Leave off Markdown and trailing prose. A missing, unknown or conflicting
+item stops the launch. Gates can review items in any lane. A gate uses the same item
+line when present. Otherwise it reads the full ID after the first inline <code>Item:</code>,
+as in <code>Review Item: OP/42</code>.</p>
+<p>Use string IDs in candidate files and synced plans. For example, write <code>"42"</code> for
+a numbered item. A numeric ID stops the import or sync and leaves the plan intact.</p>
+<h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
+<p><code>.wuwei/config.toml</code> has seven keys. Everything else is discovered or part of the process. Only your own session changes it and
+<code>.wuwei/plan.json</code> (<code>wuwei config &lt;key&gt; &lt;value&gt;</code>, the <code>wuwei plan</code> actions that write, an edit or a redirect); a seat reads
+them (<code>wuwei plan show</code>, <code>wuwei plan view</code>, <code>wuwei config</code>, <code>cat</code>) and is refused any write, so it cannot change its own gates.
+With <code>auto-approve</code> in <code>allow</code>, <code>wuwei plan view</code> also approves each waiting item on an open goal of <code>.wuwei/goals.md</code>, from any session.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>repos</code></td>
+<td>the origin of the init directory</td>
+<td>the repositories in the workspace</td>
+</tr>
+<tr>
+<td><code>owner_paths</code></td>
+<td><code>[]</code></td>
+<td>glob patterns you review yourself when arch says <code>Breaking: yes</code>, security says <code>Trust: widened</code> or either verdict is missing; an entry that starts <code>always:</code> (<code>"always:infra/**"</code>) asks every time</td>
+</tr>
+<tr>
+<td><code>prioritisation</code></td>
+<td><code>wsjf</code></td>
+<td><code>wsjf</code> or <code>rice</code></td>
+</tr>
+<tr>
+<td><code>tracker</code></td>
+<td><code>github</code></td>
+<td>issue tracker label. Only GitHub is supported</td>
+</tr>
+<tr>
+<td><code>telemetry</code></td>
+<td><code>true</code></td>
+<td>local tool-call traces</td>
+</tr>
+<tr>
+<td><code>models</code></td>
+<td><code>{}</code></td>
+<td>your rows over the <a href="../concepts/models/">model table</a>: <code>"&lt;role&gt;[ &lt;tier&gt;]" = "&lt;model&gt; &lt;effort&gt;"</code>; set with <code>wuwei config models "builder light=opus medium"</code></td>
+</tr>
+<tr>
+<td><code>allow</code></td>
+<td><code>[]</code></td>
+<td>Workspace <a href="#allow-options">options</a> for approvals, owner questions, settings and merges.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="allow-options">Allow options<a class="headerlink" href="#allow-options" title="Permanent link">&para;</a></h3>
+<p><code>wuwei config allow &lt;names&gt;</code> replaces the whole list across the workspace.
+For example, <code>wuwei config allow "admin-merge, auto-approve"</code> writes
+<code>allow = ["admin-merge", "auto-approve"]</code>.</p>
+<ul>
+<li><code>admin-merge</code> suppresses the gap for a merge GitHub blocks for an unidentified reason.
+  WUWEI always refuses <code>gh pr merge --admin</code>. Eligible default-branch operations
+  defer under <a href="../concepts/doors/">verified GitHub rules</a>.</li>
+<li><code>auto-approve</code> lets <code>wuwei plan view</code> and <code>wuwei plan add</code> approve open items on
+  open goals without a <code>plan:</code> question. These are headings in <code>.wuwei/goals.md</code>
+  you have not ruled met. Other goal labels still wait. Each <code>plan.approved</code>
+  ledger row carries <code>auto: true</code> and the view line. See <code>wuwei report</code>.</li>
+<li><code>repo-settings</code> lets your Claude Code session in <code>default</code>, <code>acceptEdits</code> or
+  <code>auto</code> <a href="../concepts/doors/#repository-settings">ask before each settings write</a>.
+  Add it by hand to <code>.wuwei/config.toml</code>. A restored config omits it.</li>
+<li><code>owner-on-github</code> routes every owner question to GitHub. The question tool
+  refuses the question and names <code>wuwei ask</code>. Infrastructure commands are
+  refused too. Park the item as an owner-run step.</li>
+<li><code>auto-merge</code> enables <a href="#unattended-merges">unattended merges</a>.</li>
+</ul>
+<h3 id="unattended-merges">Unattended merges<a class="headerlink" href="#unattended-merges" title="Permanent link">&para;</a></h3>
+<p>Add <code>auto-merge</code> to the existing <code>allow</code> list to opt in across the workspace.
+Only the planner session runs <code>wuwei watch --shepherd</code> during a pass. It checks each open
+PR on its own board again and requests a squash merge at the checked head when
+<code>wuwei evidence</code> has no safety gaps. Drafts, unresolved findings and incomplete
+security gates wait. GitHub still decides whether the merge is allowed.</p>
+<p>The board names files that need you to merge, including renames. These are
+your <code>owner_paths</code> and the merge, review, verdict and attestation files in
+<code>OWNER_ONLY</code> in <code>cli/wuwei/evidence.py</code>. A refusal leaves that head with you.
+The ledger records each attempt as <code>auto.merge</code>. Only a confirmed merge adds
+<code>merge.checked</code> with its process notes. This mode requires a clean merge state,
+complete check pages and current requirements. It accepts no gate exceptions,
+imported passes or admin bypasses.</p>
+<p>The pass pauses a repository when its 28-day change failure rate exceeds 15%
+with at least five merges, or the rate cannot be read. The next pass checks
+again. Remove <code>auto-merge</code> to turn unattended merges off.</p>
+<h2 id="files">Files<a class="headerlink" href="#files" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.wuwei/plan.json</code></td>
+<td>the running queue</td>
+</tr>
+<tr>
+<td><code>.wuwei/goals.md</code></td>
+<td>the goals, the direction</td>
+</tr>
+<tr>
+<td><code>.wuwei/plan.html</code></td>
+<td>the plan view you approve</td>
+</tr>
+<tr>
+<td><code>.wuwei/handover.md</code></td>
+<td>the local handover, rebuilt on each pass and excluded from sync</td>
+</tr>
+<tr>
+<td><code>.wuwei/standards.md</code></td>
+<td>rules the retro promoted, per role; a <code>Review requests: &lt;where&gt;</code> line names where reviews are asked; a <code>Generated (&lt;owner/repo&gt;, &lt;date&gt;): &lt;globs&gt;</code> line names files, off risky, owner and contract paths, whose change after a pass needs no delta review</td>
+</tr>
+<tr>
+<td><code>.wuwei/verdicts/&lt;item&gt;/</code></td>
+<td>the sentinels' verdict files</td>
+</tr>
+<tr>
+<td><code>.wuwei/ledger/&lt;clone&gt;.jsonl</code></td>
+<td>the hash-chained record, one file per clone; its row format is internal and may change, so tools use <code>wuwei ask</code> and <code>wuwei answers</code></td>
+</tr>
+<tr>
+<td><code>.wuwei/.gitignore</code></td>
+<td>keeps the state out of working branches; it travels on <code>wuwei/state</code></td>
+</tr>
+<tr>
+<td><code>.wuwei/traces.jsonl</code></td>
+<td>local telemetry</td>
+</tr>
+<tr>
+<td><code>.wuwei/days/&lt;date&gt;/report.md</code></td>
+<td>each checkpoint's report</td>
+</tr>
+<tr>
+<td><code>.wuwei/retro/&lt;date&gt;.md</code></td>
+<td>the steward's retro</td>
+</tr>
+<tr>
+<td><code>.wuwei/canary</code></td>
+<td>the workspace canary token</td>
+</tr>
+</tbody>
+</table>
+<h2 id="pr-body-lines">PR body lines<a class="headerlink" href="#pr-body-lines" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Line</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&lt;sub&gt;[WUWEI &lt;version&gt;](https://taoq-ai.github.io/wuwei/) · Item `&lt;id&gt;` · &lt;title&gt; · Goal &lt;G-n&gt; · Tier &lt;tier&gt;&lt;/sub&gt;</code></td>
+<td>End with one footer per item. Omit the old <code>WUWEI-Item: &lt;id&gt;</code> line. It still links on its own.</td>
+</tr>
+<tr>
+<td><code>No test: &lt;reason&gt;</code></td>
+<td>a change no test can hold</td>
+</tr>
+<tr>
+<td><code>Size: &lt;reason&gt;</code></td>
+<td>over about 400 changed lines</td>
+</tr>
+<tr>
+<td><code>Rollback: &lt;how to undo&gt;</code></td>
+<td>full tier, or <code>owner_paths</code> touched</td>
+</tr>
+<tr>
+<td><code>BREAKING CHANGE: &lt;what&gt;</code> (and <code>!</code> in the title)</td>
+<td>a major only: an incompatible change to the public API, as <a href="../concepts/evidence/#breaking-changes">Breaking changes</a> declares it; a stricter check of a rule the docs already state is a <code>fix:</code> (a patch) with release notes in the body</td>
+</tr>
+<tr>
+<td><code>Announcement: &lt;url&gt;</code></td>
+<td>a breaking change: one http(s) URL alone on the line, without brackets, of a communication that already exists (a PR or issue comment, or a published release note or migration guide); a changelog entry written at release does not count</td>
+</tr>
+</tbody>
+</table>
+<h2 id="verdict-format">Verdict format<a class="headerlink" href="#verdict-format" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>Verdict: PASS | FIX | ESCALATE
+Gate: arch | quality | security | goal
+Item: &lt;plan item id&gt;
+PR: &lt;owner/repo&gt;#&lt;number&gt;   (or &lt;owner/repo&gt; alone before its draft PR exists)
+Head: &lt;the 40-character sha you reviewed&gt;
+Confidence: low | medium | high
+Breaking: no | yes: &lt;what breaks for which clients&gt;   (arch only)
+Trust: none | widened: &lt;the trust path a caller can now reach&gt;   (security only)
+
+## Findings
+- [critical|high|medium|low] &lt;file&gt;:&lt;line&gt; blocks: yes. Failure: &lt;the concrete scenario&gt;
+- [low] &lt;file&gt;:&lt;line&gt; blocks: no. &lt;a note&gt;   (the &lt;file&gt;:&lt;line&gt; is optional on a note)
+(or none)
+</code></pre></div>
+<p>A blocking finding names its <code>&lt;file&gt;:&lt;line&gt;</code>; a note without a place in the code leaves it out. The
+reviewer ends its report with <code>Verdict file: &lt;path&gt;</code>. A written verdict file is never edited: a
+corrected or second verdict for the same head goes to the next free <code>&lt;gate&gt;-&lt;sha7&gt;-2.md</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "navigation.indexes", "search.highlight", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
