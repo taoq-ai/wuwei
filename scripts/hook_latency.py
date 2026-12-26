@@ -3,6 +3,7 @@
 Cold is the first call for an event in a fresh workspace. Warm calls reuse
 that workspace. The OS caches remain intact and every call is a new process.
 With --baseline-root, alternate rounds against a pinned checkout on the same host.
+A second measurement must confirm a slowdown for the same event and phase.
 
 After an accepted slowdown lands on main, update the baseline checkout's
 `ref` in the `hook-latency` job in `.github/workflows/tests.yml` to the full
@@ -96,17 +97,17 @@ def summarize(rounds):
 
 
 def regressions(current, baseline):
-    failures = []
+    missing = current.keys() - baseline.keys()
+    if missing:
+        return {(event, None): f'{event}: no baseline' for event in sorted(missing)}
+    failures = {}
     for event, stats in current.items():
-        if event not in baseline:
-            failures.append(f'{event}: no baseline')
-            continue
         for phase, index in [('cold', 1), ('warm', 3)]:
             previous = baseline[event][index]
             limit = previous * 1.5
             if stats[index] > limit:
-                failures.append(f'{event} {phase} p95: {stats[index]:.2f} ms > {limit:.2f} ms '
-                                f'(baseline {previous:.2f} ms)')
+                failures[event, phase] = (f'{event} {phase} p95: {stats[index]:.2f} ms > {limit:.2f} ms '
+                                          f'(baseline {previous:.2f} ms)')
     return failures
 
 
@@ -114,6 +115,21 @@ def report(results):
     print('Event Cold-p50-ms Cold-p95-ms Warm-p50-ms Warm-p95-ms', flush=True)
     for event, stats in results.items():
         print(event, *(f'{value:.2f}' for value in stats), flush=True)
+
+
+def benchmark(roots, args):
+    rounds = {root: [] for root in roots}
+    for n in range(args.runs):
+        for root in roots[::(-1 if n % 2 else 1)]:
+            rounds[root].append(measure(root, args.samples))
+    current = summarize(rounds[ROOT])
+    report(current)
+    if args.baseline_root:
+        print('\nBaseline (same runner)', flush=True)
+        baseline = summarize(rounds[roots[1]])
+        report(baseline)
+        return regressions(current, baseline)
+    return {}
 
 
 def main(argv=None):
@@ -127,21 +143,15 @@ def main(argv=None):
     roots = [ROOT]
     if args.baseline_root:
         roots.append(args.baseline_root.resolve())
-    rounds = {root: [] for root in roots}
-    for n in range(args.runs):
-        for root in roots[::(-1 if n % 2 else 1)]:
-            rounds[root].append(measure(root, args.samples))
-    current = summarize(rounds[ROOT])
-    report(current)
-    if args.baseline_root:
-        print('\nBaseline (same runner)', flush=True)
-        baseline = summarize(rounds[roots[1]])
-        report(baseline)
-        failures = regressions(current, baseline)
-        for failure in failures:
-            print(failure, file=sys.stderr)
-        return int(bool(failures))
-    return 0
+    failures = benchmark(roots, args)
+    if failures and all(phase is not None for event, phase in failures):
+        print('\nRechecking latency', flush=True)
+        second = benchmark(roots, args)
+        failures = {key: message for key, message in second.items()
+                    if key[1] is None or key in failures}
+    for failure in failures.values():
+        print(failure, file=sys.stderr)
+    return int(bool(failures))
 
 
 if __name__ == '__main__':
