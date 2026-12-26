@@ -127,11 +127,11 @@ role's lines of `.wuwei/standards.md`.
   Prefer the highest scoring actionable work in progress, then approved starts. Skip running
   builders. A named pass taking over records one `claim` on `plan.pass`. Holder selection
   and planner registration read it. Board freshness and WIP stay unchanged. A waiting
-  pass claims nothing. Each pass reads the ledger again, chooses work and records the
-  pass under the plan lock. Overlapping sessions see earlier claims even when both read
+  pass claims nothing. Each pass, except a repeat of the day's input file, reads the ledger
+  again, chooses work and records the pass under the plan lock. Overlapping sessions see earlier claims even when both read
   the board before either claimed work. The pass releases the lock before printing.
   If output fails, a repeat pass with `--reason` shows the session's work again but
-  skips answers already included in the recorded pass.
+  skips answers already included in the recorded pass. Those stay in the ledger.
 - A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
   far. A later pass reopens the day; a second checkpoint reports what changed since the first.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
