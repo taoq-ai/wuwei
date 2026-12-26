@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +15,7 @@ from conftest import answered, claude_record, footer, make_pr, planned, write_pl
 from test_day_end import HUMAN, idle, turns
 from test_hook import opened, start
 from wuwei import __main__ as cli
-from wuwei import hook, plan, report, ws
+from wuwei import board, hook, plan, report, ws
 
 day = test_day_end.day
 
@@ -859,7 +861,53 @@ def test_pass_prints_whole_note_without_stdout_encoding(day, monkeypatch):
     assert ws.rows(day, 'plan.pass')[-1]['data']['claim'] == 'WORK'
 
 
-def test_closed_output_preserves_unread_handover(day, monkeypatch, capsys):
+@pytest.mark.parametrize('forms', [('reason', 'reason'), ('reason', 'input'), ('input', 'input')])
+@pytest.mark.parametrize('keys', [('A',), ('A', 'B')])
+def test_concurrent_passes_claim_distinct_items(day, monkeypatch, forms, keys):
+    write_plan(day, [item(key) for key in keys])
+    with ws.calling(('claude', 'old')):
+        ws.record(day, 'plan.session', {})
+        for key in keys:
+            ws.record(day, 'item.added', {'id': key})
+        ws.record(day, 'day.idle', {})
+
+    rows = board.rows
+    ready = threading.Barrier(2)
+    finished = threading.Event()
+    output = {'first': io.StringIO(), 'second': io.StringIO()}
+
+    def together(*args):
+        found = rows(*args)
+        ready.wait(timeout=10)
+        # In a mixed pair let the file pass commit before the reason pass resumes.
+        if forms == ('reason', 'input') and ws.caller()[1] == 'first':
+            assert finished.wait(timeout=10)
+        return found
+
+    def run(session, form):
+        value = session
+        if form == 'input':
+            value += '.json'
+            (day / value).write_text(json.dumps({'reason': session}), encoding='utf-8')
+        with ws.calling(('claude', session)):
+            result = cli.main(['plan', 'pass', '--' + form, value])
+            finished.set()
+            return result
+
+    monkeypatch.setattr(board, 'rows', together)
+    monkeypatch.setattr(cli, 'print', lambda *a, **kw: print(*a, file=output[ws.caller()[1]], **kw), raising=False)
+    with ThreadPoolExecutor(2) as pool:
+        assert list(pool.map(run, output, forms)) == [0, 0]
+    passes = ws.rows(day, 'plan.pass')
+    assert sorted(r['data']['claim'] for r in passes if 'claim' in r['data']) == list(keys)
+    assert {r['session'] for r in passes} == set(output)
+    for row in passes:
+        claim = row['data'].get('claim')
+        heading = output[row['session']].getvalue().splitlines()[0]
+        assert heading == (f'Handover: continue {claim}' if claim else 'plan pass recorded; the day is open')
+
+
+def test_closed_output_preserves_claim(day, monkeypatch, capsys):
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'reader')
     write_plan(day, [item('WORK')])
     answer(day, 'unread decision')
@@ -871,9 +919,11 @@ def test_closed_output_preserves_unread_handover(day, monkeypatch, capsys):
         patch.setattr(sys, 'stdout', pipe)
         with pytest.raises(OSError):
             cli.main(args)
-    assert hook.closed(day) and not ws.rows(day, 'plan.pass')
-    assert cli.main(args) == 0
-    out = capsys.readouterr().out
-    assert 'Handover: continue WORK' in out and 'unread decision' in out
+    assert not hook.closed(day)
     row, = ws.rows(day, 'plan.pass')
     assert row['data']['claim'] == 'WORK'
+    assert 'unread decision' in note(day).read_text(encoding='utf-8')
+    assert cli.main(args) == 0
+    out = capsys.readouterr().out
+    assert 'Handover: continue WORK' in out and 'unread decision' not in out
+    assert ws.rows(day, 'plan.pass')[1]['data'] == {'note': 'resume', 'lane': 'default'}
