@@ -153,8 +153,8 @@ planner still chooses a different gate model when the item's selected settings s
   installed catalog read on 2026-10-27 defaults Sol to low and Astra and Luna to medium. Role files
   set effort explicitly. This does not change the owner session's model or effort.
 - Inspect the active `spawn_agent` schema. This session exposes `agent_type`, `model`,
-  `reasoning_effort` and `fork_turns`. Other surfaces may omit overrides. A full-history fork
-  inherits settings and does not accept model or effort overrides here. Use per-call settings
+  `reasoning_effort` and `fork_turns`. Other surfaces may omit overrides. Native gates must start fresh.
+  Other roles can inherit history, which also inherits model and effort here. Use per-call settings
   only when supported, and state the requested setting in the brief's `Model:` line otherwise.
   Generated role settings are defaults; neither a request nor a fork policy proves what ran.
 - The hook's note names the tier policy and requested settings without claiming enforcement.

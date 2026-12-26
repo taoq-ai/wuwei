@@ -74,6 +74,8 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    ready. After
    review comments, a small fix off risky paths needs no gate; a larger one is re-read by the one
    gate `wuwei evidence` names.
+   Start each native Codex gate fresh with `fork_turns: "none"` (v2) or `fork_context: false` (v1).
+   If Codex reports its thread limit, start the next gate as soon as one finishes.
    A seat report that missed its hand-back comes as a WUWEI note on your next tool call or stop;
    do not message the seat for it (a message refused that way carried work: send it again).
    A Claude Agent gate attests at hand-back or SubagentStop. Outside auto mode the hand-back

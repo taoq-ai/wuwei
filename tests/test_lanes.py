@@ -188,6 +188,8 @@ def test_builder_registration_and_duplicate_check_use_the_same_id(root, item):
 
 def seat_call(tool, role, brief):
     data = dict(agent_type=role, message=brief) if 'spawn' in tool else dict(subagent_type=role, prompt=brief)
+    if tool == 'collaborationspawn_agent' and role.startswith('sentinel-'):
+        data['fork_turns'] = 'none'
     return dict(tool_name=tool, tool_input=data, session_id='A')
 
 

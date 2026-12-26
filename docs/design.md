@@ -363,7 +363,9 @@ after each green step, so a restart loses at most one step.
 Check the plan on an Agent builder launch with an `Item:` line or an encrypted Codex task name and before recording
 `wuwei background <file> --item <id>` or `wuwei plan run <id> --job <file>`. If the item lacks a nonblank promise or a nonblank
 acceptance line, refuse with the item and repair command on one line. Record no job.
-Bash text never triggers this check. Refuse a readable Agent gate brief missing any plan acceptance
+Bash text never triggers this check. Refuse native Codex gates unless the fork setting starts
+a fresh history (v2 requires `fork_turns: "none"`, v1 defaults to `fork_context: false`).
+Refuse a readable Agent gate brief missing any plan acceptance
 line quoted verbatim with `> `. For encrypted Codex launches check the quotes at the verdict only. An unreadable plan or a hook error while checking a launch
 closes the door. A verdict needs the same quotes under `## Probes`. An unreadable plan,
 missing verdict quotes or missing quotes in a verified external brief prevent attestation.

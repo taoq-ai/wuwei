@@ -40,9 +40,17 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     data = payload.get('tool_input') or {}
+    fork_problem = None
+    if tool := payload.get('_spawn'):
+        v2 = tool == 'collaborationspawn_agent'
+        roles = {seat_role(data)} if data.get('agent_type') else native_values(str(data['prompt']), 'Role', root)
+        versions = (True, False) if 'fork_turns' in data and 'fork_context' in data else (v2,)
+        if roles & {f'sentinel-{gate}' for gate in verdict.GATES} and any(fresh_spawn(data, v) is not True for v in versions):
+            setting = ' and '.join('fork_turns: "none"' if v else 'fork_context: false' for v in versions)
+            fork_problem = guards.deny(f'Start each gate fresh with {setting}.')
     launch = payload.get('tool_name') in ('Agent', 'Task')
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
+        if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
         return advise(root, data, crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
@@ -1024,6 +1032,8 @@ def codex(payload, event='PostToolUse', root=None):  # Map edits, launches and q
         ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
         prompt = data.get('message') or ''
+        if data.get('task_name'):
+            tool = 'collaborationspawn_agent'
         if tool == 'collaborationspawn_agent' and SEALED.fullmatch(str(prompt)) and (role == 'builder' or role.startswith('sentinel-')):
             key = launch_key(payload, ['task', role, data.get('task_name')])
             item = (ws.cache_get(root, key, 6 * 3600) if event == 'PostToolUse' else None) or task_item(root, data.get('task_name'))
