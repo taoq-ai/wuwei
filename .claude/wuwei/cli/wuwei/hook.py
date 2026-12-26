@@ -211,8 +211,8 @@ def nested_event(before, launches, meta, call, task, role):
     if task:
         ws.require(item['kind'] == 'started' and item['agent_thread_id'] == meta['id'] and item['agent_path'] == task)
 def report_lines(text):
-    for raw in text.splitlines():
-        if not raw.lstrip().startswith('>'):
+    for physical in text.split('\n'):
+        for raw in (() if physical.lstrip().startswith('>') else physical.splitlines()):
             yield raw, re.sub(r'^(?:[-+*]|[0-9]+[.)])\s+', '', raw.strip()).strip('|').strip()
 def unmark(text):
     return re.sub(r'^(\*\*|__|\*|_|`)(.+)\1$', r'\2', text)
@@ -492,12 +492,12 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
-ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> and name only your own.'
+ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> outside code fences and name only your own.'
 def verdict_path(root, text):
     paths, fence, outside = {}, '', False
     for raw, line in report_lines(text):
         if marker := re.match(r'`{3,}|~{3,}', line):
-            fence = '' if fence and marker[0].startswith(fence) else fence or marker[0]
+            fence = '' if fence and marker[0].startswith(fence) and not line[marker.end():].strip() else fence or marker[0]
         if re.match(r'[\W_]*verdict file', line, re.IGNORECASE):
             if not (match := re.fullmatch(r'Verdict file:[ \t]+(?![`*\[])(\S+)', raw.rstrip())):
                 return None

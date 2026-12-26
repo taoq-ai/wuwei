@@ -44,7 +44,8 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    states the one path. Before launching a builder, write the promise and measurable acceptance
    lines into the plan yourself. In every gate
    brief quote each acceptance line verbatim on its own line prefixed with `> `.
-   On Codex (Linux/macOS), follow the Codex guide: `wuwei background job.json --item <id>`,
+   For native Codex builders, follow `docs/site/concepts/codex.md`, including the task suffix
+   and `Item: <id>` brief field. For background jobs on Codex (Linux/macOS), use `wuwei background job.json --item <id>`,
    then escalate only `wuwei background job.json < brief.md`. On Claude Code register a
    companion builder with `wuwei plan run <id> --job <job file>` (the `jobs/<job id>.json`
    beside its `Log:`). Check the board before launching again. Read the `HANDOFF.md`, answer
@@ -78,6 +79,9 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    A Claude Agent gate attests at hand-back or SubagentStop. Outside auto mode the hand-back
    is refused, so SubagentStop alone attests. Native Codex gates count only with protected
    parent/child proof of launch, role, identity, fork boundary and latest own final report.
+   Follow `docs/site/concepts/codex.md` for the native task suffix and report fields.
+   End with plain lines `Item: <id>`, `Head: <full lowercase commit SHA>` and
+   `Verdict file: <path>`, outside code fences, naming only the gate's own verdict.
    For a companion gate, run `node <plugin>/scripts/codex-companion.mjs task --background --write`
    with one quoted brief or `"$(cat /absolute/path/brief.md)"`. Keep the file unchanged.
    Give the brief one `Role: sentinel-<gate>` line and `Item: <id>`. Read `result <job-id>`
