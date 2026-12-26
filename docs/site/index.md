@@ -18,7 +18,7 @@ WUWEI works with GitHub repositories only.
 | --- | --- | --- | --- | --- |
 | Claude Code | Yes | Yes | Yes | Linux, macOS, Windows |
 | Codex | Yes | Yes | Yes | Linux, macOS, Windows |
-| OpenCode | Yes, with doors | Not yet | Not yet | Linux only |
+| OpenCode | Yes, with doors | Early, in a seat box | Early, in a seat box | Linux only |
 
 Codex background jobs need Linux or macOS. On Windows, Codex builders run as native agents
 in the session.

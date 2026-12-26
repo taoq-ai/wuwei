@@ -33,8 +33,8 @@ Given an approved item and a known planner, when the planner requests a primary,
 then the runtime checks the brief and the qualified box before sending work. Given
 a missing box, a wider tool list or a raw launch request, then refuse it.
 Given a long job, when start returns or moves to the background, then retain
-its admission and report its ID. Only a separate, witnessed foreground join
-can release a result. A running job returns nonzero and can be joined later.
+its admission and report its ID. Only a separate foreground join with a single-use stamp
+can release a result by exclusively creating the job's `claim` file before expiry. Its completion callback is optional. A running job returns nonzero and can be joined later.
 A dead job without completion fails and needs a fresh start.
 
 ### US2. Return a build
@@ -74,7 +74,7 @@ it can ready and merge that head without another harness or a gate waiver.
   for every OpenCode seat, with fixed tool inventories and no raw fallback.
 - FR-003 Bind gate credit to the recorded start, live final text, successful foreground
   join on OpenCode and exact planner-published bytes.
-- FR-004 Preserve questions, answer proof and reminders. Map eight event shapes and
+- FR-004 Preserve questions, answer proof and native reminders. Map eight event shapes and
   [rate the doors](contracts/harness-adapter.md#door-coverage).
 - FR-005 Check untrusted builds and enforce both fast-forward and expected old
   destination or absence in the receiving update.
@@ -87,7 +87,8 @@ it can ready and merge that head without another harness or a gate waiver.
 - SC-002 Every model request matches the qualified role inventory. Failed isolation
   before launch means no brief delivered. Later failure voids credit.
 - SC-003 One proved join per gate earns one matching attestation. Negative controls earn zero.
-- SC-004 Replays give no approval, duplicate delivery or repeated idle reminder.
+- SC-004 Replays give no approval or duplicate release. OpenCode has no idle
+  reminder yet. OC-IDLE-WUWEI covers reminders and kept-report delivery.
 - SC-005 Only the checked descendant reaches the assigned branch. Both race windows close.
 - SC-006 One full item merges on OpenCode with four current passes, normal CI and
   reviews, within the combined line cap.

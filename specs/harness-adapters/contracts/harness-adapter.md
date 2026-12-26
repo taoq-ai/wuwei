@@ -14,10 +14,10 @@ These requirements go beyond the measured C4 transport.
 |---|---|---|---|
 | Session start | SessionStart including compact | Same hook, compact parity unmeasured | Fresh box, pinned agent, stdin brief, C1, H |
 | Pre-tool door | PreToolUse on Bash, edits, MCP | Translate apply_patch including moved paths | Admission before launch, local auto mode without veto, C4, H |
-| Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, foreground join after required, C1, D4, E, P |
+| Post-tool | PostToolUse results and traces | Decode spawn and answer IDs | Tool events can invalidate completion, join releases independently of callbacks, C1, D4, E, P |
 | Seat launch | Agent or Task, companion via Bash | Native spawn or external Claude print | Bound primary, target, job and box, H, P |
 | Seat stop | SubagentStop checks launch, metadata and report | Rollout, fork, spawn pair and final answer | Live final message, upstream digest and host exit, C1, E, P |
-| Session stop | Stop reminder for new work | Same Stop response | Box destroyed, planner alone handles idle, B3, H |
+| Session stop | Stop reminder for new work | Same Stop response | Box destroyed. No idle reminder yet. OC-IDLE-WUWEI owns idle and kept-report delivery, B3, H |
 | Owner question | AskUserQuestion plus transcript | request_user_input unconfirmed | No questions, B4, H |
 | Seat report | Hand-back or last assistant report | Last own final answer or verified external text | Gate text to planner or builder bundle, C1, C4, P |
 
@@ -62,7 +62,7 @@ effect. Both columns cover the entire first release. No per-call ACP decision.
 | Wider profile, unproved confinement or unsupported launch | refused | refused | C1-C4, H |
 | External network beyond model relay | refused | refused | C4, H |
 | Invalid, missing or rewritten gate report | not offered | detected only | C1, A2, P |
-| Credit without matching admission, foreground join proof or exact file | refused | refused | D4, E, P |
+| Credit without matching admission, saved job claim or exact file | refused | refused | D4, E, P |
 | Seat ceiling, model drift, post-tool gaps or activity beyond mapped calls | detected only | detected only | C1, D3-D4, P |
 
 ## Start and join
@@ -74,19 +74,20 @@ wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model
 wuwei seat join JOB
 ```
 
-Until S7 the first call stops after admission and prints the job ID.
-With S7 it starts one bounded worker and prints the fresh job ID. It may move to the background. Neither its exit nor a later message earns
+The first call starts one bounded worker and prints the fresh job ID. It may move to the background. Neither its exit nor a later message earns
 credit. Each join has a fresh call ID and stamp. It never waits for the worker.
 
 | State at join | Output and exit | Effect |
 |---|---|---|
 | Worker still running within deadline | Running, nonzero | Try another short join later |
-| Successful completion | Bounded job and candidate digest receipt, zero | Eligible only after H7c persists and verifies this join's successful after record |
+| Successful release | `JOB VERDICT` or `JOB BUNDLE REPORT` with workspace-relative paths, zero | One attestation or one bundle release |
 | Unknown, dead without completion, failed, expired or consumed | Masked reason, nonzero | No credit or release |
 
-The receipt is one line containing JOB, one space and the lowercase SHA256 of
-the exact staged bytes (masked verdict or sealed bundle). A completed review
-can say FIX. Exit zero reports a valid receipt, never PASS.
+Join uses the normal single-use command stamp. It verifies the target before
+claiming the job. Retry on a temporary GitHub failure. Only the join that creates the
+job's `claim` file exclusively can release. The file consumes the job even
+if the process dies before appending `seat.claimed`. Exit zero means released and
+never means PASS. A completed review can say FIX. No callback grants credit.
 See [job lifetime](../plan.md#job-lifetime) and [attestation](../plan.md#attestation).
 
 ## Host command
@@ -150,7 +151,7 @@ box <job> <profile> <role> <head> <model>
    Hash the exact UTF-8 content in order without trimming or normalization. Reject
    missing, incomplete or ambiguous answers. Keep it outside every mount.
    No in-band success marker. Gate output is final text alone. Only builders get
-   a separate empty output area for one bundle. No box has access to a receipt,
+   a separate empty output area for one bundle. No box has access to a claim,
    attestation, publication command or planner verdict path.
 
 See the [plain Linux implementation](../podman.md) and [release tests](../tasks.md#release-checks).
@@ -159,9 +160,10 @@ A host runtime can supply the same command. No WUWEI container dependency.
 ## Boxed builder
 
 Bind assignment and expected destination before launch. After verified shutdown
-seal one bounded regular `work.bundle` in private immutable storage for the
-receipt. Reject extra files, links and special files. Only H7c confirmation
-can release those same bytes for import. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
+seal one nonempty regular file named `work.bundle` (up to 64 MiB) in private
+read-only storage for join. Reject extra files, links and special files. After creating the claim file,
+copy the checked bundle and masked report from memory to `released/work.bundle`
+and `released/report` before recording release. Verify the digest again. Treat every byte as untrusted. Never accept checkout files,
 configuration, hooks, verdicts or publication instructions.
 
 The host importer uses a disposable bare repository seeded with the assigned base,

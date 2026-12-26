@@ -16,7 +16,7 @@ reads the goal and requirement, writes the scored promise and acceptance with
 `plan add`, shows `plan view` and uses H6 for approval. It handles draft, checks,
 review requests and guarded merge itself. Document this path in S8 so it needs
 no separate lead or shepherd launch. Use [start and join](contracts/harness-adapter.md#start-and-join)
-for every seat. Only join must finish in the foreground.
+for every seat. Start join in the foreground with the normal stamp. Its callback is optional.
 
 ## Credit standard
 
@@ -139,7 +139,8 @@ reference box sets aside for their probes. Every other action is denied.
 
 OpenCode can move a long shell call to the background without an exit code
 ([E](research.md#e-long-shell-calls-and-final-text)). Give the job its own
-lifetime. S3 records `seat.admitted` with a four-hour deadline. A matching
+lifetime. S3 creates the private folder and holds the job lock before recording
+`seat.admitted` with a four-hour deadline. Spawn failure closes the reservation. A matching
 `seat.started` replaces its hold. A stop or unconfirmed row ends it.
 S7 stores the private job inputs and starts one worker in a new OS session with standard streams detached.
 Pass only private job inputs and an already locked job descriptor. Close the
@@ -148,14 +149,17 @@ inherited shell pipe, call token, shared daemon or planner lock held during work
 If the ID message is lost, recover the ID from the recorded admission.
 
 The worker holds an exclusive Linux `flock` through S4-S5 until it atomically
-records success or failure. Never pass that descriptor on to the host. A short join
+records success or failure. The runner records `seat.stopped` on a verified
+exchange or `seat.unconfirmed` on failure. Only `seat.ready` after staging
+makes a result joinable. Never pass that descriptor on to the host. A short join
 checks the matching admission and terminal record under the planner lock.
 With no terminal record, try the job lock without blocking. Contention before
 the deadline means running. Acquisition means the worker died without a result.
 Recheck terminal state after acquisition to cover a concurrent finish. Missing
 state, expired deadline or uncertain ownership fails closed. Reconcile abandoned
-jobs on join or the next launch before checking duplicates. Record one stop
-for each started seat, invalidate late output and discard expired private data.
+jobs on join or the next launch for that item. Record one stop for a started
+job abandoned before a run terminal row. Invalidate late output and discard
+expired candidates.
 B1 bounds orphan lifetime independently. A PID or elapsed time alone cannot prove liveness.
 
 S4 checks both installed digests at admission and before each verb. It binds
@@ -220,23 +224,29 @@ qualify. No builder, nested session or command run inside a box can issue that r
    event with nonzero probe exit remains evidence for the reviewer to assess.
    Before masking, require the exact text SHA256 to match the host-only digest
    of this job's last upstream answer. A match cannot establish probe accuracy.
-3. S7 privately stages the masked candidate or sealed bundle, bound to admission,
-   box and completion, and exposes only a bounded receipt on successful join.
-   H7c in #1396 alone persists and consumes the join proof under the planner
-   lock. Match the original admission and one completed job to this join's
-   root workspace, host, session, before call ID, command, job and successful
-   `execute.after`. Require a consumed join stamp, completed tool and metadata
-   status, no truncation and both exit fields zero ([E](research.md#e-long-shell-calls-and-final-text)).
-   Match the sole receipt to the job and candidate digest. The receipt read
-   falls within the join call. The seat may have finished before join began.
-   Recheck assignment and qualification. After saving both records H7c claims
-   the job once and invokes S6 or releases the bound bundle for B2. Neither
-   CLI call publishes or grants credit. A running poll leaves the job eligible.
-   A missing or failed callback for a receipt, backgrounded join, mismatch,
-   stale proof or replay earns nothing.
-   Bind the first receipt read to that join call so a lost callback cannot
-   turn into a second chance. Refuse concurrent claims.
-   Expire orphaned candidates and require a fresh job after failed proof.
+3. S7 stages the masked verdict or sealed bundle privately. The ready row
+   binds the admission and byte digests. Join requires a normal command stamp
+   and a finished job in the same workspace, host and session. Check the
+   current target outside the planner lock. A GitHub outage leaves the job
+   ready. Under the lock reread the job, reject an existing claim and check
+   the target, assignment, qualification, deadline and staged bytes again.
+   For a new builder branch, require that it still does not exist. Keep the
+   admitted base even if the default branch advances. For an existing branch
+   require the original tip. Check verdict shape, quotes and path availability
+   before claiming. Create the private job's `claim` file exclusively with
+   `ws.publish`. Only the creator may release. Compare the full clock with
+   the deadline immediately before creation and again after readback because
+   the process can pause during the filesystem call. Refuse a late result.
+   The file consumes the job even without a row. Ledger timestamps and order
+   cannot change the winner. Append `seat.claimed`. Wait for the ledger on
+   this and later writes. S6 publishes the validated verdict from memory.
+   For a builder exclusively copy both checked byte strings from memory to
+   `released/work.bundle` and `released/report` before recording `seat.released`. Record `seat.unconfirmed` on failure where
+   possible. Print `JOB VERDICT` or `JOB BUNDLE REPORT` with relative paths. Exit zero never means PASS.
+
+   A short join handles the shell timeout without event proof, so only a decision to
+   defend against hostile sessions would bring that proof back and require the separate
+   account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mistakes.md).
 4. Mask secrets and canary before persistence. Recheck plan, assignment and current
    head. Require one strict verdict, unique headers, no path directive, exact Gate,
    Item, PR or repository and full Head, acceptance quotes under Probes, Breaking
@@ -245,18 +255,17 @@ qualify. No builder, nested session or command run inside a box can issue that r
 5. The planner alone derives `.wuwei/verdicts/<item>/<gate>-<sha7>.md`, with the
    first free suffix -2 through -998 on collision. Require a safe single item
    component. Extend `ws.atomic_write`'s rooted descriptor walk for exclusive
-   publication, no links or replacement. Share [hook._verdict_problem](../../cli/wuwei/hook.py#L297-L357)
+   publication, no links or replacement. Share [hook._finish](../../cli/wuwei/hook.py)
    validation and finish on those exact bytes. Require expected relative path and
    SHA256 on readback before recording role, agent, item, PR, gate, head, hash,
    verdict, confidence and `source=opencode`. Preserve ancestry, strict evidence,
-   rewrite and supersession rules. Keep one masked report for H8 delivery. On
-   failure record masked `seat.unconfirmed` where possible. Pair every started job
-   with one `seat.stopped` on completion or abandonment, including failed proof.
+   rewrite and supersession rules. OC-IDLE-WUWEI owns kept-report delivery and idle reminders. On
+   failure record masked `seat.unconfirmed` where possible. A failed proof never adds another stop.
    Retry with a fresh job.
 
-As built, S6 is `seat.publish(root, admitted, text)`. The admission names the
-file, so the free suffix is chosen before the job runs. When another writer takes
-that name first, publication fails and a fresh job needs a new admission. A crash
+As built, S6 is `seat.publish(root, admitted, text, claim)`. The admission names the
+file, so choose a suffix before the job runs, counting outstanding admissions
+as occupied until expiry or `seat.unconfirmed`. If another writer takes that path before join, refuse before claiming. A crash
 between writing and attesting leaves a file that no later boxed job overwrites or
 adopts. S6 refuses text that masking would change, and text with terminal control
 characters. S7 therefore masks before it calls S6. Where the platform has no
@@ -278,21 +287,19 @@ Other rows retain the original estimates. Share charter rendering, `hook.launch_
 | S4 Host exchange | 202 | Measured net including qualification, doctor, provider config, admission, staging, process groups and seat records |
 | S5 Final message | 54 | Decode and validate frames and tools 28, track waits, session and final parts 24, compare upstream digest 2 |
 | S6 Evidence | 74 | Gate and target validation 30, rooted exclusive publication and readback 20, shared finish and report 24 |
-| S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and receipt 16 |
+| S7 Job and join CLI | 84 | Detached worker and lock 24, private candidate and bundle sealing 24, terminal state and abandonment 20, short join and release (original estimate 16) |
 | S8 Qualification | 0 | Integration tests, docs and charter changes |
 | Seats total | 542 | One boxed route for all five roles |
 
 B1a-d and B2a-b each add zero WUWEI lines. The administrator supplies and
 versions that host implementation separately. Charge any helper shipped with
-WUWEI to this count. H3a prices the call stamps and before digests. The host
-estimate includes H7c's 46 lines for saving and matching the join records,
-consuming once and dispatching release. S7 provides the result to that code.
+WUWEI to this count. H3a prices the call stamps and before digests. S7 includes the claim and release. H7c adds no separate event proof.
 
 | Shared budget | Runtime lines | Left under 6,600 |
 |---|---:|---:|
 | Main at `3402d22b` | 6,278 | 322 |
 | With S4 (+202) | 6,480 | 120 |
-| With join and release (estimated +160) | 6,640 | 40 over |
+| With join, release and orientation (+171) | 6,651 | 51 over |
 
 The original estimate was 5,104 including reserve. The owner approved a combined cap of **5,200** lines on 2026-12-22, replacing
 4,800. The estimate with its reserve leaves 96 lines. At 4,800 only the planner

@@ -84,6 +84,8 @@ stub(answer(good))
 await before()
 const token = 'a'.repeat(32), command = 'wuwei doctor'
 event.input.command = command
+event.background = []
+event.input.background = false
 stub(answer({...good,token,text:'refused'}))
 await assert.rejects(before)
 assert.equal(event.input.command,command)
@@ -99,6 +101,8 @@ stub(answer({kind:'after',ok:true,text:''}))
 await after()
 const read = () => JSON.parse(readFileSync('workspace/request','utf-8'))
 assert.equal(read().input.command,command)
+assert.equal(read().background,undefined)
+assert.equal(read().input.background,false)
 assert.equal(read().token,token)
 assert.equal(event.input.command,command)
 await after()
@@ -153,4 +157,36 @@ const timer=setTimeout(()=>process.exit(1),2000)
 await blocked()
 clearTimeout(timer)
 assert.equal(event.input.command,'pwd')
+""")
+
+
+@pytest.mark.skipif(sys.platform != 'linux' or not shutil.which('node'), reason='Linux and Node')
+def test_planner_events(tmp_path):
+    cli = tmp_path / 'stub'
+    cli.write_text("""#!/bin/sh
+cat >request
+cat reply
+""", encoding='utf-8')
+    cli.chmod(0o700)
+    module = (ws.PLUGIN / 'hooks/wuwei.js').read_text(encoding='utf-8').replace('"WUWEI_BIN"', json.dumps(str(cli)))
+    (tmp_path / 'plugin.mjs').write_text(module, encoding='utf-8')
+    subprocess.run(['node', '--input-type=module'], cwd=tmp_path, check=True, timeout=10, encoding='utf-8', input="""
+import plugin from './plugin.mjs'
+import assert from 'node:assert/strict'
+import {writeFileSync,readFileSync} from 'node:fs'
+const hooks = {}, sent = [], hook = (k,f)=>hooks[k]=f
+const get = async()=>({id:'s',location:{directory:process.cwd()}})
+await plugin.setup({tool:{hook},session:{hook,get,synthetic:e=>sent.push(e)}})
+for (const kind of ['context','compact']) {
+  writeFileSync('reply',JSON.stringify({kind,ok:true,text:'note'}))
+  if (kind==='compact') await hooks.compaction({sessionID:'s'})
+  const system=[]
+  await hooks.context({sessionID:'s',system})
+  assert.deepEqual(system,[{type:'text',text:'note'}])
+}
+writeFileSync('reply',JSON.stringify({kind:'context',ok:true,text:'',workspace:false}))
+const system=[]
+await hooks.context({sessionID:'s',system})
+assert.deepEqual(system,[])
+assert.equal(hooks['experimental.idle'],undefined)
 """)

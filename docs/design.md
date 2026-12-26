@@ -305,7 +305,7 @@ the green one.
 
 Each gate brief quotes the item's acceptance lines and the verdict repeats the quotes under
 `## Probes` (section 7). Verdicts count only when attested at the sentinel's hand-back or stop, or on the
-planner's verified Codex companion or Claude Code gate (shape linted, hash, gate, item, head, confidence,
+planner's verified Codex companion, Claude Code gate or stamped seat join (shape linted, hash, gate, item, head, confidence,
 agent recorded). A seat
 attests a path once: a later version of a file it attested records `verdict.rewritten`, no
 attestation, and is sent back to write a new file. A gate's
@@ -531,9 +531,17 @@ against the host's qualification. The internal runner checks again before
 prepare and launch, verifies staged inputs and waits for this job's READY
 before recording the start and sending the brief. Preparation and execution
 share 30 minutes and 16 MiB of output. A failed run records an unconfirmed
-seat. The CLI still stops at admission. No run alone grants credit.
+seat. Start prints the admitted job ID and leaves the worker in its own session.
+A stamped `wuwei seat join JOB` reports running or checks the target and
+sealed result. Only the join that exclusively creates the job's `claim`
+file can release the checked bytes. Check the full clock immediately before
+and after creation. GitHub failure before the claim allows retry. The file
+consumes the job even if the process dies before recording `seat.claimed`. The join prints the job ID and path. Exit zero never means
+PASS. Release is independent of the harness callback. The planner gets context on start and after compaction.
+The verdict is the review report. A builder join appends the masked report
+path after the bundle path. Both files come from the checked bytes in memory. OpenCode has no idle reminder yet.
 The CLI consumes the stamp once for that session, call and argv within five seconds.
-Without it, the CLI warns on stderr and withholds seat starts, init, auto-approval, GitHub answer
+Without it, the CLI warns on stderr and withholds seat starts and joins, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer
 writes recheck expiry. Use `wuwei ask` for every owner decision.
 

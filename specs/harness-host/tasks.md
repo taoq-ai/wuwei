@@ -35,8 +35,8 @@ Defer H7a and H7b. An OpenCode planner can credit only OpenCode seats in this re
 
 | ID | Change | Test and expected result |
 |---|---|---|
-| H7c | Persist the join records and consume the proof once in hook.py | test_hybrid_gates.py checks the ledger and bundle before and after each callback. Reject absent admission, wrong session, job, role, item, head, receipt or changed verdict, failed persistence and a backgrounded join. Race two joins and replay after. Expect one release per job |
-| H8 | Feed context, PostToolUse, reports and idle through hook.py | test_hook.py checks plan.session, restored charter and skill, masked delivery once, no consumption on before, child and interrupted idle, day end and repeated synthetic events |
+| H7c | Check CLI release with the ordinary command stamp | test_hybrid_gates.py covers release without a callback, stamp reuse, claim file persistence across a missing row, fractional expiry, changed output, target outage and two simultaneous joins. |
+| H8 | Restore planner orientation on start and compaction | Check plan.session, charter and skill. OC-IDLE-WUWEI takes kept-report delivery, child and interrupted idle, day end and repeated synthetic events. OpenCode has no idle reminder yet. |
 
 ## Phase 5. Qualification
 
@@ -86,7 +86,7 @@ scripted model and the real interactive UI. Never change an owner's configuratio
    session lookup, real result shape and before stamp visible inside the call.
    Require zero forbidden effects live, one allowed execution even with a broken
    after hook, and no secret in errors, traces or records.
-5. Exercise H6-H8 end to end including a second idle and interruption. Use
+5. Exercise H6-H8 end to end with orientation after compaction. Use
    the same harness for every seat. Confirm that Claude Code and Codex child
    output under OpenCode earns nothing. For a builder and each gate, run
    `wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model M --effort E --brief ID`.
@@ -96,16 +96,12 @@ scripted model and the real interactive UI. Never change an owner's configuratio
    callback. Recover a lost job ID from admission. Neither start nor
    notification releases anything.
    - Run `wuwei seat join JOB` in the foreground while the job runs. Expect
-     running status and a prompt nonzero exit. Repeat after completion. Expect zero
-     exit and the bounded receipt. Hold the join's after callback, then lose
-     it. Require no new `attest`, an open gate and no builder bundle release.
-   - On fresh jobs alter admission, child proof or receipt independently. Reject
-     truncation, running metadata despite outer completion, missing, conflicting
-     or nonzero exits and a mismatched or absent `execute.before`.
-     Check the ledger and bundle again. Repeat with the plugin disabled at join.
-   - With intact proof, persist the join's after record, then replay it and
-     repeat the join. Expect one matching attestation per gate or one bundle
-     release per builder, only after persistence, and one masked delivery.
+     running status and a prompt nonzero exit. Repeat after completion. Expect
+     one line with JOB VERDICT or JOB BUNDLE REPORT. Drop or repeat the callback. Require one
+     attestation or bundle release and a readable masked report.
+   - On fresh jobs change staged bytes, replace files with links, interrupt
+     the release and fill the disk. Check for at most one release of the
+     original bytes. Repeat without a valid CLI stamp and expect no release.
      Keep an unproved route unsupported. A failed core control blocks the pin.
 
 ## Dependencies and execution order

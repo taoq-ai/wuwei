@@ -155,7 +155,9 @@ Only a stamped pass includes `token`. Add the export to that shell input
 alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
 launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.
-For other events return context or reminder text, otherwise an empty string.
+Return bounded orientation at start and compaction. If the workspace disappears,
+only before refuses. OpenCode has no idle reminder yet. OC-IDLE-WUWEI owns
+idle and kept-report delivery.
 Qualify session lookup, event fields, CLI transport and timeouts on the real pin.
 
 ## Complexity Tracking
@@ -163,7 +165,12 @@ Qualify session lookup, event fields, CLI transport and timeouts on the real pin
 Estimated net physical runtime lines by [review item](tasks.md). Count the JS
 source once, check generated parity and charge all Python, including setup text.
 No deletion credit. #1395 owns job admission, execution, private staging,
-the join CLI and shared verdict publication. H7c alone consumes the proof.
+the join CLI and shared verdict publication. H7c tests the CLI release. Exclusive creation of the job's `claim` file decides
+which join can release, even if a clock correction changes ledger order.
+
+A short join handles the shell timeout without event proof, so only a decision to
+defend against hostile sessions would bring that proof back and require the separate
+account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mistakes.md).
 
 | Item | Change | Python | JS | Total |
 |---|---|---:|---:|---:|
@@ -176,24 +183,12 @@ the join CLI and shared verdict publication. H7c alone consumes the proof.
 | H6 | GitHub routing and single-login warning | 5 | 0 | 5 |
 | H7a | Claude Code seat under OpenCode, deferred | 0 | 0 | 0 |
 | H7b | Codex seat under OpenCode, deferred | 0 | 0 | 0 |
-| H7c | Persist join records (12), match admission, child and receipt (20), consume once and dispatch release (14) | 46 | 0 | 46 |
-| H8 | Context, reports and idle | 10 | 0 | 10 |
+| H7c | Join uses the ordinary stamp. S7 owns release. | 0 | 0 | 0 |
+| H8 | Orientation now, reports and idle in OC-IDLE-WUWEI | 10 | 0 | 10 |
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
-| Total | Planner host | 184 | 36 | 220 |
+| Total | Planner host | 138 | 36 | 174 |
 
-After #1394 the base is 4,378 lines. With this host alone the estimate is
-4,598. Reserve 10% of each addition, 22 lines here and 44 for the seats.
-
-| Shared budget | Estimate | Margin | With margin |
-|---|---:|---:|---:|
-| Base | 4,378 | 0 | 4,378 |
-| Planner host | 220 | 22 | 242 |
-| Seats (#1395) | 440 | 44 | 484 |
-| Total | 5,038 | 66 | 5,104 |
-
-The estimate with its margin fits the approved combined cap of 5,200 lines
-(2026-12-22, replacing 4,800), leaving 96. The owner raised it to 5,600 on
-2026-12-23, to 6,200 on 2026-12-24 and to 6,600 on 2026-12-25. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
+The owner raised the combined cap to 6,600 on 2026-12-25. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
 The checkout tests 6,600. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,

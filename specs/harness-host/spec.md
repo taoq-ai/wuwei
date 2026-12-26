@@ -34,8 +34,7 @@ keep the decision pending. Previously approved work can proceed.
 Start a review that runs past ten minutes. Join while it runs and see a nonzero
 exit with running status. Disable the plugin, inspect the job, restore the plugin
 and resume. The session and job survive. A missing join record leaves the gate
-open. A fresh, fully witnessed review counts once. Two idle events on unchanged work
-produce at most one reminder.
+open. A stamped join releases a checked review once, even if its callback is lost.
 
 ## Clarifications
 
@@ -73,10 +72,11 @@ the warning point, the five-second entry limit and recovery.
   dated measurement. Refuse pre-execution errors and never retry a completed tool
   because of an audit error.
 - FR-004 Keep all binding owner answers on the existing GitHub route.
-- FR-005 Under OpenCode require recorded start admission, independent seat proof
-  and matching persisted before and after records for a successful foreground
-  [join](contracts/planner-host.md#seats-and-stop) before attestation or bundle
-  release. Deliver masked reports and bound idle reminders.
+- FR-005 Under OpenCode require recorded start admission and a checked result.
+  The stamped [join](contracts/planner-host.md#seats-and-stop) must exclusively create the
+  job’s `claim` file before release, independently of its callback. Print the verdict
+  path or the bundle and masked report paths. OC-IDLE-WUWEI owns kept-report
+  delivery and idle reminders. OpenCode has no idle reminder yet.
 - FR-006 Record host and session on every new row, preserve old ledgers and state
   verification limits. Price and test the design per supported pin.
 
@@ -92,8 +92,9 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
 - SC-002 Every [loss case](tasks.md#release) yields an OFF signal on the next check,
   zero protected effects on unchecked OpenCode calls and zero cancelled jobs.
 - SC-003 No local answer grants authority. A valid GitHub answer survives replay once.
-- SC-004 One report per proved completion, zero attestations on incomplete proof,
-  no premature bundle release, reminder loop or cross-session credit in the mixed workspace test.
+- SC-004 One report path per successful join, zero attestations on incomplete proof,
+  no premature bundle release or cross-session credit in the mixed workspace test.
+  OC-IDLE-WUWEI will check single delivery and reminder loops.
 
 ## Assumptions
 

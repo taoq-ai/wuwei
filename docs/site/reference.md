@@ -7,7 +7,8 @@
 | `wuwei init [dir] [--cloud] [--codex] [--opencode] [--rulesets]` | Create the workspace and merge Claude Code settings. See [setup options](#setup-options). |
 | `wuwei background <path> --item <id>` | Register a new Codex builder job file on Linux or macOS. |
 | `wuwei background <path> < brief.md` | Start the registered job with a brief on stdin. See [Codex](concepts/codex.md). |
-| `wuwei seat opencode` | [Reserve a seat](#opencode-seat-admission) in OpenCode on Linux. No worker starts. |
+| `wuwei seat opencode` | [Start a seat](#opencode-seat-admission) in OpenCode on Linux. |
+| `wuwei seat join JOB` | Release the result of a finished seat once. Exits nonzero while it runs. |
 | `wuwei --help`, `wuwei <command> --help` | Show usage. Ask for seat help inside OpenCode. |
 | `wuwei sent owner/repo#n <link>` | Record a review request posted outside the session |
 | `wuwei sync` | Pull, then push `.wuwei/` on the `wuwei/state` branch |
@@ -159,7 +160,9 @@ command. A reviewer's brief also quotes each acceptance line of the item on a li
 own, after a greater-than sign and one space, for example `> test passes`. A builder's item must be approved and have a promise and
 acceptance lines.
 
-Success records `seat.admitted` and prints the agent ID. No worker starts.
+Success records `seat.admitted`, prints the job ID and starts the worker, which has
+30 minutes. `wuwei seat join JOB` releases its result once. See
+[how to run a seat](concepts/opencode.md#run-a-builder-or-reviewer).
 
 ## Shadow review
 

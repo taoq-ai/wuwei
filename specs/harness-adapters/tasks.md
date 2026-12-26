@@ -18,11 +18,11 @@ and run failing tests before implementation. Runtime filenames are under
    verdict fixtures for S5 and S6. [#1396](https://github.com/taoq-ai/wuwei/pull/1396)
    H1-H5 can proceed in parallel with seats, observing their own dependencies.
    Agree on [start and join](contracts/harness-adapter.md#start-and-join) with
-   H3a and H7c before either side implements it. Test the actual after shape.
+   H3a and H7c before either side implements it. Test release without an after callback.
 2. Run B1d as soon as B1a-c pass, using fixture renders, before completing
    S2-S7. Start B2a with a fixture bundle and B2b against a disposable origin.
    Integrate S2-S4 against the qualified B1 protocol. H6 can follow H3b.
-3. Connect S7 after S2-S6 with H7c. H7c owns the single consume step and
+3. Connect S7 after S2-S6 with H7c. S7 owns the claim and release. H7c covers
    `tests/test_hybrid_gates.py`. H8 follows. Run S8's first full item with
    B1, B2, H1-H6, H7c, H8 and S1-S7 in place. Keep the receiving check even
    for a single publisher. Never count an unchecked push as the full item.
@@ -70,8 +70,8 @@ Require refusal before brief delivery even when both heads match.
 | S4 (built, 202 lines) | US1-US2. Qualification, prepare and bounded host exchange in `seat.py`, doctor in `setup.py`. | `tests/test_seat.py::test_no_code_without_confinement` tries missing or replaced command, config, environment and CLI overrides, extra tools, bad pin, reused box, wrong READY and raw execution. Assert zero briefs, publications and credits. Test shared head, timeout, overflow, interrupted teardown, reap and stderr separation. `tests/test_setup.py` distinguishes qualified, missing and stale without changing pins. |
 | S5 | US3, 54 lines. Parse live completion in `seat.py`. Own `tests/fixtures/opencode/inventory.json`, recorded streams and live inventory driver in `tests/test_seat.py`. | Replay the [recordings](research.md#e-long-shell-calls-and-final-text) including stop, wait, second turn, repeated waits, missing final stop and completed nonzero probes. Reject unknown or denied tools, provider error after progress, mixed sessions, trailing work, signal, malformed frames and wrong or absent upstream digest. Check split text and forged tool output. |
 | S6 (built, 77 lines) | US3, 74 lines. Bind gate identity in `seat.py`, exclusive publish in `ws.py`, share `hook.py` finish. Keep internal. | `tests/test_seat.py` and `tests/test_evidence.py` exercise all gates, builder impersonation, exact masked bytes, links, races, failed writes, ancestry, rewrite and supersession. |
-| S7 | US2-US4, 84 lines. Worker, staged result and join in `seat.py` and `__main__.py`. | `tests/test_seat.py` checks start return, lost shell, live poll, worker death, deadline, concurrent finish and one stop. With H7c test moved start, running then successful join, replay and concurrent joins. No credit or bundle on OFF, stale, wrong parent, clock, command, digest, candidate, truncation, nonzero or null exit, moved join or lost callback. |
-| S8 | US4, zero runtime lines. Update `docs/design.md`, `SECURITY.md`, `charters/planner.md`, `skills/wuwei-run/SKILL.md` and `tests/test_seat.py`. Run both live suites and the full item below. | Require all release controls, `tests/test_charters.py`, `tests/test_setup.py` and `tests/test_release.py`. Replay native answer and idle cases and repeat on OpenCode. Enable only passing pins. |
+| S7 | Start a detached worker, stage checked output and release it once in the join CLI. | test_seat.py and test_hybrid_gates.py cover lost starts, polling, death, racing finish, session, target, qualification, changed bytes, concurrent joins, replay and interrupted claims. |
+| S8 | US4, zero runtime lines. Update `docs/design.md`, `SECURITY.md`, `charters/planner.md`, `skills/wuwei-run/SKILL.md` and `tests/test_seat.py`. Run both live suites and the full item below. | Require all release controls, `tests/test_charters.py`, `tests/test_setup.py` and `tests/test_release.py`. Replay native answer and idle cases. Repeat answers on OpenCode. OC-IDLE-WUWEI owns OpenCode idle and kept-report delivery. Enable only passing pins. |
 
 ## Publication suite
 
@@ -121,10 +121,9 @@ affected route disabled.
    impersonation and judgment limits separately. Repeat with unavailable audit
    data and nested containers. No extra authority or clean claim for a missing check.
 2. `test_planner_writes_verdict` runs each primary at a fixed head through the
-   OpenCode planner. Hold the foreground join's after callback, drop it, then
-   repeat with a new job. Check zero verdict files before the successful record,
-   then exact path, masked bytes, SHA256, one `source=opencode` attest, strict
-   evidence and one delivery. Exercise PASS, FIX, ESCALATE, changed head,
+   OpenCode planner. Drop or replay the join callback. Verify no file before
+   the exclusive claim file, then exact path, masked bytes, SHA256, one `source=opencode` attest, strict
+   evidence and one returned verdict path. Exercise PASS, FIX, ESCALATE, changed head,
    wrong gate, item, PR, box, job, duplicate headers, file directive, missing
    acceptance, Breaking or Trust, exhausted suffixes and replaced bytes.
    Verify independent probes, failed mandatory evidence leaving a gap, and no

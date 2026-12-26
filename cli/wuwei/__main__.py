@@ -614,15 +614,19 @@ def main(argv=None):
         from wuwei import seat
         root = _root()
         try:
+            if argv[1:2] == ['join'] and len(argv) == 3:
+                print(seat.join(root, argv[2]))
+                return 0
             keys = hook.SEAT_KEYS
             ws.require(argv[1:2] == ['opencode'] and argv[2::2] == ['--' + k for k in keys] and len(argv[3::2]) == len(keys)
                        and all(v.strip() for v in argv[3::2]), 'invalid seat arguments')
-            record, _brief = seat.admit(root, checked, **dict(zip(keys, argv[3::2])))
-            print(record['data']['agent'])
+            print(seat.admit(root, checked, **dict(zip(keys, argv[3::2])))[0]['data']['agent'])
             return 0
-        except (ValueError, OSError, TypeError, KeyError, AttributeError, RecursionError) as exc:
+        except (ValueError, OSError, TypeError, KeyError, AttributeError, RuntimeError, gh.GhError) as exc:
             reason = str(exc) if type(exc) is ValueError and str(exc) else 'unreadable seat brief or inputs'
-            print('WUWEI:', guards.mask(reason, ws.canary(root)).splitlines()[0], file=sys.stderr)
+            if argv[1:2] == ['join'] and isinstance(exc, (gh.GhError, BlockingIOError)):
+                reason = ('GitHub unavailable' if isinstance(exc, gh.GhError) else 'plan lock busy') + ', retry join with the same job'
+            print('WUWEI:', guards.mask(reason, ws.canary(root)).splitlines()[0][:300], file=sys.stderr)
             return 2
     if argv[:1] == ['--version']:
         print(ws.version())
