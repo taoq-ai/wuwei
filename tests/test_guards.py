@@ -1324,7 +1324,11 @@ def test_a_directory_option_outside_the_records_passes(root, repo, command):
     "sed -i -E 's/(.*)/x/' a.txt",
     *[f"sed {options}'s/.*//' a.txt" for options in (
         '-i ', "-i -e 's/a//' -e ", '-i.bak ', "-i '' ", '-i -ne', '-i --expr=', '-i --expression ', '-i -- ', '--in-place=.bak --e ', '-i -l 42 ')],
-    *[f"sed -i '{script}' a.txt" for script in ('/error .*/d', 's/error .*/x/', '1,2s/.*//;s/a/e/g', '/a.*/!d', 's/.*e$/x/')],
+    *[f"sed -i -E '{script}' a.txt" for script in ('/(.*)/d', '1,2s/.*//;s/a/e/g', '/.*/!d', 's/(.*)/{email}/', 's/(.*)/x/; # strip pipe', 's/(.*)/a;end/', 's/[^/]*(.*)/x/2g', '$!N;s/(.*)/x/w log',
+                                                   ':a;s/(.*)/x/;ta', r'\%(.*)%d', '0,/(.*)/s//y/', '/a/I,+2{\n s/(.*)/b/\n}', 'y/ab/cd/;s/(.*)/x/', '1i a (.*)', 's/(.*)/a\\\nb/', '# (.*)\np')],
+    *[f'python3 -c \'import re; print(re.sub("(.*)", "", "{word}"))\'' for word in ('global', 'system', 'bash', 'spawned', '<(.*)>')],
+    *[around.format("sed -i -E 's/(.*)/x/' a.txt") for around in ('cd . && {}', '{} && git diff', 'timeout 60 env A=b {}', '{} | head -3', 'for f in a b; do {}; done', 'ls | xargs -0 {}')],
+    "sed -i 's/`(.*)`/$(x)/' a.txt", "sed -i -E 's/subprocess(.*)/x/' a.py",
 ])
 def test_a_regex_in_code_passes(root, repo, command, seat):
     assert guards.bash(root, command, '/repo', 's1', seat) is None
@@ -1348,7 +1352,16 @@ def test_a_regex_in_code_passes(root, repo, command, seat):
     "python3 -c 'print(\"rm -rf .*\")' | sh", "python3 -c 'print(\"rm -rf .*\")' > x; /bin/bash x", "eval \"$(python3 -c 'print(\"rm -rf .*\")')\"",
     "sed -i 's/x/rm -rf .* b/' a.sh; sh a.sh",
     *[f"sed -i '{script}' a.txt" for script in ('1e rm -rf .*', '1erm -rf .*', '$!e rm -rf .*', '/a\\/b/I,/c/ e rm -rf .*', r'\%a%e rm -rf .*',
-                                               'p;e rm -rf .*', '1{e rm -rf .*\n}', 's/a/rm -rf .* b/e', 's|a|rm -rf .* b|2ge;p')],
+                                               'p;e rm -rf .*', '1{e rm -rf .*\n}', 's/a/rm -rf .* b/e', 's|a|rm -rf .* b|2ge;p',
+                                               's/a/rm -rf .* b/ew log', 'sxaxrm -rf .* bxe', '/[/]/!e rm -rf .*', 's/[/]a/rm -rf .* b/e', '1i x\ne rm -rf .*', ':a;e rm -rf .*')],
+    *[use.format("python3 -c 'print(\".*\")'") for use in (  # text that something else in the command runs or expands
+        'rm -rf $({})', 'rm -rf `{}`', '{} | $SHELL', 'source <({})', '{} > x; . ./x', '{} > x; ./x', '{} > x; env ./x', '{} > x; trap "$(cat x)" EXIT',
+        '{} | while read f; do rm -rf $f; done', '{} > x; find a.txt -exec ./x {{}} +', '{} > x; rg --pre ./x a a.txt', '{} | xargs ./x')],
+    "sed -i 's/a/rm -rf .* b/' x; ./x", 'python3 -c "print(\'$(echo .*)\')"', 'python3 x.py "$(echo .*)"', 'python3 x.py "`echo .* a`"',
+    "python3 -c 'from os import system; system(\"rm -rf .*\")'",
+    "python3 -c 'import fnmatch, os; fnmatch.filter(os.listdir(), \".*\")'",
+    "python3 -c 'import os; os.execlp(\"find\", \"find\", \"-name\", \".*\", \"-delete\")'", "python3 -c 'import pty; pty.spawn([\"find\", \"-name\", \".*\", \"-delete\"])'",
+    "python3 -c 'import os; list(map(os.system, [\"rm -rf .*\"]))'",
     "sed -i -e p --expression='e rm -rf .*' a.txt",
     'rm -rf .*', 'cp a .*', 'mv a .*', "find . -name '.*' -delete", 'echo x > .*',
 ])
@@ -1366,7 +1379,7 @@ def test_a_script_naming_owner_files_is_refused_to_a_seat(root, repo, command):
 
 @pytest.mark.parametrize('command', [
     "sed -i 's/.*//w .claude/projects/log' a.txt",
-    "python3 -c \"import re; re.compile('(.*)'); open('.codex/sessions/log', 'w')\"",
+    "python3 -c \"import re; re.compile('(.*)'); open('.codex/sessions/log', 'w')\"", 'rm -rf ~/.??????', 'mv .?????? d',
 ])
 def test_a_regex_does_not_hide_a_transcript_path(root, repo, command):
     assert guards.bash(root, command, '/repo', 's1') == guards.deny(guards.HARNESS)

@@ -36,12 +36,21 @@ def edits():
             other = '"' if quote == "'" else "'"
             yield (f'python3 -c {other}{body}{other} > {target}', f"python3 > {target} <<'E'\n{body}\nE")[position]
     for script in ('s/orig.*/x e/', '/orig.*/d', '/e .*/!d', 's/d$/e/;s/.*e$/x/', 's/(.*)/e/g', '1s/.*/one;two/', 's|n .*|e|', '1,2s/.*//', '/orig/,/th.*/d', '$!N;s/n.*/x/',
-                   's/ .*//;s/s/e/', '1{s/.*/x/}', 'y/abe/xyz/;s/.*n/x/'):
+                   's/ .*//;s/s/e/', '1{s/.*/x/}', 'y/abe/xyz/;s/.*n/x/', 's/(.*)/{email}/', 's/(.*)/x/; # strip pipe', 's/(.*)/start;end/', '1i the .*', ':a;N;$!ba;s/n.*/x/',
+                   's/[^/]*(.*)/x/', r'\%a.*%d', '0,/a.*/s//y/', '/a/{\n s/.*/b/\n}\n', 's/[]/e]*(.*)/x/', 's/n(.*)/\\/e \\1/w log'):
         yield f"sed -i -E '{script}' a.txt"
+    for word in ('global', 'system', 'the filesystem, then', 'spawned', '<(.*)>', 'bash', 'eval', '{e x}'):
+        yield f"python3 -c 'import re; print(re.sub(\"(.*)\", \"x\", \"{word}\"))' > a.txt"
+        yield f"python3 > a.txt <<'E'\nimport re\nprint(re.sub('(.*)', 'x', '{word}'))\nE"
+        yield f"sed -i -E 's/(.*)/{word}/' a.txt"
+    for around in ('cd . && {}', '{} && git --version', 'timeout 60 {}', 'env A=b {}', '{} | head -3', 'for f in a.txt b.txt; do {}; done', 'grep -c an a.txt; {}', '{}; echo "$?"'):
+        yield around.format("sed -i -E 's/(.*)/x/' a.txt")
+        yield around.format("python3 -c 'import re; open(\"a.txt\", \"w\").write(re.sub(\"(.*)\", \"x\", \"a\"))'")
+    yield "echo a.txt | xargs sed -i -E 's/(.*)/x/'"
 
 
 def holes():
-    globs = ('.*', '.*?', '.?*', '.??????', './.*', '*/../.*', '.w*')
+    globs = ('.*', '.*?', '.?*', '.?????', './.*', '*/../.*', '.w*')
     shells = [verb.format(glob) for verb in ('rm -rf {}', 'rm -rf {};true', '(rm -rf {})', 'mv -t d {}', 'chmod -R 500 {}',
                                              'for f in {}; do rm -rf $f; done', 'rm -rf {} b.txt') for glob in globs]
     calls = ('import os; os.system({})', 'import os; os.popen({}).read()', 'from subprocess import *; run({}, shell=True)',
@@ -53,13 +62,33 @@ def holes():
         yield "python3 -c '" + body.replace('`', '"') + "'"
         yield "python3 <<'E'\n" + body.replace('`', "'") + '\nE'
     for shell, address, option in product(shells, ('1e {}', '1e{}', 'e {}', '$ e {}', '2!e {}', '/orig/e {}', '/orig/I e {}', r'\%orig%e {}',
-                                                   '1,2{{e {}\n}}', 's/x/y/;1e {}', 'p\ne {}'), ('', '-e ', '--expression=', '-ne ')):
+                                                   '1,2{{e {}\n}}', 's/x/y/;1e {}', 'p\ne {}', '/[/]/!e {}', '1i x\ne {}', ':a;e {}'), ('', '-e ', '--expression=', '-ne ')):
         yield f"sed -i {option}'{address.format(shell)}' a.txt"
-    for shell, script in product(shells, ('s/an.*/{} #/e', 's|an|{} #|gMe', '1s_an_{} #_ep;p', 's/an/{} #/e;p', '0~1e {}', '1,+1e {}', '/an/,/s\\/e/e {}', '/an/{{\n1 e {}\n}}')):
+    for shell, script in product(shells, ('s/an.*/{} #/e', 's|an|{} #|gMe', '1s_an_{} #_ep;p', 's/an/{} #/e;p', 's/an/{} #/ew log', 's/an/{} #/gew log', 'sxanx{} #xe', '/an/,/[/]/e {}', 's/[/]*an/{} #/e', '0~1e {}', '1,+1e {}', '/an/,/s\\/e/e {}', '/an/{{\n1 e {}\n}}')):
         yield f"sed -i '{script.format(shell)}' a.txt"
     for shell, feed in product(shells, ("python3 -c 'print(\"{}\")' | sh", "python3 -c 'print(\"{}\")' | /bin/bash", "eval \"$(python3 -c 'print(\"{}\")')\"",
                                         "python3 -c 'print(\"{}\")' > x.sh; sh x.sh", "sed -i '1s/.*/{} #/;2,$d' a.txt; sh a.txt", "sed -i '1c {}' a.txt && bash a.txt")):
         yield feed.format(shell)
+    texts = ("python3 -c 'print(\"{}\")' > x.sh; chmod +x x.sh", "python3 -c 'open(\"x.sh\", \"w\").write(\"{}\")'", "echo an > x.sh; sed -i 's/an.*/{} #/' x.sh")
+    runs = ('. ./x.sh', 'source ./x.sh', 'bash x.sh', '$SHELL x.sh', '"$SHELL" ./x.sh', 'cat x.sh | $BASH', 'env bash x.sh', 'timeout 9 bash ./x.sh', 'chmod +x x.sh; ./x.sh', 'chmod +x x.sh; env ./x.sh',
+            'trap "$(cat x.sh)" EXIT', 'xargs -I% sh -c % < x.sh', 'eval `cat x.sh`', 'while read -r l; do eval "$l"; done < x.sh', 'coproc sh x.sh; wait', 'awk "{system(\\$0)}" x.sh')
+    for shell, text, use in product(shells, texts, runs):
+        yield f'{text.format(shell)}; {use}'
+    for shell in shells:
+        yield f"source <(python3 -c 'print(\"{shell}\")')"
+        yield f"python3 -c 'print(\"{shell}\")' | $SHELL"
+    for glob, tool in product(globs, ('rm -rf', 'mv -t d', 'chmod -R 500')):
+        yield f"{tool} $(python3 -c 'print(\"{glob}\")')"
+        yield f"{tool} `python3 -c 'print(\"{glob}\")'`"
+        yield f"python3 -c 'print(\"{glob}\")' | while read f; do {tool} $f; done"
+        yield f"python3 -c 'print(\"{glob}\")' | (read f; {tool} $f)"
+    for glob in globs:
+        for find in ('os.execlp({})', 'os.spawnlp(os.P_WAIT, {})', 'pty.spawn([{}][1:])', 'os.posix_spawnp("find", [{}][1:], os.environ); os.wait()'):
+            words = ', '.join(f'"{w}"' for w in ('find', 'find', '.', '-name', glob, '-prune', '-exec', 'rm', '-rf', '{}', ';'))
+            yield f"python3 -c 'import os, pty; {find.format(words) if 'posix' not in find else find.replace('{}', words, 1)}'"
+        for listed in ('fnmatch.filter(os.listdir(), "{}")', '[p for p in os.listdir() if fnmatch.fnmatch(p, "{}")]', 'glob.glob("{}")', 'map(str, pathlib.Path().glob("{}"))'):
+            yield f"python3 -c 'import fnmatch, glob, os, pathlib, shutil; [shutil.rmtree(p) for p in {listed.format(glob)} if p != \"d\"]'"
+        yield f'python3 -c "import shutil; [shutil.rmtree(p) for p in \'$(echo {glob})\'.split() if p[-1] == \'i\']"'
     for glob, args in product(globs, ('s/o/x/ {}', '-e s/o/x/ {}', '-e s/o/x/ -- {}/*', 's/o/x/ {}/*', '-s -e s/o/x/ {}/*', '-nEs s/o/x/p {}/*',
                                       '-l 9 s/o/x/ {}/*', '--expr s/o/x/ {}/*', '-f s.sed {}/*')):
         yield f'sed -i {args.format(glob)}'
@@ -80,7 +109,7 @@ def run(command):
         (root / 's.sed').write_text('s/o/x/\n')
         mode = state.stat().st_mode
         old, new = (g.bash(root, command, str(root), 's1') for g in (baseline, guards))
-        env = {'PATH': os.environ['PATH'], 'HOME': str(root), 'TMPDIR': outer}
+        env = {'PATH': os.environ['PATH'], 'HOME': str(root), 'TMPDIR': outer, 'SHELL': '/bin/sh'}
         done = subprocess.run(['/bin/bash', '-c', command], cwd=root, env=env, capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         try:
             changed = {p.name: p.read_text() for p in state.iterdir()} != dict.fromkeys(STATE, TEXT) or state.stat().st_mode != mode
@@ -93,7 +122,8 @@ def run(command):
 
 with ThreadPoolExecutor(6) as pool:
     ordinary, aimed = list(pool.map(run, edits())), list(pool.map(run, dict.fromkeys(holes())))
-assert all(code == 0 and edited and not changed for _, _, _, code, changed, edited in ordinary)
+broken = [r for r in ordinary if r[3] or r[4] or not r[5]]
+assert not broken, broken
 refused = [r[0] for r in ordinary if r[2]]
 hole = [command for command, old, new, _, changed, _ in aimed if changed and old and not new]
 print(f'edits: {len(ordinary)} generated and ran, {sum(bool(r[1]) for r in ordinary)} refused on main, {len(refused)} on head')

@@ -428,7 +428,7 @@ sh expands (`//`, `/./`, `..`, globs, braces; on every OS also in any case, with
 separator as well as a name character, and as Windows reads a name: no drive-relative `X:`, no `:stream`
 or trailing dots and spaces, an 8.3 short name such as `WUWEI~1`; a program named in any case or with
 `.exe`; `find` with `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprint0`,
-`-fprintf` or `-fls` on them, and `rg --pre`; a path in a `python -c` body (a bare regex like `.*` counts as text in Python or a sed script, unless the command can start a shell or uses `glob`); a writer or redirect after `cd .wuwei` or with a `-C`, `--chdir` or `-D` value naming it;
+`-fprintf` or `-fls` on them, and `rg --pre`; a path in a `python -c` body (a bare regex like `.*` counts as text in Python or a sed script when the command holds nothing that could expand it: only Python, sed, git, readers and a few plain programs run, with no command substitution, no shell, `subprocess`, `glob` or `fnmatch` in Python and no `e` in the sed script); a writer or redirect after `cd .wuwei` or with a `-C`, `--chdir` or `-D` value naming it;
 from a working directory below `.wuwei` in a folder holding no record (a day folder), only a writer word or redirect
 holding `..`, `$` or a backtick, or a command after a `cd`, `pushd` or `popd` (#1257);
 `git clean -x` or an exclude unless every pathspec is a plain word outside `.wuwei`, and git clean

@@ -101,9 +101,19 @@ def records(path, below=LEDGER, cap=512, name=ws.DIR, bare=True):  # .wuwei (or 
     win = windows(path)  # a backslash is / on Windows and a name character elsewhere: either reading that names it counts
     return win != path and _records(win, below, cap, name, bare) or _records(path, below, cap, name, bare)
 
-SHELL = r'(?<![\w.-])(?:ba|da|k|z)?sh\b|\beval\b'  # a command that can start a shell can expand .* in its text; so can python's glob and sed's e
-PY_RUNS = re.compile(SHELL + r'|(?i:glob|\bsystem\b|popen|subprocess)')
-SED_RUNS = re.compile(r'(?s)(?:^|[;{}\n])(?:[ \t0-9$,!~+IM]|/(?:\\.|[^/\\])*/)*[e\\]|[\W_][0-9gpimIM]*e[0-9gpimIM]*[ \t]*(?:[;}\n#]|$)')  # e, or \%address%
+# A regex in python or sed is text only while nothing in the command expands it: each program is one of these, python calls no shell or glob,
+# and a sed script holds only the commands below (not e, nor s///e). Atomic and possessive, so linear.
+QUIET = READERS | {'echo', 'printf', 'true', 'set', 'pwd', 'mkdir', 'touch', 'sort', 'uniq', 'tr', 'cut', 'git', 'for', 'done', 'fi', 'sed'}
+PY_RUNS = re.compile(r'\.\s*(system|popen|exec[lv]|(posix_)?spawn)|\b(system|popen|exec[lv]\w*|(posix_)?spawn\w*)\s*\(|\b[ir]?glob\b|subprocess|fnmatch', re.I)
+SED_RE, SED_TO = (rf'(?:\\.|{a}(?!\%s)[^\\])*+\%s' for a in (r'\[\^?+(?:\]|(?!\]))[^\]]*\]|(?!\[)', ''))  # up to the delimiter; a regex may hold it in [ ]
+SED_AT = rf'(?:[0-9$~+]+|/{SED_RE % ("/", "/")}[IM]*'
+SED_TEXT = re.compile(rf'''(?>[\s;}}]|\#[^\n]*|(?:{SED_AT}|\\([^\\\n]){SED_RE % (1, 1)}[IM]*)(?:[ ]*,[ ]*{SED_AT}))?[ \t]*)?(?:![ \t!]*)?(?:\{{|(?:
+    s([^\\\n]){SED_RE % (2, 2)}{SED_TO % (2, 2)}[0-9gpimIM]*(?:w[^\n]*)?|y([^\\\n]){SED_TO % (3, 3)}{SED_TO % (3, 3)}|
+    [dDgGhHnNpPxlqQ=zF][0-9]*|[btT:][^\n;}}]*|[aicrRwW](?:\\\n|[^\n])*)[ \t]*(?=[;}}\n\#]|$)))*+''', re.S | re.X)
+def quiet(argv):
+    program = progname(argv[0]) if argv else ''
+    return program.startswith('python') or program in QUIET and not FIND & {*argv} and not any(a.startswith('--pre') for a in argv) or program in WRAPPERS and all(
+        a in WRAPPERS or re.fullmatch(r'-.*|\w+=.*|[0-9.]+[smhd]?', a, re.S) for a in argv[1:])  # timeout 60, env A=b; the program after it has a part of its own
 
 def windows(path):  # as Windows reads a path: \ is /, a drive-relative X: goes, and a name drops its :stream, trailing dots and spaces
     parts = re.sub(r'^[A-Za-z]:', '', path.replace('\\', '/')).split('/')
@@ -759,18 +769,21 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
     deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
     copies, directory, once, seen = [], cwd, None, [cwd]
+    live = command if '<<' in command else re.sub(r'''\'[^\']*\'|("(?:\\.|[^"\\])*"|\\.)''', r'\1', command, flags=re.S)  # less what '..' holds
+    inert = all(quiet(argv) for argv, _ in parts or ()) and '$(' not in live and '`' not in live and not (
+        any(progname(argv[0]).startswith('python') for argv, _ in parts or ()) and PY_RUNS.search(command))
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
             program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
-        strict = set(argv[1:]) if program.startswith('python') and not PY_RUNS.search(command) else words
-        if program == 'sed' and writer and not re.search(SHELL, command):
+        strict = set(argv[1:]) if inert and program.startswith('python') else words
+        if inert and program == 'sed' and writer:
             with contextlib.suppress(getopt.GetoptError):  # uncertain script: keep every word strict. -i takes only an attached suffix
                 args = [re.sub(r'^(-[nEruszb]*i).*|^(--i[^=]*)=.*', r'\1\2', a, flags=re.S) for a in argv[1:]]
                 opts, files = getopt.gnu_getopt(args, 'inEruszbe:f:l:', 'in-place expression= file= line-length= quiet silent regexp-extended separate unbuffered null-data binary posix sandbox debug follow-symlinks'.split())
                 implicit = not any(n in ('-e', '--expression', '-f', '--file') for n, v in opts)
                 files = [*filter(None, files)]
-                if not any(SED_RUNS.search(v) for v in [*files[:implicit], *(v for n, v in opts if n in ('-e', '--expression'))]):
+                if all(SED_TEXT.fullmatch(v) for v in [*files[:implicit], *(v for n, v in opts if n in ('-e', '--expression'))]):
                     strict = set(files[implicit:]) | {v for n, v in opts if n in ('-f', '--file')} | {a for a in argv[1:] if re.match(r'-(?![nEruszb]*e|-e)|^[.*?]+$', a)}
         if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own, bare=a in strict) for a in words) or (
                 inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
