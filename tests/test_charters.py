@@ -210,6 +210,12 @@ def test_the_steward_may_propose_charter_deletions():
     assert 'Charters shrink too' in text and 'proposed for deletion' in text
 
 
+def test_a_narrowed_item_keeps_the_default_branch_and_may_end_in_a_drop():
+    planner = ' '.join((PLUGIN / 'charters' / 'planner.md').read_text(encoding='utf-8').split())
+    assert 'names the failing example that remains and what must stay as it is on the default branch' in planner
+    assert 'When the cause is already gone, brief no fix round: ask `scope: drop <id>?`' in planner
+
+
 def test_the_planner_numbers_its_rules_in_order():
     body = (PLUGIN / 'charters' / 'planner.md').read_text(encoding='utf-8').split('## Running the work', 1)[1]
     body = body.split('## What goes to the owner', 1)[0]
