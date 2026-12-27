@@ -101,6 +101,9 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    pass. An item that waits on a date, a predecessor or an owner step is parked with that reason
    (`--reason "until 2026-10-20"`) and restored when it holds. The board and the Stop reminder then
    list only work that can move now.
+   When the owner narrows an item, the next fix brief names the failing example that remains and
+   what must stay as it is on the default branch. When the cause is already gone, brief no fix
+   round: ask `scope: drop <id>?` with that evidence, Approve to drop it and Change to keep it.
 4. Every seat brief carries the lines of `.wuwei/standards.md` for that role: the defects this
    workspace has seen escape, the rules the retro promoted. It also carries the test rules the
    repository's own process states for the paths the item touches (its `AGENTS.md` or
