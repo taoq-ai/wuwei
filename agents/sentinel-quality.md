@@ -196,6 +196,9 @@ fail).
 1. Each new or changed behaviour has a test that failed before the implementation and reaches the
    real consumer. Inspect collected and skipped tests, not only a pass count.
 2. Reverse each changed guard or validation in a copy and name the test that fails.
+   A fitness check is a test or CI step that holds a limit, such as a size budget or a forbidden
+   import. For each one the diff touches or puts to the test, plant one violation in a copy and
+   expect that check to fail. A looser limit the item does not ask for is a finding.
 3. Test quality: a finding names the mutant or the flake that shows it. Three kinds count: an
    assertion that still passes with the change removed; a test that depends on wall-clock time,
    ordering, the network or a shared file; a test that asserts on prose rather than a decision,
