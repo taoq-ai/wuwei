@@ -5,7 +5,7 @@ read a command lets it through unless it names a door program (the audit still s
 from fnmatch import fnmatchcase
 from functools import reduce
 from itertools import pairwise
-import contextlib, json, ntpath, os, re, shlex, subprocess
+import contextlib, getopt, json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from posixpath import join, normpath  # a command reads the same on every OS
@@ -113,7 +113,7 @@ def _records(path, below, cap, name, bare):  # bare False: .wuwei itself only in
     if m := re.search(r'\{(?:([^{},]*,[^{}]*)|(\w)\.\.(\w)(\.\.-?[0-9]+)?)\}', path):  # brace expansion, innermost first: {a,b}, {z..a..2}
         alts = m[1].split(',') if m[1] is not None else [*map(chr, range(lo := ord(min(m[2], m[3])), min(ord(max(m[2], m[3])), lo + cap) + 1))]
         return len(alts) > cap or any(records(path[:m.start()] + a + path[m.end():], below, cap // max(len(alts), 2), name, bare) for a in alts)
-    path = re.sub(r'(?<![^/])([^/[]*)\[(?=[^/]*?\[[:=.])[^/]*\]', r'\1*', path.replace('[^', '[!'))  # [^x] is [!x]; [[:a:]x] [[=a=]] [[.a.]]: *
+    path = re.sub(r'(?<![^/])([^/[]*)\[(?=[^/]*?\[[:=.])[^/]*\]', r'\1*', path.replace('[^', '[!')) if '[' in path else path  # [^x] is [!x]; [[:a:]x] [[=a=]] [[.a.]]: *
     parts = [p for p in re.split(r'[/=]', normpath(path)) if p not in ('', '.')]  # //, /./, .. and of= too
     if name == '.opencode' and parts and (any(named(n, parts[-1]) for n in ('opencode.json', 'opencode.jsonc')) or any(
             named('opencode', a) and (named('plugin', b) or named('plugins', b)) for a, b in pairwise(parts))):
@@ -126,10 +126,10 @@ def opencode_path(path):  # a project's .opencode, the user's .config/opencode (
     return records(path, None, name='.opencode') or records(path, ('opencode',), name='.config')
 def opencode_write(lands, paths):
     return len(lands) > 64 or any(map(opencode_path, lands)) or any(opencode_path(join(d, p)) for p in paths for d in lands)
-def harness(path, cap=512, keep=False):  # protected transcript roots and their parents, in the spellings records reads
+def harness(path, cap=512, keep=False, bare=True):  # protected transcript roots and their parents, in the spellings records reads
     full = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', lambda m: os.environ.get('HOME') or str(Path.home()), path)  # keep: a file in
     full = full.replace('\\', '/') if WINDOWS else full  # <project>/memory, as a literal path; \ is a separator on Windows only
-    return records(path, ('sessions',), cap, '.codex') or records(path, ('projects',), cap, '.claude') and not (keep and re.fullmatch(r'([A-Za-z]:)?/[\w./@+-]*' if WINDOWS else r'/[\w./@+-]*', full) and (  # resolves, links read
+    return records(path, ('sessions',), cap, '.codex', bare) or records(path, ('projects',), cap, '.claude', bare) and not (keep and re.fullmatch(r'([A-Za-z]:)?/[\w./@+-]*' if WINDOWS else r'/[\w./@+-]*', full) and (  # resolves, links read
         real := Path(realpath(full))).parent.name == 'memory' and real.parent.parent.parent == Path(realpath(ws.PROJECTS)))
 
 def progname(word):  # the program a word runs: macOS and Windows find it in any case, Windows by name.exe and a backslash path too
@@ -757,9 +757,15 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
     copies, directory, once, seen = [], cwd, None, [cwd]
     for argv, targets in parts or ():
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
-        writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
-            program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
-        if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own) for a in words) or (
+        writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
+        strict = set(argv[1:]) if program.startswith('python') and 'glob' not in command else words
+        if program == 'sed' and writer:
+            with contextlib.suppress(getopt.GetoptError):  # uncertain script: keep every word strict. -i takes only an attached suffix
+                args = [re.sub(r'^(-[nEruszb]*i).*|^(--i[^=]*)=.*', r'\1\2', a, flags=re.S) for a in argv[1:]]
+                opts, files = getopt.gnu_getopt(args, 'inEruszbe:f:l:', 'in-place expression= file= line-length= quiet silent regexp-extended separate unbuffered null-data binary posix sandbox debug follow-symlinks'.split())
+                implicit = not any(n in ('-e', '--expression', '-f', '--file') for n, v in opts)
+                strict = set(list(filter(None, files))[implicit:]) | {v for n, v in opts if n in ('-f', '--file')} | {a for a in argv[1:] if re.match(r'-(?![nEruszb]*e|-e)|^[.*?]+$', a)}
+        if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own, bare=a in strict) for a in words) or (
                 inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
                     re.search(r'\.\.|[$`]', w) for w in [*targets, *(words if writer else ())]))):  # a word with no .., $ or ` stays below it (#1257)
             return deny(LEDGER_DENIED + OWNER_ONLY * seat)
@@ -770,7 +776,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
         lands |= {join(d, a) for d in lands for a in argv[1:] if '$' not in a or records(a, None) or opencode and opencode_path(a)} if program in ('cd', 'pushd') and len(lands) <= 64 else set()  # cd $X: unread
         if opencode and (writer or targets) and opencode_write(lands, (*targets, *(words if writer else ()))):
             return deny(OPENCODE)
-        if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
+        if any(harness(t, keep=True) for t in targets) or writer and any(harness(w, bare=w in strict, keep=program in ('tee', 'sed', 'truncate', 'rm')) for w in words) or (
                 held and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets))):  # ln, mv, cp, find, python can stage a link
             return deny(HARNESS)
         if opencode and program == 'wuwei' and argv[1:2] == ['seat'] and argv[2:3] != ['opencode']:

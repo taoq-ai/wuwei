@@ -1314,6 +1314,55 @@ def test_a_directory_option_outside_the_records_passes(root, repo, command):
     assert guards.pre_tool(root, bash(command)) is None, command
 
 
+@pytest.mark.parametrize('seat', [False, True])
+@pytest.mark.parametrize('command', [
+    "python3 -c \"import re; print(re.sub('(.*)', 'x', 'a'))\"",
+    """python3 -c 'import re; print(re.findall(r".*", "a"))'""",
+    "python3 -c \"import re; print(re.sub('.*?', '', 'a'))\"",
+    *[f"{python} <<'E'\nimport re\nprint(re.compile({pattern}))\nE"
+      for python in ('python3', 'python3 -I -') for pattern in ("'(.*)'", r'r"^(.*)\n"')],
+    "sed -i -E 's/(.*)/x/' a.txt",
+    *[f"sed {options}'s/.*//' a.txt" for options in (
+        '-i ', "-i -e 's/a//' -e ", '-i.bak ', "-i '' ", '-i -ne', '-i --expr=', '-i --expression ', '-i -- ', '--in-place=.bak --e ', '-i -l 42 ')],
+])
+def test_a_regex_in_code_passes(root, repo, command, seat):
+    assert guards.bash(root, command, '/repo', 's1', seat) is None
+
+
+@pytest.mark.parametrize('seat', [False, True])
+@pytest.mark.parametrize('command', [
+    *[f"sed {args} .*" for args in ('-i s/x/y/', '-i -e s/x/y/', '-i --expression=s/x/y/', '-i --expr=s/x/y/',
+                                   '-i -f s.sed', '-i --fil=s.sed', "-i '' s/x/y/", '-ni -es/x/y/', '-i -ne s/x/y/',
+                                   '-i --expr s/x/y/', '-i -fs.sed', '-i --file s.sed', '-i s/x/y/ --')],
+    *[f"sed -i {args} 's/.*//'" for args in ('s/x/y/', '-e s/x/y/', '-f s.sed', '--unknown', '--expr=x', '-nes/x/y/')],
+    'sed -i --unknown .*', 'sed -i --file=.* a.txt', 'sed -i -f .* a.txt', 'sed -i .*', 'sed -i s/x/y/ .w*', "sed -i 's/x/y/w .wuwei/ledger.jsonl' a.txt",
+    'python3 x.py .*', 'python3 -c "import sys" .*',
+    *[f"python3 -c \"import glob; from pathlib import Path; {call}('.*')\""
+      for call in ('glob.glob', 'glob.iglob', "Path('.').glob", 'Path().rglob')],
+    *[shape.format(path) for shape in ("python3 -c \"open('{}', 'w')\"", "python3 <<'E'\nopen('{}', 'w')\nE")
+      for path in ('.wuwei/ledger.jsonl', '.wuwe?', '.[w]uwei', '.w*', '.wuwei/canary')],
+    'rm -rf .*', 'cp a .*', 'mv a .*', "find . -name '.*' -delete", 'echo x > .*',
+])
+def test_a_glob_or_record_still_names_the_records(root, repo, command, seat):
+    assert guards.LEDGER_DENIED in guards.bash(root, command, '/repo', 's1', seat)['reason']
+
+
+@pytest.mark.parametrize('command', [
+    "sed -i 'w .wuwei/plan.json' a.txt", "python3 -c \"open('.wuwei/config.toml', 'w')\"",
+    "python3 <<'E'\nopen('.wuwei/config.toml', 'w')\nE",
+])
+def test_a_script_naming_owner_files_is_refused_to_a_seat(root, repo, command):
+    assert guards.bash(root, command, '/repo', 's1', True)['decision'] == 'deny'
+
+
+@pytest.mark.parametrize('command', [
+    "sed -i 's/.*//w .claude/projects/log' a.txt",
+    "python3 -c \"import re; re.compile('(.*)'); open('.codex/sessions/log', 'w')\"",
+])
+def test_a_regex_does_not_hide_a_transcript_path(root, repo, command):
+    assert guards.bash(root, command, '/repo', 's1') == guards.deny(guards.HARNESS)
+
+
 def test_a_python_body_split_only_at_a_parenthesis_names_the_records(root, repo):
     assert guards.pre_tool(root, bash('python3 -c "open(.wuwei/cache/x)"'))['decision'] == 'deny'
 
