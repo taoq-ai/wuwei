@@ -176,7 +176,7 @@ def test_a_breaking_change_is_a_semver_major_of_the_declared_public_api():
 
 def test_each_gate_names_the_frameworks_it_stands_on():
     for role, anchor in (('sentinel-security', 'OWASP Top 10 for LLM applications'), ('sentinel-security', 'CWE'),
-                         ('sentinel-quality', 'mutation testing'), ('sentinel-arch', 'fitness functions'),
+                         ('sentinel-quality', 'mutation testing'), ('sentinel-quality', 'plant one violation'), ('sentinel-arch', 'fitness functions'),
                          ('lead', 'weighted shortest job first')):
         assert anchor in (PLUGIN / 'charters' / f'{role}.md').read_text(encoding='utf-8'), (role, anchor)
 
