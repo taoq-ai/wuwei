@@ -4,7 +4,7 @@ read a command lets it through unless it names a door program (the audit still s
 
 from fnmatch import fnmatchcase
 from functools import reduce
-from itertools import pairwise
+from itertools import dropwhile, pairwise
 import contextlib, getopt, json, ntpath, os, re, shlex, subprocess
 from os.path import realpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -101,19 +101,46 @@ def records(path, below=LEDGER, cap=512, name=ws.DIR, bare=True):  # .wuwei (or 
     win = windows(path)  # a backslash is / on Windows and a name character elsewhere: either reading that names it counts
     return win != path and _records(win, below, cap, name, bare) or _records(path, below, cap, name, bare)
 
-# A regex in python or sed is text only while nothing in the command expands it: each program is one of these, python calls no shell or glob,
-# and a sed script holds only the commands below (not e, nor s///e). Atomic and possessive, so linear.
-QUIET = READERS | {'echo', 'printf', 'true', 'set', 'pwd', 'mkdir', 'touch', 'sort', 'uniq', 'tr', 'cut', 'git', 'for', 'done', 'fi', 'sed'}
-PY_RUNS = re.compile(r'\.\s*(system|popen|exec[lv]|(posix_)?spawn)|\b(system|popen|exec[lv]\w*|(posix_)?spawn\w*)\s*\(|\b[ir]?glob\b|subprocess|fnmatch', re.I)
-SED_RE, SED_TO = (rf'(?:\\.|{a}(?!\%s)[^\\])*+\%s' for a in (r'\[\^?+(?:\]|(?!\]))[^\]]*\]|(?!\[)', ''))  # up to the delimiter; a regex may hold it in [ ]
-SED_AT = rf'(?:[0-9$~+]+|/{SED_RE % ("/", "/")}[IM]*'
-SED_TEXT = re.compile(rf'''(?>[\s;}}]|\#[^\n]*|(?:{SED_AT}|\\([^\\\n]){SED_RE % (1, 1)}[IM]*)(?:[ ]*,[ ]*{SED_AT}))?[ \t]*)?(?:![ \t!]*)?(?:\{{|(?:
-    s([^\\\n]){SED_RE % (2, 2)}{SED_TO % (2, 2)}[0-9gpimIM]*(?:w[^\n]*)?|y([^\\\n]){SED_TO % (3, 3)}{SED_TO % (3, 3)}|
-    [dDgGhHnNpPxlqQ=zF][0-9]*|[btT:][^\n;}}]*|[aicrRwW](?:\\\n|[^\n])*)[ \t]*(?=[;}}\n\#]|$)))*+''', re.S | re.X)
-def quiet(argv):
-    program = progname(argv[0]) if argv else ''
-    return program.startswith('python') or program in QUIET and not FIND & {*argv} and not any(a.startswith('--pre') for a in argv) or program in WRAPPERS and all(
-        a in WRAPPERS or re.fullmatch(r'-.*|\w+=.*|[0-9.]+[smhd]?', a, re.S) for a in argv[1:])  # timeout 60, env A=b; the program after it has a part of its own
+# A regex is text in one Python program whose code stands in the command, or in sed scripts, beside plain readers that run nothing.
+# A sed script holds only the commands below (not e, nor s///e), with the blanks GNU sed takes. Atomic and possessive, so linear.
+PLAIN = {'cd', 'echo', 'cat', 'head', 'tail', 'grep', 'ls', 'wc', 'diff'}
+PY_RUNS = re.compile(r'(\.\s*|\bimport\s[^;\n]{0,99}?\b)NAME\b|\bNAME\s*\(|\b[ir]?glob\b|(?<![^\W_])subprocess(?![^\W_])|\bfnmatch'.replace(
+    'NAME', r'(system|popen\w*|exec([lv]\w*)?|eval|(posix_)?spawn\w*)'), re.I)
+SED_RE, SED_TO = (rf'(?:\\.|{a}(?!\%s)[^\\])*+\%s' for a in (r'\[\^?+(?:\]|(?!\]))[^\]]*\]|(?!\[)', ''))  # up to the delimiter, group %s; a regex may hold it in [ ]
+SED_AT = rf'(?:[0-9$~+][0-9$~+ \t]*|/{SED_RE % ("/", "/")}[IM \t]*'
+SED_TEXT = re.compile(rf'''(?>[\s;}}]|\#[^\n]*|(?:{SED_AT}|\\([^\\\n]){SED_RE % (1, 1)}[IM \t]*)(?:,[ \t]*{SED_AT}))?[ \t]*)?(?:![ \t!]*)?(?:\{{|(?:
+    s([^\\\n]){SED_RE % (2, 2)}{SED_TO % (2, 2)}[0-9gpimIM \t]*(?:w[^\n]*)?|y([^\\\n]){SED_TO % (3, 3)}{SED_TO % (3, 3)}|
+    [dDgGhHnNpPxlqQ=zF][ \t]*[0-9]*|[btT:][ \t]*[^\s;}}]*|[rRwW][^\n]*|[aic](?:\\.|[^\\\n])*+\\?)[ \t]*(?=[;}}\n\#]|$)))*+''', re.S | re.X)
+def sed_paths(argv):  # the words of a sed call outside its script, None when it is not surely text. -i takes only an attached suffix
+    try:
+        opts, files = getopt.gnu_getopt([re.sub(r'^(-[nEruszb]*i).*|^(--i[^=]*)=.*', r'\1\2', a, flags=re.S) for a in argv[1:]], 'inEruszbe:l:', (
+            'in-place expression= line-length= quiet silent regexp-extended separate unbuffered null-data binary posix sandbox debug follow-symlinks').split())
+    except getopt.GetoptError:
+        return None
+    files, script = [*filter(None, files)], [v for n, v in opts if n in ('-e', '--expression')]
+    script, files = (script, files) if script else (files[:1], files[1:])
+    return {*files, *(a for a in argv[1:] if re.match(r'-(?![nEruszb]*e|-e)|^[.*?]+$', a))} if SED_TEXT.fullmatch('\n'.join(script)) else None
+def path_words(command, parts):  # for each part the words that sh may still expand or a program open, None when a part could run or expand the text
+    shell, found, python = heredocs(command), [], [argv for argv, _ in parts if argv and re.fullmatch(r'python[0-9.]*', argv[0])]
+    if len(python) > 1:
+        return None
+    for argv, targets in parts:
+        if argv in python:
+            code = [*dropwhile(re.compile(r'-[BEIOSbqsuv]+').fullmatch, argv[1:])]
+            if not code or PY_RUNS.search(command):
+                return None
+            if not re.fullmatch(r'-[BEIOSbqsuv]*c', code[0]) and (code[0] != '-' and code[1:] or '<<< ' + shlex.quote(code[-1]) not in shell):
+                return None  # neither -c nor a here-document, whose body is the last word
+            found.append({*argv[1:]})
+        elif python and (argv[:1] == ['sed'] or not all(re.fullmatch(r'[0-9]*-?|/dev/null', t) for t in targets)):
+            return None  # Python can load what another part writes
+        elif argv[:1] == ['sed']:
+            found.append(sed_paths(argv))
+        else:
+            found.append({*argv} if argv and (argv[0] in PLAIN or argv in (['git', 'diff'], ['git', 'status']) or argv[0] == 'timeout' and re.fullmatch('[0-9.]+[smhd]?', *argv[1:2] or ['']) and not argv[2:]) else None)
+    bare = re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.""", '', shell, flags=re.S)  # no variable, assignment, comment or open quote outside quotes
+    live = re.sub(r"""'[^']*'|("(?:\\.|[^"\\])*"|\\.)""", r'\1', shell, flags=re.S)  # less what '..' holds
+    return None if None in found or '$(' in live or '`' in live or re.search(r"""[$'"`#]|(?:^|[\s;&|({])\w+\+?=""", bare) else found
 
 def windows(path):  # as Windows reads a path: \ is /, a drive-relative X: goes, and a name drops its :stream, trailing dots and spaces
     parts = re.sub(r'^[A-Za-z]:', '', path.replace('\\', '/')).split('/')
@@ -769,22 +796,12 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
     lands = {cwd, *(join(cwd, w) for w in wd)}  # where a seat's bare words land: a record dir, or a word joined to it, needs a reader
     deep, soft = inside and not any(records(d, CACHE + own) for d in lands), None  # in a .wuwei folder holding no record (a day's): its words decide
     copies, directory, once, seen = [], cwd, None, [cwd]
-    live = command if '<<' in command else re.sub(r'''\'[^\']*\'|("(?:\\.|[^"\\])*"|\\.)''', r'\1', command, flags=re.S)  # less what '..' holds
-    inert = all(quiet(argv) for argv, _ in parts or ()) and '$(' not in live and '`' not in live and not (
-        any(progname(argv[0]).startswith('python') for argv, _ in parts or ()) and PY_RUNS.search(command))
-    for argv, targets in parts or ():
+    kept = path_words(command, parts or ())
+    for nth, (argv, targets) in enumerate(parts or ()):
         program, words = progname(argv[0]) if argv else '', {*argv[1:], *re.findall(r'[^\s\'"(),;]+', ' '.join(argv[1:]))}  # and python -c's paths
         writer = program in WRITERS or opencode and program in ('touch', 'mkdir') or program == 'sed' and any(re.match('-[^-]*[iI]|--i', a) for a in argv) or program.startswith('python') or program == 'find' and FIND & {*argv} or (
             program == 'rg' and any(a.startswith('--pre') for a in argv))  # rg --pre runs a program on each file
-        strict = set(argv[1:]) if inert and program.startswith('python') else words
-        if inert and program == 'sed' and writer:
-            with contextlib.suppress(getopt.GetoptError):  # uncertain script: keep every word strict. -i takes only an attached suffix
-                args = [re.sub(r'^(-[nEruszb]*i).*|^(--i[^=]*)=.*', r'\1\2', a, flags=re.S) for a in argv[1:]]
-                opts, files = getopt.gnu_getopt(args, 'inEruszbe:f:l:', 'in-place expression= file= line-length= quiet silent regexp-extended separate unbuffered null-data binary posix sandbox debug follow-symlinks'.split())
-                implicit = not any(n in ('-e', '--expression', '-f', '--file') for n, v in opts)
-                files = [*filter(None, files)]
-                if all(SED_TEXT.fullmatch(v) for v in [*files[:implicit], *(v for n, v in opts if n in ('-e', '--expression'))]):
-                    strict = set(files[implicit:]) | {v for n, v in opts if n in ('-f', '--file')} | {a for a in argv[1:] if re.match(r'-(?![nEruszb]*e|-e)|^[.*?]+$', a)}
+        strict = kept[nth] if kept else words  # what is no path there is text
         if any(records(t, CACHE + own) for t in targets) or writer and any(records(a, (LEDGER if program == 'rm' else CACHE) + own, bare=a in strict) for a in words) or (
                 inside and (writer or any(not re.fullmatch(r'[0-9]*-?|/dev/\w+', t) for t in targets)) and (not deep or any(
                     re.search(r'\.\.|[$`]', w) for w in [*targets, *(words if writer else ())]))):  # a word with no .., $ or ` stays below it (#1257)

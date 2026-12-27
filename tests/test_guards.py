@@ -1324,10 +1324,12 @@ def test_a_directory_option_outside_the_records_passes(root, repo, command):
     "sed -i -E 's/(.*)/x/' a.txt",
     *[f"sed {options}'s/.*//' a.txt" for options in (
         '-i ', "-i -e 's/a//' -e ", '-i.bak ', "-i '' ", '-i -ne', '-i --expr=', '-i --expression ', '-i -- ', '--in-place=.bak --e ', '-i -l 42 ')],
-    *[f"sed -i -E '{script}' a.txt" for script in ('/(.*)/d', '1,2s/.*//;s/a/e/g', '/.*/!d', 's/(.*)/{email}/', 's/(.*)/x/; # strip pipe', 's/(.*)/a;end/', 's/[^/]*(.*)/x/2g', '$!N;s/(.*)/x/w log',
+    *[f"sed -i -E '{script}' a.txt" for script in ('/(.*)/d', '1,2s/.*//;s/a/e/g', '/(.*)/!d', 's/(.*)/x/ g', 's/(.*)/x/\t2 p', 's/(.*)/x/; 1q 0', '1 , 2 s/(.*)/x/', '0 ~ 2 s/(.*)/x/;l 80', '/a/ I , /b/ s/(.*)/x/', 's/(.*)/{email}/', 's/(.*)/x/; # strip pipe', 's/(.*)/a;end/', 's/[^/]*(.*)/x/2g', '$!N;s/(.*)/x/w log',
                                                    ':a;s/(.*)/x/;ta', r'\%(.*)%d', '0,/(.*)/s//y/', '/a/I,+2{\n s/(.*)/b/\n}', 'y/ab/cd/;s/(.*)/x/', '1i a (.*)', 's/(.*)/a\\\nb/', '# (.*)\np')],
-    *[f'python3 -c \'import re; print(re.sub("(.*)", "", "{word}"))\'' for word in ('global', 'system', 'bash', 'spawned', '<(.*)>')],
-    *[around.format("sed -i -E 's/(.*)/x/' a.txt") for around in ('cd . && {}', '{} && git diff', 'timeout 60 env A=b {}', '{} | head -3', 'for f in a b; do {}; done', 'ls | xargs -0 {}')],
+    *[f'python3 -c \'import re; print(re.sub("(.*)", "", "{word}"))\'' for word in ('global', 'system', 'bash', 'spawned', '<(.*)>', 'example.systems.org', 'subprocesses', 'execute')],
+    *[around.format("sed -i -E 's/(.*)/x/' a.txt") for around in ('cd . && {}', '{} && git diff', 'timeout 60 {}', '{} | head -3', '{0}; {0}', '(cd x && {})', '{} # a note', '{} && echo "$?"', '{} 2>/dev/null', '{} && git status')], 'cat x | python3',
+    "python3 -c 'import re; print(re.sub(\"(.*)\", \"\", \"a\"))' > a.txt; ls b 2>/dev/null",
+    *[f"cd x && python3 {args}<<'E' > a.txt && head -3 a.txt\nimport re  # it's `code`\nx=re.sub('(.*)', '$(x)', 'a')\nE" for args in ('', '- ', '- b.txt ')],
     "sed -i 's/`(.*)`/$(x)/' a.txt", "sed -i -E 's/subprocess(.*)/x/' a.py",
 ])
 def test_a_regex_in_code_passes(root, repo, command, seat):
@@ -1358,7 +1360,16 @@ def test_a_regex_in_code_passes(root, repo, command, seat):
         'rm -rf $({})', 'rm -rf `{}`', '{} | $SHELL', 'source <({})', '{} > x; . ./x', '{} > x; ./x', '{} > x; env ./x', '{} > x; trap "$(cat x)" EXIT',
         '{} | while read f; do rm -rf $f; done', '{} > x; find a.txt -exec ./x {{}} +', '{} > x; rg --pre ./x a a.txt', '{} | xargs ./x')],
     "sed -i 's/a/rm -rf .* b/' x; ./x", 'python3 -c "print(\'$(echo .*)\')"', 'python3 x.py "$(echo .*)"', 'python3 x.py "`echo .* a`"',
-    "python3 -c 'from os import system; system(\"rm -rf .*\")'",
+    *[f"python3 -c '{code}'" for code in ('from os import system; system("rm -rf .*")', 'from os import system as s; s("rm -rf .*")', 'import asyncio; asyncio.create_subprocess_shell("rm -rf .*")',
+                                         'import sys; exec(sys.stdin.read()); ".*"', 'import os; os.system ("rm -rf .*")')],
+    *[f"python3 -c 'print(\"rm -rf .*\")' > x; {use}" for use in (  # a program that runs a file or its input
+        'sed 1e a.txt', 'sed -f x a.txt', "env -S'bash x'", 'env -Sbash < x', 'sudo -s < x', 'python3 x', 'python3 - < x', 'python3 < x', "python3 -c 'import x'", './echo', './python-clean.sh', 'git rebase -x x', "git grep -O'sh x' a",
+        'git rm --pathspec-from-file=x', 'sort --compress-program=./x a', 'find . -newer a -exec ./x {} +', 'PATH=. cat a', 'GIT_EXTERNAL_DIFF=./x git diff', '$SHELL x', 'timeout 9 ./x')],
+    *[f"sed -i 's/PAT/.*/' x.py; {use}" for use in ('python3 x.py', "python3 -c 'import x'", "python3 - a <<'E'\nimport x\nE", 'python3 x.py <<E\na\nE', 'python3 x.py; cat <<E\na\nE')],
+    "python3 run.py 'rm -rf .*'", "python3 run.py 'rm -rf .*' <<'E'\na\nE", "python3 'a (.*)'", "cat y > x.py; python3 -c 'import x; x.run(\"rm -rf .*\")'", "sed -i 's/(.*)/x/' $f",
+    *[f"python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' \"{text}\"" for text in ('$(echo .* a)', '`echo .* a`')],
+    "python3 -c 'print(\"rm -rf .*\")' | sed e", "grep -rl a .wuwei | xargs sed -i -E 's/a(.*)/x/'", "for f in a b; do sed -i -E 's/a(.*)/x/' $f; done", "f=.wuwei/canary; sed -i -E 's/a(.*)/x/' \"$f\"",
+    *[f"sed -i {script} a.txt" for script in ("':x e rm -rf .*'", "'1r f\\\ne rm -rf .*'", "'1a t\\\\\ne rm -rf .*'", "-e '1a t\\' -e 's/x\ne rm -rf .* #/y/'", "'s/a/rm -rf .* b/ e'", "'s/a/rm -rf .* b/g\te'")],
     "python3 -c 'import fnmatch, os; fnmatch.filter(os.listdir(), \".*\")'",
     "python3 -c 'import os; os.execlp(\"find\", \"find\", \"-name\", \".*\", \"-delete\")'", "python3 -c 'import pty; pty.spawn([\"find\", \"-name\", \".*\", \"-delete\"])'",
     "python3 -c 'import os; list(map(os.system, [\"rm -rf .*\"]))'",
