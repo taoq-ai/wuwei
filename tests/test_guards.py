@@ -1324,6 +1324,7 @@ def test_a_directory_option_outside_the_records_passes(root, repo, command):
     "sed -i -E 's/(.*)/x/' a.txt",
     *[f"sed {options}'s/.*//' a.txt" for options in (
         '-i ', "-i -e 's/a//' -e ", '-i.bak ', "-i '' ", '-i -ne', '-i --expr=', '-i --expression ', '-i -- ', '--in-place=.bak --e ', '-i -l 42 ')],
+    *[f"sed -i '{script}' a.txt" for script in ('/error .*/d', 's/error .*/x/', '1,2s/.*//;s/a/e/g', '/a.*/!d', 's/.*e$/x/')],
 ])
 def test_a_regex_in_code_passes(root, repo, command, seat):
     assert guards.bash(root, command, '/repo', 's1', seat) is None
@@ -1341,6 +1342,14 @@ def test_a_regex_in_code_passes(root, repo, command, seat):
       for call in ('glob.glob', 'glob.iglob', "Path('.').glob", 'Path().rglob')],
     *[shape.format(path) for shape in ("python3 -c \"open('{}', 'w')\"", "python3 <<'E'\nopen('{}', 'w')\nE")
       for path in ('.wuwei/ledger.jsonl', '.wuwe?', '.[w]uwei', '.w*', '.wuwei/canary')],
+    *[f"python3 -c 'import {call}'" for call in (  # each starts a shell, and it expands .*
+        'os; os.system("rm -rf .*")', 'os; os.popen("rm -rf .*")', 'subprocess as s; s.run(" ".join(["rm", ".*"]), shell=True)', 'subprocess; subprocess.Popen("rm -rf .*", shell=True)',
+        'os; os.execlp("sh", "sh", "-c", "rm -rf .*")', 'pty; pty.spawn(["sh", "-c", "rm -rf .*"])')],
+    "python3 -c 'print(\"rm -rf .*\")' | sh", "python3 -c 'print(\"rm -rf .*\")' > x; /bin/bash x", "eval \"$(python3 -c 'print(\"rm -rf .*\")')\"",
+    "sed -i 's/x/rm -rf .* b/' a.sh; sh a.sh",
+    *[f"sed -i '{script}' a.txt" for script in ('1e rm -rf .*', '1erm -rf .*', '$!e rm -rf .*', '/a\\/b/I,/c/ e rm -rf .*', r'\%a%e rm -rf .*',
+                                               'p;e rm -rf .*', '1{e rm -rf .*\n}', 's/a/rm -rf .* b/e', 's|a|rm -rf .* b|2ge;p')],
+    "sed -i -e p --expression='e rm -rf .*' a.txt",
     'rm -rf .*', 'cp a .*', 'mv a .*', "find . -name '.*' -delete", 'echo x > .*',
 ])
 def test_a_glob_or_record_still_names_the_records(root, repo, command, seat):
