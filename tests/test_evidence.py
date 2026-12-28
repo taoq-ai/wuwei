@@ -2211,3 +2211,99 @@ def test_planner_fix_needs_supersession_and_unchanged_bytes(root, fake):
     (root / latest['path']).write_bytes(b'changed')
     with pytest.raises(gh.GhError, match='edited'):
         gaps()
+
+
+APPROVAL = 'approval needed at aaaaaaa from a person other than the author'
+
+
+@pytest.fixture
+def reviewed(root, fake, monkeypatch):
+    standard(root)
+    attest(root, 'quality')
+    ws.set_config(root, 'allow', 'require-approval')
+    fake.prs['42'] = make_pr(author='writer', reviews=[('reader', 'APPROVED')])
+    fake.account, fake.access = 'User', 'write'
+
+    def run(args):
+        if '/reviews?' in args[1]:
+            if fake.account == 'offline':
+                raise gh.GhError('reviews unavailable')
+            rows = fake(args)
+            for row in rows:
+                row['user']['type'] = fake.account
+                row['author_association'] = 'MEMBER'
+            return rows
+        if args[1] == 'repos/acme/app/collaborators/reader/permission':
+            if fake.access is None:
+                raise gh.GhError('permission unavailable')
+            return {'permission': fake.access}
+        return fake(args)
+
+    monkeypatch.setattr(gh, 'run', run)
+    return fake.prs['42']
+
+
+@pytest.mark.parametrize('change', [
+    {'author': 'ReAdEr'}, {'author': ''}, {'commit': HEAD[:7]}, {'commit': HEAD[:7] + OLD[7:]},
+    {'account': 'Bot'}, {'account': None}, {'access': 'read'}, {'access': None}, {'login': ''}, {'login': None},
+])
+def test_require_approval_identity_and_head(root, fake, reviewed, change):
+    reviewed['author']['login'] = change.get('author', 'writer')
+    review = reviewed['reviews'][0]
+    review['author']['login'] = change.get('login', 'reader')
+    review['commit'] = change.get('commit', HEAD)
+    fake.account = change.get('account', 'User')
+    fake.access = change.get('access', 'write')
+    assert APPROVAL in texts(evidence.blocking(evidence.gaps(root, 'acme/app', 42)))
+
+
+@pytest.mark.parametrize('state', ['DISMISSED', 'CHANGES_REQUESTED', 'COMMENTED'])
+def test_require_approval_latest_on_next_page(root, reviewed, state):
+    reviewed['reviews'] *= 100
+    reviewed['reviews'].append({'author': {'login': 'READER'}, 'state': state, 'commit': HEAD})
+    assert APPROVAL in texts(evidence.gaps(root, 'acme/app', 42))
+
+
+@pytest.mark.parametrize('access', ['write', 'admin'])
+def test_require_approval_keeps_other_checks(root, fake, reviewed, access):
+    fake.access = access
+    reviewed['reviews'].append({'author': {'login': 'other'}, 'state': 'COMMENTED'})
+    assert evidence.gaps(root, 'acme/app', 42) == []
+    reviewed['statusCheckRollup'][0]['conclusion'] = 'FAILURE'
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == ['CI failing: test']
+
+
+def test_require_approval_unreadable(root, fake, reviewed):
+    fake.account = 'offline'
+    assert texts(evidence.blocking(evidence.gaps(root, 'acme/app', 42))) == ['evidence unreadable: reviews unavailable']
+
+
+def test_require_approval_release_and_rulings(root, fake):
+    ws.set_config(root, 'allow', 'require-approval')
+    fake.files['release-please-config.json'] = RELEASE_CONFIG
+    release_gaps(root, fake)
+    ruling = dict(pr='acme/app#42', approved=True, head=HEAD)
+    ws.record(root, 'ruling', ruling)
+    assert APPROVAL in texts(evidence.gaps(root, 'acme/app', 42))
+    ws.record(root, 'ruling', dict(ruling, kind='exception', gap=APPROVAL))
+    assert APPROVAL not in texts(evidence.gaps(root, 'acme/app', 42))
+
+
+def test_require_approval_absent_costs_no_calls(root, fake):
+    fake.prs['42'] = make_pr(reviews=[('reader', 'APPROVED')] * 100)
+    evidence.gaps(root, 'acme/app', 42)
+    assert len(fake.calls) == 17  # same PR without the option before this check existed
+    assert [c[1] for c in fake.calls if '/reviews?' in c[1] or '/permission' in c[1]] == [
+        'repos/acme/app/pulls/42/reviews?per_page=100']
+
+
+def test_require_approval_exception_keeps_host_block(root, reviewed):
+    reviewed.update(mergeableState='blocked', reviews=[])
+    ws.record(root, 'ruling', dict(pr='acme/app#42', approved=True, head=HEAD, kind='exception', gap=APPROVAL))
+    assert any(t.startswith('GitHub reports the merge blocked') for t in texts(evidence.gaps(root, 'acme/app', 42)))
+
+
+def test_require_approval_board_rechecks_reviews(root, reviewed):
+    assert evidence.gaps(root, 'acme/app', 42, listed=reviewed) == []
+    reviewed['reviews'][0]['state'] = 'DISMISSED'
+    assert APPROVAL in texts(evidence.gaps(root, 'acme/app', 42, listed=reviewed))

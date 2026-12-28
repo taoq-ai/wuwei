@@ -374,10 +374,16 @@ line quoted verbatim with `> `. For encrypted Codex launches check the quotes at
 closes the door. A verdict needs the same quotes under `## Probes`. An unreadable plan,
 missing verdict quotes or missing quotes in a verified external brief prevent attestation.
 
+Unlike other `allow` options, `require-approval` asks for more. WUWEI checks merge
+evidence even under verified GitHub rules, including for releases and when arming
+auto-merge. The latest review by at least one person with write access other than
+the author must approve the full head SHA. Unreadable evidence holds the merge.
+
 GitHub handles a default-branch push, direct write or merge when WUWEI can verify that the
-branch requires a pull request with no bypass. The refusals below apply when that proof is
-missing. Force pushes, protection writes, and the requirements before ready or reviewer
-requests remain WUWEI doors. A CLI merge can defer only when a plain command names the PR by
+branch requires a pull request with no bypass. With `require-approval`, only pushes and
+direct writes defer. The refusals below apply when that proof is missing. Force pushes,
+protection writes, and the requirements before ready or reviewer requests remain WUWEI
+doors. A CLI merge can defer only when a plain command names the PR by
 GitHub URL or names the repository with `-R` or `--repo`. In the owner's session,
 `wuwei init --rulesets` creates a ruleset where a configured repository has none, after the first
 commit in an empty repository.

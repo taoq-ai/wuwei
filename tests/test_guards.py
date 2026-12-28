@@ -1655,6 +1655,8 @@ def test_every_merge_route_passes_on_a_pr_without_gaps(root, fake, monkeypatch, 
     attest(root, 'quality', pr='o/r#5')
     attest(root, 'quality', pr='other/x#5', name='quality-other.md')  # the PR a URL route reads
     assert guards.bash(root, command, '/repo', 's1') is None, command
+    ws.set_config(root, 'allow', 'require-approval')
+    assert 'approval needed at aaaaaaa' in guards.bash(root, command, '/repo', 's1')['reason']
 
 
 def test_no_fixture_holds_a_secret_the_workspace_canary_or_a_local_path():
@@ -1734,12 +1736,16 @@ def test_gh_pr_new_is_gh_pr_create(root, cloud):
 def test_every_rest_merge_spelling_meets_the_merge_door(root, cloud, command):
     decision = guards.bash(root, command, '/repo', 's1')
     assert decision['decision'] == 'deny' and 'o/r#5 is not ready to merge' in decision['reason'], command
+    ws.set_config(root, 'allow', 'require-approval')
+    assert 'approval needed at aaaaaaa' in guards.bash(root, command, '/repo', 's1')['reason']
 
 
 @pytest.mark.parametrize('mutation', ['mergePullRequest', 'enablePullRequestAutoMerge', 'createPullRequest', 'updateRef',
                                       'updateRefs', 'deleteRef', 'createCommitOnBranch', 'updateBranchProtectionRule',
                                       'deleteRepositoryRuleset', 'mergeBranch', 'enqueuePullRequest'])
-def test_a_graphql_mutation_on_a_door_is_refused_with_the_door_to_use(root, cloud, mutation):
+@pytest.mark.parametrize('allow', ['', 'require-approval'])
+def test_a_graphql_mutation_on_a_door_is_refused_with_the_door_to_use(root, cloud, mutation, allow):
+    ws.set_config(root, 'allow', allow)
     decision = guards.bash(root, f"gh api graphql -f query='mutation {{ {mutation}(input: {{}}) {{ clientMutationId }} }}'",
                            '/repo', 's1')
     assert decision['decision'] == 'deny' and mutation in decision['reason'], mutation
@@ -2267,6 +2273,8 @@ def test_merge_reads_auto_the_way_pflag_does(root, fake, command, auto):
     ci_running(root, fake)
     decision = guards.bash(root, command, '/repo', 's1')
     assert (decision is None) if auto else ('- CI running' in decision['reason']), command
+    ws.set_config(root, 'allow', 'require-approval')
+    assert 'approval needed at aaaaaaa' in guards.bash(root, command, '/repo', 's1')['reason']
 
 
 @pytest.mark.parametrize('flag', ['--admin', '--admin=true', '--admin=1', '--admin=T', '--admin=false --admin', '-s --admin'])
@@ -4127,3 +4135,30 @@ def test_credit_fetch_before_rewriting_published_history(root, tmp_path, monkeyp
         assert sha in guards.bash(root, command, str(tmp_path), 's')['reason']
     git(*shlex.split(fetch)[1:])
     assert guards.bash(root, command, str(tmp_path), 's') is None
+
+
+@pytest.mark.parametrize('tool', ['merge_pull_request', 'enable_pr_auto_merge'])
+def test_require_approval_mcp(root, fake, tool):
+    ws.set_config(root, 'allow', 'require-approval')
+    fake.prs['42'] = make_pr()
+    data = {'owner': 'acme', 'repo': 'app', 'pullNumber': 42}
+    out = hook.handle(root, 'PreToolUse', {'tool_name': 'mcp__github__' + tool, 'tool_input': data, 'cwd': str(root)})
+    assert 'approval needed at aaaaaaa' in out['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_require_approval_delegated(root, delegated_github):
+    ws.set_config(root, 'allow', 'require-approval')
+    assert 'approval needed at aaaaaaa' in guards.bash(root, 'gh pr merge 5 --repo o/A', '.', 's1')['reason']
+
+
+def test_require_approval_opencode(root, cloud):
+    ws.set_config(root, 'allow', 'require-approval')
+    out = hook.opencode(root, dict(kind='before', parentID=None, codemode=False, sessionID='s', id='c',
+                                  agent='build', directory=str(root), tool='shell', input={'command': 'gh pr merge 5'}))
+    assert 'approval needed at aaaaaaa' in out['text']
+
+
+def test_require_approval_does_not_hold_ready(root, drafts):
+    gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
+    ws.set_config(root, 'allow', 'require-approval')
+    assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None

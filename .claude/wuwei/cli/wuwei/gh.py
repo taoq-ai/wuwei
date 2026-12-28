@@ -71,7 +71,7 @@ def check_runs(repo, head, state=None):
         jobs.append({'name': 'a check outside Actions (GitHub has not computed the PR state yet)', 'status': 'queued'})
     return jobs
 
-def pr(repo, number, strict=False):
+def pr(repo, number, strict=False, all_reviews=False):
     """One PR in the shape evidence reads: files, checks, review requests and reviews included."""
     base = f'repos/{repo}/pulls/{number}'
     data = run(['api', base])
@@ -88,8 +88,8 @@ def pr(repo, number, strict=False):
             'statusCheckRollup': [{'name': c['name'], 'status': (c.get('status') or '').upper(), 'conclusion': (c.get('conclusion') or '').upper()} for c in checks]
             + [{'context': s['context'], 'state': (s.get('state') or '').upper(), 'url': s.get('target_url')} for s in statuses],
             'reviewRequests': [{'login': u['login']} for u in data.get('requested_reviewers') or ()] + [{'login': t['slug']} for t in data.get('requested_teams') or ()],
-            'reviews': [{'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
-                         'commit': r.get('commit_id')} for r in (pages(base + '/reviews') if strict else run(['api', f'{base}/reviews?per_page=100']))]}
+            'reviews': [{'type': (r.get('user') or {}).get('type'), 'author': {'login': (r.get('user') or {}).get('login', '')}, 'state': r.get('state'),
+                         'commit': r.get('commit_id')} for r in (pages(base + '/reviews') if strict or all_reviews else run(['api', f'{base}/reviews?per_page=100']))]}
 def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
     found = run(['api', f'repos/{repo}/actions/runs{query}'])

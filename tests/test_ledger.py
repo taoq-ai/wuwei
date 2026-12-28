@@ -552,3 +552,10 @@ def test_record_boundary(root, tail):
     assert ws.ledger(root)[-1] == row
     assert path.read_bytes() == prefix + (b'\n' if tail in ('complete', 'cut') else b'') + (json.dumps(row, sort_keys=True) + '\n').encode()
     assert ws.verify(root) == ([f'ledger/{path.name}:1'] if tail == 'cut' else [])
+
+
+def test_require_approval_cannot_be_removed_by_config(root):
+    ws.set_config(root, 'allow', 'require-approval')
+    with pytest.raises(ValueError, match='require-approval'):
+        ws.set_config(root, 'allow', 'auto-merge')
+    assert ws.config(root)['allow'] == ['require-approval']

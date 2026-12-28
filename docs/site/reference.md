@@ -267,6 +267,12 @@ The quality gate plants one violation for each check a change touches or puts to
 For example, `wuwei config allow "admin-merge, auto-approve"` writes
 `allow = ["admin-merge", "auto-approve"]`.
 
+- `require-approval` asks for more evidence, unlike the other options. Before a merge
+  or enabling auto-merge, another person with write access must approve the exact
+  head on GitHub. Their latest review counts. This includes releases and repositories
+  with verified GitHub rules. An owner review ruling cannot substitute for a review.
+  Keep this value in later `wuwei config allow` commands. Remove it by hand in
+  `.wuwei/config.toml`.
 - `admin-merge` suppresses the gap for a merge GitHub blocks for an unidentified reason.
   WUWEI always refuses `gh pr merge --admin`. Eligible default-branch operations
   defer under [verified GitHub rules](concepts/doors.md).
