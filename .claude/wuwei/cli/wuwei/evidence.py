@@ -139,8 +139,16 @@ def compare(root, repo, older, newer):
         return gh.compare(repo, older, newer)
     return _cached(root, f'cmp-{repo.lower().replace("/", "__")}-{older}-{newer}', lambda: {k: v for k, v in gh.compare(repo, older, newer).items() if k in ('status', 'files')})
 def ancestor(root, repo, older, newer):
-    """True when commit older is newer or an ancestor of it."""
-    return older == newer or compare(root, repo, older, newer).get('status') in ('ahead', 'identical')
+    """True when commit older is newer or an ancestor of it; a commit GitHub does not know (never pushed) is neither (#1455)."""
+    if older == newer:
+        return True
+    try:
+        return compare(root, repo, older, newer).get('status') in ('ahead', 'identical')
+    except gh.GhError as exc:
+        if not re.search(r'\bHTTP 404\b', str(exc)):
+            raise
+        gh.commit(repo, newer)  # raises unless the repository and newer can be read, so the 404 is older's; nothing is cached
+        return False
 def spec_engine(root, repo):
     return _cached(root, 'spec-' + repo.replace('/', '__'), lambda: next((path for path in ('.specify', 'openspec') if gh.has_path(repo, path)), ''))
 def template_sections(root, repo):
@@ -272,8 +280,8 @@ def verdicts(root, item_id, repo, ref='', strict=False):
     return [v for v in found if (v['ref'] or repo).split('#')[0].lower() == repo.lower()]
 def newer(root, repo, v, held, head):
     """The ancestry walk: v replaces the verdict held when none is, or when v read newer code on the PR head's line."""
-    return not held or v['head'][:7] != held['head'][:7] and ancestor(root, repo, held['head'], v['head']) \
-        and ancestor(root, repo, v['head'], head)
+    return not held or v['head'][:7] != held['head'][:7] and ancestor(root, repo, v['head'], head) \
+        and ancestor(root, repo, held['head'], v['head'])  # v on the head's line first: an unknown commit is never newer
 def needed(root, tier, files, item=None, rose=bool):
     """The tier sets the ceiling, the diff decides (#1050). At smart, measured signals can raise the domain floor."""
     code = [f['path'] for f in files if f['path'].endswith('.txt') and RISKY.search(f['path'])
