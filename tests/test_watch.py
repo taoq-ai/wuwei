@@ -238,6 +238,29 @@ def test_a_run_item_stays_open_with_run_owed_when_its_pr_merges_until_plan_done(
     assert plan.find(root, 'R')['status'] == 'done'
 
 
+def test_a_park_made_while_the_board_reads_merges_wins(root, fake, monkeypatch):
+    write_plan(root, [_item('R', kind='run', approved=True)])
+    fake.prs['9'] = make_pr(9, body='WUWEI-Item: R', state='MERGED')
+    fake.prs['9']['mergedAt'] = ws.now().isoformat(timespec='seconds')
+    read = gh.merged_prs
+    monkeypatch.setattr(gh, 'merged_prs', lambda *a, **k: (read(*a, **k), plan.mark(root, 'R', 'parked', 'wait'))[0])
+    board.compute(root)
+    item = plan.find(root, 'R')
+    assert (item['status'], item['reason']) == ('parked', 'wait')
+
+
+@pytest.mark.parametrize('tool,seat,text', [('Agent', 'subagent_type', 'prompt'), ('spawn_agent', 'agent_type', 'message')])
+def test_a_parked_item_starts_no_builder_until_restored(root, tool, seat, text):
+    write_plan(root, [_item('A', approved=True, promise='Works', acceptance=['returns 2'])])
+    def launch():
+        data = {seat: 'builder' if tool == 'spawn_agent' else 'wuwei:builder', text: 'Role: builder\nItem: A'}
+        return str(hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data, session_id='s')))
+    plan.mark(root, 'A', 'parked', 'wait')
+    assert "'deny'" in (out := launch()) and 'plan restore A' in out
+    plan.mark(root, 'A', 'open', 'restored')
+    assert "'deny'" not in launch()
+
+
 def test_a_run_item_with_a_merged_and_an_open_pr_keeps_its_run_evidence(root, fake):
     from wuwei import __main__ as cli
     import os

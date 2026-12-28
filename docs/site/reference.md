@@ -65,7 +65,7 @@
 ## Plan options
 
 `wuwei plan add` updates an existing ID in place. Parked items stay parked until
-`plan restore`. Reopened items compete for automatic approval again on limited goals.
+`plan restore`, or your answer when they were parked for a question. Reopened items compete for automatic approval again on limited goals.
 Changing the promise or acceptance clears approval. Use `--lane` to choose an [item lane](#item-lanes).
 
 - Give `--link <url>` or a candidate's `link` to record the source in `plan show <id>`.
