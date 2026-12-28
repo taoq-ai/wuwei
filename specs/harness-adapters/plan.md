@@ -324,7 +324,10 @@ which puts the total near 6,570 with about 30 left. Since the last raise the cal
 stamp took 65 lines instead of 40, S3 138 instead of 86, Codex support 333
 instead of 120 (with #1433) and the digest (#1436) another 106.
 
-The checkout enforces 6,600. Keep the limit consistent across
+The owner raised the combined cap to **7,000** on 2026-12-28. With the join step
+and main merged, the runtime measures 6,695 lines, 305 under the cap.
+
+The checkout enforces 7,000. Keep the limit consistent across
 the test, design, constitution and AGENTS.md. Document refusals and evidence in
 design §§6-8 before enabling. Recount each build and stop before overrun.
 Never remove boundary checks to fit. Roll back by disabling the profile and

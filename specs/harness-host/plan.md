@@ -20,7 +20,7 @@ Test with pytest, a stub plugin context, fake GitHub and a real terminal per pin
 
 [Principle I](../../.specify/memory/constitution.md) governs `cli/`, which stays
 stdlib Python. The dependency-free harness file lives outside it. No language
-exception or process amendment is needed there. The approved 6,600 cap (2026-12-25) covers this
+exception or process amendment is needed there. The approved 7,000 cap (2026-12-28, 6,600 on 2026-12-25) covers this
 design and [#1395](https://github.com/taoq-ai/wuwei/pull/1395).
 Before shipping runtime, reflect the agreed cap in principle VI, AGENTS.md, [design §11](../../docs/design.md)
 and the physical-line test in `tests/test_setup.py`. Update the Python-only wording
@@ -188,8 +188,8 @@ account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mist
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
 | Total | Planner host | 138 | 36 | 174 |
 
-The owner raised the combined cap to 6,600 on 2026-12-25. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
-The checkout tests 6,600. Recount at each step. If estimates slip, trim routes
+The owner raised the combined cap to 6,600 on 2026-12-25 and to 7,000 on 2026-12-28. The [adapter plan](../harness-adapters/plan.md#constitution-and-runtime-budget) holds the recount.
+The checkout tests 7,000. Recount at each step. If estimates slip, trim routes
 before weakening proof or exceeding the combined cap. Roll back by removing only
 unchanged generated files and reverting the implementation. Preserve the ledger,
 existing jobs and local edits.

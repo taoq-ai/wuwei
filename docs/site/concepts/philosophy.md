@@ -52,6 +52,6 @@ WUWEI can also post owner questions, sync work and request eligible merges when 
 
 ## Budgets keep it small
 
-The runtime is standard-library Python plus one JavaScript forwarder, held to 6,600 lines by a
+The runtime is standard-library Python plus one JavaScript forwarder, held to 7,000 lines by a
 test, and the configuration has seven keys. A change that would break a budget must delete something first. Process tools tend to
 grow until they are the problem; the budget is the defence.

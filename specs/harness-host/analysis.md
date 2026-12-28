@@ -28,6 +28,6 @@
 - [The estimate](plan.md#complexity-tracking) adds 220 lines and 22 for margin
   to the 4,378 base. Including 440 seat lines and 44 for their margin brings
   the total to 5,104. The approved
-  combined cap is 6,600. This design adds zero runtime lines.
+  combined cap is 7,000 (2026-12-28; 6,600 on 2026-12-25). This design adds zero runtime lines.
 
 No unresolved design findings. The live checks qualify future implementations.

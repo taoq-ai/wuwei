@@ -679,7 +679,7 @@ local calendar day; DORA windows, an item's `added` date and goal dates use the 
 ## 11. Configuration and budgets
 
 Seven keys: `repos`, `owner_paths`, `prioritisation`, `tracker`, `telemetry`, `models`, `allow`. Runtime at
-most 6,600 lines combined across stdlib Python and exactly one JavaScript forwarder
+most 7,000 lines combined across stdlib Python and exactly one JavaScript forwarder
 under `hooks/`. A test enforces the cap. A change that breaks a budget deletes something
 first.
 
