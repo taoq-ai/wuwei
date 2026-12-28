@@ -2233,6 +2233,8 @@ def reviewed(root, fake, monkeypatch):
                 row['user']['type'] = fake.account
                 row['author_association'] = 'MEMBER'
             return rows
+        if args[1] == 'repos/acme/app/collaborators/unverified/permission':
+            raise gh.GhError('permission unavailable')
         if args[1] == 'repos/acme/app/collaborators/reader/permission':
             if fake.access is None:
                 raise gh.GhError('permission unavailable')
@@ -2245,9 +2247,11 @@ def reviewed(root, fake, monkeypatch):
 
 @pytest.mark.parametrize('change', [
     {'author': 'ReAdEr'}, {'author': ''}, {'commit': HEAD[:7]}, {'commit': HEAD[:7] + OLD[7:]},
-    {'account': 'Bot'}, {'account': None}, {'access': 'read'}, {'access': None}, {'login': ''}, {'login': None},
+    {'bot': 'ReAdEr'}, {'account': 'Bot'}, {'account': None}, {'access': 'read'}, {'access': None}, {'login': ''}, {'login': None},
 ])
-def test_require_approval_identity_and_head(root, fake, reviewed, change):
+def test_require_approval_identity_and_head(root, fake, reviewed, change, monkeypatch):
+    if 'bot' in change:
+        monkeypatch.setenv('WUWEI_BOT_LOGIN', change['bot'])
     reviewed['author']['login'] = change.get('author', 'writer')
     review = reviewed['reviews'][0]
     review['author']['login'] = change.get('login', 'reader')
@@ -2273,13 +2277,18 @@ def test_require_approval_keeps_other_checks(root, fake, reviewed, access):
     assert texts(evidence.gaps(root, 'acme/app', 42)) == ['CI failing: test']
 
 
+@pytest.mark.parametrize('logins', [('unverified', 'reader'), ('reader', 'unverified'), ('unverified',)])
+def test_require_approval_permission_error(root, reviewed, logins):
+    reviewed['reviews'] = [dict(reviewed['reviews'][0], author={'login': login}) for login in logins]
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == ([] if 'reader' in logins else [APPROVAL])
+
+
 def test_require_approval_unreadable(root, fake, reviewed):
     fake.account = 'offline'
     assert texts(evidence.blocking(evidence.gaps(root, 'acme/app', 42))) == ['evidence unreadable: reviews unavailable']
 
 
-def test_require_approval_release_and_rulings(root, fake):
-    ws.set_config(root, 'allow', 'require-approval')
+def test_require_approval_release_and_rulings(root, fake, reviewed):
     fake.files['release-please-config.json'] = RELEASE_CONFIG
     release_gaps(root, fake)
     ruling = dict(pr='acme/app#42', approved=True, head=HEAD)
@@ -2287,6 +2296,9 @@ def test_require_approval_release_and_rulings(root, fake):
     assert APPROVAL in texts(evidence.gaps(root, 'acme/app', 42))
     ws.record(root, 'ruling', dict(ruling, kind='exception', gap=APPROVAL))
     assert APPROVAL not in texts(evidence.gaps(root, 'acme/app', 42))
+    reviewed['reviews'][0]['commit'] = HEAD[:7]
+    fake.prs['42'].update(headRefOid=HEAD[:7], reviews=reviewed['reviews'])
+    assert APPROVAL in texts(evidence.blocking(evidence.gaps(root, 'acme/app', 42)))
 
 
 def test_require_approval_absent_costs_no_calls(root, fake):

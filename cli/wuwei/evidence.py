@@ -470,14 +470,15 @@ def duplicates(body):  # each item a PR body names twice, with the line to remov
 def approved(repo, author, head, reviews):
     # REST lists reviews oldest first. Association alone does not establish write access.
     latest = {(r['author']['login'] or '').lower(): r for r in reviews}
+    bot = os.environ.get('WUWEI_BOT_LOGIN', '').strip().lower()
     for login, review in latest.items():
-        if (author and login and login != author.lower() and review['type'] == 'User'
+        if (author and login and login not in (author.lower(), bot) and review['type'] == 'User'
                 and review['state'] == 'APPROVED' and review['commit'] == head and SHA.fullmatch(head)):
             try:
                 if gh.run(['api', f'repos/{repo}/collaborators/{login}/permission'])['permission'] in ('write', 'admin'):
                     return True
             except (gh.GhError, KeyError, TypeError):
-                return False
+                continue
     return False
 
 def gaps(root, repo, number, listed=None, audit=None, created=False):

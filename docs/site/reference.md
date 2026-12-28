@@ -268,9 +268,13 @@ For example, `wuwei config allow "admin-merge, auto-approve"` writes
 `allow = ["admin-merge", "auto-approve"]`.
 
 - `require-approval` asks for more evidence, unlike the other options. Before a merge
-  or enabling auto-merge, another person with write access must approve the exact
-  head on GitHub. Their latest review counts. This includes releases and repositories
-  with verified GitHub rules. An owner review ruling cannot substitute for a review.
+  or enabling auto-merge, the latest review from an eligible account must approve
+  the exact head. GitHub must mark the account as `User` and confirm write access.
+  WUWEI excludes the author and the login in `WUWEI_BOT_LOGIN`, ignoring case.
+  Automation using any other ordinary user account with write access counts.
+  Set `WUWEI_BOT_LOGIN` to that login or give the account no write access.
+  This check includes releases and repositories with verified GitHub rules.
+  An owner review ruling cannot substitute for a review.
   Keep this value in later `wuwei config allow` commands. Remove it by hand in
   `.wuwei/config.toml`.
 - `admin-merge` suppresses the gap for a merge GitHub blocks for an unidentified reason.

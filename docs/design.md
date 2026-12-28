@@ -247,8 +247,8 @@ even on approval. It can neither vote nor merge and changes no gate.
 | Open under three days | every PR |
 
 Safety and process: only safety gaps (a repeated plan item, a test, gates at the head, CI, threads, owner review,
-readable evidence, breaking changes, the spec engine's steps at full) hold a merge or show on the
-board. Process fit (plan link, PR template, size,
+approval of the exact head when `require-approval` is enabled, readable evidence, breaking changes,
+the spec engine's steps at full) hold a merge or show on the board. Process fit (plan link, PR template, size,
 `Rollback:`, the spec engine's steps below full, a reviewer, staleness) never blocks and is shown to nobody
 while the work flows; the merge records it, the report lists it, the steward learns from it. Only a
 safety gap can be an owner `exception:`.
@@ -376,8 +376,11 @@ missing verdict quotes or missing quotes in a verified external brief prevent at
 
 Unlike other `allow` options, `require-approval` asks for more. WUWEI checks merge
 evidence even under verified GitHub rules, including for releases and when arming
-auto-merge. The latest review by at least one person with write access other than
-the author must approve the full head SHA. Unreadable evidence holds the merge.
+auto-merge. A GitHub `User` account with verified write access must approve the
+full head SHA in its latest review. WUWEI excludes the author and `WUWEI_BOT_LOGIN`.
+Automation using another ordinary account counts. Set `WUWEI_BOT_LOGIN` to that
+login or withhold write access. If a permission read fails, WUWEI skips that
+account and looks for another verified approval.
 
 GitHub handles a default-branch push, direct write or merge when WUWEI can verify that the
 branch requires a pull request with no bypass. With `require-approval`, only pushes and
