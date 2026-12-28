@@ -1906,6 +1906,73 @@ BRANCH = 'repos/acme/app/branches/'  # the branch read, never the rules read und
 BLOCKED = 'GitHub reports the merge blocked for a reason WUWEI cannot name: read the merge box on the PR'
 
 
+UNPUSHED = 'e' * 40
+
+
+@pytest.mark.parametrize('verdict', ['FIX', 'ESCALATE'])
+def test_a_finding_at_a_commit_github_does_not_know_blocks_nothing(root, fake, verdict):
+    complete(root, fake)
+    fake.unknown.add(UNPUSHED)
+    fake.protection['main'] = ['test (3.11)']  # another gap, still listed
+    attest(root, 'quality', UNPUSHED, verdict, name='quality-unpushed.md')
+    assert texts(evidence.check(root, 'acme/app', 42)[0]) == ['required check not run at aaaaaaa: test (3.11)']
+
+
+def test_a_pass_at_a_commit_github_does_not_know_passes_no_gate(root, fake):
+    standard(root)
+    fake.unknown.add(UNPUSHED)
+    attest(root, 'quality', UNPUSHED)
+    found = texts(evidence.gate_gaps(root, 'acme/app', 'I-1', ('quality',), HEAD, ref='acme/app#42'))
+    assert [t for t in found if t.startswith('gates missing')] == OWED
+
+
+def test_the_answer_for_an_unknown_commit_is_not_kept_past_the_push(root, fake):
+    standard(root)
+    fake.unknown.add(UNPUSHED)
+    assert not evidence.ancestor(root, 'acme/app', UNPUSHED, HEAD)
+    fake.unknown.clear()
+    fake.ancestors.add((UNPUSHED, HEAD))
+    assert evidence.ancestor(root, 'acme/app', UNPUSHED, HEAD)
+
+
+@pytest.mark.parametrize('unknown, commits', [
+    pytest.param({UNPUSHED, HEAD}, None, id='the head is unknown'),
+    pytest.param({UNPUSHED}, 'gh: Not Found (HTTP 404)', id='the repository cannot be read'),
+    pytest.param({UNPUSHED}, 'gh: Server Error (HTTP 502)', id='the commit read fails'),
+])
+def test_a_404_that_may_not_be_the_old_commit_stays_unreadable(root, fake, monkeypatch, unknown, commits):
+    complete(root, fake)
+    fake.unknown.update(unknown)
+    attest(root, 'quality', UNPUSHED, 'FIX', name='quality-unpushed.md')
+    def run(args, timeout=30):
+        if commits and args[1].endswith('/commits/' + HEAD):
+            raise gh.GhError(commits)
+        return fake(args, timeout)
+    monkeypatch.setattr(gh, 'run', run)
+    assert texts(evidence.check(root, 'acme/app', 42)[0])[0].startswith('evidence unreadable')
+    assert 'evidence unreadable' in denied(root)
+
+
+@pytest.mark.parametrize('error', ['gh: Forbidden (HTTP 403)', 'gh: Server Error (HTTP 502)', 'gh could not run: timed out'])
+def test_only_a_404_compare_is_read_as_an_unknown_commit(root, fake, monkeypatch, error):
+    asked = []
+    def run(args, timeout=30):
+        asked.append(args)
+        raise gh.GhError(error)
+    monkeypatch.setattr(gh, 'run', run)
+    with pytest.raises(gh.GhError) as caught:
+        evidence.ancestor(root, 'acme/app', UNPUSHED, HEAD)
+    assert str(caught.value) == error and len(asked) == 1
+
+
+@pytest.mark.parametrize('said, held', [('no', False), ('yes: drops x', True)])
+def test_a_later_arch_verdict_at_an_unknown_commit_never_makes_the_read_unreadable(root, fake, said, held):
+    complete(root, fake)
+    fake.unknown.add(UNPUSHED)
+    attest(root, 'arch', UNPUSHED, name='arch-unpushed.md', breaking=said)
+    assert any('breaking change' in t for t in texts(evidence.gaps(root, 'acme/app', 42))) == held
+
+
 def complete(root, fake, checks=('CodeQL',)):
     """acme/app#42 with every gate passed at its head and each named check run green: no gap on main."""
     standard(root)

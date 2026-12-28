@@ -134,6 +134,7 @@ class FakeGh:
         self.comments = {}
         self.graphql = True
         self.ancestors = set()
+        self.unknown = set()  # shas GitHub does not know: compare answers 404, the commit read 422
         self.deltas = {}
         self.branches = {}
         self.paths = set()
@@ -243,8 +244,14 @@ class FakeGh:
             if getattr(self, m[1]) is None:
                 raise gh.GhError('HTTP 403: Resource not accessible by integration')
             return self.page(query, getattr(self, m[1]))
+        if args[0] == 'api' and (m := re.fullmatch(r'repos/[^/]+/[^/]+/commits/(\w+)', path)):
+            if m[1] in self.unknown:
+                raise gh.GhError(f'gh: No commit found for SHA: {m[1]} (HTTP 422)')
+            return m[1]
         if args[0] == 'api' and '/compare/' in path:
             older, newer = path.split('/compare/')[1].split('...')
+            if {older, newer} & self.unknown:
+                raise gh.GhError('gh: Not Found (HTTP 404)')
             pr = next((pr for pr in self.prs.values() if newer in (pr['headRefOid'], pr['headRefName'])), None)
             files = self.deltas.get((older, newer), pr['files'] if pr else [])
             return {'status': 'ahead' if (older, newer) in self.ancestors else 'diverged',
