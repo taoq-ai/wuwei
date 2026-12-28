@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.17.0](https://github.com/taoq-ai/wuwei/compare/v5.16.0...v5.17.0) (2026-12-28)
+
+
+### Features
+
+* **plan:** limit open work per goal and keep parked items parked ([#1458](https://github.com/taoq-ai/wuwei/issues/1458)) ([db4b9ab](https://github.com/taoq-ai/wuwei/commit/db4b9ab6dc7b8d18b8b07e523e8f3e8d81d4c150))
+
+
+### Bug Fixes
+
+* **charters:** test fitness checks and show how to protect them ([#1453](https://github.com/taoq-ai/wuwei/issues/1453)) ([a56177d](https://github.com/taoq-ai/wuwei/commit/a56177da08febc10c46e66c94417153da77ff21c))
+* **planner:** keep a narrowed item narrow and offer to drop it ([#1452](https://github.com/taoq-ai/wuwei/issues/1452)) ([eb9ae9b](https://github.com/taoq-ai/wuwei/commit/eb9ae9bb98cae3e3432264c65d97133d2fb7c694))
+* read past a verdict at a commit GitHub does not know ([#1456](https://github.com/taoq-ai/wuwei/issues/1456)) ([c30379b](https://github.com/taoq-ai/wuwei/commit/c30379b4a855017c3cbabf47eb8fece715b67a6e)), refs [#1455](https://github.com/taoq-ai/wuwei/issues/1455)
+
 ## [5.16.0](https://github.com/taoq-ai/wuwei/compare/v5.15.0...v5.16.0) (2026-12-26)
 
 
