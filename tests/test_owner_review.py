@@ -65,6 +65,13 @@ def test_an_always_review_entry_owes_owner_review_with_clean_gates(root, fake):
     assert texts(evidence.gaps(root, 'acme/app', 42)) == ['owner review needed (owner_paths always-review: infra/main.tf)']
 
 
+@pytest.mark.parametrize('path, owed', [('tests/fitness/test_budget.py', True), ('tests/test_x.py', False)])
+def test_a_changed_fitness_check_owes_owner_review_after_every_gate_passed(root, fake, path, owed):
+    ws.write_config(root, {**ws.config(root), 'owner_paths': ['always:tests/fitness/**']})
+    full(root, fake, files=('src/app.py', path))
+    assert texts(evidence.gaps(root, 'acme/app', 42)) == [f'owner review needed (owner_paths always-review: {path})'] * owed
+
+
 RULE = 'owner review needed (the owner-review rule or a verdict shape changed: {})'
 
 

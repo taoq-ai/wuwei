@@ -236,6 +236,26 @@ With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting ite
 | `models` | `{}` | your rows over the [model table](concepts/models.md): `"<role>[ <tier>]" = "<model> <effort>"`; set with `wuwei config models "builder light=opus medium"` |
 | `allow` | `[]` | Workspace [options](#allow-options) for approvals, owner questions, settings and merges. |
 
+### Protect fitness checks
+
+A fitness check is a test or CI step that holds a limit: a size budget, a forbidden import, a coverage floor. The agent that
+writes the code should not be able to loosen it unseen. List the files that hold the check with `always:`:
+
+```toml
+owner_paths = ["always:tests/fitness/**", "always:.github/workflows/ci.yml"]
+```
+
+`wuwei evidence` then asks for your review on each pull request that changes one of them, even when every gate passed.
+The other parts stay where they already are, so there is no extra key:
+
+- the limit is in the check itself, so list that file, and any file it reads the limit from;
+- the owner is you: the login in `WUWEI_OWNER`, or the one `gh` is signed in with. Your approving review or
+  `owner review:` answer at the PR's head clears the gap. A `CODEOWNERS` approval is GitHub's own rule and does not;
+- the reaction is the check's own: a violation must turn a CI check red, because WUWEI sees neither a local failure
+  nor a failed step that its job ignores.
+
+The quality gate plants one violation for each check a change touches or puts to the test, and expects it to fail.
+
 ### Allow options
 
 `wuwei config allow <names>` replaces the whole list across the workspace.

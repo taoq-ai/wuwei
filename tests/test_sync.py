@@ -307,6 +307,7 @@ def test_a_plan_that_is_not_a_plan_is_never_merged(root, theirs):
 
 def hook_run(monkeypatch, event, cwd):
     from wuwei import hook
+    monkeypatch.setenv('GIT_ALLOW_PROTOCOL', 'file')  # these origins are folders
     monkeypatch.setattr('sys.stdin', stdin({'cwd': str(cwd)}))
     return hook.main(event)
 

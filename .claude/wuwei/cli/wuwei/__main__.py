@@ -116,24 +116,20 @@ def cmd_plan(args):
     elif args.action == 'pass':
         record, lines = _trigger(root, args.input) if args.input is not None else ({'note': args.reason or ''}, [])
         record['lane'] = plan.session_lane()
-        book = ws.ledger(root)
-        found = board.rows(root, book)
-        if args.input is None:
-            note = board.handover(root, book, found, claim=record)
-        else:
-            with plan.lock(root):
-                book = ws.ledger(root)
+        found = board.rows(root, ws.ledger(root))
+        with plan.lock(root):
+            book = ws.ledger(root)
+            seen = False
+            if args.input is not None:
                 today = ws.local_day()
                 seen = any(r.get('kind') == 'plan.pass' and ws.day_of(r.get('ts')) == today
                            and r.get('data', {}).get('digest') == record['digest'] for r in book)
-                if not seen:
-                    note = board.handover(root, book, found, claim=record)
-                    ws.record(root, 'plan.pass', record)
-            if seen:
-                return print('already read')
+            if not seen:
+                note = board.handover(root, book, found, claim=record)
+                ws.record(root, 'plan.pass', record)
+        if seen:
+            return print('already read')
         print(note.encode(encoding := getattr(sys.stdout, 'encoding', None) or 'utf-8', 'backslashreplace').decode(encoding), end='')
-        if args.input is None:
-            ws.record(root, 'plan.pass', record)
         print('plan pass recorded; the day is open')
         for line in lines:
             print(line)

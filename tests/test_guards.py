@@ -4031,12 +4031,14 @@ def test_credit_log_timeout_refuses(root, ahead, monkeypatch):
     real = subprocess.run
 
     def run(argv, *args, **kwargs):
-        if 'log' in argv:
+        if 'rev-list' in argv:
             raise subprocess.TimeoutExpired(argv, 5)
         return real(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, 'run', run)
-    assert 'retry' in guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason']
+    assert guards.bash(root, 'git push origin feature', str(ahead / 'c'), 's')['reason'] == (
+        'push refused: git could not read HEAD history. If commits are missing on this machine, fetch them first from the remote that has them. '
+        'Check the repository and retry the push.')
 
 
 def test_credit_signed_merge_passes(root, ahead):

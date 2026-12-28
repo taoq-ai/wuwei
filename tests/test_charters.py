@@ -15,6 +15,14 @@ SKILLS = sorted((PLUGIN / 'skills').glob('*/SKILL.md'))
 AGENT_WORDS = 2250  # the ceiling on one generated agent; the steward proposes deletions before it is raised
 
 
+def test_planner_points_native_builders_and_gates_to_the_codex_report_contract():
+    text = (PLUGIN / 'charters/planner.md').read_text()
+    assert text.count('docs/site/concepts/codex.md') >= 2
+    assert 'task suffix' in text
+    for field in ('Item: <id>', 'Head: <full lowercase commit SHA>', 'Verdict file: <path>'):
+        assert field in text
+
+
 def sentences(path):
     """The prose sentences of a Markdown file. Front matter, code, headings, tables and <placeholders> are
     left out, a code span counts as one word, and a list item or a paragraph is its own block."""
@@ -168,7 +176,7 @@ def test_a_breaking_change_is_a_semver_major_of_the_declared_public_api():
 
 def test_each_gate_names_the_frameworks_it_stands_on():
     for role, anchor in (('sentinel-security', 'OWASP Top 10 for LLM applications'), ('sentinel-security', 'CWE'),
-                         ('sentinel-quality', 'mutation testing'), ('sentinel-arch', 'fitness functions'),
+                         ('sentinel-quality', 'mutation testing'), ('sentinel-quality', 'plant one violation'), ('sentinel-arch', 'fitness functions'),
                          ('lead', 'weighted shortest job first')):
         assert anchor in (PLUGIN / 'charters' / f'{role}.md').read_text(encoding='utf-8'), (role, anchor)
 
@@ -200,6 +208,12 @@ def test_a_refused_handback_is_expected_and_no_seat_reports_it_as_a_gap(folder):
 def test_the_steward_may_propose_charter_deletions():
     text = ' '.join((PLUGIN / 'charters' / 'steward.md').read_text(encoding='utf-8').split())
     assert 'Charters shrink too' in text and 'proposed for deletion' in text
+
+
+def test_a_narrowed_item_keeps_the_default_branch_and_may_end_in_a_drop():
+    planner = ' '.join((PLUGIN / 'charters' / 'planner.md').read_text(encoding='utf-8').split())
+    assert 'names the failing example that remains and what must stay as it is on the default branch' in planner
+    assert 'When the cause is already gone, brief no fix round: ask `scope: drop <id>?`' in planner
 
 
 def test_the_planner_numbers_its_rules_in_order():

@@ -1,5 +1,5 @@
 """Teach, guard, remind and record. A failing hook records why and refuses door calls."""
-import contextlib, datetime, hashlib, html, json, os, re, secrets, shlex, sys, time
+import contextlib, contextvars, datetime, hashlib, html, json, os, re, secrets, shlex, shutil, sys, tempfile, time
 from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
@@ -40,9 +40,17 @@ def pre_tool(root, payload):
     problem = isinstance(report, str) and _verdict_problem(root, payload, role, report)
     away = payload.get('tool_name') == 'SubagentHandback' and payload.get('permission_mode') in ('default', 'plan', 'acceptEdits', 'dontAsk', 'bypassPermissions')
     data = payload.get('tool_input') or {}
+    fork_problem = None
+    if tool := payload.get('_spawn'):
+        v2 = tool == 'collaborationspawn_agent'
+        roles = {seat_role(data)} if data.get('agent_type') else native_values(str(data['prompt']), 'Role', root)
+        versions = (True, False) if 'fork_turns' in data and 'fork_context' in data else (v2,)
+        if roles & {f'sentinel-{gate}' for gate in verdict.GATES} and any(fresh_spawn(data, v) is not True for v in versions):
+            setting = ' and '.join('fork_turns: "none"' if v else 'fork_context: false' for v in versions)
+            fork_problem = guards.deny(f'Start each gate fresh with {setting}.')
     launch = payload.get('tool_name') in ('Agent', 'Task')
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
-        if problem or away else guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
+        if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
         return advise(root, data, crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
@@ -211,8 +219,8 @@ def nested_event(before, launches, meta, call, task, role):
     if task:
         ws.require(item['kind'] == 'started' and item['agent_thread_id'] == meta['id'] and item['agent_path'] == task)
 def report_lines(text):
-    for raw in text.splitlines():
-        if not raw.lstrip().startswith('>'):
+    for physical in text.split('\n'):
+        for raw in (() if physical.lstrip().startswith('>') else physical.splitlines()):
             yield raw, re.sub(r'^(?:[-+*]|[0-9]+[.)])\s+', '', raw.strip()).strip('|').strip()
 def unmark(text):
     return re.sub(r'^(\*\*|__|\*|_|`)(.+)\1$', r'\2', text)
@@ -492,12 +500,12 @@ def _seat_stop(root, payload, role, text, tokens, ended):
         ws.record(root, 'verdict.missing', {'role': role, 'agent': payload.get('agent_id'), 'problem': guards.mask(problem, canary)[:300]})  # masked before the cut
         return None
     return {'decision': 'block', 'reason': 'WUWEI: ' + problem}
-ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> and name only your own.'
+ONE_VERDICT = 'For the verdict path, write exactly one plain line Verdict file: <path> outside code fences and name only your own.'
 def verdict_path(root, text):
     paths, fence, outside = {}, '', False
     for raw, line in report_lines(text):
         if marker := re.match(r'`{3,}|~{3,}', line):
-            fence = '' if fence and marker[0].startswith(fence) else fence or marker[0]
+            fence = '' if fence and marker[0].startswith(fence) and not line[marker.end():].strip() else fence or marker[0]
         if re.match(r'[\W_]*verdict file', line, re.IGNORECASE):
             if not (match := re.fullmatch(r'Verdict file:[ \t]+(?![`*\[])(\S+)', raw.rstrip())):
                 return None
@@ -1024,6 +1032,8 @@ def codex(payload, event='PostToolUse', root=None):  # Map edits, launches and q
         ws.require(event != 'PostToolUse' or guards.nonblank(spawned), 'Codex spawn_agent response needs a nonblank string agent_id or task_name')
         role = str(data.get('agent_type') or '').removeprefix('wuwei:')
         prompt = data.get('message') or ''
+        if data.get('task_name'):
+            tool = 'collaborationspawn_agent'
         if tool == 'collaborationspawn_agent' and SEALED.fullmatch(str(prompt)) and (role == 'builder' or role.startswith('sentinel-')):
             key = launch_key(payload, ['task', role, data.get('task_name')])
             item = (ws.cache_get(root, key, 6 * 3600) if event == 'PostToolUse' else None) or task_item(root, data.get('task_name'))
@@ -1252,8 +1262,15 @@ def door(payload):  # Calls that must stay shut if the hook fails before a decis
 VENDORED = ws.PLUGIN.parent.name == '.claude'  # copied into a repository by wuwei init --cloud
 def _sync(step, arg):
     try:
-        if isinstance(done := step(arg), str) and '; ' in done:  # a held file, named for the session
-            print(f'wuwei sync: {done}'[:300], file=sys.stderr)
+        (home := ws.PROJECTS.parents[1] / '.wuwei-sync').mkdir(0o700, exist_ok=True)  # WUWEI's own, at home: a sandboxed job may write in TEMP
+        for old in () if home.is_symlink() else home.iterdir():  # a linked folder holds what is not ours
+            with contextlib.suppress(FileNotFoundError):  # another hook removed it
+                if time.time() - old.lstat().st_mtime > 86400:  # a killed hook left it
+                    shutil.rmtree(old, ignore_errors=True)
+        with tempfile.TemporaryDirectory(dir=home) as own:
+            (context := contextvars.copy_context()).run(sync.OWN.set, own)
+            if isinstance(done := context.run(step, arg), str) and '; ' in done:  # a held file, named for the session
+                print(f'wuwei sync: {done}'[:300], file=sys.stderr)
         return done
     except Exception as exc:  # the state sync fails open; the next Stop tries again
         print(f'wuwei sync: {exc}'[:300], file=sys.stderr)

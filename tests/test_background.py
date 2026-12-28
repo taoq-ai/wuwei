@@ -495,6 +495,6 @@ runpy.run_path({cli.background.__file__!r}, run_name='__main__')
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # macOS can return EPERM when only dying processes remain.
                 pass
             proc.wait(timeout=5)

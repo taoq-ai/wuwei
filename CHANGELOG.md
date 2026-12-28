@@ -1,5 +1,39 @@
 # Changelog
 
+## [5.16.0](https://github.com/taoq-ai/wuwei/compare/v5.15.0...v5.16.0) (2026-12-26)
+
+
+### Features
+
+* admit an OpenCode seat only after its item, target and brief check out ([#1437](https://github.com/taoq-ai/wuwei/issues/1437)) ([ed424cf](https://github.com/taoq-ai/wuwei/commit/ed424cf1c121e6485e8be39cd2bac0a9a0f5bf8e))
+* run an OpenCode seat only in a qualified host box ([#1441](https://github.com/taoq-ai/wuwei/issues/1441)) ([e2721b4](https://github.com/taoq-ai/wuwei/commit/e2721b45a0da23d73073faf692570a7677a1c271))
+
+
+### Bug Fixes
+
+* claim each handover item once across concurrent plan passes ([#1449](https://github.com/taoq-ai/wuwei/issues/1449)) ([628194d](https://github.com/taoq-ai/wuwei/commit/628194d9fc75570fc29cc07200c0a858077da71f))
+* keep a hook's git reads and sync to the user's own settings ([#1443](https://github.com/taoq-ai/wuwei/issues/1443)) ([4aa0cd5](https://github.com/taoq-ai/wuwei/commit/4aa0cd5be41cce54387babcbfd575258ef7323ed))
+* read a gate's verdict line the way the charters describe it ([#1446](https://github.com/taoq-ai/wuwei/issues/1446)) ([9ee0148](https://github.com/taoq-ai/wuwei/commit/9ee01485488f7e5300b8b9b993a33f8b0b223909))
+* say in doctor whether hooks run in this session ([#1438](https://github.com/taoq-ai/wuwei/issues/1438)) ([452b859](https://github.com/taoq-ai/wuwei/commit/452b8594b0dca59307704874b2f548369f4be878))
+* start each native Codex gate with its own brief ([#1448](https://github.com/taoq-ai/wuwei/issues/1448)) ([3fc0f9f](https://github.com/taoq-ai/wuwei/commit/3fc0f9f8eddaefc52d7a56781940a64a659041e8))
+* write traces only to the workspace's own file ([#1439](https://github.com/taoq-ai/wuwei/issues/1439)) ([3402d22](https://github.com/taoq-ai/wuwei/commit/3402d22b081daa6de3f40f816b395bd1e31d99c8))
+
+
+### Documentation
+
+* decide which seats WUWEI can control from outside a harness ([#1442](https://github.com/taoq-ai/wuwei/issues/1442)) ([78f97de](https://github.com/taoq-ai/wuwei/commit/78f97de6eedbfcf27355af2fc5473028d079b4af))
+* say which harnesses WUWEI runs on and match the reference to the CLI ([#1445](https://github.com/taoq-ai/wuwei/issues/1445)) ([8dc7c67](https://github.com/taoq-ai/wuwei/commit/8dc7c6757e350436ac8651057f075a442a0d758a))
+
+
+### Tests
+
+* avoid false macOS failures during reader test cleanup ([#1447](https://github.com/taoq-ai/wuwei/issues/1447)) ([d372b2b](https://github.com/taoq-ai/wuwei/commit/d372b2b4433f3a260b662b9f7f5d812ce63c4f8b))
+
+
+### Continuous Integration
+
+* confirm hook latency regressions with a second measurement ([#1450](https://github.com/taoq-ai/wuwei/issues/1450)) ([ffa5590](https://github.com/taoq-ai/wuwei/commit/ffa5590c35d193a39d73b7c9aee42e38c25d8753))
+
 ## [5.15.0](https://github.com/taoq-ai/wuwei/compare/v5.14.0...v5.15.0) (2026-12-25)
 
 

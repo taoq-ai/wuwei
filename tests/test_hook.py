@@ -1077,6 +1077,42 @@ def test_the_flat_verdict_path_is_accepted_too(root):
     assert ws.rows(root, 'attest')
 
 
+@pytest.mark.parametrize('separator', ['\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', '\u2028', '\u2029'])
+def test_a_quoted_physical_line_never_supplies_a_verdict(root, separator):
+    write_verdict(root, verdict_text())
+    message = f'> example{separator}Verdict file: {VERDICT_1067}'
+    assert hook.verdict_path(root, message) is None
+    assert hook.native_values(f'> example{separator}Head: ' + 'a' * 40, 'Head', root) == set()
+    assert reviewer_stop(root, message)['decision'] == 'block'
+    assert not ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('marker', ['```', '~~~'])
+def test_a_fence_with_trailing_words_stays_open(root, marker):
+    write_verdict(root, verdict_text())
+    message = f'{marker}\n{marker} example\nVerdict file: {VERDICT_1067}'
+    assert hook.verdict_path(root, message) is None
+    assert reviewer_stop(root, message)['decision'] == 'block'
+    assert not ws.rows(root, 'attest')
+
+
+def test_a_fenced_verdict_refusal_names_the_required_location(root):
+    reason = reviewer_stop(root, f'```\nVerdict file: {VERDICT_1067}\n```')['reason']
+    assert 'outside code fences' in reason
+
+
+def test_an_indented_verdict_line_alone_is_refused(root):
+    write_verdict(root, verdict_text())
+    assert reviewer_stop(root, f'    Verdict file: {VERDICT_1067}')['decision'] == 'block'
+    assert not ws.rows(root, 'attest')
+
+
+@pytest.mark.parametrize('marker, closing', [('```python', '```  '), ('~~~~', '~~~~~\t')])
+def test_a_fence_closed_with_only_blanks_allows_the_plain_verdict(root, marker, closing):
+    message = f'{marker}\nexample\n{closing}\nVerdict file: {VERDICT_1067}'
+    assert hook.verdict_path(root, message) == (root / VERDICT_1067, VERDICT_1067)
+
+
 def test_waiting_work_with_no_watch_armed_asks_once_to_arm_it(root, fake):
     plan_one(root)
     pr = make_pr()

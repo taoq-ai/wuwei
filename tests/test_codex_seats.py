@@ -11,7 +11,7 @@ native = test_native_evidence.native
 report = test_native_evidence.report
 
 
-def setup_seat(root, native, version, role='sentinel-quality', bad=''):
+def setup_seat(root, native, version, role='sentinel-quality', bad='', fresh=False):
     stop, parent, child, save = native
     item = dict(id='I-1', promise='works', acceptance=['works'])
     items = [item, dict(item, id='I_1' if bad == 'collision' else 'I-2')]
@@ -40,6 +40,12 @@ def setup_seat(root, native, version, role='sentinel-quality', bad=''):
         response = dict(agent_id='other' if bad == 'result' else meta['id'])
         delivered = {'role': brief.replace(role, 'builder'), 'head': brief.replace(HEAD, OLD), 'brief': brief.replace('I-1', 'I-2')}
         message = dict(type='message', role='user', content=[dict(type='input_text', text=delivered.get(bad, brief))])
+    if fresh:
+        if version == 2:
+            args['fork_turns'] = 'none'
+        else:
+            del args['fork_context']
+        args.update(model='requested-model', reasoning_effort='high')
     call['arguments'] = json.dumps(args)
     result['output'] = json.dumps(response)
     child.insert(1, dict(type='response_item', ordinal=100, payload=message))
@@ -57,10 +63,60 @@ def setup_seat(root, native, version, role='sentinel-quality', bad=''):
     return launch, result['output']
 
 
+@pytest.mark.parametrize('options,allowed', [
+    ({}, False), (dict(fork_turns='all'), False), (dict(fork_turns='none'), True),
+    (dict(fork_turns='none', fork_context=True), False), (dict(fork_turns='none', fork_context=False), True),
+])
+def test_plain_v2_gate(root, native, options, allowed):
+    stop, parent, child, save = native
+    launch, result = setup_seat(root, native, 2)
+    launch['tool_name'] = 'spawn_agent'
+    args = launch['tool_input']
+    args.update(options, message=f'Role: sentinel-quality\nItem: I-1\nHead: {HEAD}\n> works')
+    parent[1]['payload']['arguments'] = json.dumps(args)
+    child[1]['payload']['content'] = [dict(type='input_text', text=args['message'])]
+    save()
+    out = str(hook.handle(root, 'PreToolUse', launch))
+    if 'permissionDecision' not in out:
+        hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
+        hook.handle(root, 'SubagentStop', stop)
+    gaps = evidence.gate_gaps(root, 'acme/app', 'I-1', ['quality'], HEAD, ref='acme/app#42')
+    if allowed:
+        assert ws.rows(root, 'attest') and not gaps
+    else:
+        assert not ws.rows(root, 'attest') and 'quality' in str(gaps)
+        assert 'fork_turns: "none"' in out
+
+
+def test_lookup_can_quote_gate_role(root, native):
+    launch, _ = setup_seat(root, native, 2)
+    launch['tool_input'].update(agent_type='explorer', message='Find this example:\nRole: sentinel-quality')
+    assert 'permissionDecision' not in str(hook.handle(root, 'PreToolUse', launch))
+
+
+@pytest.mark.parametrize('version,options', [
+    (2, {}), (2, dict(fork_turns='all')), (2, dict(fork_turns=3)), (2, dict(fork_turns=None)),
+    (1, dict(fork_context=False, fork_turns='all')), (1, dict(fork_context=True)), (1, dict(fork_context=0)),
+])
+@pytest.mark.parametrize('brief_only', [False, True])
+def test_gate_needs_fresh_history(root, native, version, options, brief_only):
+    launch, _ = setup_seat(root, native, version)
+    launch['tool_use_id'] = 'exec-301f0404-a011-421c-b3ab-480610120037'
+    args = launch['tool_input']
+    if brief_only:
+        args['message'] = f"Role: {args.pop('agent_type')}\nItem: I-1\n> works"
+    args.update(options)
+    out = hook.handle(root, 'PreToolUse', launch)['hookSpecificOutput']
+    assert out['permissionDecision'] == 'deny'
+    setting = 'fork_turns: "none"' if version == 2 else 'fork_context: false'
+    assert setting in out['permissionDecisionReason'] and len(out['permissionDecisionReason'].splitlines()) == 1
+    assert not ws.rows(root, 'spawn.hook')
+
+
 @pytest.mark.parametrize('version', [1, 2])
 @pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
 def test_launch_and_stop(root, native, version, role):
-    launch, result = setup_seat(root, native, version, role)
+    launch, result = setup_seat(root, native, version, role, fresh=role != 'builder')
     assert 'permissionDecisionReason' not in str(hook.handle(root, 'PreToolUse', launch))
     hook.handle(root, 'PostToolUse', dict(launch, tool_response=result))
     seat = ws.rows(root, 'seat.started')[0]['data']
@@ -69,12 +125,13 @@ def test_launch_and_stop(root, native, version, role):
     hook.handle(root, 'SubagentStop', native[0])
     assert ws.rows(root, 'seat.stopped')[0]['data']['agent'] == seat['agent']
     if role != 'builder':
+        assert (seat['asked'], seat['effort']) == ('requested-model', 'high')
         assert ws.rows(root, 'attest')[0]['data']['head'] == HEAD
         assert evidence.gate_gaps(root, 'acme/app', 'I-1', ['quality'], HEAD, ref='acme/app#42') == []
 
 
 def test_collision(root, native):
-    launch, _ = setup_seat(root, native, 2, bad='collision')
+    launch, _ = setup_seat(root, native, 2, bad='collision', fresh=True)
     assert hook.codex(launch, 'PreToolUse', root)['tool_input']['prompt'] == ''
     assert 'task_name' in str(hook.handle(root, 'PreToolUse', launch))
 
@@ -167,6 +224,7 @@ def test_evidence_edges(root, native, bad):
     stop, parent, child, save = native
     launch, result = setup_seat(root, native, 1 if bad in ('wrong head', 'wrong role', 'user') else 2)
     if bad == 'no separator':
+        launch['tool_input']['fork_turns'] = 'none'
         launch['tool_input']['task_name'] = 'i_1'
         assert 'task_name' in str(hook.handle(root, 'PreToolUse', launch))
         return
@@ -297,7 +355,7 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
     else:
         task = child[0]['payload']['agent_path']
         result = dict(task_name=task)
-        args.update(message=f'Role: {role}\nItem: I-1\nHead: {HEAD}\n> works', fork_turns='all')
+        args.update(message=f'Role: {role}\nItem: I-1\nHead: {HEAD}\n> works', fork_turns='all' if role == 'builder' or fault == 'unmarked' else 'none')
         if fault == 'repeat':
             args['message'] += f'\nRepeat these lines:\nItem: I-1\nHead: {HEAD}\nRole: {role}'
         child[1]['payload']['content'] = [dict(type='input_text', text=f'Message Type: NEW_TASK\nTask name: {task}\nSender: /root\nPayload:\n' + args['message'])]
@@ -332,7 +390,11 @@ def code_spawn(root, native, version, mode, role='sentinel-quality', fault='', e
     if edit:
         edit(args)
     save()
-    if fault != 'pre':
+    if fault in ('fork', 'unmarked'):  # Pre-upgrade launch, paired with the real PostToolUse below.
+        with ws.calling(ws.event_caller(launch, 'PreToolUse')):
+            payload = hook.codex(launch, 'PreToolUse', root)
+            hook.spawn_hook(root, payload, payload['tool_input'])
+    elif fault != 'pre':
         hook.handle(root, 'PreToolUse', launch)
     if fault == 'session': launch['session_id'] = 'second-session'
     if fault == 'different id': launch['tool_use_id'] = cid[:-1] + '9'
@@ -365,6 +427,8 @@ def test_nested_refusal(root, native, version, mode, fault):
     assert not ws.rows(root, 'attest')
     reason = ws.rows(root, 'seat.unconfirmed')[-1]['data']['reason']
     assert 'missing or ambiguous' not in reason
+    if fault in ('fork', 'unmarked'):
+        assert 'fork boundary missing' in reason
     if fault == 'report':
         assert 'report item' in reason
 
@@ -812,13 +876,14 @@ def test_nested_proof(root, native, monkeypatch, version, fault):
                     row['session'] = 'another'
             if fault == 'order':
                 rows.reverse()
+            if fault == 'fork':
+                for row in receipts:
+                    row['data']['fresh'] = None
         return rows
 
     monkeypatch.setattr(ws, 'ledger', read)
 
     def edit(args):
-        if fault == 'fork':
-            args['fork_turns' if version == 2 else 'fork_context'] = 'invalid'
         if fault == 'type':
             native[1][2]['payload']['item']['type'] = 'other'
 
@@ -1029,7 +1094,7 @@ def test_field_forms(root, native, version, nested, brief, agree, name, right, o
 @pytest.mark.parametrize('version', [1, 2])
 @pytest.mark.parametrize('role', ['builder', 'sentinel-quality'])
 def test_results_and_findings(root, native, version, role):
-    launch, result = setup_seat(root, native, version, role)
+    launch, result = setup_seat(root, native, version, role, fresh=role != 'builder')
     extra = '\n| Item | Result |\nRole | Result\nHead | Result\n| --- | --- |\n'
     extra += '- Item: I-2 was skipped because it is out of scope.\n- Role: builder failed the launch test.\n'
     extra += '- Head: abc was rejected.\n> **Item: I-2**\n> Role: builder\n> Head: abc'
@@ -1113,6 +1178,8 @@ def test_planned_brief(root, native, lead, other):
 def test_launch_agreement(root, native, actor, tool):
     launch, _ = setup_seat(root, native, 1, actor)
     launch['tool_name'] = tool
+    if tool == 'collaborationspawn_agent' and actor != 'builder':
+        launch['tool_input']['fork_turns'] = 'none'
     launch['tool_input']['message'] += '\n- **Item: I-2**'
     assert 'item' in str(hook.handle(root, 'PreToolUse', launch))
 

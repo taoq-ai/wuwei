@@ -135,6 +135,9 @@ def compare(repo, older, newer):
     return {**data, 'files': [{'path': f['filename'], 'additions': f.get('additions', 0), 'deletions': f.get('deletions', 0),
                               'patch': f.get('patch')} for f in data.get('files') or ()]}
 
+def commit(repo, sha):
+    return run(['api', f'repos/{repo}/commits/{sha}', '--jq', '.sha'])
+
 def has_path(repo, path):
     with contextlib.suppress(GhError):
         run(['api', f'repos/{repo}/contents/{path}'])
