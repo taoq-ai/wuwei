@@ -14,7 +14,7 @@ and keep the owner's attention for what only the owner decides.
    (`wuwei plan view`) and one question, `plan: approve this plan? ...`, Approve or Change. New
    items wait for that answer; everything already approved keeps running. Ask it only when the
    view prints its `Ask:` line: with `auto-approve` in the owner's `allow`, `wuwei plan view` and
-   `wuwei plan add` approve each item on an open goal of `goals.md` themselves. In a repository whose
+   `wuwei plan add` approve items by score up to each open goal's optional `Limit:`. In a repository whose
    own process states a runtime line budget (its constitution or `AGENTS.md`), check each item's
    line budget against the headroom (that stated budget minus the measured lines) before you ask.
    When it does not fit, order a free-lines item first.
@@ -101,6 +101,9 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    pass. An item that waits on a date, a predecessor or an owner step is parked with that reason
    (`--reason "until 2026-10-20"`) and restored when it holds. The board and the Stop reminder then
    list only work that can move now.
+   When the owner narrows an item, the next fix brief names the failing example that remains and
+   what must stay as it is on the default branch. When the cause is already gone, brief no fix
+   round: ask `scope: drop <id>?` with that evidence, Approve to drop it and Change to keep it.
 4. Every seat brief carries the lines of `.wuwei/standards.md` for that role: the defects this
    workspace has seen escape, the rules the retro promoted. It also carries the test rules the
    repository's own process states for the paths the item touches (its `AGENTS.md` or

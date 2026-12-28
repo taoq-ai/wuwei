@@ -3,7 +3,7 @@
 import contextlib, concurrent.futures, datetime, itertools, os, re, sys, time
 from pathlib import Path
 
-from wuwei import evidence, gh, guards, plan, view, ws
+from wuwei import evidence, gh, guards, plan, ws
 
 TTL, STALE_HOURS = 60, 4
 BOARD_EVENTS = ('item.', 'seat.', 'pr.', 'andon.', 'sent', 'reply.', 'plan.approved', 'ask.ignored', 'prompt', 'attest', 'ruling', 'auto.merge', 'merge.checked')
@@ -99,7 +99,7 @@ def personal(root, rows, status=False, book=None, mine=None):
     if mine is None:
         return rows
     def private(g):
-        if g['text'].startswith('queued:'):
+        if re.match(r'queued: [0-9]+ items in progress, WIP limit ', g['text']):
             return dict(g, text='queued: WIP limit')
         if g['text'].startswith('waiting on ') and not g['owner'] and not set(g['text'].removeprefix('waiting on ').split(', ')) <= mine:
             return dict(g, text='waiting on a dependency')
@@ -163,7 +163,9 @@ def compute(root, everything=False, refs_only=False, digest=None):
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue
             if not linked and done and 'run owed' not in item.get('reason', ''):  # merged code is not the run; plan done closes it (#1200)
-                item['reason'] = plan.mark(root, item['id'], 'open', '; '.join(filter(None, [item.get('reason'), f'code merged as {repo}#{done[0]["number"]}, run owed'])))['reason']
+                with plan.lock(root) as rows:  # a park made while this board read the host wins
+                    if item in rows:
+                        item['reason'] = plan.mark(root, item['id'], 'open', '; '.join(filter(None, [item.get('reason'), f'code merged as {repo}#{done[0]["number"]}, run owed'])))['reason']
             if not linked:  # an open PR the item names by owner/repo#n or a bare #n, linked to no item: say so (#1202)
                 named = evidence.refs(re.sub(r'(?<![\w/.-])#', repo + '#', f'{item["title"]} {item.get("promise") or ""}'))
                 taken = next((ref for pr in prs if (ref := f'{repo}#{pr["number"]}').lower() in named and evidence.item_for(root, pr, repo) is None), None)
@@ -243,7 +245,8 @@ def when(text, local=False):  # ISO dates without an offset default to UTC excep
 
 def flow(root, out, held=(), digest=None):
     """By class, stale first (idle STALE_HOURS without a seat), then right to left, oldest first. Show open dependencies and ask nothing while blocked."""
-    rows, goals = plan.items(root), view.goals(root)
+    rows, goals = plan.items(root), plan.goals(root)
+    queued = plan.queued(root, rows, goals)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
     last = {key.lower(): (r.get('ts'), r.get('kind', '').replace('seat.', str(r['data'].get('role', 'seat')) + ' ').replace('.', ' ')) for r in ws.ledger(root)
@@ -256,6 +259,8 @@ def flow(root, out, held=(), digest=None):
                         else 2 if any(gate for _, gate in own) else 1 if any(g['owner'] for g, _ in own) else 0)  # gates, owner, ready 0
         if (item := found.get(row['item'])) is None:
             continue
+        if label := queued.get(item['id']):
+            row['gaps'] = [g for g in row['gaps'] if g['text'] != 'awaiting plan approval'] + [evidence.gap(label.removeprefix('queued: ') if item.get('approved') else label, actionable=False)]
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
         row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']
