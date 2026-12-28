@@ -64,9 +64,14 @@
 
 ## Plan options
 
-`wuwei plan add` updates an existing ID in place. Changing the promise or acceptance
-clears approval. Use `--lane` to choose an [item lane](#item-lanes).
+`wuwei plan add` updates an existing ID in place. Parked items stay parked until
+`plan restore`, or your answer when they were parked for a question. Reopened items compete for automatic approval again on limited goals.
+Changing the promise or acceptance clears approval. Use `--lane` to choose an [item lane](#item-lanes).
 
+- Give `--link <url>` or a candidate's `link` to record the source in `plan show <id>`.
+  Another ID cannot reuse it, even after a drop. Only trailing slashes are ignored.
+  A batch reports each conflict with the existing ID, status and reason, adds the
+  independent candidates and exits nonzero. Candidates with missing dependencies get their own refusals.
 - Supply `--why`, `--promise` and one `--accept` per scenario. All four scores of the workspace's
   ranking are required: `--value`, `--time`, `--risk`, `--size` for WSJF (the default; each 1, 2, 3, 5, 8, 13 or 20) or
   `--reach`, `--impact`, `--confidence`, `--effort` for RICE.
@@ -221,7 +226,7 @@ a numbered item. A numeric ID stops the import or sync and leaves the plan intac
 `.wuwei/config.toml` has seven keys. Everything else is discovered or part of the process. Only your own session changes it and
 `.wuwei/plan.json` (`wuwei config <key> <value>`, the `wuwei plan` actions that write, an edit or a redirect); a seat reads
 them (`wuwei plan show`, `wuwei plan view`, `wuwei config`, `cat`) and is refused any write, so it cannot change its own gates.
-With `auto-approve` in `allow`, `wuwei plan view` also approves each waiting item on an open goal of `.wuwei/goals.md`, from any session.
+With `auto-approve` in `allow`, `wuwei plan view` fills available slots by score on each open goal of `.wuwei/goals.md`, from any session.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -263,7 +268,7 @@ For example, `wuwei config allow "admin-merge, auto-approve"` writes
   WUWEI always refuses `gh pr merge --admin`. Eligible default-branch operations
   defer under [verified GitHub rules](concepts/doors.md).
 - `auto-approve` lets `wuwei plan view` and `wuwei plan add` approve open items on
-  open goals without a `plan:` question. These are headings in `.wuwei/goals.md`
+  open goals up to their optional `Limit:` without a `plan:` question. These are headings in `.wuwei/goals.md`
   you have not ruled met. Other goal labels still wait. Each `plan.approved`
   ledger row carries `auto: true` and the view line. See `wuwei report`.
 - `repo-settings` lets your Claude Code session in `default`, `acceptEdits` or

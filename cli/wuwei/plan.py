@@ -1,6 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib, datetime, json, os, random, re, threading
+import contextlib, datetime, decimal, json, os, random, re, threading
 from pathlib import Path
 
 from wuwei import ws
@@ -56,6 +56,8 @@ def missing(item):
     promise = item.get('promise')
     return ', '.join(k for k, present in [('promise', isinstance(promise, str) and promise.strip()), ('acceptance', acceptance(item))] if not present)
 def builder_problem(item_id, item):
+    if item.get('status', 'open') != 'open':
+        return f'{item_id} is {item["status"]}, not open ({item.get("reason") or "no reason"}). Use wuwei plan restore {item_id}.'
     if fields := missing(item):
         return f'item {item_id} missing {fields} in the plan. Run wuwei plan add {item_id} ... --promise "<outcome>" --accept "<measurable result>"'
 def warning(item):
@@ -83,10 +85,49 @@ def cost(item, rows, days=None):
         return score(item.get('framework', 'wsjf'), aged(item), waiting)
     return item.get('score', 0)
 
+def goals(root):
+    """{G-n: (outcome, date, limits)} from goals.md, keys in any case."""
+    path = Path(root) / ws.DIR / 'goals.md'
+    try:
+        text = path.read_text(encoding='utf-8') if path.is_file() else ''
+    except UnicodeDecodeError:  # not UTF-8: no goals, so auto-approve approves nothing and no plan action crashes (#1291)
+        text = ''
+    found = {}
+    for block in re.split(r'^## ', text, flags=re.M)[1:]:
+        name = block.split('\n', 1)[0].strip()
+        field = lambda key: (re.search(rf'^{key}:[ \t]*(.+)$', block, re.M | re.I) or [None, ''])[1].strip()  # noqa: E731
+        found[name] = (field('outcome'), field('date'), re.findall(r'^Limit:(.*)$', block, re.M | re.I))
+    return found
+
+def goal_status(root, book=None):  # ([(G-n, date) to ask], [G-n met]); the latest goal.met ruling counts while goals.md holds its Outcome (#975)
+    said = {(g.get('goal'), g.get('outcome')): (g.get('approved'), r['ts'][:10]) for r in (ws.ledger(root) if book is None else book) if r.get('kind') == 'ruling' and (g := r['data']).get('kind') == 'goal.met'}
+    seen = [(n, d, *said.get((n, o), (False, ''))) for n, (o, d, _) in ((k.upper(), v) for k, v in goals(root).items()) if re.fullmatch(r'G-[0-9]+', n)]
+    return ([(n, d) for n, d, met, day in seen if not met and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', d) and day < d < ws.today()],
+            [n for n, _, met, _ in seen if met])
+
+def limits(root, known):
+    limited = {g.upper(): ', '.join(values).strip() for g, (_, _, values) in known.items() if values}
+    if not limited or 'auto-approve' not in ws.config(root)['allow']:
+        return {}
+    return {g: limited[g] for g in limited.keys() - goal_status(root)[1]}
+def queued(root, rows, known=None):  # plan.save writes score order. Count existing approvals first, even after a rescore.
+    held = {}
+    for goal, raw in limits(root, goals(root) if known is None else known).items():
+        group = [i for i in rows if i.get('status', 'open') == 'open' and str(i.get('goal') or '').upper() == goal]
+        cap = int(min(decimal.Decimal(raw), len(group))) if re.fullmatch('[0-9]+', raw) else None
+        waiting = [i['id'] for i in group if cap is None or not i.get('approved')]
+        held.update(dict.fromkeys(waiting[max(0, (cap or 0) - len(group) + len(waiting)):],
+                                  f'queued: goal limit {cap}' if cap is not None else f'queued: {goal} invalid Limit: {raw}'))
+    return held
+
 def save(root, rows):
     old = {o.get('id'): o for o in items(root, strict=True)}
-    [r.update(changed=ws.now().isoformat()) for r in checked(rows) if {**r, 'score': 0} != {**(was := old.get(r.get('id'), {})), 'score': 0}
-     and r.get('changed') == was.get('changed')]  # a score is derived from the scores and the waiters: no edit
+    for r in checked(rows):
+        was = old.get(r['id'], {})
+        if r.get('approved') and r.get('status') == 'open' and was.get('status', 'open') != 'open' and str(r.get('goal')).upper() in limits(root, goals(root)):
+            r['approved'] = False
+        if r.get('changed') == was.get('changed') and {**r, 'score': 0} != {**was, 'score': 0}:  # a derived score alone is no edit
+            r['changed'] = ws.now().isoformat()
     _write(root, rows)
 def _write(root, rows):  # sync keeps the original stamps, even for items from before stamps
     for row in rows:
@@ -106,30 +147,34 @@ def expedite(rows, item_id):  # at most one expedite item is in progress (open)
 ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time',
            'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
 
-def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None):
+def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None, link='', refused=None):
     with lock(root) as rows:
         ws.require(tier in TIERS and cls in (None, *CLASSES), f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
-        if host not in HOSTS:
-            raise ValueError(f'host must be one of {", ".join(HOSTS)}, not {host!r}')
-        if domain and not re.fullmatch(r'(clear|complicated|complex):[ \t]*\S.*', domain):  # the Cynefin domain and one line of why
-            raise ValueError(f'domain must read "clear|complicated|complex: <one line of evidence>", not {domain!r}')
-        (cls or (find(root, item_id) or {}).get('class')) == 'expedite' and expedite(items(root), item_id)
-        after, waits = [after] if isinstance(after, str) else list(after), {r['id'].lower(): r.get('after') or () for r in items(root)}
-
+        ws.require(host in HOSTS, f'host must be one of {", ".join(HOSTS)}, not {host!r}')
+        ws.require(not domain or re.fullmatch(r'(clear|complicated|complex):[ \t]*\S.*', domain), f'domain must read "clear|complicated|complex: <one line of evidence>", not {domain!r}')
+        item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
+        ws.require(isinstance(link, str), 'link must be a string')
+        def refuse(message):
+            ws.require(refused is not None, message)
+            refused.append(' '.join(message.splitlines()))
+        if link and (other := next((r for r in rows if r is not item and r.get('link') and r['link'].rstrip('/') == link.rstrip('/')), None)):
+            return refuse(f'{item_id}: link already used by {other["id"]} ({other.get("status", "open")}): {other.get("reason") or "no reason"}')
+        parked = (item or {}).get('status') == 'parked'
+        not parked and (cls or (item or {}).get('class')) == 'expedite' and expedite(rows, item_id)
+        after, waits = [after] if isinstance(after, str) else list(after), {r['id'].lower(): r.get('after') or () for r in rows}
         def reaches(a, seen):  # a is this item or waits on it through the stored after lists; each id is walked once (a merged cycle)
             key = str(a).lower()
             return key == str(item_id).lower() or key not in seen and not seen.add(key) and any(reaches(b, seen) for b in waits.get(key, ()))
         if missing := [a for a in after if find(root, a) is None or reaches(a, set())]:
-            raise ValueError(f'{", ".join(missing)} is not in the plan, or is this item or waits on it: a wait never closes a cycle')
+            return refuse(f'{item_id}: {", ".join(missing)} is not in the plan, or is this item or waits on it: a wait never closes a cycle')
         framework = ws.config(root)['prioritisation']
         scores = {ALIASES.get(k, k): v for k, v in scores.items()}
         fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores, 'score': score(framework, scores), 'why': why, 'promise': promise,
-                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane}
-        item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
+                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane, **({'link': link} if link else {})}
         kind = 'item.updated' if item is not None else 'item.added'
         if item is not None:
             item['approved'] = bool(item.get('approved')) and not any(fields[k] and fields[k] != item.get(k) for k in SHOWN)  # approved as shown, not as changed
-            item.update({k: v for k, v in fields.items() if v or k in ('scores', 'score', 'tier')}, status='open', prs=list(dict.fromkeys(item.get('prs', []) + fields['prs'])))  # PRs linked before stay
+            item.update({k: v for k, v in fields.items() if v or k in ('scores', 'score', 'tier')}, status='parked' if parked else 'open', prs=list(dict.fromkeys(item.get('prs', []) + fields['prs'])))  # PRs linked before stay
         else:
             item = {'id': item_id, **fields, 'lane': lane or session_lane(), 'status': 'open', 'added': ws.today(), 'approved': False}
             rows.append(item)
@@ -137,16 +182,18 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')} | {'lane': session_lane()})
         return item
 
-def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
+def add_from(root, path, lane=None, refused=None):  # the lead's list or {"candidates": [...]}
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     rows = data.get('candidates') if isinstance(data, dict) else data
-    if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
-        raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
+    ws.require(isinstance(rows, list) and all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows), f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
     ws.require(all(isinstance(c.get('lane', ''), str) for c in checked(rows)), f'{path}: each candidate lane must be a string, nothing added')
-    return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
+    errors = [] if refused is None else refused
+    added = [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
-                c.get('class'), c.get('after') or (), c.get('host') or 'agent', lane or c.get('lane')) for c in rows]
+                c.get('class'), c.get('after') or (), c.get('host') or 'agent', lane or c.get('lane'), c.get('link', ''), errors) for c in rows]
+    ws.require(refused is not None or not errors, '\n'.join(errors))
+    return list(filter(None, added))
 
 def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
@@ -154,7 +201,7 @@ def mark(root, item_id, status, reason='', **fields):
             raise ValueError(f'{item_id} is not in the plan')
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
-        if fields.get('job') and (problem := builder_problem(item_id, item)):
+        if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):
             raise ValueError(problem)
         status == 'open' != item.get('status') and item.get('class') == 'expedite' and expedite(rows, item['id'])  # a restore starts it
         item.update(fields, status=status, reason=reason)
@@ -177,7 +224,8 @@ def approve(root, answer, line='', goals=(), shown=None):
     with lock(root) as rows:
         if shown not in (None, digest(rows)):
             return None
-        ids = [row['id'] for row in rows if row.get('status', 'open') == 'open' and not (line and (row.get('approved') or str(row.get('goal') or '').upper() not in goals))]
+        held = queued(root, rows) if line else {}
+        ids = [row['id'] for row in rows if row.get('status', 'open') == 'open' and not (line and (row['id'] in held or row.get('approved') or str(row.get('goal') or '').upper() not in goals))]
         [row.update(approved=True) for row in rows if row['id'] in ids]
         if ids or not line:
             save(root, rows)

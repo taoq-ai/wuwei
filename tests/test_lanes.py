@@ -62,6 +62,9 @@ def test_job_refusal_leaves_item_untouched(root, monkeypatch, capsys):
     assert main(['plan', 'run', 'x', '--job', 'job.json']) == 2
     assert 'lane a' in capsys.readouterr().err
     assert plan.items(root) == [dict(id='X', lane='a', status='parked')]
+    assert main(['plan', 'run', 'x', '--reason', 'checked']) == 2
+    assert 'plan restore x' in capsys.readouterr().err
+    assert main(['plan', 'restore', 'x']) == 0
     assert main(['plan', 'run', 'x', '--reason', 'checked']) == 0
 
 

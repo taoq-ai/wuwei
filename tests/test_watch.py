@@ -238,6 +238,29 @@ def test_a_run_item_stays_open_with_run_owed_when_its_pr_merges_until_plan_done(
     assert plan.find(root, 'R')['status'] == 'done'
 
 
+def test_a_park_made_while_the_board_reads_merges_wins(root, fake, monkeypatch):
+    write_plan(root, [_item('R', kind='run', approved=True)])
+    fake.prs['9'] = make_pr(9, body='WUWEI-Item: R', state='MERGED')
+    fake.prs['9']['mergedAt'] = ws.now().isoformat(timespec='seconds')
+    read = gh.merged_prs
+    monkeypatch.setattr(gh, 'merged_prs', lambda *a, **k: (read(*a, **k), plan.mark(root, 'R', 'parked', 'wait'))[0])
+    board.compute(root)
+    item = plan.find(root, 'R')
+    assert (item['status'], item['reason']) == ('parked', 'wait')
+
+
+@pytest.mark.parametrize('tool,seat,text', [('Agent', 'subagent_type', 'prompt'), ('spawn_agent', 'agent_type', 'message')])
+def test_a_parked_item_starts_no_builder_until_restored(root, tool, seat, text):
+    write_plan(root, [_item('A', approved=True, promise='Works', acceptance=['returns 2'])])
+    def launch():
+        data = {seat: 'builder' if tool == 'spawn_agent' else 'wuwei:builder', text: 'Role: builder\nItem: A'}
+        return str(hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data, session_id='s')))
+    plan.mark(root, 'A', 'parked', 'wait')
+    assert "'deny'" in (out := launch()) and 'plan restore A' in out
+    plan.mark(root, 'A', 'open', 'restored')
+    assert "'deny'" not in launch()
+
+
 def test_a_run_item_with_a_merged_and_an_open_pr_keeps_its_run_evidence(root, fake):
     from wuwei import __main__ as cli
     import os
@@ -738,3 +761,33 @@ def test_receipt_closes_other_lane_without_naming_it(root, monkeypatch):
     monkeypatch.delenv('WUWEI_LANE')
     assert _post(root, {'ok': True}) is None
     assert plan.find(root, item['id'])['status'] == 'done'
+
+
+@pytest.mark.parametrize('limit', ['bad', '0'])
+def test_goal_gap_personal(root, fake, limit):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text(f'## G-1\nLimit: {limit}\n')
+    write_plan(root, [_item('A', approved=False)])
+    rows = board.compute(root)
+    label = 'invalid Limit: bad' if limit == 'bad' else 'goal limit 0'
+    assert label in board.text(board.personal(root, rows, mine={'A'}))
+    assert label in board.handover(root, ws.ledger(root), rows)
+
+
+def test_invalid_limit_with_pr(root, fake):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: bad\n')
+    write_plan(root, [_item('A', approved=False)])
+    fake.prs['9'] = make_pr(9, body='WUWEI-Item: A')
+    row = next(r for r in board.compute(root) if r['item'] == 'A')
+    assert len(row['gaps']) > 1 and 'invalid Limit: bad' in board.text([row])
+
+
+def test_invalid_limit_after_approval(root, fake):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: bad\n')
+    write_plan(root, [_item('A', approved=True)])
+    rows = board.rows(root)
+    assert 'invalid Limit: bad' in board.text(rows) and 'queued:' not in board.text(rows)
+    assert rows[0]['gaps'][0]['text'] == 'no pull request yet'
+    assert plan.find(root, 'A')['approved']

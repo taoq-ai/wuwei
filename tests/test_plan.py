@@ -609,3 +609,159 @@ def test_stamp_approval(root, stamp, monkeypatch, capsys, fake, host):
         add[2] = 'C'
         stamp(*add)
         assert cli.main(add) == 0 and plan.find(root, 'C')['approved']
+
+
+def test_goal_limit_queues_in_score_order_until_room(root, fake, monkeypatch, capsys):
+    from wuwei import __main__ as cli, board
+    monkeypatch.chdir(root)
+    goals = root / ws.DIR / 'goals.md'
+    goals.write_text('## G-1\nLimit: 2\n')
+    ws.set_config(root, 'allow', 'auto-approve')
+    path = root / 'lead.json'
+    path.write_text(json.dumps([dict(id=f'I-{n}', title='work', goal='g-1', repo='acme/app', scores=scores(value=n))
+                                for n in (1, 2, 3, 5, 8)]))
+    assert cli.main(['plan', 'add', '--from', str(path)]) == 0
+    assert [i['id'] for i in plan.items(root) if i['approved']] == ['I-8', 'I-5']
+    queued = [g for r in board.rows(root) for g in r['gaps'] if g['text'] == 'queued: goal limit 2']
+    assert len(queued) == 3 and all(not g['owner'] and not g['actionable'] for g in queued)
+    assert 'awaiting plan approval' not in board.text(board.rows(root))
+    assert cli.main(['plan', 'view']) == 0 and 'Ask:' not in capsys.readouterr().out
+    assert '<b>0</b><span>awaiting approval' in (root / ws.DIR / 'plan.html').read_text()
+    assert 'queued: goal limit 2' in (root / ws.DIR / 'plan.html').read_text()
+    plan.mark(root, 'I-8', 'done')
+    assert cli.main(['plan', 'view']) == 0 and plan.find(root, 'I-3')['approved']
+    plan.add(root, 'I-1', 'work', 'g-1', 'acme/app', 'smart', scores(value=13))
+    assert cli.main(['plan', 'view']) == 0 and not plan.find(root, 'I-1')['approved']
+    goals.write_text('## G-1\nLimit: 1\n')
+    assert cli.main(['plan', 'view']) == 0
+    assert [i['id'] for i in plan.items(root) if i['approved'] and i['status'] == 'open'] == ['I-5', 'I-3']
+    for name in ('I-5', 'I-3'):
+        plan.mark(root, name, 'parked')
+    assert cli.main(['plan', 'view']) == 0 and plan.find(root, 'I-1')['approved']
+
+
+@pytest.mark.parametrize('bad', ['2.5', '-1', '', '2\nLimit: 3'])
+def test_goal_limits_are_independent(root, fake, monkeypatch, bad):
+    from wuwei import __main__ as cli, board
+    monkeypatch.chdir(root)
+    (root / ws.DIR / 'goals.md').write_text(f'## G-1\n## G-2\nLimit: {bad}\n## G-3\nLimit: 0\n')
+    ws.set_config(root, 'allow', 'auto-approve')
+    for n in '123':
+        plan.add(root, n, 'work', f'G-{n}', 'acme/app', 'light', scores())
+    assert cli.main(['plan', 'view']) == 0
+    assert [i['id'] for i in plan.items(root) if i['approved']] == ['1']
+    text = board.text(board.rows(root))
+    assert 'invalid Limit' in text and 'G-2' in text and 'queued: goal limit 0' in text
+    assert set(plan.approve(root, 'Approve', shown=plan.digest(plan.items(root)))) == set('123')
+
+
+def test_duplicate_link_skips_only_other_ids(root, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    path = root / 'lead.json'
+    link = 'https://example.org/1'
+    path.write_text(json.dumps([dict(id='A', title='one', scores=scores(), link=link)]))
+    assert cli.main(['plan', 'add', '--from', str(path)]) == 0
+    assert plan.find(root, 'A').get('link') == link
+    assert cli.main(['plan', 'add', 'a', 'one', '--link', link, '--value', '5', '--time', '3', '--risk', '2', '--size', '2']) == 0
+    assert cli.main(['plan', 'show', 'A']) == 0 and link in capsys.readouterr().out
+    plan.mark(root, 'A', 'dropped', 'already fixed')
+    path.write_text(json.dumps([dict(id=k, title=k, scores=scores(), link=link + suffix)
+                                for k, suffix in [('B', '/'), ('C', '0'), ('D', '')]]))
+    assert cli.main(['plan', 'add', '--from', str(path)]) != 0
+    errors = capsys.readouterr().err.splitlines()
+    assert len(errors) == 2 and all('A' in e and 'dropped' in e and 'already fixed' in e for e in errors)
+    assert {i['id'] for i in plan.items(root)} == {'A', 'C'}
+
+
+def test_two_goal_limits_and_unlimited_view(root, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    goals = root / ws.DIR / 'goals.md'
+    goals.write_text('## G-1\nLimit: 1\n## G-2\nLimit: 2\n')
+    ws.set_config(root, 'allow', 'auto-approve')
+    for goal in ('G-1', 'G-2'):
+        for value in (1, 2, 3):
+            plan.add(root, f'{goal}-{value}', 'work', goal, 'acme/app', 'light', scores(value=value))
+    assert cli.main(['plan', 'view']) == 0
+    assert {i['id'] for i in plan.items(root) if i['approved']} == {'G-1-3', 'G-2-3', 'G-2-2'}
+    assert 'Every open item is approved' not in capsys.readouterr().out
+    goals.write_text('## G-1\n## G-2\n')
+    assert cli.main(['plan', 'view']) == 0
+    assert 'Every open item is approved: ask no plan: question.' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('status', ['parked', 'dropped', 'done'])
+@pytest.mark.parametrize('limited', [True, False])
+def test_reopened_approval(root, monkeypatch, status, limited):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    (root / ws.DIR / 'goals.md').write_text('## G-1\n' + 'Limit: 1\n' * limited)
+    ws.set_config(root, 'allow', 'auto-approve')
+    for key in 'AB':
+        plan.add(root, key, key, 'g-1', 'acme/app', 'light', scores())
+    cli.main(['plan', 'view'])
+    assert plan.find(root, 'A')['approved']
+    plan.mark(root, 'A', status, 'declined')
+    cli.main(['plan', 'view'])
+    assert plan.find(root, 'B')['approved']
+    if status == 'parked':
+        assert cli.main(['plan', 'restore', 'A']) == 0
+    else:
+        plan.add(root, 'A', 'A', 'g-1', 'acme/app', 'light', scores())
+    assert plan.find(root, 'A')['status'] == 'open'
+    assert plan.find(root, 'A')['approved'] is not limited
+    if limited:
+        cli.main(['plan', 'view'])
+        assert not plan.find(root, 'A')['approved']
+        plan.mark(root, 'B', 'done')
+        cli.main(['plan', 'view'])
+        assert plan.find(root, 'A')['approved']
+
+
+def test_reimport_keeps_parked_reason(root):
+    plan.add(root, 'A', 'old', '', '', 'smart', scores())
+    plan.mark(root, 'A', 'parked', 'declined')
+    path = root / 'lead.json'
+    path.write_text(json.dumps([dict(id='A', title='new', scores=scores())]))
+    [item] = plan.add_from(root, path)
+    assert (item['title'], item['status'], item['reason']) == ('new', 'parked', 'declined')
+    with pytest.raises(ValueError, match='parked.*declined.*plan restore A'):
+        plan.mark(root, 'A', 'open', 'run evidence', kind='run')
+
+
+def test_mixed_import_keeps_each_refusal(root, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    (root / ws.DIR / 'goals.md').write_text('## G-1\n')
+    ws.set_config(root, 'allow', 'auto-approve')
+    path = root / 'batch.json'
+    path.write_text(json.dumps([dict(id=k, title=k, scores=scores(), goal='G-1', **fields) for k, fields in
+                                zip('ABCDE', [dict(link='x'), dict(link='x'), dict(after=['B']), dict(after=['missing']), {}])]))
+    assert cli.main(['plan', 'add', '--from', str(path)]) != 0
+    errors = capsys.readouterr().err.splitlines()
+    assert len(errors) == 3 and 'A' in errors[0] and 'B' in errors[1] and 'missing' in errors[2]
+    assert {i['id'] for i in plan.items(root) if i['approved']} == {'A', 'E'}
+
+
+def test_direct_link_errors(root):
+    for link in (1, [], None):
+        with pytest.raises(ValueError, match='link'):
+            plan.add(root, 'A', 'a', '', '', 'smart', scores(), link=link)
+    plan.add(root, 'A', 'a', '', '', 'smart', scores(), link='x')
+    with pytest.raises(ValueError, match='A'):
+        plan.add(root, 'B', 'b', '', '', 'smart', scores(), link='x/')
+    path = root / 'batch.json'
+    path.write_text(json.dumps([dict(id='B', title='b', scores=scores(), link='x')]))
+    with pytest.raises(ValueError, match='A'):
+        plan.add_from(root, path)
+
+
+def test_no_queue_for_manual_or_met(root, fake):
+    from wuwei import board
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: 0\nOutcome: ready\n')
+    plan.add(root, 'A', 'a', 'G-1', 'acme/app', 'smart', scores())
+    assert 'awaiting plan approval' in board.text(board.compute(root))
+    ws.set_config(root, 'allow', 'auto-approve')
+    ws.record(root, 'ruling', dict(kind='goal.met', approved=True, goal='G-1', outcome='ready'))
+    assert 'awaiting plan approval' in board.text(board.compute(root))

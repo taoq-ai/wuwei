@@ -225,6 +225,9 @@ def test_a_done_expedite_item_frees_the_class_and_a_restore_is_held_to_one(root)
     assert plan.find(root, 'E-1')['status'] == 'done'
     plan.mark(root, 'E-2', 'parked', 'later')
     assert plan.mark(root, 'E-1', 'open', 'restored')['status'] == 'open'
+    assert plan.add(root, 'E-2', 'edited', 'G-1', 'acme/app', 'light', ONE)['status'] == 'parked'
+    with pytest.raises(ValueError, match='E-1 is already expedite'):
+        plan.mark(root, 'E-2', 'open', 'restored')
     plan.mark(root, 'E-1', 'open', 'run evidence')  # an open item marked open again is no second start
 
 
