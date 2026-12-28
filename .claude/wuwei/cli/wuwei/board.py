@@ -39,16 +39,16 @@ def replies(root):
 
 ADOPT_DAYS = 7
 
-def adopted(root, repo, prs, keep, fresh=False):
+def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
     since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
     try:
-        login = gh.login() if fresh else evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
+        login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
     except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
         if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
-            return '', [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
-    return login, [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
+            return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
+    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
@@ -70,10 +70,8 @@ def running(root, hours=6, hosted=False, book=None):
     return live + [
         {'role': 'builder', 'item': i['id'], 'session': i['session'], 'agent': 'session ' + i['session']} for i in (plan.items(root) if hosted else ())
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
-def names(root, pr, repo, items=(), branch=True):
-    ids = {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')}
-    ids.update(i['id'].lower() for i in items if f'{repo}#{pr["number"]}'.lower() in {r.lower() for r in i.get('prs') or ()})
-    return ids if ids or not branch else {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+def names(root, pr, repo):
+    return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
 def planners(book):
@@ -142,61 +140,31 @@ def compute(root, everything=False, refs_only=False, digest=None):
     open_items = [item for item in plan.items(root) if item.get('status', 'open') == 'open' and item.get('kind') != 'reply']
     for repo in sorted({item.get('repo') for item in open_items if item.get('repo')} | set(ws.config(root)['repos'])):
         mine = [item for item in open_items if item.get('repo') == repo]
-        closed, since = [], min((item.get('added', ws.today()) for item in mine), default=ws.today())
-        starts = {i['id'].lower(): when(i.get('restored') or i.get('added') or since) for i in mine}
-        declined = {}
-        def explicit(pr):
-            return names(root, pr, repo, mine, branch=False)
+        since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
-            merged = gh.merged_prs(repo, since, limit=1, closed=closed) if mine else []
-            latest = {key: when(p['mergedAt']) for p in sorted(merged, key=lambda p: when(p['mergedAt'])) for key in explicit(p)} if closed else {}
-            declined = {key: p for p in sorted(closed, key=lambda p: when(p['closedAt'])) for key in explicit(p) & starts.keys()
-                        if when(p['closedAt']) >= starts[key] and (key not in latest or when(p['closedAt']) > latest[key])}
-            slug = repo.lower().replace('/', '__')
-            if declined:
-                prs = gh.open_prs(repo, until=lambda found: declined.keys() <= set().union(*map(explicit, found)))
-            else:
-                prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
+            slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
+            merged = gh.merged_prs(repo, since, limit=1) if mine else []
         except gh.GhError as exc:
             if digest:
                 digest['failed'].add(repo)
-            for i in mine:
-                what = f'{repo}#{pr["number"]} open list' if (pr := declined.get(i['id'].lower())) else repo
-                out.append(dict(item=i['id'], title=i['title'], pr=None, pending_close=bool(pr), gaps=[evidence.gap(f'{what} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]))
+            out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]} for i in mine]
             continue
-        login, extra = adopted(root, repo, prs, keep, fresh=bool(declined))
-        out += [r for r in extra if not (notice(r) and any(map(notice, out)))]
+        out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
         if everything or not digest and not ws.session_key():
             print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
-        linked_to = {p['number']: explicit(p) or names(root, p, repo) - declined.keys() for p in prs + merged}
-        links = [[pr for pr in prs if item['id'].lower() in linked_to[pr['number']]] for item in mine]
+        links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
             read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(repo, pr), want.values())))
         for item, linked in zip(mine, links):
-            key = item['id'].lower()
-            done = [pr for pr in merged if key not in declined and key in linked_to[pr['number']] and when(pr['mergedAt']) >= starts[key]]
+            done = [pr for pr in merged if when(pr['mergedAt']) >= when(item.get('added', since)) and item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue
             if not linked and done and 'run owed' not in item.get('reason', ''):  # merged code is not the run; plan done closes it (#1200)
                 item['reason'] = plan.mark(root, item['id'], 'open', '; '.join(filter(None, [item.get('reason'), f'code merged as {repo}#{done[0]["number"]}, run owed'])))['reason']
             if not linked:  # an open PR the item names by owner/repo#n or a bare #n, linked to no item: say so (#1202)
-                if pr := declined.get(key):
-                    ref, closer = f'{repo}#{pr["number"]}', ''
-                    with contextlib.suppress(gh.GhError, AttributeError):
-                        closer = evidence._cached(root, f'{evidence.pr_key(repo, pr["number"])}-closer-{when(pr["closedAt"]).timestamp()}',
-                                                  lambda: (gh.run(['api', f'repos/{repo}/issues/{pr["number"]}']).get('closed_by') or {}).get('login', ''))
-                    closer = closer.strip() if isinstance(closer, str) else ''
-                    if not closer or not login:
-                        why = 'closer' if not closer else 'acting login'
-                        out.append(dict(item=item['id'], title=item['title'], pr=None, pending_close=True, gaps=[evidence.gap(f'{ref} closed without a merge, {why} unreadable', actionable=False)]))
-                        continue
-                    if closer.casefold() != login.casefold():
-                        with plan.lock(root) as current:
-                            if item in current:
-                                plan.mark(root, item['id'], 'parked', f'{ref} closed without a merge by {closer}')
-                        continue
                 named = evidence.refs(re.sub(r'(?<![\w/.-])#', repo + '#', f'{item["title"]} {item.get("promise") or ""}'))
                 taken = next((ref for pr in prs if (ref := f'{repo}#{pr["number"]}').lower() in named and evidence.item_for(root, pr, repo) is None), None)
                 first = (evidence.gap(f'andon: {held[repo]} (no new builds in {repo} until cleared)', actionable=False)
@@ -297,8 +265,6 @@ def flow(root, out, held=(), digest=None):
         events = [(row.get('updated'), 'PR updated'), (row.get('opened'), 'PR opened'), (item.get('added'), 'added')]
         seen, row['event'] = max(((t, kind) for stamp, kind in events + [last.get(k.lower(), (None, '')) for k in (row['item'], row['pr'] or '')] if (t := when(stamp))), default=(None, ''))
         row['last'] = seen and seen.isoformat(timespec='seconds')
-        if row.pop('pending_close', False):
-            continue
         if waits := [a for a in item.get('after') or () if (found.get(a) or {}).get('status', 'open') == 'open']:
             row['gaps'] = [evidence.gap(f'waiting on {", ".join(waits)}', actionable=False), *(dict(g, actionable=False) for g in row['gaps'])]
         elif seen and ws.now() - seen >= datetime.timedelta(hours=STALE_HOURS) and not any(g['owner'] for g in row['gaps']):

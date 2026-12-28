@@ -29,7 +29,7 @@ THREADS = '''query($owner:String!,$name:String!,$number:Int!,$after:String){repo
 reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved comments(last:1){nodes{author{login} createdAt}}}}}}}'''
 
 # REST only: GraphQL is refused in Claude Code cloud sessions.
-def pages(path, limit=30, stop=None, field=None, until=None):
+def pages(path, limit=30, stop=None, field=None):
     """Every item of a list endpoint, 100 per page (GitHub lists at most 3,000 PR files), to the page whose last item stops."""
     found, total, sep = [], None, '&' if '?' in path else '?'
     for number in range(1, limit + 1):
@@ -41,7 +41,7 @@ def pages(path, limit=30, stop=None, field=None, until=None):
         if not isinstance(batch, list):
             raise GhError('expected a list from GitHub')
         found += batch
-        if limit == 1 or total == len(found) or len(batch) < 100 or stop and stop(batch[-1]) or until and until(found):
+        if limit == 1 or total == len(found) or len(batch) < 100 or stop and stop(batch[-1]):
             if field and total != len(found):
                 raise GhError(f'incomplete {field}')
             return found
@@ -94,19 +94,16 @@ def workflow_paths(repo, query='?event=pull_request_review&per_page=100'):
     """The workflow paths of one run ('/<id>'), or of the last 100 the repository ran on pull_request_review."""
     found = run(['api', f'repos/{repo}/actions/runs{query}'])
     return sorted({r['path'] for r in found.get('workflow_runs', [found])})
-def open_prs(repo, until=None):
-    path = f'repos/{repo}/pulls?state=open'
-    return [_summary(p) for p in (pages(path, until=until) if until else run(['api', path + '&per_page=100']))]
+def open_prs(repo):
+    return [_summary(p) for p in run(['api', f'repos/{repo}/pulls?state=open&per_page=100'])]
 def _before(row, key, since):
     try:
         stamp = datetime.datetime.fromisoformat(row[key])
         return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
     except (KeyError, TypeError, ValueError) as exc:
         raise GhError(f'missing or invalid {key}') from exc
-def merged_prs(repo, since, limit=30, closed=None):
+def merged_prs(repo, since, limit=30):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
-    if closed is not None:
-        closed.extend(dict(_summary(p), closedAt=p['closed_at']) for p in found if not p.get('merged_at') and p.get('closed_at'))
     return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,

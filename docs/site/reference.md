@@ -72,10 +72,6 @@ Changing the promise or acceptance clears approval. Use `--lane` to choose an [i
   Another ID cannot reuse it, even after a drop. Only trailing slashes are ignored.
   A batch reports each conflict with the existing ID, status and reason, adds the
   independent candidates and exits nonzero. Candidates with missing dependencies get their own refusals.
-- When someone other than the acting account closes an unmerged PR and no linked PR
-  remains open, the board parks the item and records the PR and closer. The closed PR
-  must name the item in its footer or appear in the item's `prs` list. Use
-  `wuwei plan restore <id>` to reopen it. An unreadable closer leaves the item open.
 - Supply `--why`, `--promise` and one `--accept` per scenario. All four scores of the workspace's
   ranking are required: `--value`, `--time`, `--risk`, `--size` for WSJF (the default; each 1, 2, 3, 5, 8, 13 or 20) or
   `--reach`, `--impact`, `--confidence`, `--effort` for RICE.

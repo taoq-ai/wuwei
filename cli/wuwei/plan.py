@@ -171,8 +171,6 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         scores = {ALIASES.get(k, k): v for k, v in scores.items()}
         fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores, 'score': score(framework, scores), 'why': why, 'promise': promise,
                   'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane, **({'link': link} if link else {})}
-        if item is None or item.get('status') in ('done', 'dropped'):
-            fields['restored'] = ws.now().isoformat()
         kind = 'item.updated' if item is not None else 'item.added'
         if item is not None:
             item['approved'] = bool(item.get('approved')) and not any(fields[k] and fields[k] != item.get(k) for k in SHOWN)  # approved as shown, not as changed

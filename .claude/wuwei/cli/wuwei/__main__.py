@@ -112,7 +112,7 @@ def cmd_plan(args):
         ws.require(args.reason or args.job, 'plan run needs --reason "<what ran and what it showed>" or --job <job file>; nothing recorded')  # --job: the Codex companion's job file, the one file the board reads for it (#1201)
         print(f'{plan.mark(root, args.id, "open", args.reason or "", kind="run", **{"job": args.job} if args.job else {})["id"]} run evidence recorded')
     elif args.action == 'restore':
-        print(f'{plan.mark(root, args.id, "open", "restored", restored=ws.now().isoformat())["id"]} open again')
+        print(f'{plan.mark(root, args.id, "open", "restored")["id"]} open again')
     elif args.action == 'show' and args.id:
         if (item := plan.find(root, args.id)) is None:
             raise ValueError(f'{args.id} is not in the plan')
