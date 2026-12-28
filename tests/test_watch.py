@@ -738,3 +738,52 @@ def test_receipt_closes_other_lane_without_naming_it(root, monkeypatch):
     monkeypatch.delenv('WUWEI_LANE')
     assert _post(root, {'ok': True}) is None
     assert plan.find(root, item['id'])['status'] == 'done'
+
+
+def closed_pull(root, fake, monkeypatch, closer):
+    write_plan(root, [_item('A', approved=True, promise='work', acceptance=['done'])])
+    stamp = ws.now().isoformat()
+    fake.prs['9'] = dict(make_pr(9, body='WUWEI-Item: A', state='CLOSED'), isDraft=True)
+    rest = fake.rest
+    monkeypatch.setattr(fake, 'rest', lambda pr: dict(rest(pr), closed_at=stamp))
+    reads = []
+
+    def run(args, **kwargs):
+        if args[1] == 'repos/acme/app/issues/9':
+            reads.append(args)
+            return {'closed_by': {'login': closer} if closer else None, 'closed_at': stamp}
+        return fake(args, **kwargs)
+    monkeypatch.setattr(gh, 'run', run)
+    return reads
+
+
+def test_declined_draft_parks_until_restore(root, fake, monkeypatch):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    reads = closed_pull(root, fake, monkeypatch, 'reviewer')
+    assert not any(r['item'] == 'A' for r in board.rows(root))
+    item = plan.find(root, 'A')
+    assert item['status'] == 'parked' and 'acme/app#9' in item['reason'] and 'reviewer' in item['reason']
+    assert cli.main(['plan', 'restore', 'A']) == 0
+    assert any(r['item'] == 'A' for r in board.rows(root)) and len(reads) == 1
+
+
+def test_self_closed_or_still_open_is_not_declined(root, fake, monkeypatch):
+    reads = closed_pull(root, fake, monkeypatch, 'OwNeR')
+    board.rows(root)
+    board.compute(root)
+    assert len(reads) == 1 and plan.find(root, 'A')['status'] == 'open'
+    fake.prs['10'] = make_pr(10, body='WUWEI-Item: A')
+    ws.cache_put(root, evidence.pr_key('acme/app'), None)
+    other = closed_pull(root, fake, monkeypatch, 'other')
+    assert any(r['pr'] == 'acme/app#10' for r in board.compute(root))
+    assert not other and plan.find(root, 'A')['status'] == 'open'
+
+
+def test_unknown_closer_names_pr_and_merge_still_wins(root, fake, monkeypatch):
+    closed_pull(root, fake, monkeypatch, None)
+    assert 'acme/app#9' in board.text(board.rows(root))
+    assert plan.find(root, 'A')['status'] == 'open'
+    fake.prs['9']['mergedAt'] = ws.now().isoformat()
+    board.compute(root)
+    assert plan.find(root, 'A')['reason'] == 'merged as acme/app#9'

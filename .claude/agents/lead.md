@@ -194,6 +194,7 @@ For a hard-to-undo choice without a comparison ADR (Decisions), rank a spike fir
 Name the choice in its title, require the ADR for completion and put the spike ID in the
 build candidate's `after` list.
 
+Copy the source intake entry or issue link into the candidate's `link` field.
 Write the candidates to `.wuwei/candidates.json`, a list of objects with `id`, `title`, `goal`,
 `repo`, `tier`, `domain`, `in_doubt`, `scores` (named as the framework names them: `value`, `time`, `risk`, `size`, or
 `reach`, `impact`, `confidence`, `effort`), `promise`, `acceptance` (a list of given, when, then

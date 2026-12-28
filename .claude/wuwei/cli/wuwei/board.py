@@ -47,8 +47,8 @@ def adopted(root, repo, prs, keep):
     except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
         if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
-            return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
-    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
+            return '', [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
+    return login, [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
             for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
@@ -140,19 +140,21 @@ def compute(root, everything=False, refs_only=False, digest=None):
     open_items = [item for item in plan.items(root) if item.get('status', 'open') == 'open' and item.get('kind') != 'reply']
     for repo in sorted({item.get('repo') for item in open_items if item.get('repo')} | set(ws.config(root)['repos'])):
         mine = [item for item in open_items if item.get('repo') == repo]
-        since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
+        closed, since = [], min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
             slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
             prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
-            merged = gh.merged_prs(repo, since, limit=1) if mine else []
+            merged = gh.merged_prs(repo, since, limit=1, closed=closed) if mine else []
         except gh.GhError as exc:
             if digest:
                 digest['failed'].add(repo)
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]} for i in mine]
             continue
-        out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
+        login, extra = adopted(root, repo, prs, keep)
+        out += [r for r in extra if not (notice(r) and any(map(notice, out)))]
         if everything or not digest and not ws.session_key():
             print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
+        declined = {name: p for p in sorted(closed, key=lambda p: p['closedAt']) for name in names(root, p, repo)}
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
@@ -165,13 +167,26 @@ def compute(root, everything=False, refs_only=False, digest=None):
             if not linked and done and 'run owed' not in item.get('reason', ''):  # merged code is not the run; plan done closes it (#1200)
                 item['reason'] = plan.mark(root, item['id'], 'open', '; '.join(filter(None, [item.get('reason'), f'code merged as {repo}#{done[0]["number"]}, run owed'])))['reason']
             if not linked:  # an open PR the item names by owner/repo#n or a bare #n, linked to no item: say so (#1202)
+                gap = []
+                if not done and (pr := declined.get(item['id'].lower())) and when(pr['closedAt']) >= when(item.get('restored', item.get('added', since))):
+                    ref, closer = f'{repo}#{pr["number"]}', ''
+                    with contextlib.suppress(gh.GhError, AttributeError):
+                        closer = evidence._cached(root, f'{evidence.pr_key(repo, pr["number"])}-closer-{when(pr["closedAt"]).timestamp()}',
+                                                  lambda: (gh.run(['api', f'repos/{repo}/issues/{pr["number"]}']).get('closed_by') or {}).get('login', ''))
+                    if not isinstance(closer, str) or not closer.strip() or not login:
+                        gap = [evidence.gap(f'{ref} closed without a merge, closer or acting login unreadable', actionable=False)]
+                    elif closer.casefold() != login.casefold():
+                        with plan.lock(root) as current:
+                            if item in current:
+                                plan.mark(root, item['id'], 'parked', f'{ref} closed without a merge by {closer}')
+                        continue
                 named = evidence.refs(re.sub(r'(?<![\w/.-])#', repo + '#', f'{item["title"]} {item.get("promise") or ""}'))
                 taken = next((ref for pr in prs if (ref := f'{repo}#{pr["number"]}').lower() in named and evidence.item_for(root, pr, repo) is None), None)
                 first = (evidence.gap(f'andon: {held[repo]} (no new builds in {repo} until cleared)', actionable=False)
                          if repo in held else evidence.gap(f'run: {"; ".join(filter(None, [item.get("reason"), item.get("job") and job(root, item["job"])])) or "no run evidence yet"}', actionable=False)
                          if item.get('kind') == 'run' else evidence.gap(f'PR {taken} not linked: add the WUWEI footer naming {item["id"]}' if taken else 'no pull request yet') if item.get('approved', True)
                          else evidence.gap('awaiting plan approval', actionable=False, owner=True))
-                out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + evidence.uncounted(root, item['id'])})
+                out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + gap + evidence.uncounted(root, item['id'])})
             for pr in linked:
                 out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
                             'approved': pr.get('approved'), 'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
@@ -244,6 +259,7 @@ def when(text, local=False):  # ISO dates without an offset default to UTC excep
 def flow(root, out, held=(), digest=None):
     """By class, stale first (idle STALE_HOURS without a seat), then right to left, oldest first. Show open dependencies and ask nothing while blocked."""
     rows, goals = plan.items(root), view.goals(root)
+    queued = view.queued(root, rows, goals)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
     last = {key.lower(): (r.get('ts'), r.get('kind', '').replace('seat.', str(r['data'].get('role', 'seat')) + ' ').replace('.', ' ')) for r in ws.ledger(root)
@@ -256,6 +272,8 @@ def flow(root, out, held=(), digest=None):
                         else 2 if any(gate for _, gate in own) else 1 if any(g['owner'] for g, _ in own) else 0)  # gates, owner, ready 0
         if (item := found.get(row['item'])) is None:
             continue
+        if item['id'] in queued and not row['pr']:
+            row['gaps'] = [evidence.gap(queued[item['id']], actionable=False)] + [g for g in row['gaps'] if g['text'] != 'awaiting plan approval']
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
         row['score'], row['lane'] = plan.cost(item, rows, days), item['lane']

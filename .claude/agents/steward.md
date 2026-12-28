@@ -146,7 +146,7 @@ item.
    unmeasured. The planner's WIP limit and seat ceiling are a starting point. Re-derive both: WIP
    by Little's law (merges per day times median PR lead time in days), the ceiling as the seat
    count past which tool-call duration climbs. Propose a change as a dated standards line with
-   those numbers.
+   those numbers. Propose a `lead:` line if two items for one goal were parked within 14 days because their PRs closed without a merge.
 3. Sample the assumptions seats recorded and surface reversals or growing risk.
 4. Write the retro to `.wuwei/retro/<date>.md`: recurring blockers and gaps with evidence, and at
    most three proposals, each the smallest rule change that would have prevented a recorded

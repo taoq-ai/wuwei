@@ -106,16 +106,19 @@ def expedite(rows, item_id):  # at most one expedite item is in progress (open)
 ALIASES = {'business_value': 'value', 'user_business_value': 'value', 'time_criticality': 'time',
            'risk_reduction': 'risk', 'opportunity_enablement': 'risk', 'job_size': 'size'}
 
-def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None):
+def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acceptance=(), prs=(), domain='', in_doubt=False, cls=None, after=(), host='agent', lane=None, link='', refused=None):
     with lock(root) as rows:
         ws.require(tier in TIERS and cls in (None, *CLASSES), f'tier must be one of {", ".join(TIERS)}; a class of service one of {", ".join(CLASSES)}')
-        if host not in HOSTS:
-            raise ValueError(f'host must be one of {", ".join(HOSTS)}, not {host!r}')
-        if domain and not re.fullmatch(r'(clear|complicated|complex):[ \t]*\S.*', domain):  # the Cynefin domain and one line of why
-            raise ValueError(f'domain must read "clear|complicated|complex: <one line of evidence>", not {domain!r}')
-        (cls or (find(root, item_id) or {}).get('class')) == 'expedite' and expedite(items(root), item_id)
-        after, waits = [after] if isinstance(after, str) else list(after), {r['id'].lower(): r.get('after') or () for r in items(root)}
-
+        ws.require(host in HOSTS, f'host must be one of {", ".join(HOSTS)}, not {host!r}')
+        ws.require(not domain or re.fullmatch(r'(clear|complicated|complex):[ \t]*\S.*', domain), f'domain must read "clear|complicated|complex: <one line of evidence>", not {domain!r}')
+        item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
+        ws.require(isinstance(link, str), 'link must be a string')
+        if link and (other := next((r for r in rows if r is not item and r.get('link') and r['link'].rstrip('/') == link.rstrip('/')), None)):
+            why = f'{item_id}: link already used by {other["id"]} ({other.get("status", "open")}): {other.get("reason") or "no reason"}'
+            ws.require(refused is not None, why)
+            return refused.append(' '.join(why.splitlines()))
+        (cls or (item or {}).get('class')) == 'expedite' and expedite(rows, item_id)
+        after, waits = [after] if isinstance(after, str) else list(after), {r['id'].lower(): r.get('after') or () for r in rows}
         def reaches(a, seen):  # a is this item or waits on it through the stored after lists; each id is walked once (a merged cycle)
             key = str(a).lower()
             return key == str(item_id).lower() or key not in seen and not seen.add(key) and any(reaches(b, seen) for b in waits.get(key, ()))
@@ -124,8 +127,7 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         framework = ws.config(root)['prioritisation']
         scores = {ALIASES.get(k, k): v for k, v in scores.items()}
         fields = {'title': title, 'goal': goal, 'repo': repo, 'tier': tier, 'framework': framework, 'scores': scores, 'score': score(framework, scores), 'why': why, 'promise': promise,
-                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane}
-        item = next((row for row in rows if row.get('id', '').lower() == str(item_id).lower()), None)
+                  'acceptance': list(acceptance), 'prs': list(prs), 'domain': domain, 'in_doubt': bool(in_doubt), 'class': cls, 'after': [find(root, a)['id'] for a in after], 'host': host, 'lane': lane, **({'link': link} if link else {})}
         kind = 'item.updated' if item is not None else 'item.added'
         if item is not None:
             item['approved'] = bool(item.get('approved')) and not any(fields[k] and fields[k] != item.get(k) for k in SHOWN)  # approved as shown, not as changed
@@ -137,16 +139,18 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         ws.record(root, kind, {k: item[k] for k in ('id', 'goal', 'repo', 'tier', 'score')} | {'lane': session_lane()})
         return item
 
-def add_from(root, path, lane=None):  # the lead's list or {"candidates": [...]}
+def add_from(root, path, lane=None, refused=None):  # the lead's list or {"candidates": [...]}
     data = json.loads(Path(path).read_text(encoding='utf-8'))
     rows = data.get('candidates') if isinstance(data, dict) else data
-    if not isinstance(rows, list) or not all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows):
-        raise ValueError(f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
+    ws.require(isinstance(rows, list) and all(isinstance(c, dict) and c.get('id') and c.get('title') for c in rows), f'{path}: expected a list or {{"candidates": [{{"id", "title", ...}}]}}; nothing added')
     ws.require(all(isinstance(c.get('lane', ''), str) for c in checked(rows)), f'{path}: each candidate lane must be a string, nothing added')
-    return [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
+    errors = [] if refused is None else refused
+    added = [add(root, c['id'], c['title'], c.get('goal', ''), c.get('repo') or c.get('repository', ''), c.get('tier', 'smart'),
                 c.get('scores') or {k: c[k] for k in (*FIELDS['wsjf'], *FIELDS['rice'], *ALIASES) if k in c}, c.get('why', ''), c.get('promise', ''),
                 c.get('acceptance') or c.get('scenarios') or c.get('accept') or (), (), c.get('domain', ''), c.get('in_doubt'),
-                c.get('class'), c.get('after') or (), c.get('host') or 'agent', lane or c.get('lane')) for c in rows]
+                c.get('class'), c.get('after') or (), c.get('host') or 'agent', lane or c.get('lane'), c.get('link', ''), errors) for c in rows]
+    ws.require(refused is not None or not errors, '\n'.join(errors))
+    return list(filter(None, added))
 
 def mark(root, item_id, status, reason='', **fields):
     with lock(root) as rows:
@@ -177,7 +181,9 @@ def approve(root, answer, line='', goals=(), shown=None):
     with lock(root) as rows:
         if shown not in (None, digest(rows)):
             return None
-        ids = [row['id'] for row in rows if row.get('status', 'open') == 'open' and not (line and (row.get('approved') or str(row.get('goal') or '').upper() not in goals))]
+        from wuwei import view
+        held = view.queued(root, rows, view.goals(root)) if line else {}
+        ids = [row['id'] for row in rows if row.get('status', 'open') == 'open' and not (line and (row['id'] in held or row.get('approved') or str(row.get('goal') or '').upper() not in goals))]
         [row.update(approved=True) for row in rows if row['id'] in ids]
         if ids or not line:
             save(root, rows)

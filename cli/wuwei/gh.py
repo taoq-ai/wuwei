@@ -102,8 +102,10 @@ def _before(row, key, since):
         return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
     except (KeyError, TypeError, ValueError) as exc:
         raise GhError(f'missing or invalid {key}') from exc
-def merged_prs(repo, since, limit=30):
+def merged_prs(repo, since, limit=30, closed=None):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
+    if closed is not None:
+        closed.extend(dict(_summary(p), closedAt=p['closed_at']) for p in found if not p.get('merged_at') and p.get('closed_at'))
     return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,

@@ -76,16 +76,20 @@ def cmd_plan(args):
     ws.require(args.input is None or args.action == 'pass' and args.reason is None, 'use --input only with plan pass and without --reason')
     auto = args.checked and args.action in ('add', 'view') and 'auto-approve' in ws.config(root)['allow'] and {g.upper() for g in view.goals(root) if g} - set(view.goal_status(root)[1])  # open goals (#1291)
     if args.action == 'add':
+        refused = []
         if args.source:
-            added = plan.add_from(root, args.source, args.lane)
+            added = plan.add_from(root, args.source, args.lane, refused)
         else:
             scores = {name: getattr(args, name) for name in plan.FIELDS[ws.config(root)['prioritisation']]}
             scores = {k: int(v) if float(v).is_integer() and k not in ('impact', 'confidence') else float(v) for k, v in scores.items() if v is not None}
             prs = [f'{args.repo if r.lower() == str(args.repo).lower() else r}#{n}' for r, n in [_ref(args.pr)]] if args.pr else ()
             added = [plan.add(root, args.id, args.title, args.goal, args.repo, args.tier, scores, args.why or '',
-                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host, args.lane)]
+                              args.promise or '', args.accept or (), prs, args.domain or '', args.in_doubt, args.cls, args.after or (), args.host, args.lane, args.link or '')]
         for item in added:
             print(f'{item["id"]} added with score {item["score"]}')
+        if auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
+            print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
+        ws.require(not refused, '\n'.join(refused))
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
         if (item := plan.find(root, args.id)) and (item.get('host') != 'session' or item.get('status', 'open') != 'open' or not args.title):
             raise ValueError(f'plan session needs <id> <session id> for an open item added with --host session ({item["id"]}: host {item.get("host", "agent")}, {item.get("status", "open")}); nothing recorded')
@@ -101,14 +105,14 @@ def cmd_plan(args):
         ws.atomic_write(path, page)
         if args.html:
             return print(page)
-        wait = not auto or any(not i.get('approved') for i in plan.items(root) if i.get('status', 'open') == 'open')
+        pending = {str(i.get('goal') or '').upper() for i in plan.items(root) if i.get('status', 'open') == 'open' and not i.get('approved')}
         print(f'{summary}\n\nPage: {path}' + (f'\nAuto-approved (allow holds auto-approve): {", ".join(ids)}' if ids else '')
-              + (f'\nAsk: plan: approve this plan? {line}' if wait else '\nEvery open item is approved: ask no plan: question.'))
+              + (f'\nAsk: plan: approve this plan? {line}' if not auto or pending - auto else '\nQueued at goal limits. Ask no plan question.' if pending else '\nEvery open item is approved: ask no plan: question.'))
     elif args.action == 'run':  # an operations item: done by its run evidence, not a pull request (#1049)
         ws.require(args.reason or args.job, 'plan run needs --reason "<what ran and what it showed>" or --job <job file>; nothing recorded')  # --job: the Codex companion's job file, the one file the board reads for it (#1201)
         print(f'{plan.mark(root, args.id, "open", args.reason or "", kind="run", **{"job": args.job} if args.job else {})["id"]} run evidence recorded')
     elif args.action == 'restore':
-        print(f'{plan.mark(root, args.id, "open", "restored")["id"]} open again')
+        print(f'{plan.mark(root, args.id, "open", "restored", restored=ws.now().isoformat())["id"]} open again')
     elif args.action == 'show' and args.id:
         if (item := plan.find(root, args.id)) is None:
             raise ValueError(f'{args.id} is not in the plan')
@@ -145,8 +149,6 @@ def cmd_plan(args):
                   f'{item.get("goal") or "":<5} {item.get("repo") or ""}  {item["title"]}{plan.lane_label(item)}{plan.warning(item)}')  # a null field prints blank (#1209)
         if not rows:
             print('the plan is empty: run /wuwei-run')
-    if args.action == 'add' and auto and (ids := plan.approve(root, 'auto-approve', view.render(root)[2], auto)):
-        print(f'Auto-approved (allow holds auto-approve): {", ".join(ids)}')
 def cmd_status(args):
     root = _root()
     rows = board.compute(root, everything=args.all)
@@ -637,7 +639,7 @@ def main(argv=None):
                'park': '<id> --reason', 'drop': '<id> --reason', 'done': '<id> --reason', 'restore': '<id>: reopen',
                'run': '<id> --reason "<what ran, what it showed>" | --job <Codex job json>', 'pass': '--reason TEXT | --input FILE', 'view': '[--html]',
                'session': '<id> <session id>: the builder session of a --host session item'}
-    p = command('plan', cmd_plan, '--goal', '--repo', '--why', '--reason', '--promise', '--pr', '--job', '--domain', '--lane', switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
+    p = command('plan', cmd_plan, '--goal', '--repo', '--why', '--reason', '--promise', '--pr', '--job', '--domain', '--lane', '--link', switches=('--json', '--html'), help=', '.join(actions), formatter_class=argparse.RawDescriptionHelpFormatter,
                        description='actions:\n' + '\n'.join(f'  {k:<8} {v}' for k, v in actions.items()))
     p.add_argument('action', nargs='?', default='show', choices=tuple(actions))
     for name in ('id', 'title'):
