@@ -29,14 +29,14 @@ def items(root, strict=False):  # strict, for a writer: a plan.json present but 
         return []
 
 @contextlib.contextmanager
-def lock(root):  # the rows, for one plan writer at a time from this read through the replace (#1351); no network call under it
+def lock(root, wait=True):  # the rows, for one plan writer at a time from this read through the replace (#1351); no network call under it
     if (held := getattr(_held, 'handle', None)) and not held.closed:  # a nested writer (followup's add) goes on under it
         yield items(root, strict=True)
         return
     if (path := ws._cached(root, 'plan', '.lock')) is None:
         raise ValueError(f'{Path(root) / ws.DIR / "cache"} is a link; nothing written')
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle):
+    with open(path, 'a+', encoding='utf-8') as _held.handle, ws._locked(_held.handle, wait=wait):
         yield items(root, strict=True)
 def find(root, item_id, strict=False):
     return next((item for item in items(root, strict) if item.get('id', '').lower() == str(item_id).lower()), None)

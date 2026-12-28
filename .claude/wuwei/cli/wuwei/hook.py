@@ -1142,6 +1142,12 @@ def opencode(root, e):
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
+    if kind in ('context', 'compact'):
+        text, sid = '', e.get('sessionID')
+        if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
+            with ws.calling(('opencode', sid)):
+                text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
+        return dict(kind=kind, ok=True, text=text)
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
             or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))
@@ -1174,7 +1180,7 @@ def opencode(root, e):
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
-                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))[:SESSION_CAP]
             elif tool == 'Bash' and re.fullmatch(
                     r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
                 exe, *argv = shlex.split(data['command'])

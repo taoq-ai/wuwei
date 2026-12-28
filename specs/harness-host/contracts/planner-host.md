@@ -19,7 +19,7 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
 | Post-tool | detected only | `execute.after` maps result and status to PostToolUse. A move to background reports a running shell. Never throw or ask for a retry [B4][b4], [D4][d4], [E1][e1] |
 | Seat launch | refused | Judge the shell call before it runs. Apply launch checks to recognized seat requests [B2][b2], [B6][b6], [D4][d4] |
 | Native subagent as a credited seat | unsupported | Refuse that launch and child calls. A parent ID proves no role or verdict [B2][b2], [D4][d4] |
-| Session stop reminder | detected only | Root `experimental.idle` can send one synthetic Stop reminder. No guaranteed quit hook [B3][b3] |
+| Session stop reminder | unavailable | OpenCode has no idle reminder yet. See OC-IDLE-WUWEI and [B3][b3] |
 | Owner question in the UI | unsupported | Refuse the question tool. Local answers have no trustworthy author [B4][b4] |
 | Owner question on GitHub | refused | [Watch][cli] rejects answers lacking the required GitHub evidence [B4][b4] |
 
@@ -157,51 +157,40 @@ wuwei seat join JOB
    role, item, lane, duplicate work, andon, acceptance and target as in #1395.
    Before dispatch, record admission against the job with workspace, host, root
    session, start call ID, time, command and brief digests and the fields above.
-   The start can run past ten minutes or move to the [background][e1]. Its
+   The worker can run past ten minutes even if the start moves to the [background][e1]. Its
    callback, exit and any later notification earn nothing. Keep admission
    when cleaning up the stamp. Recover a lost job ID from that record.
    Stage the masked candidate privately.
-2. Join is a short foreground call in the same root session. While the job
-   runs, report that and exit nonzero without consuming the job. On successful
-   completion, return the bounded job ID and digest receipt and exit zero.
-   A failed, expired, unknown or consumed job exits nonzero. Neither CLI call
-   publishes a verdict, grants credit or releases a builder bundle.
-3. H7c saves the join's `execute.before` before the CLI runs and persists
-   the matching successful `execute.after` before release. Match workspace,
-   host, root session, join call ID, exact command and [assignment][d6].
-   Require a consumed join stamp and [foreground completion][e1]. Both
-   `status` and `result.metadata.status` must be `completed`. Require
-   `result.metadata.truncated` false and both `result.metadata.exit` and
-   `result.output.exitCode` zero. Match the single receipt in `result.output.output`
-   to the admitted job ID and the digest of one verified result from #1395.
-   The receipt read must fall within the join call. The job runs after
-   admission and may finish before the join begins.
-4. Under the planner lock H7c alone consumes the proof once per job, even on
-   concurrent joins. Recheck the target and qualification. Dispatch #1395's
-   verdict publication or builder bundle release only on success. A missing
-   admission, failed write, missing join callback, backgrounded join, expired
-   candidate or mismatch leaves the gate open and the bundle private.
-   Discard expired or orphaned candidates. On failed completion proof require
-   a fresh job and record masked `seat.unconfirmed` where possible.
+2. Start join in the foreground with the ordinary command stamp in the same
+   root session. A running, failed, dead, expired, unknown or used job exits
+   nonzero. Poll again if running. Join checks the GitHub target outside the
+   lock. An unavailable target leaves the job ready.
+3. Under the plan lock reread the records and check the workspace, host,
+   session, assignment, qualification, deadline and staged digests. Validate the verdict and destination before claiming.
+   Only the join that exclusively creates the job's `claim` file can release.
+   Check the full clock immediately before and after creation. The file
+   consumes the job even without a ledger row. Append `seat.claimed`, waiting
+   for the ledger on this and subsequent writes. Publish the checked bytes
+   from memory. For a builder copy the bundle and masked report exclusively
+   to `released/` before recording `seat.released`. Record `seat.unconfirmed` on later failure if possible.
+4. Print one line, `JOB VERDICT` or `JOB BUNDLE REPORT`, with workspace-relative paths.
+   Exit zero means released and never means PASS. Missing or repeated
+   `execute.after` events have no effect on release.
 
 For a gate, the planner supplies the path internally after exclusive publication
 and readback of the masked verdict. Use
-[`hook._verdict_problem`][hook] as the single `attest` writer. Check role,
+[`hook._finish`][hook] as the single `attest` writer. Check role,
 item, quotes, PR, head, timing, file hash and rewrite rules. Keep top-level
 planner `host` and `session`. In `data`, bind `agent` to the job in `seat.started`
 and `source` to `opencode`. Record `role`, `gate`, `item`, `pr`, full `head`,
 relative `path`, `sha256`, `verdict` and `confidence` with the existing model,
 effort and finding fields. Builders earn no gate credit.
-Keep a masked report once through `_keep_report`. Return it via `deliver` at
-root Stop. Never discard it on a before callback that cannot display it.
-A hand-back, tool notification or partial stream is progress only. Never
-synthesize a native SubagentStop or turn a local reply into a pass.
-
-For a root planner with no running seat or background work, feed idle to Stop.
-Use the existing board, day-end and changed-work checks. Bound synthetic
-continuations to one per root session, including across resume. Record the hold
-before sending. Ignore child, interrupted or uncertain idle. Never count synthetic
-text as human activity or assume another planner's transcript establishes quiet.
+The verdict itself is the review report. A builder returns a path to its
+masked report. Never inject reports into orientation. OC-IDLE-WUWEI owns
+kept-report delivery and the idle reminder. It must ignore child, interrupted
+and uncertain idle and bound continuations across resume. A hand-back, tool
+notification or partial stream is progress only. Never synthesize a native
+SubagentStop or turn a local reply into a pass.
 
 ## Ledger and verification
 

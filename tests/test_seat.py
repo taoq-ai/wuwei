@@ -643,6 +643,8 @@ esac
         monkeypatch.setenv('WUWEI_CALL', reply['token'])
         return argv, event
 
+    issue.launch = seat.launch
+    monkeypatch.setattr(seat, 'launch', lambda root, data, brief: ws.record(root, 'seat.admitted', data))
     issue.path = path
     return issue
 
@@ -1200,7 +1202,7 @@ HOST = r'''#!/usr/bin/python3
 import hashlib, json, os, shutil, signal, sys, time
 from pathlib import Path
 
-mode = Path('case').read_text(encoding='utf-8')
+mode = Path('case').read_text(encoding='utf-8') if Path('case').exists() else 'detached'
 assert set(os.environ) <= {'PATH', 'HOME', 'XDG_RUNTIME_DIR', 'LC_CTYPE'}
 def note(name, text):
     Path(name).write_text(text, encoding='utf-8')
@@ -1277,6 +1279,17 @@ if mode == 'locked':
 else:
     body = sys.stdin.buffer.read()
 Path('received').write_bytes(body)
+if mode == 'detached':
+    parent = os.getppid()
+    assert os.getsid(parent) == parent and b'WUWEI_CALL' not in Path(f'/proc/{parent}/environ').read_bytes()
+    assert all(os.readlink(f'/proc/{parent}/fd/{i}') == '/dev/null' for i in range(3))
+    assert not any(p.resolve() == Path.cwd() / 'lock' for p in Path('/proc/self/fd').iterdir())
+    (Path(job) / 'out').mkdir()
+    (Path(job) / 'out/work.bundle').write_bytes(b'bundle')
+    for _ in range(500):
+        if Path('frames').exists():
+            break
+        time.sleep(.01)
 if mode == 'long-line':
     os.write(1, b'x' * (1 + 2**20))
     stall()
@@ -1951,3 +1964,248 @@ def test_terminal_deadline(root, start, jobs, monkeypatch):
         seat.run(root, jobs, row, brief)
     assert len(ws.rows(root, 'seat.stopped')) == 1 and not ws.rows(root, 'seat.unconfirmed')
     no_credit(root)
+
+
+def join_event(root, job, call='join', session='ses_root'):
+    from wuwei import hook
+    event = dict(kind='before', sessionID=session, id=call, agent='build', directory=str(root),
+                 parentID=None, codemode=False, tool='shell', input={'command': 'wuwei seat join ' + job})
+    reply = hook.handle(root, 'OpenCode', event)
+    return dict(event, kind='after', token=reply['token'], status='completed')
+
+
+def poll(root, job, capsys, call='join', success=False):
+    from wuwei import __main__
+    event = join_event(root, job, call)
+    os.environ['WUWEI_CALL'] = event['token']
+    code = __main__.main(['seat', 'join', job])
+    out = capsys.readouterr()
+    assert (code == 0) == success, out
+    if not success:
+        assert not out.out and out.err
+        return out.err
+    return out.out
+
+
+def test_lost_start(root, start, capsys, monkeypatch):
+    import datetime
+    import subprocess
+    import sys
+    import time
+    args, event = start(background=True)
+    from wuwei import hook
+    hook.handle(root, 'OpenCode', dict(event, kind='after', status='completed', token=os.environ['WUWEI_CALL'],
+                                       result=dict(metadata=dict(status='running'), output=dict(exitCode=None))))
+    subprocess.run([sys.executable, '-m', 'wuwei', *args], env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli')),
+                   check=True, umask=0, capture_output=True, timeout=4)
+    job = ws.rows(root, 'seat.admitted')[0]['data']['agent']
+    folder = root / ws.DIR / 'cache' / ('seat-' + job)
+    later = ws.now() + datetime.timedelta(minutes=11)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert 'running' in poll(root, job, capsys, 'first')
+    assert folder.stat().st_mode & 0o777 == 0o700
+    (folder / 'frames').write_bytes(replay(*probe()))
+    for _ in range(500):
+        if ws.rows(root, 'seat.ready'):
+            break
+        time.sleep(.01)
+    assert not (folder / 'lock').read_bytes()
+    assert (folder / 'received').read_bytes() == start.path.read_bytes()
+    assert poll(root, job, capsys, success=True) == f'{job} .wuwei/cache/seat-{job}/released/work.bundle .wuwei/cache/seat-{job}/released/report\n'
+    assert len(ws.rows(root, 'seat.released')) == 1
+
+
+@pytest.mark.parametrize('point', ['admitted', 'started', 'stopped', 'staged'])
+def test_killed_worker(root, start, capsys, point):
+    import signal
+    import subprocess
+    import sys
+    row, brief = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    folder = seat.folder(root, job)
+    folder.mkdir(mode=0o700)
+    (folder / 'case').write_text('ok', encoding='utf-8')
+    (folder / 'frames').write_bytes(replay(*probe()))
+    script = """
+import os, signal, sys
+from wuwei import seat, ws
+
+def die():
+    os.kill(os.getpid(), signal.SIGKILL)
+
+job, point, fd = sys.argv[1:]
+record = ws.record
+def mark(root, kind, *args, **kwargs):
+    if point == 'staged' and kind == 'seat.ready':
+        die()
+    saved = record(root, kind, *args, **kwargs)
+    if point == 'started' and kind == 'seat.started':
+        die()
+    return saved
+ws.record = mark
+if point == 'admitted':
+    seat.run = lambda *args: die()
+if point == 'stopped':
+    seat.stage = lambda *args: die()
+seat.work(job, int(fd))
+"""
+    with (folder / 'lock').open('x+b') as handle, ws._locked(handle):
+        handle.write(brief)
+        handle.seek(0)
+        fd = handle.fileno()
+        proc = subprocess.run([sys.executable, '-c', script, job, point, str(fd)], pass_fds=(fd,), timeout=10,
+                              env=dict(os.environ, PYTHONPATH=str(ws.PLUGIN / 'cli')))
+        assert proc.returncode == -signal.SIGKILL
+    assert (folder / 'candidate').exists() == (point == 'staged')
+    assert 'dead' in poll(root, job, capsys)
+    poll(root, job, capsys, 'again')
+    assert len(ws.rows(root, 'seat.stopped')) == int(point != 'admitted')
+    assert len(ws.rows(root, 'seat.unconfirmed')) == 1
+    no_credit(root)
+
+
+@pytest.mark.parametrize('fault', ['extra', 'hard', 'link', 'empty', 'large', 'fifo'])
+def test_bundle_boundary(root, start, fault):
+    row, _ = reserve(root, start)
+    folder = root / 'private'
+    out = folder / row['data']['agent'] / 'out'
+    out.mkdir(parents=True)
+    path = out / 'work.bundle'
+    if fault == 'link':
+        path.symlink_to(start.path)
+    elif fault == 'hard':
+        path.hardlink_to(start.path)
+    elif fault == 'fifo':
+        os.mkfifo(path)
+    else:
+        with path.open('wb') as stream:
+            stream.truncate((64 << 20) + 1 if fault == 'large' else int(fault == 'extra'))
+        if fault == 'extra':
+            (out / 'more').touch()
+    with pytest.raises((ValueError, OSError)):
+        seat.stage(root, folder, row['data'], 'Done')
+    assert not ws.rows(root, 'seat.ready')
+
+
+@pytest.mark.parametrize('where', ['plan', 'brief'])
+def test_private_admission(root, start, where):
+    from wuwei import plan
+    secret = 'canary_abcdef'
+    (root / ws.DIR / 'canary').write_text(secret, encoding='utf-8')
+    prompt = None
+    if where == 'plan':
+        plan.save(root, [dict(plan.items(root)[0], promise=secret)])
+    else:
+        prompt = 'Item: I-1\nRole: builder\n' + secret
+    with pytest.raises(ValueError, match='secret'):
+        reserve(root, start, prompt=prompt)
+    assert not ws.rows(root, 'seat.admitted')
+
+
+def test_finish_during_poll(root, start, capsys, monkeypatch):
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    path = seat.folder(root, job)
+    path.mkdir()
+    (path / 'lock').touch()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role='sentinel-quality'))
+    read = seat.history
+
+    def finish(*args):
+        book = read(*args)
+        if 'seat.ready' not in book:
+            seat.stage(root, path, row['data'], candidate())
+        return book
+
+    monkeypatch.setattr(seat, 'history', finish)
+    assert poll(root, job, capsys, success=True) == job + ' ' + row['data']['path'] + '\n'
+
+
+def test_staged_mask(root, start):
+    row, _ = reserve(root, start, role='sentinel-quality')
+    secret = 'secret_in_output'
+    (root / ws.DIR / 'canary').write_text(secret, encoding='utf-8')
+    seat.stage(root, root, row['data'], candidate() + secret)
+    assert secret not in (root / 'candidate').read_text(encoding='utf-8')
+
+
+def test_unknown_job(root, start, capsys):
+    assert 'unknown' in poll(root, 'a' * 32, capsys)
+
+
+def test_expired_join(root, start, capsys, monkeypatch):
+    import datetime
+    row, _ = reserve(root, start, role='sentinel-quality')
+    job = row['data']['agent']
+    path = seat.folder(root, job)
+    path.mkdir()
+    (path / 'lock').touch()
+    for kind in ('seat.started', 'seat.stopped'):
+        ws.record(root, kind, dict(agent=job, role='sentinel-quality'))
+    seat.stage(root, path, row['data'], candidate())
+    late = ws.now() + datetime.timedelta(hours=5)
+    monkeypatch.setattr(ws, 'now', lambda: late)
+    assert 'expired' in poll(root, job, capsys)
+    assert not (path / 'candidate').exists()
+
+
+def test_failed_job(root, start, capsys):
+    row, _ = reserve(root, start)
+    job = row['data']['agent']
+    ws.record(root, 'seat.unconfirmed', dict(agent=job, role='builder'))
+    assert 'failed' in poll(root, job, capsys)
+
+
+def test_replace_abandoned(root, start):
+    row, _ = reserve(root, start)
+    old = row['data']['agent']
+    path = seat.folder(root, old)
+    path.mkdir()
+    (path / 'lock').touch()
+    ws.record(root, 'seat.started', dict(agent=old, item='I-1', role='builder'))
+    fresh, _ = reserve(root, start, call='fresh')
+    assert fresh['data']['agent'] != old
+    assert [r['data']['agent'] for r in ws.rows(root, 'seat.stopped')] == [old]
+
+
+@pytest.mark.parametrize('fault', ['folder', 'spawn', 'visible'])
+def test_launch_window(root, start, monkeypatch, capsys, fault):
+    from wuwei import __main__, board
+    args, _ = start()
+    monkeypatch.setattr(seat, 'launch', start.launch)
+    job = 'd' * 32
+    monkeypatch.setattr(seat.secrets, 'token_hex', lambda n: job)
+    path = seat.folder(root, job)
+    if fault == 'folder':
+        path.mkdir()
+    record = ws.record
+
+    def append(root, kind, *args, **kwargs):
+        row = record(root, kind, *args, **kwargs)
+        if kind == 'seat.admitted' and fault == 'visible':
+            with pytest.raises(ValueError, match='running'):
+                seat.state(root, job)
+        return row
+
+    original = seat.subprocess.Popen
+    def fail(args, **kw):
+        if kw.get('start_new_session'):
+            raise OSError('spawn')
+        return original(args, **kw)
+
+    monkeypatch.setattr(ws, 'record', append)
+    monkeypatch.setattr(seat.subprocess, 'Popen', fail)
+    assert __main__.main(args) == 2
+    assert len(ws.rows(root, 'seat.admitted')) == int(fault != 'folder')
+    if fault != 'folder':
+        assert not (path / 'lock').read_bytes()
+    assert not board.running(root)
+
+
+@pytest.mark.parametrize('job', ['a'*31, 'x'*32, 'a'*32 + ' extra'])
+def test_join_shape(root, start, job):
+    from wuwei import guards
+    assert 'admission is unavailable' in str(guards.bash(root, 'wuwei seat join ' + job, str(root), 'ses_root'))
+    with pytest.raises(ValueError, match='unknown job'):
+        seat.folder(root, job)
