@@ -740,9 +740,9 @@ def test_receipt_closes_other_lane_without_naming_it(root, monkeypatch):
     assert plan.find(root, item['id'])['status'] == 'done'
 
 
-def closed_pull(root, fake, monkeypatch, closer):
+def closed_pull(root, fake, monkeypatch, closer, stamp=None):
     write_plan(root, [_item('A', approved=True, promise='work', acceptance=['done'])])
-    stamp = ws.now().isoformat()
+    stamp = stamp or ws.now().isoformat()
     fake.prs['9'] = dict(make_pr(9, body='WUWEI-Item: A', state='CLOSED'), isDraft=True)
     rest = fake.rest
     monkeypatch.setattr(fake, 'rest', lambda pr: dict(rest(pr), closed_at=stamp))
@@ -775,9 +775,9 @@ def test_self_closed_or_still_open_is_not_declined(root, fake, monkeypatch):
     board.rows(root)
     assert len(fake.calls) + len(reads) == 4
     board.compute(root)
-    assert len(fake.calls) + len(reads) == 5
+    assert len(fake.calls) + len(reads) == 7
     assert len(reads) == 1 and plan.find(root, 'A')['status'] == 'open'
-    assert sum(a[1] == 'user' for a in fake.calls) == sum('state=open' in a[1] for a in fake.calls) == 1
+    assert sum(a[1] == 'user' for a in fake.calls) == sum('state=open' in a[1] for a in fake.calls) == 2
     fake.prs['10'] = make_pr(10, body='WUWEI-Item: A')
     ws.cache_put(root, evidence.pr_key('acme/app'), None)
     other = closed_pull(root, fake, monkeypatch, 'other')
@@ -787,7 +787,8 @@ def test_self_closed_or_still_open_is_not_declined(root, fake, monkeypatch):
 
 def test_unknown_closer_names_pr_and_merge_still_wins(root, fake, monkeypatch):
     closed_pull(root, fake, monkeypatch, None)
-    assert 'acme/app#9' in board.text(board.rows(root))
+    first = board.rows(root)[0]['gaps'][0]
+    assert 'acme/app#9' in first['text'] and 'closer' in first['text'] and not first['actionable']
     assert plan.find(root, 'A')['status'] == 'open'
     fake.prs['10'] = dict(fake.prs['9'], number=10, mergedAt=ws.now().isoformat())
     closed = []
@@ -824,16 +825,21 @@ def test_branch_never_declines(root, fake, monkeypatch, branch):
     assert plan.find(root, 'A-2')['status'] == 'parked'
 
 
-@pytest.mark.parametrize('case', ['replacement', 'account', 'full', 'unknown', 'malformed', 'changed'])
+@pytest.mark.parametrize('case', ['replacement', 'account', 'offline', 'unknown', 'malformed', 'changed'])
 def test_decline_rechecks(root, fake, monkeypatch, case):
     closed_pull(root, fake, monkeypatch, 42 if case == 'malformed' else 'owner' if case == 'account' else 'other')
     ws.cache_put(root, evidence.pr_key('acme/app'), [])
     ws.cache_put(root, 'login', 'previous')
     if case == 'replacement':
         fake.prs['10'] = make_pr(10, body='WUWEI-Item: A')
-    if case == 'full':
-        for n in range(100, 200):
-            fake.prs[str(n)] = make_pr(n, body='')
+    if case == 'offline':
+        run = gh.run
+
+        def offline(args):
+            if 'state=open' in args[1]:
+                raise gh.GhError('open list offline')
+            return run(args)
+        monkeypatch.setattr(gh, 'run', offline)
     if case == 'unknown':
         monkeypatch.setattr(gh, 'login', lambda: '')
     if case == 'changed':
@@ -848,8 +854,10 @@ def test_decline_rechecks(root, fake, monkeypatch, case):
     assert plan.find(root, 'A')['status'] == 'open'
     if case == 'replacement':
         assert 'no pull request yet' not in board.text(rows)
-    if case in ('full', 'unknown', 'malformed'):
-        assert 'acme/app#9' in board.text(rows)
+    if case in ('offline', 'unknown', 'malformed'):
+        first = rows[0]['gaps'][0]
+        assert 'acme/app#9' in first['text'] and not first['actionable']
+        assert {'offline': 'open', 'unknown': 'login', 'malformed': 'closer'}[case] in first['text']
 
 
 def test_decline_refresh_once(root, fake, monkeypatch):
@@ -858,9 +866,9 @@ def test_decline_refresh_once(root, fake, monkeypatch):
     fake.prs['9'].update(body='WUWEI-Item: A\nWUWEI-Item: B')
     board.rows(root)
     assert all(i['status'] == 'parked' for i in plan.items(root))
-    assert len(fake.calls) + len(reads) == 6
-    assert sum('state=open' in a[1] for a in fake.calls) == 2
-    assert sum(a[1] == 'user' for a in fake.calls) == 2
+    assert len(fake.calls) + len(reads) == 4
+    assert sum('state=open' in a[1] for a in fake.calls) == 1
+    assert sum(a[1] == 'user' for a in fake.calls) == 1
 
 
 @pytest.mark.parametrize('limit', ['bad', '0'])
@@ -890,3 +898,100 @@ def test_latest_decline(root, fake, monkeypatch):
     monkeypatch.setattr(fake, 'rest', lambda pr: rest(pr) if pr['number'] == 9 else dict(rest(pr), closed_at=ws.today() + 'T00:00:00Z'))
     board.compute(root)
     assert 'acme/app#9' in plan.find(root, 'A')['reason']
+
+
+@pytest.mark.parametrize('case', ['login', 'cached-open', 'bot', 'branch', 'recorded'])
+def test_fresh_decline(root, fake, monkeypatch, case):
+    closed_pull(root, fake, monkeypatch, 'other')
+    if case == 'login':
+        ws.cache_put(root, 'login', 'Other')
+    if case == 'cached-open':
+        ws.cache_put(root, evidence.pr_key('acme/app'), [dict(fake.prs['9'], state='OPEN')])
+    if case == 'branch':
+        fake.prs['10'] = dict(make_pr(10, body=''), headRefName='a-2-fix')
+    if case == 'recorded':
+        fake.prs['9']['body'] = 'WUWEI-Item: B'
+        write_plan(root, [_item('A', prs=['Acme/App#9'])])
+    if case == 'bot':
+        monkeypatch.setenv('WUWEI_BOT_LOGIN', 'service[bot]')
+        run = gh.run
+
+        def unavailable(args):
+            if args[1] in ('user', 'graphql'):
+                raise gh.GhError('identity unavailable')
+            return run(args)
+        monkeypatch.setattr(gh, 'run', unavailable)
+    board.compute(root, refs_only=True)
+    assert plan.find(root, 'A')['status'] == 'parked'
+
+
+@pytest.mark.parametrize('previous', [None, 'dropped', 'done'])
+def test_closure_predates_current_item(root, fake, monkeypatch, previous):
+    reads = closed_pull(root, fake, monkeypatch, 'other', ws.today() + 'T00:00:00Z')
+    if previous:
+        plan.mark(root, 'A', previous)
+    else:
+        write_plan(root, [])
+    plan.add(root, 'A', 'new', 'G-1', 'acme/app', 'light', dict(value=3, time=2, risk=1, size=1))
+    board.compute(root)
+    assert not reads and plan.find(root, 'A')['status'] == 'open'
+
+
+@pytest.mark.parametrize('merged', [False, True])
+def test_recorded_link_and_footer_both_count(root, fake, monkeypatch, merged):
+    reads = closed_pull(root, fake, monkeypatch, 'other')
+    write_plan(root, [_item('A', prs=['ACME/App#10']), _item('B')])
+    fake.prs['10'] = make_pr(10, body='WUWEI-Item: b')
+    if merged:
+        fake.prs['10'].update(state='MERGED', mergedAt=ws.now().isoformat())
+    rows = board.compute(root, refs_only=True)
+    assert not reads
+    if merged:
+        assert all(i['reason'] == 'merged as acme/app#10' for i in plan.items(root))
+    else:
+        assert {r['item'] for r in rows if r['pr'] == 'acme/app#10'} == {'A', 'B'}
+
+
+@pytest.mark.parametrize('page', [1, 2, None])
+def test_decline_checks_open_pages(root, fake, monkeypatch, page):
+    closed_pull(root, fake, monkeypatch, 'other')
+    for n in range(100, 200):
+        fake.prs[str(n)] = make_pr(n, body='')
+    if page:
+        fake.prs['100' if page == 1 else '200'] = make_pr(100 if page == 1 else 200, body='WUWEI-Item: A')
+    rows = board.compute(root, refs_only=True)
+    assert plan.find(root, 'A')['status'] == ('open' if page else 'parked')
+    assert sum('state=open' in a[1] for a in fake.calls) == (page or 2)
+    if page:
+        assert any(r['pr'] == f'acme/app#{page * 100}' for r in rows)
+
+
+def test_invalid_limit_after_approval(root, fake):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: bad\n')
+    write_plan(root, [_item('A', approved=True)])
+    rows = board.rows(root)
+    assert 'invalid Limit: bad' in board.text(rows) and 'queued:' not in board.text(rows)
+    assert rows[0]['gaps'][0]['text'] == 'no pull request yet'
+    assert plan.find(root, 'A')['approved']
+
+
+def test_unreadable_decline_precedes_other_gaps(root, fake, monkeypatch):
+    closed_pull(root, fake, monkeypatch, None)
+    write_plan(root, [_item('A', approved=False, after=['B']), _item('B', approved=True)])
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: bad\n')
+    row = next(r for r in board.rows(root) if r['item'] == 'A')
+    assert 'closer unreadable' in row['gaps'][0]['text']
+    assert 'invalid Limit' in board.text([row])
+    assert not any(g['actionable'] for g in row['gaps'])
+
+
+def test_no_decline_uses_normal_board_caches(root, fake):
+    write_plan(root, [_item('A', approved=True)])
+    board.rows(root)
+    assert len(fake.calls) == 3
+    board.rows(root)
+    assert len(fake.calls) == 3
+    board.compute(root)
+    assert len(fake.calls) == 4 and 'state=closed' in fake.calls[-1][1]
