@@ -20,7 +20,7 @@ work with the planner and answer on GitHub. Worker reservations stop at admissio
 
 Your goals live in `.wuwei/goals.md`: outcome, measure, target, date and priority. They set the
 direction the lead ranks against. Add an optional `Limit: 2` to a goal block to let
-`auto-approve` fill two open approvals by score. Parked items free a place. The next
+`auto-approve` fill two open approvals by score. A waiting item reserves no place for its dependency. Parked items free a place. The next
 `plan add` or `plan view` fills vacancies. Lowering the limit keeps existing approvals.
 Zero pauses automatic approvals. The board flags invalid values and holds new approvals
 until you enter a whole number. Omit the line for no limit. Your own Approve answer

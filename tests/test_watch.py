@@ -771,8 +771,13 @@ def test_declined_draft_parks_until_restore(root, fake, monkeypatch):
 def test_self_closed_or_still_open_is_not_declined(root, fake, monkeypatch):
     reads = closed_pull(root, fake, monkeypatch, 'OwNeR')
     board.rows(root)
+    assert len(fake.calls) + len(reads) == 4
+    board.rows(root)
+    assert len(fake.calls) + len(reads) == 4
     board.compute(root)
+    assert len(fake.calls) + len(reads) == 5
     assert len(reads) == 1 and plan.find(root, 'A')['status'] == 'open'
+    assert sum(a[1] == 'user' for a in fake.calls) == sum('state=open' in a[1] for a in fake.calls) == 1
     fake.prs['10'] = make_pr(10, body='WUWEI-Item: A')
     ws.cache_put(root, evidence.pr_key('acme/app'), None)
     other = closed_pull(root, fake, monkeypatch, 'other')
@@ -784,6 +789,104 @@ def test_unknown_closer_names_pr_and_merge_still_wins(root, fake, monkeypatch):
     closed_pull(root, fake, monkeypatch, None)
     assert 'acme/app#9' in board.text(board.rows(root))
     assert plan.find(root, 'A')['status'] == 'open'
-    fake.prs['9']['mergedAt'] = ws.now().isoformat()
+    fake.prs['10'] = dict(fake.prs['9'], number=10, mergedAt=ws.now().isoformat())
+    closed = []
+    gh.merged_prs('acme/app', ws.today(), closed=closed)
+    assert [p['number'] for p in closed] == [9]
+    plan.mark(root, 'A', 'open', kind='run')
+    assert 'closer' not in board.text(board.compute(root))
+    plan.mark(root, 'A', 'open', kind='build')
     board.compute(root)
-    assert plan.find(root, 'A')['reason'] == 'merged as acme/app#9'
+    assert plan.find(root, 'A')['reason'] == 'merged as acme/app#10'
+
+
+@pytest.mark.parametrize('tool', ['Agent', 'spawn_agent'])
+def test_declined_builder_refused(root, fake, monkeypatch, tool):
+    closed_pull(root, fake, monkeypatch, 'reviewer')
+    board.rows(root)
+    brief = 'Role: builder\nItem: A'
+    data = dict(agent_type='builder', message=brief) if tool == 'spawn_agent' else dict(subagent_type='wuwei:builder', prompt=brief)
+    result = hook.handle(root, 'PreToolUse', dict(tool_name=tool, tool_input=data, session_id='s'))
+    out = result['hookSpecificOutput']
+    assert out.get('permissionDecision') == 'deny'
+    assert all(s in out['permissionDecisionReason'] for s in ('parked', 'reviewer', 'wuwei plan restore A'))
+
+
+@pytest.mark.parametrize('branch', ['a-old', 'a-2-fix'])
+def test_branch_never_declines(root, fake, monkeypatch, branch):
+    reads = closed_pull(root, fake, monkeypatch, 'other')
+    write_plan(root, [_item('A'), _item('A-2')])
+    fake.prs['9'].update(body='', headRefName=branch)
+    board.compute(root)
+    assert not reads and all(i['status'] == 'open' for i in plan.items(root))
+    write_plan(root, [_item('A'), _item('A-2', prs=['acme/app#9'])])
+    board.compute(root)
+    assert plan.find(root, 'A-2')['status'] == 'parked'
+
+
+@pytest.mark.parametrize('case', ['replacement', 'account', 'full', 'unknown', 'malformed', 'changed'])
+def test_decline_rechecks(root, fake, monkeypatch, case):
+    closed_pull(root, fake, monkeypatch, 42 if case == 'malformed' else 'owner' if case == 'account' else 'other')
+    ws.cache_put(root, evidence.pr_key('acme/app'), [])
+    ws.cache_put(root, 'login', 'previous')
+    if case == 'replacement':
+        fake.prs['10'] = make_pr(10, body='WUWEI-Item: A')
+    if case == 'full':
+        for n in range(100, 200):
+            fake.prs[str(n)] = make_pr(n, body='')
+    if case == 'unknown':
+        monkeypatch.setattr(gh, 'login', lambda: '')
+    if case == 'changed':
+        run = gh.run
+
+        def update(args):
+            if args[1].endswith('issues/9'):
+                plan.mark(root, 'A', 'open', 'changed')
+            return run(args)
+        monkeypatch.setattr(gh, 'run', update)
+    rows = board.compute(root)
+    assert plan.find(root, 'A')['status'] == 'open'
+    if case == 'replacement':
+        assert 'no pull request yet' not in board.text(rows)
+    if case in ('full', 'unknown', 'malformed'):
+        assert 'acme/app#9' in board.text(rows)
+
+
+def test_decline_refresh_once(root, fake, monkeypatch):
+    reads = closed_pull(root, fake, monkeypatch, 'other')
+    plan.save(root, [_item('A'), _item('B')])
+    fake.prs['9'].update(body='WUWEI-Item: A\nWUWEI-Item: B')
+    board.rows(root)
+    assert all(i['status'] == 'parked' for i in plan.items(root))
+    assert len(fake.calls) + len(reads) == 6
+    assert sum('state=open' in a[1] for a in fake.calls) == 2
+    assert sum(a[1] == 'user' for a in fake.calls) == 2
+
+
+@pytest.mark.parametrize('limit', ['bad', '0'])
+def test_goal_gap_personal(root, fake, limit):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text(f'## G-1\nLimit: {limit}\n')
+    write_plan(root, [_item('A', approved=False)])
+    rows = board.compute(root)
+    label = 'invalid Limit: bad' if limit == 'bad' else 'goal limit 0'
+    assert label in board.text(board.personal(root, rows, mine={'A'}))
+    assert label in board.handover(root, ws.ledger(root), rows)
+
+
+def test_invalid_limit_with_pr(root, fake):
+    ws.set_config(root, 'allow', 'auto-approve')
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nLimit: bad\n')
+    write_plan(root, [_item('A', approved=False)])
+    fake.prs['9'] = make_pr(9, body='WUWEI-Item: A')
+    row = next(r for r in board.compute(root) if r['item'] == 'A')
+    assert len(row['gaps']) > 1 and 'invalid Limit: bad' in board.text([row])
+
+
+def test_latest_decline(root, fake, monkeypatch):
+    closed_pull(root, fake, monkeypatch, 'other')
+    fake.prs['10'] = dict(fake.prs['9'], number=10)
+    rest = fake.rest
+    monkeypatch.setattr(fake, 'rest', lambda pr: rest(pr) if pr['number'] == 9 else dict(rest(pr), closed_at=ws.today() + 'T00:00:00Z'))
+    board.compute(root)
+    assert 'acme/app#9' in plan.find(root, 'A')['reason']

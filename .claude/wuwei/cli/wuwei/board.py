@@ -3,7 +3,7 @@
 import contextlib, concurrent.futures, datetime, itertools, os, re, sys, time
 from pathlib import Path
 
-from wuwei import evidence, gh, guards, plan, view, ws
+from wuwei import evidence, gh, guards, plan, ws
 
 TTL, STALE_HOURS = 60, 4
 BOARD_EVENTS = ('item.', 'seat.', 'pr.', 'andon.', 'sent', 'reply.', 'plan.approved', 'ask.ignored', 'prompt', 'attest', 'ruling', 'auto.merge', 'merge.checked')
@@ -99,7 +99,7 @@ def personal(root, rows, status=False, book=None, mine=None):
     if mine is None:
         return rows
     def private(g):
-        if g['text'].startswith('queued:'):
+        if re.match(r'queued: [0-9]+ items in progress, WIP limit ', g['text']):
             return dict(g, text='queued: WIP limit')
         if g['text'].startswith('waiting on ') and not g['owner'] and not set(g['text'].removeprefix('waiting on ').split(', ')) <= mine:
             return dict(g, text='waiting on a dependency')
@@ -154,7 +154,9 @@ def compute(root, everything=False, refs_only=False, digest=None):
         out += [r for r in extra if not (notice(r) and any(map(notice, out)))]
         if everything or not digest and not ws.session_key():
             print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
-        declined = {name: p for p in sorted(closed, key=lambda p: p['closedAt']) for name in names(root, p, repo)}
+        fresh = None
+        declined = {name.lower(): p for p in sorted(closed, key=lambda p: p['closedAt'])
+                    for name in evidence.ITEM.findall(p.get('body') or '') + [i['id'] for i in mine if f'{repo}#{p["number"]}' in i.get('prs', ())]}
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
         not refs_only and 'auto-merge' not in ws.config(root)['allow'] and any(links) and evidence.budget(root, repo)  # read once here: each pool thread would read it again (#1177)
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
@@ -173,8 +175,16 @@ def compute(root, everything=False, refs_only=False, digest=None):
                     with contextlib.suppress(gh.GhError, AttributeError):
                         closer = evidence._cached(root, f'{evidence.pr_key(repo, pr["number"])}-closer-{when(pr["closedAt"]).timestamp()}',
                                                   lambda: (gh.run(['api', f'repos/{repo}/issues/{pr["number"]}']).get('closed_by') or {}).get('login', ''))
-                    if not isinstance(closer, str) or not closer.strip() or not login:
+                    closer = closer.strip() if isinstance(closer, str) else ''
+                    if fresh is None and closer and login and closer.casefold() != login.casefold():
+                        fresh, login = [], ''
+                        with contextlib.suppress(gh.GhError):
+                            fresh, login = gh.open_prs(repo), gh.login()
+                    if not closer or not login:
                         gap = [evidence.gap(f'{ref} closed without a merge, closer or acting login unreadable', actionable=False)]
+                    elif fresh and (len(fresh) >= 100 or any(item['id'].lower() in names(root, p, repo) for p in fresh)):
+                        out.append(dict(item=item['id'], title=item['title'], pr=None, gaps=[evidence.gap(f'{ref} closed, check for an open replacement', actionable=False)]))
+                        continue
                     elif closer.casefold() != login.casefold():
                         with plan.lock(root) as current:
                             if item in current:
@@ -258,8 +268,8 @@ def when(text, local=False):  # ISO dates without an offset default to UTC excep
 
 def flow(root, out, held=(), digest=None):
     """By class, stale first (idle STALE_HOURS without a seat), then right to left, oldest first. Show open dependencies and ask nothing while blocked."""
-    rows, goals = plan.items(root), view.goals(root)
-    queued = view.queued(root, rows, goals)
+    rows, goals = plan.items(root), plan.goals(root)
+    queued = plan.queued(root, rows, goals)
     live = {str(s.get('item') or '').lower() for s in running(root, hosted=True)}
     found = {i['id']: i for i in rows}
     last = {key.lower(): (r.get('ts'), r.get('kind', '').replace('seat.', str(r['data'].get('role', 'seat')) + ' ').replace('.', ' ')) for r in ws.ledger(root)
@@ -272,7 +282,7 @@ def flow(root, out, held=(), digest=None):
                         else 2 if any(gate for _, gate in own) else 1 if any(g['owner'] for g, _ in own) else 0)  # gates, owner, ready 0
         if (item := found.get(row['item'])) is None:
             continue
-        if item['id'] in queued and not row['pr']:
+        if item['id'] in queued:
             row['gaps'] = [evidence.gap(queued[item['id']], actionable=False)] + [g for g in row['gaps'] if g['text'] != 'awaiting plan approval']
         dated = (goals.get(item.get('goal')) or ('', ''))[1]
         row['class'] = c if (c := item.get('class')) in plan.CLASSES else 'fixed-date' if dated else 'standard'
