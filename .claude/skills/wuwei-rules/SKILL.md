@@ -65,7 +65,7 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
 2. Owed replies first, oldest due first. Answer each within the mandate, in its own thread, through
    the connected tool. For a promised result use `wuwei owe thread-42 "Post the rollout result" --who team --item A`.
    Skip `waiting on A`. When status shows `result due`, post the result in that thread.
-   Only a receipt processed while A is done or dropped, or the owner's verified affirmative answer to the exact
+   Only a receipt processed while A is done or dropped, or the owner's verified `Yes` or `Yes (Recommended)` to the exact
    `scope:` question from the refused `wuwei plan done <reply-id>`, closes it.
    For a plain reply a receipt closes it immediately. A reply marked `without a delivery receipt` is read back before any retry, and closed
    with `wuwei plan done <id>` once the thread shows it. A question only the owner can answer goes to

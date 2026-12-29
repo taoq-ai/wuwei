@@ -124,8 +124,11 @@ def save(root, rows):
     old = {o.get('id'): o for o in items(root, strict=True)}
     for r in checked(rows):
         was = old.get(r['id'], {})
-        if r.get('approved') and r.get('status') == 'open' and was.get('status', 'open') != 'open' and str(r.get('goal')).upper() in limits(root, goals(root)):
-            r['approved'] = False
+        if r.get('status') == 'open' and was.get('status', 'open') != 'open':
+            if r.get('kind') == 'reply' and r.get('item'):
+                r['reopened'] = uuid.uuid4().hex
+            if r.get('approved') and str(r.get('goal')).upper() in limits(root, goals(root)):
+                r['approved'] = False
         if r.get('changed') == was.get('changed') and {**r, 'score': 0} != {**was, 'score': 0}:  # a derived score alone is no edit
             r['changed'] = ws.now().isoformat()
     _write(root, rows)
@@ -135,9 +138,15 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n', root)
+def numeric_reply(row):
+    return row.get('kind') == 'reply' and row.get('item') and re.fullmatch(r'R-[0-9]{1,6}', row['id'])
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
-        return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
+        combined = parse(data) + rows
+        for row in combined:
+            if numeric_reply(row):  # Give every copy of a legacy promise the same ID before collapsing rows.
+                row['id'] = 'R-' + ws._digest({k: row.get(k) for k in ('id', 'item', 'where', 'opened')})[:32]
+        return _write(root, list({r['id']: r for r in sorted(combined, key=lambda r: r.get('changed') or '')}.values())) or True
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
         raise ValueError(f'{other} is already expedite: at most one expedite item is in progress; free the slot with '
@@ -210,8 +219,6 @@ def mark(root, item_id, status, reason='', *, receipt=False, owner=None, **field
             if (receipt and not finished(rows, item)) or (owner is not None and (owner != ask(item) or item['status'] != 'open')):
                 return None
             ws.require(receipt or owner is not None or status == 'open' and 'kind' not in fields, ask(item))
-            if status == 'open' and item['status'] != 'open':
-                item['reopened'] = item.get('reopened', 0) + 1
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):

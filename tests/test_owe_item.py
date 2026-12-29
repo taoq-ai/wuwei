@@ -12,7 +12,7 @@ import pytest
 from conftest import answered, claude_record, make_pr, planned, write_plan
 from test_ask_in import ask, comment, parked  # noqa: F401
 from test_hook import stop
-from test_sync import clone, remote, workspace  # noqa: F401
+from test_sync import clone, git, remote, workspace  # noqa: F401
 from test_watch import AFTER, BEFORE, OPENED, THREAD, _item, node
 from test_watch_wait import watch  # noqa: F401
 from wuwei import __main__ as cli, board, hook, plan, report, sync, ws
@@ -314,12 +314,12 @@ def test_offline_reply_ids(remote, tmp_path, monkeypatch, linked):  # noqa: F811
             assert plan.find(root, beta)['status'] == 'open'
 
 
-@pytest.mark.parametrize('label', ['Proceed', 'Approve', 'Accept', 'Yes.', 'Yes (Recommended)', 'Met', 'Later'])
+@pytest.mark.parametrize('label', ['Yes', 'Yes (Recommended)', 'Proceed', 'Approve', 'Accept', 'Yes.', 'Yes!', 'Yes (Recommended).', 'Met', 'Later'])
 def test_owner_label(work, label):
     rid = owe(work)
     q = question(rid)
     hook.handle(work, 'PostToolUse', answered(work, [q], {q: label}))
-    assert (plan.find(work, rid)['status'] == 'done') == (label not in ('Met', 'Later'))
+    assert (plan.find(work, rid)['status'] == 'done') == (label in ('Yes', 'Yes (Recommended)'))
 
 
 def test_scope_delegate_cannot_release_another_goal(root, parked, monkeypatch):  # noqa: F811
@@ -335,14 +335,18 @@ def test_scope_delegate_cannot_release_another_goal(root, parked, monkeypatch): 
     assert cli.main(['watch']) == 0 and plan.find(root, reply['id'])['status'] == 'done'
 
 
-def test_restore_missing_target(work, capsys):
+@pytest.mark.parametrize('action', ['restore', 'add'])
+def test_restore_missing_target(work, capsys, action):
     rid = owe(work)
     write_plan(work, [plan.find(work, rid)])
     old = question(rid)
     hook.handle(work, 'PostToolUse', answered(work, [old], {old: 'Yes'}))
     assert plan.find(work, rid)['status'] == 'done'
     for _ in range(2):
-        assert cli.main(['plan', 'restore', rid]) == 0
+        if action == 'restore':
+            assert cli.main(['plan', 'restore', rid]) == 0
+        else:
+            plan.add(work, rid, 'again', 'G-1', 'acme/app', 'light', dict(value=1, time=1, risk=1, size=1))
         assert cli.main(['plan', 'done', rid]) == 2
         new = plan.ask(plan.find(work, rid))
         assert new in capsys.readouterr().err
@@ -393,3 +397,123 @@ def test_one_answer_only_releases_its_own_reply(work):
     q, other = (plan.ask(plan.find(work, rid)) for rid in (first, second))
     hook.handle(work, 'PostToolUse', answered(work, [q, other], {q: 'Yes', other: 'No'}))
     assert plan.find(work, first)['status'] == 'done' and plan.find(work, second)['status'] == 'open'
+
+
+def numeric_promise(root, where):
+    """The pre-upgrade row and ledger entry, before linked replies got UUIDs."""
+    row = dict(id='R-291234', kind='reply', where=where, item='A', title='result', who='reader',
+               opened='2026-01-01T00:00:00Z', due='2026-01-02T00:00:00Z', status='open', approved=True)
+    plan.save(root, plan.items(root) + [row])
+    ws.record(root, 'reply.owed', {k: row[k] for k in ('id', 'where', 'item', 'who', 'due')})
+
+
+@pytest.mark.parametrize('peer', ['plain', 'numeric', 'first-push'])
+def test_numeric_upgrade(remote, tmp_path, monkeypatch, peer):  # noqa: F811
+    a = workspace(clone(remote, tmp_path / 'a'))
+    b = workspace(clone(remote, tmp_path / 'b'))
+    for root in (a, b):
+        write_plan(root, [_item('A')])
+    numeric_promise(a, 'alpha')
+    if peer == 'numeric':
+        numeric_promise(b, 'beta')
+    else:
+        monkeypatch.setattr(plan.random, 'randrange', lambda *args: 291234)
+        plan.owe(b, 'beta', 'question', 'reader')
+        send(b, {'text': 'beta'})
+    if peer == 'first-push':
+        sync.push(a)
+        # An older peer merges by ID alone. The shared copy must already be safe.
+        assert plan.find(a, 'R-291234') is None
+    if peer == 'numeric':
+        # Publish the older peer's state verbatim, without passing it through the upgrade.
+        for name, data in sync.files(b).items():
+            (b / name).parent.mkdir(exist_ok=True, parents=True)
+            (b / name).write_bytes(data)
+            git(b, 'add', name)
+        git(b, 'commit', '-qm', 'numeric reply')
+        git(b, 'push', 'origin', 'HEAD:refs/heads/' + ws.state_branch())
+    else:
+        sync.push(b)
+    sync.pull(a)
+    sync.push(a)
+    sync.pull(b)
+    for root in (a, b):
+        replies = {r['where']: r for r in plan.items(root) if r.get('kind') == 'reply'}
+        assert set(replies) == {'alpha', 'beta'} and len(plan.items(root)) == 3
+        assert replies['alpha']['status'] == 'open'
+        if peer != 'numeric':
+            assert replies['beta']['id'] == 'R-291234'
+        assert replies['beta']['status'] == ('open' if peer == 'numeric' else 'done')
+        assert len(ws.rows(root, 'reply.owed')) == 2
+        assert 'alpha' in str(board.replies(root))
+    assert {r['item'] for r in board.replies(a)} == {r['item'] for r in board.replies(b)}
+
+
+@pytest.mark.parametrize('linked', [True, False])
+def test_failed_merge_keeps_promise(remote, tmp_path, monkeypatch, linked):  # noqa: F811
+    a = workspace(clone(remote, tmp_path / 'a'))
+    write_plan(a, [_item('A')])
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    numeric_promise(b, 'beta')
+    sync.push(b)
+    if linked:
+        numeric_promise(a, 'alpha')
+    else:
+        plan.owe(a, 'alpha', 'q', 'reader')
+    monkeypatch.setattr(plan, 'merge', lambda *args: None)
+    if not linked:
+        assert 'kept local' in sync.pull(a)
+        return
+    with pytest.raises(ValueError, match='plan.json'):
+        sync.pull(a)
+    assert 'alpha' in str(board.replies(a))
+
+
+@pytest.mark.parametrize('source', [False, True])
+def test_add_reopens_reply(root, watch, capsys, source):  # noqa: F811
+    write_plan(root, [_item('A', status='dropped')])
+    rid = owe(root)
+    old = plan.ask(plan.find(root, rid))
+    due = [f'reply {rid} result due']
+    assert watch('--due') == due
+    watch('--ack', 'seen')
+    send(root)
+    assert plan.find(root, rid)['status'] == 'done'
+    if source:
+        path = root / 'again.json'
+        path.write_text(json.dumps([_item(rid, scores=dict(value=1, time=1, risk=1, size=1))]))
+        args = ['--from', str(path)]
+    else:
+        args = [rid, 'again', '--repo', 'acme/app', '--goal', 'G-1', '--value', '1', '--time', '1', '--risk', '1', '--size', '1']
+    assert cli.main(['plan', 'add', *args]) == 0
+    capsys.readouterr()
+    assert watch('--due') == due
+    hook.handle(root, 'PostToolUse', answered(root, [old], {old: 'Yes'}))
+    assert plan.find(root, rid)['status'] == 'open'
+    assert plan.ask(plan.find(root, rid)) != old
+
+
+def test_independent_restores(remote, tmp_path, monkeypatch, watch):  # noqa: F811
+    a = workspace(clone(remote, tmp_path / 'a'))
+    monkeypatch.chdir(a)
+    write_plan(a, [_item('A', status='done')])
+    rid = owe(a)
+    send(a)
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.pull(workspace(b))
+    old = plan.ask(plan.mark(a, rid, 'open'))
+    due = [f'reply {rid} result due']
+    assert watch('--due') == due
+    watch('--ack', 'seen')
+    send(a)
+    new = plan.ask(plan.mark(b, rid, 'open'))
+    sync.push(a)
+    sync.push(b)
+    sync.pull(a)
+    assert watch('--due') == due
+    assert new != old and plan.ask(plan.find(a, rid)) == new
+    hook.handle(a, 'PostToolUse', answered(a, [old], {old: 'Yes'}))
+    assert plan.find(a, rid)['status'] == 'open'

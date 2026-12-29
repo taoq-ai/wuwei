@@ -86,9 +86,11 @@ processed earlier never counts. A send made before completion can count if its h
 runs afterwards. Without a receipt, read the thread before retrying. To close without
 a result, run `wuwei plan done <reply-id>` and ask the owner the exact `scope:`
 question in the refusal. Only the owner's verified answer counts here. A scope delegate
-cannot release the promise. Use Yes, Approve, Accept or Proceed alone. A label such
-as `Yes (Recommended)` counts, but a condition added to the answer does not.
-Restoring the reply gives it a fresh question and wakes watch again if a result is due.
+cannot release the promise. Use exactly `Yes` or `Yes (Recommended)`. Other labels,
+punctuation and added conditions leave the promise open.
+Restoring or re-adding the reply gives it a fresh question and wakes watch again
+if a result is due. Sync gives older linked replies with numeric IDs a new ID
+to keep them separate from plain replies. Check status for the current ID.
 
 The report shows replies owed, closed, open and overdue, and the median response time.
 
