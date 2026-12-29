@@ -76,6 +76,17 @@ remembering to tick a box. An explicit failure (`isError` true or `ok` false) le
 A result with neither keeps it open and adds `sent via <tool> without a delivery receipt` to its
 board line: read the thread back before any retry, then close it with `wuwei plan done <id>`.
 
+For a result promised after work, use `wuwei owe thread-42 "Post the rollout result" --who team --item A`.
+The board shows `waiting on A` while A is open, parked or missing. The deadline still
+counts toward overdue totals. Watch wakes for the result when A is done (including
+after a merge) or dropped. Look for `result due` in `wuwei status`.
+
+WUWEI checks the plan when it processes a matching receipt. A progress receipt
+processed earlier never counts. A send made before completion can count if its hook
+runs afterwards. Without a receipt, read the thread before retrying. To close without
+a result, run `wuwei plan done <reply-id>` and ask the owner the exact `scope:`
+question in the refusal. Only a verified Yes closes it this way.
+
 The report shows replies owed, closed, open and overdue, and the median response time.
 
 ## Review requests
