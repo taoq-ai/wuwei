@@ -27,18 +27,19 @@ def answered(root, prs, since):  # each PR has an unresolved review thread, each
 
 def replies(root):
     out, now = [], ws.now().isoformat(timespec='seconds')
-    by_id = {i['id']: i for i in plan.items(root)}
-    for item in by_id.values():
+    items = plan.items(root)
+    finished = plan.finishes(items, ws.ledger(root)) if any(i.get('item') for i in items) else {}
+    for item in items:
         if item.get('kind') == 'reply' and item.get('status') == 'open':
             prs, opened = evidence.refs(item['where']), item.get('opened') or item.get('added', '')
             if not item.get('item') and prs and ((row := next((r for r in ws.rows(root, 'sent') if r['ts'] >= opened and prs & set(r['data'].get('refs', ()))), None)) or answered(root, prs, opened)):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
-            when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
+            when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') and not item.get('item') else '')
             waiting = False
             if target := item.get('item'):
-                waiting = not plan.result(item, by_id)
-                when = f'waiting on {target}' if waiting else f'due a result for {target}, {when}'
+                waiting = target not in finished
+                when = f'{plan.result(item, finished)}, {when}'
             out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}', actionable=not waiting)]})
     return out
 
@@ -241,12 +242,7 @@ def queue(root, out, items):
                        *(dict(g, actionable=False) for g in row['gaps'][1:])]
     return len(busy), cap
 
-def when(text, local=False):  # ISO dates without an offset default to UTC except local reply deadlines
-    try:
-        found = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
-    except ValueError:
-        return None
-    return found.astimezone() if local else found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
+when = plan.when
 
 def flow(root, out, held=(), digest=None):
     """By class, stale first (idle STALE_HOURS without a seat), then right to left, oldest first. Show open dependencies and ask nothing while blocked."""

@@ -792,11 +792,12 @@ def post_tool(root, payload):
         if ws.cache_get(root, 'answer-' + name, 7 * 86400) is None:  # the first entry for these ids stays: a forged repeat cannot replace it
             ws.cache_put(root, 'answer-' + name, kept)
     if tool.startswith('mcp__') and re.search(r'send|post|reply|comment|write', tool.lower()) and not re.search(r'read|get|list|search|fetch', tool.lower()):
-        text = json.dumps(payload.get('tool_response')).replace('\\"', '"')  # the JSON body of an MCP text block reads as JSON
+        receipt = _receipt(payload.get('tool_response'))
+        text = json.dumps([payload.get('tool_response'), receipt]).replace('\\"', '"')  # the JSON body of an MCP text block reads as JSON
         landed = False if re.search(r'"(isError|is_error)"\s*:\s*true|"ok"\s*:\s*false', text) else bool(re.search(r'"ok"\s*:\s*true|"(ts|message_ts|message_link|permalink|html_url)"\s*:\s*"', text)) or None
         if landed and (named := sorted(evidence.refs(json.dumps(data)))):  # True: a receipt; None: no receipt, read it back; False: it failed
             ws.record(root, 'sent', {'tool': tool, 'refs': named})
-        return _replied(root, tool, json.dumps(data), landed)
+        return _replied(root, tool, data, landed, receipt)
     if tool == 'Bash' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
                            or reply.startswith('Handover: ') and '\nplan pass recorded; the day is open' in reply
                            or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
@@ -808,24 +809,52 @@ def post_tool(root, payload):
             gaps = evidence.visible(evidence.gaps(root, match[1], int(match[2]), created=True))
             if gaps:
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
-def _replied(root, tool, sent, landed):  # Close matching replies and flag missing receipts for readback.
+def _receipt(response):
+    with contextlib.suppress(ValueError, TypeError, KeyError, IndexError, RecursionError):
+        if isinstance(response, str):
+            response = json.loads(response)
+        if isinstance(response, dict) and 'content' in response:
+            response = response['content']
+        if isinstance(response, list):
+            response = json.loads(response[0]['text'])
+        if isinstance(response, dict):
+            return response
+    return {}
+
+def _destination(where, thread, data, receipt):
+    if thread:
+        return (data.get('channel_id') or data.get('channel')) == thread[1] and data.get('thread_ts') in filter(None, (f'{thread[2]}.{thread[3]}', thread[4]))
+    if pr := re.fullmatch(r'([\w.-]+)/([\w.-]+)#([0-9]+)', where):
+        slug = f"{data.get('owner')}/{data.get('repo')}"
+        path = f'{slug}#{data.get("issue_number")}'
+        return path.lower() == where.lower() and ('html_url' not in receipt or re.fullmatch(rf'https://github\.com/{re.escape(slug)}/(?:pull|issues)/{pr[3]}(?:#.*)?', str(receipt.get('html_url')), re.I))
+    return where in (data.get('thread_id'), data.get('thread_ts'), data.get('thread'))
+
+def _replied(root, tool, data, landed, receipt):
     closed = []
-    received = ws.now().replace(microsecond=0)
-    by_id = {i['id']: i for i in plan.items(root)}
-    for item in by_id.values():
-        if item.get('kind') != 'reply' or item.get('status') != 'open':
+    sent = json.dumps(data)
+    nested = receipt.get('message_context')
+    stamp = receipt.get('message_ts') or receipt.get('ts') or (nested.get('message_ts') if isinstance(nested, dict) else None)
+    at = datetime.datetime.fromtimestamp(float(stamp), datetime.UTC) if re.fullmatch(r'[0-9]{10}(?:\.[0-9]{1,6})?', str(stamp)) else board.when(receipt.get('created_at'))
+    for item in plan.items(root):
+        if item.get('kind') != 'reply' or item.get('status') != 'open' or landed is False:
             continue
-        if item.get('item'):
-            result = plan.result(item, by_id)
-            if not result or not (finished := board.when(result.get('changed'))) or received <= finished:
-                continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
-        if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
-            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
-            landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
-            if not plan.lane_problem(item):
-                closed.append(item['id'])
+        if item.get('item'):
+            if not _destination(item['where'], thread, data, receipt):
+                continue
+            if not at or not landed:
+                plan.mark(root, item['id'], 'open', readback=tool)
+                continue
+        elif not (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):
+            continue
+        if not plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', sent_at=at, **({} if landed else {'readback': tool})):
+            continue
+        if landed:
+            ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+        if not plan.lane_problem(item):
+            closed.append(item['id'])
     if closed:
         return context('PostToolUse', f'WUWEI: reply recorded, closed {", ".join(closed)}.' if landed else f'WUWEI: {", ".join(closed)} stays open: {tool} gave no delivery receipt; read back the thread before any retry.')
 def _verified(kept):

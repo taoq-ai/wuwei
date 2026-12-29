@@ -80,8 +80,15 @@ If you promise to post a result, link the reply to an existing plan item.
 For example, `wuwei owe thread-42 "Post the rollout result" --who Ana --item APP-7`.
 Watch and status show `waiting on APP-7` until the item is done, merged, parked or
 dropped. Then they show `due a result for APP-7`. A pause is news too. Restoring
-the item before you reply makes the thread wait again. Only a receipt in that
-thread from a later second closes the reply.
+the item before you reply makes the thread wait again. Only a receipt for that
+thread with a send time after the ledger records the finish closes the reply.
+A later fraction of a second counts. A tie, an early send delivered late or a
+mention in another thread leaves it open.
+
+If watch reports a missing finish time, sync the ledger from the workspace
+that recorded the finish. If the receipt has no send time, check the thread
+before retrying through a tool that returns a timestamp. A PR link alone
+cannot prove delivery time. Manual completion is for ordinary replies only.
 
 The report shows replies owed, closed, open and overdue, and the median response time.
 

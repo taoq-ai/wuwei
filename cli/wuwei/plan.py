@@ -195,10 +195,19 @@ def add_from(root, path, lane=None, refused=None):  # the lead's list or {"candi
     ws.require(refused is not None or not errors, '\n'.join(errors))
     return list(filter(None, added))
 
-def mark(root, item_id, status, reason='', **fields):
+def mark(root, item_id, status, reason='', *, sent_at=None, **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
+        if item.get('kind') == 'reply' and item.get('item'):
+            ws.require('kind' not in fields and (status == 'open' or status == 'done' and sent_at is not None),
+                       f'{item_id} needs a timed reply in its thread after {item["item"]} finishes')
+            if 'readback' in fields and item.get('status') != 'open':
+                return None
+            if status == 'done':
+                finish = finishes(rows, ws.ledger(root)).get(item['item'])
+                if not finish or sent_at <= finish or item.get('status') != 'open':
+                    return None
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):
@@ -232,10 +241,37 @@ def approve(root, answer, line='', goals=(), shown=None):
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
         return ids
 
-def result(reply, by_id):
-    target = by_id.get(reply.get('item'))
-    if target and target.get('status') in ('done', 'merged', 'parked', 'dropped'):
-        return target
+def when(text, local=False):  # ISO dates without an offset default to UTC except local reply deadlines
+    try:
+        found = datetime.datetime.fromisoformat(str(text).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return found.astimezone() if local else found if found.tzinfo else found.replace(tzinfo=datetime.timezone.utc)
+
+def finishes(rows, book):
+    """Terminal items and the first ledger time in their current state. An edit is not a transition."""
+    terminal = {i['id']: i['status'] for i in rows if i.get('status') in ('done', 'merged', 'parked', 'dropped')}
+    times = dict.fromkeys(terminal)
+    for row in book:
+        key = row.get('data', {}).get('id')
+        if not isinstance(key, str) or key not in terminal:
+            continue
+        kind = row.get('kind')
+        if kind == 'item.' + terminal[key]:
+            if times[key] is None:
+                times[key] = row.get('ts', '')
+        elif kind in ('item.open', 'item.done', 'item.merged', 'item.parked', 'item.dropped') or kind == 'item.updated' and terminal[key] != 'parked':
+            times[key] = None
+    return {key: when(stamp) for key, stamp in times.items()}
+
+def result(reply, finished):
+    target = reply['item']
+    text = f'due a result for {target}' if target in finished else f'waiting on {target}'
+    if target in finished and not finished[target]:
+        text += '; missing finish time in the ledger'
+    if reply.get('readback'):
+        text += '; missing send time or receipt, check the thread before retrying'
+    return text
 
 def owe(root, where, what, who, within='4h', due=None, item=None):
     """One open reply per thread and optional plan item."""

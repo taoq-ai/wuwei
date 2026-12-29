@@ -483,13 +483,13 @@ def _due(root, deadline, tick, reads, checked):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
-    by_id = {i['id']: i for i in planned}
+    finished = plan.finishes(planned, ledger)
     for i in items:
         if i.get('kind') != 'reply':
             continue
         if i.get('item'):
-            if result := plan.result(i, by_id):
-                current[f'reply {i["id"]} in {i["where"]} due a result for {i["item"]}'] = result.get('changed') or result['status']
+            if i['item'] in finished:
+                current[f'reply {i["id"]} in {i["where"]} {plan.result(i, finished)}'] = str(finished[i['item']])
         elif (due := board.when(i['due'], local=True)) and due <= now:
             current[f'reply {i["id"]} due'] = i['due']
     for repo in repos:

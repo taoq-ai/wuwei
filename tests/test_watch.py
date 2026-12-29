@@ -239,6 +239,7 @@ def test_progress_receipt_waits_for_item(root, promise):
 @pytest.mark.parametrize('status', ['done', 'merged', 'parked', 'dropped'])
 def test_result_due_on_next_pass(root, promise, status):
     plan.mark(root, 'A', status)
+    assert board.replies(root)[0]['gaps'][0]['actionable']
     assert f'{THREAD} due a result for A' in promise('watch', '--due')
     promise('watch', '--ack', 'seen')
     assert 'R-1' not in promise('watch', '--due')
@@ -258,9 +259,210 @@ def test_only_later_receipt_counts(root, promise, monkeypatch):
     later = ws.now() + datetime.timedelta(seconds=1)
     monkeypatch.setattr(ws, 'now', lambda: later)
     assert 'due a result for A' in promise('watch')
-    _post(root, {'ok': True})
+    _post(root, {'ok': True, 'ts': str(later.timestamp())})
     assert plan.find(root, 'R-1')['status'] == 'done'
     assert len(ws.rows(root, 'reply.sent')) == 1
+
+
+def _advance(monkeypatch, seconds):
+    now = ws.now() + datetime.timedelta(seconds=seconds)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+
+
+@pytest.mark.parametrize('offset', [-1, 0, .8])
+def test_receipt_time_not_hook_time(root, promise, monkeypatch, offset):
+    plan.mark(root, 'A', 'done')
+    sent = ws.now().timestamp() + offset
+    _advance(monkeypatch, 10 if offset <= 0 else offset)
+    _post(root, [{'type': 'text', 'text': json.dumps({'message_context': {'message_ts': str(sent)}})}])
+    assert bool(ws.rows(root, 'reply.sent')) == (offset > 0)
+
+
+@pytest.mark.parametrize('receipt', [{'ok': True}, {'ts': 'bad'}, {}])
+def test_missing_send_time_explained(root, promise, monkeypatch, receipt):
+    _advance(monkeypatch, .25)
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, .5)
+    _post(root, receipt)
+    assert 'missing send time' in promise('watch', '--due')
+    assert 'missing send time' in promise('watch')
+    _advance(monkeypatch, 10)
+    _post(root, receipt)
+    assert 'missing send time' in promise('watch')
+    assert not ws.rows(root, 'reply.sent')
+
+
+def test_edit_does_not_move_result(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    promise('watch', '--due')
+    promise('watch', '--ack', 'seen')
+    _advance(monkeypatch, 5)
+    plan.mark(root, 'A', 'done', 'corrected')
+    assert 'R-1' not in promise('watch', '--due')
+    _post(root, {'ts': str(ws.now().timestamp())})
+    assert plan.find(root, 'R-1')['status'] == 'done'
+
+
+def test_unstamped_target_uses_ledger(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    rows = plan.items(root)
+    next(i for i in rows if i['id'] == 'A').pop('changed')
+    write_plan(root, rows)
+    _advance(monkeypatch, 10)
+    _post(root, {'ts': str(ws.now().timestamp())})
+    assert plan.find(root, 'R-1')['status'] == 'done'
+
+
+def test_restore_discards_old_result(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    plan.mark(root, 'A', 'open')
+    _advance(monkeypatch, 2)
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    _post(root, {'ts': str(ws.now().timestamp() - 3)})
+    assert 'due a result' in promise('watch')
+    _post(root, {'ts': str(ws.now().timestamp())})
+    assert not board.replies(root)
+
+
+def test_exact_destination_only(root, promise, monkeypatch):
+    for place in ('acme/app#7', 'thread-42', 'thread-420'):
+        plan.owe(root, place, 'ship', 'Ana', item='A')
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    hook.handle(root, 'PostToolUse', {
+        'session_id': 's1', 'tool_name': 'mcp__slack__slack_send_message', 'cwd': str(root),
+        'tool_input': {'thread_id': 'thread-420', 'text': 'see acme/app#7'},
+        'tool_response': {'ts': str(ws.now().timestamp())}})
+    assert [r['data']['id'] for r in ws.rows(root, 'reply.sent')] == ['R-4']
+
+
+@pytest.mark.parametrize('issue, number', [(7, 7), (7, 70), (70, 7)])
+def test_github_destination_and_receipt(root, promise, monkeypatch, issue, number):
+    plan.owe(root, 'acme/app#7', 'ship', 'Ana', item='A')
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 1)
+    hook.handle(root, 'PostToolUse', {
+        'session_id': 's1', 'tool_name': 'mcp__github__add_issue_comment', 'cwd': str(root),
+        'tool_input': {'owner': 'acme', 'repo': 'app', 'issue_number': issue, 'body': 'shipped'},
+        'tool_response': {'html_url': f'https://github.com/acme/app/pull/{number}#issuecomment-1',
+                          'created_at': ws.now().isoformat()}})
+    assert bool(ws.rows(root, 'reply.sent')) == (issue == number == 7)
+
+
+@pytest.mark.parametrize('action', ['done', 'park', 'drop'])
+@pytest.mark.parametrize('finished', [False, True])
+def test_linked_reply_cannot_be_closed_manually(root, promise, action, finished):
+    from wuwei import __main__ as cli
+    if finished:
+        plan.mark(root, 'A', 'done')
+    assert cli.main(['plan', action, 'R-1', '--reason', 'readback']) == 2
+    assert THREAD in promise('watch')
+
+
+def test_no_manual_kind_change_or_inferred_send(root, promise):
+    with pytest.raises(ValueError):
+        plan.mark(root, 'R-1', 'open', kind='run')
+    plan.owe(root, 'acme/app#7', 'ship', 'Ana', item='A')
+    promise('sent', 'acme/app#7', THREAD)
+    ws.record(root, 'reply.sent', {'id': 'R-2'})
+    assert 'acme/app#7, waiting on A' in promise('watch')
+
+
+def test_waiting_expired_and_plain_exact_deadline(root, promise):
+    rows = plan.items(root)
+    next(i for i in rows if i['id'] == 'R-1')['due'] = '2000-01-01T00:00:00Z'
+    write_plan(root, rows)
+    plan.owe(root, THREAD, 'question', 'Ana', due=ws.now().isoformat())
+    due = promise('watch', '--due')
+    assert 'R-1' not in due and 'R-2' in due
+    assert '1 overdue' in promise('watch')
+
+
+def test_wrong_slack_channel_or_thread_cannot_close(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    for channel, thread in [('C2', '1760510000.000200'), ('C0123ABC', '1760510000.000201')]:
+        hook.handle(root, 'PostToolUse', {
+            'session_id': 's1', 'tool_name': 'mcp__slack__slack_send_message', 'cwd': str(root),
+            'tool_input': {'channel': channel, 'thread_ts': thread, 'text': THREAD},
+            'tool_response': {'ts': str(ws.now().timestamp())}})
+    assert not ws.rows(root, 'reply.sent')
+
+
+def test_mixed_receipts_with_bad_context_and_later_result(root, promise, monkeypatch):
+    plan.owe(root, THREAD, 'question', 'Ana')
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    _post(root, {'ok': False, 'ts': str(ws.now().timestamp())})
+    assert 'readback' not in plan.find(root, 'R-1')
+    _post(root, {'ok': True, 'message_context': 'bad'})
+    assert plan.find(root, 'R-2')['status'] == 'done'
+    assert 'missing send time' in promise('watch')
+    assert plan.find(root, 'R-1')['status'] == 'open'
+    _post(root, json.dumps({'content': [{'type': 'text', 'text': json.dumps({'ts': str(ws.now().timestamp())})}]}))
+    assert plan.find(root, 'R-1')['status'] == 'done'
+
+
+def test_terminal_change_replaces_cutoff(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'dropped')
+    _advance(monkeypatch, 2)
+    plan.mark(root, 'A', 'parked')
+    _advance(monkeypatch, 2)
+    plan.mark(root, 'A', 'dropped')
+    _advance(monkeypatch, 2)
+    _post(root, {'ts': str(ws.now().timestamp() - 3)})
+    assert 'due a result' in promise('watch')
+    _post(root, {'ts': str(ws.now().timestamp())})
+    assert not board.replies(root)
+
+
+def test_delayed_receipt_cannot_reopen_closed_reply(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    _post(root, {'ts': str(ws.now().timestamp())})
+    plan.mark(root, 'R-1', 'open', readback='late')
+    assert not board.replies(root)
+    assert plan.mark(root, 'R-1', 'done', sent_at=ws.now()) is None
+
+
+def test_readded_work_starts_another_period(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    ws.record(root, 'item.updated', {'id': 'A'})
+    _advance(monkeypatch, 2)
+    plan.mark(root, 'A', 'done')
+    _post(root, {'ts': str(ws.now().timestamp() - 1)})
+    assert 'due a result' in promise('watch')
+
+
+def test_missing_github_send_time(root, promise, monkeypatch):
+    plan.owe(root, 'acme/app#7', 'ship', 'Ana', item='A')
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    hook.handle(root, 'PostToolUse', {
+        'session_id': 's1', 'tool_name': 'mcp__github__add_issue_comment', 'cwd': str(root),
+        'tool_input': {'owner': 'acme', 'repo': 'app', 'issue_number': 7},
+        'tool_response': {'html_url': 'https://github.com/acme/app/pull/7#issuecomment-1'}})
+    assert 'missing send time' in promise('watch')
+
+
+def test_parked_edit_keeps_the_original_finish(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'parked')
+    _advance(monkeypatch, 2)
+    ws.record(root, 'item.updated', {'id': 'A'})
+    ws.record(root, 'unrelated', {'id': []})
+    _post(root, {'ts': str(ws.now().timestamp())})
+    assert not board.replies(root)
+
+
+def test_timed_but_unconfirmed_send_stays_open(root, promise, monkeypatch):
+    plan.mark(root, 'A', 'done')
+    _advance(monkeypatch, 2)
+    assert _post(root, {'created_at': ws.now().isoformat()}) is None  # no ordinary readback prompt
+    assert 'missing send time or receipt' in promise('watch')
+    assert not ws.rows(root, 'reply.sent')
 
 
 def test_same_second_receipt_waits(root, promise):
@@ -275,8 +477,9 @@ def test_missing_finish_time_keeps_promise(root, promise):
     target.update(status='done')
     target.pop('changed', None)
     write_plan(root, rows)
-    _post(root, {'ok': True})
-    assert 'due a result for A' in promise('watch')
+    assert 'missing finish time' in promise('watch', '--due')
+    _post(root, {'ts': str(ws.now().timestamp() + 1)})
+    assert 'missing finish time' in promise('watch')
 
 
 def test_restored_item_waits_again(root, promise):
@@ -303,6 +506,7 @@ def test_restart_lists_all_promises(root, promise, monkeypatch):
     assert [r['data']['item'] for r in ws.rows(root, 'reply.owed')] == ['A', 'B']
     plan.mark(root, 'B', 'done')
     monkeypatch.setenv('PYTHONPATH', str(Path(plan.__file__).parents[1]))
+    write_plan(root, [r for r in plan.items(root) if r['id'] != 'A'])
     output = subprocess.check_output([sys.executable, '-m', 'wuwei', 'watch'], text=True)
     assert f'{THREAD}, waiting on A' in output and f'{THREAD}, due a result for B' in output
 
@@ -310,6 +514,7 @@ def test_restart_lists_all_promises(root, promise, monkeypatch):
 def test_pr_mention_cannot_clear_promise(root, promise):
     plan.owe(root, 'acme/app#7', 'review', 'Ana', item='A')
     _post(root, {'ok': True})
+    assert 'acme/app#7, waiting on A' in promise('watch')
     plan.mark(root, 'A', 'done')
     assert 'acme/app#7, due a result for A' in promise('watch')
 
