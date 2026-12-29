@@ -13,7 +13,10 @@ confirms the exact question for this reply.
 4. A plain reply on the same thread still closes on the progress receipt.
 5. After restart the board lists each open promise with its item.
 6. Manual closure fails and prints a scope question. Only a verified yes to that
-   question can release the promise without a receipt.
+   question from the owner can release the promise without a receipt. The usual
+   affirmative labels count. A scope delegate cannot release a promise.
+7. Offline clones can add separate promises without losing one at sync.
+8. Restore gives the reply a new question and a fresh notice when the result is due.
 
 ## How this fails
 

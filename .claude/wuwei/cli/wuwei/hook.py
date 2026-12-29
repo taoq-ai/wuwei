@@ -929,7 +929,7 @@ def _answers(root, kept):
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
         yes = bool((word := re.fullmatch(r'(yes|approve|accept|proceed|(met))(?: \(recommended\))?[.!]?', answer.strip().lower())) and not word[2])  # one offered label: added text grants nothing (#1350)
-        if answer.strip().lower() == 'yes' and question.startswith('scope: close '):
+        if yes and plan.closure(question):
             for reply in plan.items(root):
                 if reply.get('kind') == 'reply' and reply.get('item') and question == plan.ask(reply):
                     plan.mark(root, reply['id'], 'done', 'closed by the owner', owner=question)

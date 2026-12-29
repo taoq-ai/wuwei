@@ -1,6 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib, datetime, decimal, json, os, random, re, threading
+import contextlib, datetime, decimal, json, os, random, re, threading, uuid
 from pathlib import Path
 
 from wuwei import ws
@@ -197,8 +197,11 @@ def add_from(root, path, lane=None, refused=None):  # the lead's list or {"candi
 
 def finished(rows, reply):
     return next((r for r in rows if r['id'] == reply.get('item') and r.get('status') in ('done', 'dropped')), None)
+def closure(question):
+    return question.startswith('scope: close ') and ' without a result? It waits for ' in question
 def ask(reply):
-    return f'scope: close {reply["id"]} without a result? It waits for {reply["item"]} in {reply["where"]}.'
+    again = f' (reopened {reply["reopened"]})' if reply.get('reopened') else ''
+    return f'scope: close {reply["id"]}{again} without a result? It waits for {reply["item"]} in {reply["where"]}.'
 def mark(root, item_id, status, reason='', *, receipt=False, owner=None, **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
@@ -207,6 +210,8 @@ def mark(root, item_id, status, reason='', *, receipt=False, owner=None, **field
             if (receipt and not finished(rows, item)) or (owner is not None and (owner != ask(item) or item['status'] != 'open')):
                 return None
             ws.require(receipt or owner is not None or status == 'open' and 'kind' not in fields, ask(item))
+            if status == 'open' and item['status'] != 'open':
+                item['reopened'] = item.get('reopened', 0) + 1
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):
@@ -250,7 +255,7 @@ def owe(root, where, what, who, within='4h', due=None, item=None):
         if found := next((r for r in rows if r.get('item') == item and r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
             return found
         due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
-        item = {**link, 'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+        item = {**link, 'id': f'R-{uuid.uuid4().hex}' if link else _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
         ws.record(root, 'reply.owed', {**link, 'id': item['id'], 'where': where, 'who': who, 'due': due})

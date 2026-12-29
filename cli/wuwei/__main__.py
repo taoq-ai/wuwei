@@ -263,7 +263,7 @@ def _answered(root, questions, login=None):
         q, cls, repo, qid, n, bound = d['question'], d['class'], d['repo'], d['id'], at[2], d.get('head')
         key = {'plan:': 'PLAN', 'goal:': 'GOAL' * bool(re.match(r'\s*goal: *G-[0-9]+ met\?', q, re.I)), 'scope:': 'SCOPE' * bool(
             item and str(item.get('goal')).upper() in {g.upper() for g in view.goals(root)} - set(view.goal_status(root)[1]))}.get(cls, '')
-        allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key else ''} - {''}
+        allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key and not plan.closure(q) else ''} - {''}
         try:
             comments = read[(repo, n)] = read.get((repo, n)) or gh.pages(f'repos/{repo}/issues/{n}/comments')  # each issue once per pass
             if login and not (me := login.result()):  # never accept an answer with an unknown writer login
@@ -484,7 +484,7 @@ def _due(root, deadline, tick, reads, checked):
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
     current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and not i.get('item') and (due := board.when(i['due'], local=True)) and due <= now})
-    current.update({f'reply {i["id"]} result due': done.get('changed') or done['status'] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
+    current.update({f'reply {i["id"]} result due': [done.get('changed') or done['status'], i.get('reopened')] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         def snapshot(values):

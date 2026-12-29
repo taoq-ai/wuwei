@@ -13,7 +13,7 @@ from conftest import answered, claude_record, make_pr, planned, write_plan
 from test_ask_in import ask, comment, parked  # noqa: F401
 from test_hook import stop
 from test_sync import clone, remote, workspace  # noqa: F401
-from test_watch import THREAD, _item
+from test_watch import AFTER, BEFORE, OPENED, THREAD, _item, node
 from test_watch_wait import watch  # noqa: F401
 from wuwei import __main__ as cli, board, hook, plan, report, sync, ws
 
@@ -288,3 +288,108 @@ def test_concurrent_finish(work, monkeypatch, before, after):
     assert plan.find(work, 'A')['status'] == after
     assert plan.find(work, rid)['status'] == after
     assert bool(ws.rows(work, 'reply.sent')) == (after == 'done')
+
+
+@pytest.mark.parametrize('linked', [True, False])
+def test_offline_reply_ids(remote, tmp_path, monkeypatch, linked):  # noqa: F811
+    a = workspace(clone(remote, tmp_path / 'a'))
+    write_plan(a, [_item('A')])
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    monkeypatch.setattr(plan.random, 'randrange', lambda *args: 291234)
+    alpha = owe(a, 'alpha')
+    beta = plan.owe(b, 'beta', 'result', 'reader', item='A' if linked else None)['id']
+    if not linked:
+        send(b, {'text': 'beta'})
+    sync.push(a)
+    sync.push(b)
+    sync.pull(a)
+    for root in (a, b):
+        assert {r['item'] for r in board.replies(root)} == ({alpha, beta} if linked else {alpha})
+        assert alpha != beta and plan.find(root, alpha)['where'] == 'alpha'
+        if linked:
+            q = plan.ask(plan.find(root, alpha))
+            hook.handle(root, 'PostToolUse', answered(root, [q], {q: 'Yes'}))
+            assert plan.find(root, beta)['status'] == 'open'
+
+
+@pytest.mark.parametrize('label', ['Proceed', 'Approve', 'Accept', 'Yes.', 'Yes (Recommended)', 'Met', 'Later'])
+def test_owner_label(work, label):
+    rid = owe(work)
+    q = question(rid)
+    hook.handle(work, 'PostToolUse', answered(work, [q], {q: label}))
+    assert (plan.find(work, rid)['status'] == 'done') == (label not in ('Met', 'Later'))
+
+
+def test_scope_delegate_cannot_release_another_goal(root, parked, monkeypatch):  # noqa: F811
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nOutcome: ship\nDate: 2099-01-01\n')
+    monkeypatch.setenv('WUWEI_ANSWERER_SCOPE', 'delegate')
+    write_plan(root, plan.items(root) + [_item('B', goal='G-2', status='dropped')])
+    reply = plan.owe(root, 'other', 'result', 'reader', item='B')
+    ask(root, parked, plan.ask(reply), labels=('Yes', 'No'))
+    parked.issue_comments['42'].append(comment(101, 'delegate', 'Yes q1'))
+    assert cli.main(['watch']) == 0
+    assert plan.find(root, reply['id'])['status'] == 'open' and not ws.rows(root, 'prompt')
+    parked.issue_comments['42'].append(comment(102, 'the-owner', 'Yes q1'))
+    assert cli.main(['watch']) == 0 and plan.find(root, reply['id'])['status'] == 'done'
+
+
+def test_restore_missing_target(work, capsys):
+    rid = owe(work)
+    write_plan(work, [plan.find(work, rid)])
+    old = question(rid)
+    hook.handle(work, 'PostToolUse', answered(work, [old], {old: 'Yes'}))
+    assert plan.find(work, rid)['status'] == 'done'
+    for _ in range(2):
+        assert cli.main(['plan', 'restore', rid]) == 0
+        assert cli.main(['plan', 'done', rid]) == 2
+        new = plan.ask(plan.find(work, rid))
+        assert new in capsys.readouterr().err
+        hook.handle(work, 'PostToolUse', answered(work, [old], {old: 'Yes'}))
+        assert plan.find(work, rid)['status'] == 'open'
+        payload = answered(work, [new], {new: 'Yes'})
+        assert hook.handle(work, 'PreToolUse', payload) is None
+        hook.handle(work, 'PostToolUse', payload)
+        assert plan.find(work, rid)['status'] == 'done'
+        old = new
+
+
+@pytest.mark.parametrize('status', ['done', 'dropped'])
+def test_restore_wake(root, watch, status, capsys):  # noqa: F811
+    write_plan(root, [_item('A', status=status)])
+    rid = owe(root)
+    due = [f'reply {rid} result due']
+    assert watch('--due') == due
+    watch('--ack', 'checked')
+    assert watch('--due') == []
+    send(root)
+    assert plan.find(root, rid)['status'] == 'done'
+    assert cli.main(['plan', 'restore', rid]) == 0
+    capsys.readouterr()
+    assert watch('--due') == due
+
+
+def test_owner_comment_is_no_receipt(work, fake):
+    linked = owe(work, PR)
+    plain = plan.owe(work, PR, 'question', 'reader')['id']
+    write_plan(work, [dict(r, opened=OPENED) for r in plan.items(work)])
+    fake.threads['7'] = [node(('reader', BEFORE), ('owner', AFTER))]
+    assert [r['item'] for r in board.replies(work)] == [linked]
+    assert plan.find(work, plain)['status'] == 'done'
+
+
+def test_other_scope_still_delegated(root, parked, monkeypatch):  # noqa: F811
+    (root / ws.DIR / 'goals.md').write_text('## G-1\nOutcome: ship\nDate: 2099-01-01\n')
+    monkeypatch.setenv('WUWEI_ANSWERER_SCOPE', 'delegate')
+    ask(root, parked, 'scope: close R-1 milestone?', labels=('Yes', 'No'))
+    parked.issue_comments['42'].append(comment(101, 'delegate', 'Yes q1'))
+    assert cli.main(['watch']) == 0 and plan.find(root, 'A')['status'] == 'open'
+
+
+def test_one_answer_only_releases_its_own_reply(work):
+    first = owe(work, 'first')
+    second = owe(work, 'second')
+    q, other = (plan.ask(plan.find(work, rid)) for rid in (first, second))
+    hook.handle(work, 'PostToolUse', answered(work, [q, other], {q: 'Yes', other: 'No'}))
+    assert plan.find(work, first)['status'] == 'done' and plan.find(work, second)['status'] == 'open'
