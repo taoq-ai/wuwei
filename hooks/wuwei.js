@@ -9,6 +9,8 @@ export default { id: "wuwei", async setup(ctx) {
       new Promise((_, reject) => { timer = setTimeout(reject, 30000) })]).finally(() => clearTimeout(timer))
     const s = reply?.data ?? reply
     if (reply?.error || !sessionID || s?.id !== sessionID || !s.location?.directory) throw Error()
+    if (kind === "idle" && (typeof ctx.session.synthetic !== "function" ||
+        e.signal !== undefined && e.signal?.aborted !== false)) return ""
     const key = JSON.stringify([sessionID, id]), [token, original] = calls.get(key) ?? []
     if (kind === "after" && token) {
       calls.delete(key)
@@ -16,7 +18,7 @@ export default { id: "wuwei", async setup(ctx) {
       input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
-      result, parentID: s.parentID ?? null, directory: s.location.directory})
+      result, interrupted: e.interrupted, parentID: s.parentID ?? null, directory: s.location.directory})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
         {cwd: s.location.directory, timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
@@ -42,6 +44,10 @@ export default { id: "wuwei", async setup(ctx) {
   })
   const audit = fn => e => fn(e).catch(() => { try { console.warn("WUWEI audit unavailable") } catch {} })
   await ctx.tool.hook("execute.after", audit(e => send("after", e)))
+  await ctx.session.hook?.("experimental.idle", audit(async ({sessionID, interrupted, signal}) => {
+    const text = await send("idle", {sessionID, interrupted, signal})
+    if (text) await ctx.session.synthetic({sessionID, text})
+  }))
   const compact = new Set()
   await ctx.session.hook?.("compaction", async e => { compact.add(e.sessionID) })
   await ctx.session.hook?.("context", audit(async e => {

@@ -19,7 +19,7 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
 | Post-tool | detected only | `execute.after` maps result and status to PostToolUse. A move to background reports a running shell. Never throw or ask for a retry [B4][b4], [D4][d4], [E1][e1] |
 | Seat launch | refused | Judge the shell call before it runs. Apply launch checks to recognized seat requests [B2][b2], [B6][b6], [D4][d4] |
 | Native subagent as a credited seat | unsupported | Refuse that launch and child calls. A parent ID proves no role or verdict [B2][b2], [D4][d4] |
-| Session stop reminder | unavailable | OpenCode has no idle reminder yet. See OC-IDLE-WUWEI and [B3][b3] |
+| Session stop reminder | detected only | One synthetic reminder per session. See [B3][b3] |
 | Owner question in the UI | unsupported | Refuse the question tool. Local answers have no trustworthy author [B4][b4] |
 | Owner question on GitHub | refused | [Watch][cli] rejects answers lacking the required GitHub evidence [B4][b4] |
 
@@ -186,9 +186,9 @@ and `source` to `opencode`. Record `role`, `gate`, `item`, `pr`, full `head`,
 relative `path`, `sha256`, `verdict` and `confidence` with the existing model,
 effort and finding fields. Builders earn no gate credit.
 The verdict itself is the review report. A builder returns a path to its
-masked report. Never inject reports into orientation. OC-IDLE-WUWEI owns
-kept-report delivery and the idle reminder. It must ignore child, interrupted
-and uncertain idle and bound continuations across resume. A hand-back, tool
+masked report. Never inject reports into orientation. Join delivers reports by
+path. Ignore child, interrupted and uncertain idle. Send at most one Stop
+reminder per session across resumes. A hand-back, tool
 notification or partial stream is progress only. Never synthesize a native
 SubagentStop or turn a local reply into a pass.
 

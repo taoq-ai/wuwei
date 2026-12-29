@@ -123,16 +123,24 @@ def closed(root, book=None):
 def planner(root, book=None):  # a plan pass or a seat launched for an item (#1276)
     return ws.masked(root) in board.planners(ws.ledger(root) if book is None else book)
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
-def stop(root, payload):
+def can_stop(root, book):
+    return planner(root, book) and not any(ws.owns(root, s) for s in board.running(root, book=book))
+def stop(root, payload, notify=None):
+    def remind(kind, data, reason):
+        data['session'] = payload.get('session_id')
+        if notify:
+            return notify(kind, data, reason)
+        ws.record(root, kind, data)
+        return {'decision': 'block', 'reason': reason}
     book = ws.ledger(root)
-    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
+    if payload.get('stop_hook_active') or not can_stop(root, book):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
             return None
-        ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
-        return {'decision': 'block', 'reason': f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
-                'then run /wuwei-close. A close never stops a seat or answers an owner question.'}
+        return remind('day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}'},
+                      f'WUWEI: the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats, let running seats finish, '
+                      'then run /wuwei-close. A close never stops a seat or answers an owner question.')
     if closed(root, book):
         return None
     rows = [r for r in board.personal(root, board.rows(root, book), book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
@@ -149,15 +157,15 @@ def stop(root, payload):
     last = ws.cache_get(root, name, 7 * 86400)
     seen, since = (last.get('lines', []), last.get('ts', '')) if isinstance(last, dict) else ([], '')
     new = [line for line in open_work if line not in seen]  # only what changed since the last reminder (#1099)
-    ws.cache_put(root, name, {'lines': open_work, 'ts': ws.now().isoformat(timespec='minutes') if new else since})
+    if not notify:
+        ws.cache_put(root, name, {'lines': open_work, 'ts': ws.now().isoformat(timespec='minutes') if new else since})
     if not new:
         return None
-    ws.record(root, 'stop.reminded', {'open': len(open_work), 'session': payload.get('session_id')})
     shown = '\n'.join('- ' + line for line in new[:10])
     more = f'\nand {len(new) - 10} more (wuwei status lists all)' if len(new) > 10 else ''
     more += f'\n{len(open_work) - len(new)} more unchanged since {since} (wuwei status lists all)' if len(new) < len(open_work) else ''
-    return {'decision': 'block', 'reason': 'WUWEI: open work you can close now:\n' + shown + more +
-            '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.'}
+    return remind('stop.reminded', {'open': len(open_work)}, 'WUWEI: open work you can close now:\n' + shown + more +
+                  '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.')
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     with contextlib.suppress(OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError for a non-string key. Split bytes since str.splitlines() splits raw U+2028 in JSON.
         real = Path(path).resolve(strict=True)
@@ -1135,17 +1143,37 @@ def read_brief(root, name):
         return body
 
 
+def idle(root, sid, emit):
+    quiet = dict(kind='idle', ok=True, text='')
+    def notify(kind, data, reason):
+        reply = dict(quiet, text=reason)
+        if len(json.dumps(reply)) + 1 > 1 << 20:  # ASCII JSON and the final newline
+            reply['text'] = 'WUWEI: open work exceeds the reply limit. Read wuwei status.'
+        with plan.lock(root):  # board reads can call the host, so recheck after them
+            book = ws.ledger(root)
+            if ws.find(root) != root or not can_stop(root, book) or any(
+                    r.get('kind') in ('stop.reminded', 'day.ended') and ws.owns(root, r) for r in book):
+                return quiet
+            if emit:
+                emit(reply)
+            ws.record(root, kind, data)
+            return reply
+    return stop(root, {'session_id': sid}, notify) or quiet
 SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
-def opencode(root, e):
+def opencode(root, e, emit=None):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
-    if kind in ('context', 'compact'):
+    if kind in ('context', 'compact', 'idle'):
         text, sid = '', e.get('sessionID')
         if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
             with ws.calling(('opencode', sid)):
+                if kind == 'idle':
+                    if e.get('interrupted') is not False:
+                        return dict(kind=kind, ok=True, text='')
+                    return idle(root, sid, emit)
                 text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
         return dict(kind=kind, ok=True, text=text)
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
@@ -1285,7 +1313,11 @@ def main(event):
             raise
         return 0
     if event == 'OpenCode':
-        print(json.dumps(handle(ws.find(), event, payload)))
+        def emit(reply):
+            print(json.dumps(reply), flush=True)
+        reply = opencode(ws.find(), payload, emit)
+        if reply.get('kind') != 'idle' or not reply['text']:
+            emit(reply)
         return 0
     root = ws.find(payload.get('cwd'))
     if sync.remote(True) and event == 'SessionStart':

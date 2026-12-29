@@ -60,8 +60,11 @@ builder, use the bundle path and the SHA-256 from `seat.released` with
 [the importer](https://github.com/taoq-ai/wuwei/blob/main/examples/box/import_bundle.py).
 Neither release depends on the shell completion callback.
 
-OpenCode provides planner orientation at start and after compaction. It has
-no idle reminder yet. Read reports from the paths that join prints.
+OpenCode provides planner orientation at start and after compaction. When
+a root planner goes idle with open work, WUWEI can send one synthetic
+reminder per session, including across resumes. A running job, an interrupted
+or uncertain turn, or a missing workspace leaves the reminder unused.
+Read reports from the paths that join prints. The reminder carries no reports.
 
 Run each WUWEI command alone in the foreground. If the command is missing or
 OFF, ask the session to run the installed doctor directly. Check `/plugins`

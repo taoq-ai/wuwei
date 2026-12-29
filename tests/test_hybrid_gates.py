@@ -271,9 +271,13 @@ def test_codex_gets_claude_report_on_launch(root, monkeypatch):
 
 @pytest.fixture
 def finished(root, request, start):
-    from test_seat import candidate, reserve
+    from test_seat import candidate
+    return stage_report(root, start, getattr(request, 'param', 'sentinel-quality'), candidate())
+
+
+def stage_report(root, start, role, text):
+    from test_seat import reserve
     from wuwei import seat
-    role = getattr(request, 'param', 'sentinel-quality')
     row, _ = reserve(root, start, role=role)
     job = row['data']['agent']
     folder = root / ws.DIR / 'cache' / ('seat-' + job)
@@ -283,7 +287,7 @@ def finished(root, request, start):
     (folder / 'lock').touch()
     for kind in ('seat.started', 'seat.stopped'):
         ws.record(root, kind, dict(agent=job, role=role))
-    seat.stage(root, folder, row['data'], candidate())
+    seat.stage(root, folder, row['data'], text)
     return job, folder
 
 
