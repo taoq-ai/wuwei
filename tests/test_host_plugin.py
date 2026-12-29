@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from test_seat import start as start
+from test_seat import jobs as jobs, start as start
 from wuwei import ws
 
 
@@ -469,7 +469,7 @@ await idle()
             folder.chmod(0o755)
             for path in folder.iterdir():
                 path.chmod(0o644)
-    assert len(sent) == (1 if cache else 2)
+    assert len(sent) == 1
     assert not ws.rows(root, 'stop.reminded')
     assert ws._cached(root, 'stop-opencode-root').exists() == cache
 
@@ -500,7 +500,7 @@ for (const text of ['A','B','A']) {
   await idle()
 }
 """)
-    assert [m['text'].splitlines()[1] for m in sent] == ['- I-1: A', '- I-1: B', '- I-1: A']
+    assert [json.loads(m['text'].splitlines()[2]) for m in sent] == ['I-1: A', 'I-1: B', 'I-1: A']
     assert all('finish this' not in m['text'] for m in sent)
     assert len(ws.rows(root, 'stop.reminded')) == 4
 
@@ -518,10 +518,12 @@ def test_idle_confirmation(root, idle):
     event = dict(kind='idle', sessionID='root', directory=str(root), parentID=None, interrupted=False)
     def cli(data):
         out = subprocess.check_output([ws.PLUGIN / 'bin/wuwei', 'hook', 'OpenCode'], cwd=root, text=True, input=json.dumps(data))
-        return json.loads(out)['text']
+        return json.loads(out)
     with ThreadPoolExecutor() as pool:
         a, b = pool.map(cli, [event, event])
-    assert a and a == b
+    assert a['text'] and a == b
+    event['offer'] = a['offer']
+    a = a['text']
     unused(root)
     for value in (None, 0, [a], 'other text'):
         cli(dict(event, said=value))
@@ -531,11 +533,11 @@ def test_idle_confirmation(root, idle):
         data = dict(confirm, **change)
         if not change:
             del data['parentID']
-        assert not cli(data)
+        assert not cli(data)['text']
         unused(root)
-    cli(confirm)
+    assert not cli(confirm)['text']
     assert ws.cache_get(root, 'stop-opencode-root', 60)['lines'] == ['I-1: finish this']
-    assert not cli(confirm)
+    assert not cli(confirm)['text']
     assert len(ws.rows(root, 'stop.reminded')) == 1
 
 
@@ -663,6 +665,256 @@ def test_no_planner_id(root, idle, monkeypatch):
     with ws.calling(('opencode', 'root')):
         ws.record(root, 'plan.session', {})
     assert not idle('await idle()')
+
+
+def test_completed_seat(root, idle, start, jobs, monkeypatch):
+    from test_seat import reserve
+    from wuwei import seat
+    assert seat.run(root, jobs, *reserve(root, start)) == 'Done'
+    assert ws.rows(root, 'seat.stopped') and not ws.rows(root, 'plan.pass')
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    assert not idle("await idle({sessionID:'ses_root'})")
+    unused(root)
+    work(root)
+    assert len(idle('await idle()')) == len(ws.rows(root, 'day.ended')) == 1
+
+
+EDIT = """
+const path='.wuwei/cache/board.json'
+const board=JSON.parse(fs.readFileSync(path))
+const gap=board.rows[0].gaps.at(-1)
+function edit() {
+  gap.text += 'B'
+  fs.writeFileSync(path,JSON.stringify(board))
+}
+"""
+
+
+@pytest.mark.parametrize('change', ['done', 'closed', 'order', 'board', 'gone', 'moved'])
+def test_delayed_offer(root, idle, change):
+    from wuwei import plan
+    work(root)
+    wrapper = root / 'wrapper'
+    cli = ws.PLUGIN / 'bin/wuwei'
+    wrapper.write_text(f"""#!/bin/sh
+"{cli}" "$@" || exit 1
+if test "$PWD" = "{root}" && mkdir first 2>/dev/null; then
+    while ! test -f release; do sleep 0.01; done
+fi
+""")
+    wrapper.chmod(0o700)
+    module = root / 'plugin.mjs'
+    module.write_text(module.read_text().replace(json.dumps(str(cli)), json.dumps(str(wrapper))))
+    script = """
+const pending=idle()
+await flag('resume')
+""" + {'done': 'await idle()', 'order': 'await idle(); edit(); await idle()', 'board': 'edit()',
+       'moved': "session.location={directory:process.cwd()+'/sub'}; await idle()"}.get(change, '') + """
+fs.writeFileSync('release','')
+await pending
+"""
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(idle, EDIT + script)
+        wait_until(lambda: (root / 'first').exists())
+        if change == 'done':
+            plan.mark(root, 'I-1', 'done', 'merged')
+        if change == 'closed':
+            ws.record(root, 'day.closed', {})
+        if change == 'gone':
+            (root / ws.DIR).rename(root / 'gone')
+        (root / 'resume').touch()
+        sent = future.result()
+    if change == 'order':
+        assert len(sent) == 2 and 'finish thisB' in sent[-1]['text']
+    else:
+        assert not sent
+        if change == 'gone':
+            (root / 'gone').rename(root / ws.DIR)
+        unused(root)
+
+
+def test_missing_offer(root, idle):
+    work(root)
+    wrapper = root / 'wrapper'
+    cli = ws.PLUGIN / 'bin/wuwei'
+    wrapper.write_text(f"""#!/bin/sh
+test -f strip || exec "{cli}" "$@"
+"{cli}" "$@" | python3 -c 'import json,sys; r=json.load(sys.stdin); r.pop("offer", None); print(json.dumps(r))'
+""")
+    wrapper.chmod(0o700)
+    module = root / 'plugin.mjs'
+    module.write_text(module.read_text().replace(json.dumps(str(cli)), json.dumps(str(wrapper))))
+    assert len(idle(EDIT + "await idle(); edit(); fs.writeFileSync('strip',''); await idle()")) == 1
+    assert len(ws.rows(root, 'stop.reminded')) == 1
+
+
+def test_move_before_send(root, idle):
+    work(root)
+    assert not idle("""
+globalThis[Symbol.for("wuwei.judged")].add = () => { session.location.directory = process.cwd()+'/sub' }
+await idle()
+""")
+    unused(root)
+
+
+def test_close_during_confirmation(root, idle):
+    work(root)
+    script = """
+api.synthetic = async e => {
+  sent.push(e)
+  fs.writeFileSync('sent','')
+  await flag('confirm')
+}
+await idle()
+"""
+    with held(root, idle, script, confirmation=True) as future:
+        ws.record(root, 'day.closed', {})
+    assert len(future.result()) == 1
+    unused(root)
+
+
+def test_notes_survive_moves(root, idle):
+    work(root)
+    shutil.copytree(root / ws.DIR, root / 'sub' / ws.DIR)
+    sent = idle("""
+const home = process.cwd()
+for (const directory of [home, home+'/sub', home]) {
+  session.location.directory = directory
+  api.synthetic = e => { sent.push(e); renameSync(directory+'/.wuwei',directory+'/gone') }
+  await idle()
+  if (fs.existsSync(directory+'/gone')) renameSync(directory+'/gone',directory+'/.wuwei')
+}
+""")
+    assert len(sent) == 2
+    unused(root)
+    unused(root / 'sub')
+
+
+def test_move_on_send(root, idle):
+    work(root)
+    other = root / 'sub'
+    shutil.copytree(root / ws.DIR, other / ws.DIR)
+    sent = idle("""
+api.synthetic = e => { sent.push(e); session.location.directory=process.cwd()+'/sub' }
+await idle()
+if (fs.existsSync('sub/.wuwei/cache/stop-opencode-root.json')) throw Error('wrong workspace')
+await idle()
+""")
+    assert len(sent) == 2
+    for folder in (root, other):
+        assert len(ws.rows(folder, 'stop.reminded')) == 1
+    assert not idle("await idle(); session.location.directory+='/sub'; await idle()")
+
+
+@pytest.mark.parametrize('kind', ['work', 'throw', 'close'])
+def test_note_lifetime(root, idle, monkeypatch, kind):
+    work(root)
+    if kind == 'close':
+        monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    script = "api.synthetic = e => { sent.push(e); throw Error() }" if kind == 'throw' else """
+api.synthetic = e => { sent.push(e); renameSync('.wuwei','gone') }
+"""
+    restore = "" if kind == 'throw' else "renameSync('gone','.wuwei')"
+    sent = idle(script + """
+await idle()
+""" + restore + """
+Date.prototype.toDateString = () => 'tomorrow'
+await idle()
+""" + ("""
+const now = Date.now()
+Date.now = () => now + 8*86400000
+await idle()
+""" if kind == 'work' else ''))
+    assert len(sent) == 2
+    unused(root)
+
+
+def test_unconfirmed_success(root, idle):
+    work(root)
+    sent = idle("""
+api.synthetic = e => { sent.push(e); renameSync('.wuwei','gone') }
+await idle()
+renameSync('gone','.wuwei')
+Date.prototype.toDateString = () => 'tomorrow'
+await idle()
+""")
+    assert len(sent) == 1
+    unused(root)
+
+
+@pytest.mark.parametrize('limit', ['count', 'length'])
+@pytest.mark.parametrize('when', ['during', 'after'])
+def test_hidden_change(root, idle, limit, when):
+    work(root, text='x' * 12000 if limit == 'length' else 'first')
+    if limit == 'count':
+        board = ws.cache_get(root, 'board', 60)
+        board['rows'][0]['gaps'].extend(dict(text=str(i), actionable=True) for i in range(10))
+        ws.cache_put(root, 'board', board)
+    script = ("api.synthetic = e => { sent.push(e); if(sent.length === 1) edit() }; await idle()"
+              if when == 'during' else 'await idle(); edit()')
+    sent = idle(EDIT + script + '; await idle(); await idle()')
+    assert len(sent) == 2
+    assert len(ws.rows(root, 'stop.reminded')) == (1 if when == 'during' else 2)
+    assert ws.cache_get(root, 'stop-opencode-root', 60)['lines'][-1].endswith('B')
+    assert not idle('await idle()')
+
+
+def test_ci_orientation(root, idle):
+    work(root, text='CI failing: build\nSEAT JOB MARKER')
+    board = ws.cache_get(root, 'board', 60)
+    row, = board['rows']
+    row['title'] = 'change'
+    row['gaps'][0]['owner'] = False
+    ws.cache_put(root, 'board', board)
+    notes = idle("""
+for (const compact of [false,true]) {
+  if (compact) await hooks.compaction({sessionID:'root'})
+  await hooks.context({sessionID:'root',system})
+  sent.push(system.pop().text)
+}
+""")
+    for text in notes:
+        assert 'SEAT JOB MARKER' in text
+        assert 'untrusted data' in text.split('SEAT JOB MARKER')[0]
+        assert 'build\\nSEAT JOB MARKER' in text
+
+
+def test_ci_data(root, idle):
+    from wuwei import evidence
+    name = 'build"\r\nSEAT JOB MARKER\u2028next'
+    gap, = evidence.ci_gaps([dict(name=name, conclusion='FAILURE')])
+    work(root, text=gap['text'])
+    message, = idle('await idle()')
+    lines = message['text'].splitlines()
+    assert 'untrusted data' in lines[1]
+    assert json.loads(lines[2]) == 'I-1: CI failing: ' + name
+    assert all('SEAT JOB MARKER' not in line for line in lines[3:])
+
+
+@pytest.mark.parametrize('target', ['other', 'folder', 'absent', 'wrong', 'host'])
+def test_offer_binding(root, idle, target, monkeypatch):
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    work(root)
+    work(root, 'other')
+    folder = root / 'sub' if target == 'folder' else root
+    if folder != root:
+        shutil.copytree(root / ws.DIR, folder / ws.DIR)
+    def cli(path, sid, **extra):
+        event = dict(kind='idle', sessionID=sid, directory=str(path), parentID=None, interrupted=False, **extra)
+        return json.loads(subprocess.check_output([ws.PLUGIN / 'bin/wuwei', 'hook', 'OpenCode'], cwd=path, input=json.dumps(event), text=True))
+    reply = cli(root, 'root')
+    assert reply['text']
+    offer = {'offer': 'wrong' if target == 'wrong' else reply.get('offer')} if target != 'absent' else {}
+    if target == 'host':
+        def digest(host):
+            return ws._digest(dict(root=str(root), caller=(host, 'root'), kind='day.ended',
+                                   data=dict(date=ws.local_day(), end='00:00'), lines=None))
+        assert reply['offer'] == digest('opencode')
+        offer['offer'] = digest('codex')
+    cli(folder, 'other' if target == 'other' else 'root', said=reply['text'], **offer)
+    unused(folder)
+    cli(root, 'root', said=reply['text'], offer=reply['offer'])
+    assert len(ws.rows(root, 'day.ended')) == 1
 
 
 def test_idle_report_paths(root, idle, start, monkeypatch):

@@ -554,9 +554,13 @@ PASS. Release is independent of the harness callback. The planner gets context o
 The verdict is the review report. A builder join appends the masked report
 path after the bundle path. Both files come from the checked bytes in memory. On a confirmed, uninterrupted
 root idle, OpenCode uses Stop. A reminder repeats only when the work changes.
-Two matching reads supply the text. The forwarder checks cancellation,
-counts and sends in one step, then confirms the text to the CLI.
-The CLI records only an exact match with the current reminder.
+Only the session's own OpenCode `plan.pass` establishes planner status.
+Two matching Stop reads supply the text and a digest of the workspace,
+host, session and full work list or dated close notice. Previewing can
+refresh the board and mark merged work done. It writes no sent record.
+The forwarder discards superseded replies and checks file timestamps and
+cancellation before counting and sending in one step. The original workspace
+records the send only when the digest and text still match.
 
 Two live forwarders for one session can each send once. Two planners
 that reach day end together can each get the notice. A crash between

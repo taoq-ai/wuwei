@@ -110,8 +110,8 @@ refuse before, drop audit data afterward. No confirmation from a question event.
 Before errors include a failed lookup, missing executable, timeout, unreadable
 response or unknown decision. Log a masked reason where possible. After errors
 cannot reverse the tool. A successful plan pass writes `plan.pass` under the
-OpenCode host and session. Shell output and `plan.session` rows cannot
-establish an OpenCode pass.
+OpenCode host and session. Neither shell output, a `plan.session` row nor a
+finished job establishes an OpenCode pass.
 Never run local answer confirmation on these events. Use the independent child
 proof below in place of a native parent transcript.
 
@@ -191,10 +191,14 @@ The verdict itself is the review report. A builder returns a path to its
 masked report. Never inject reports into orientation. Join delivers reports by
 path. Ignore child, interrupted and uncertain idle. A Stop reminder repeats
 only when the work changes. Two matching reads supply up to 10,000
-characters. The forwarder checks cancellation, remembers the day and
-text for the session and calls `session.synthetic` in one step. After
-success it returns that text as `said`. Record only a match with the
-current Stop reply, saving the work lines before appending the ledger row.
+characters. Mark board lines as untrusted data and JSON-escape them
+before clipping. Bind `offer` to the workspace, host, session and all
+work lines, including omitted ones, or to the dated close notice.
+Discard superseded replies and replies whose workspace inputs changed.
+Check cancellation, remember the offer and call `session.synthetic` in
+one step. After success return the text as `said` with `offer` to the
+original workspace. Record only if both still match, saving the work
+lines before appending the ledger row.
 
 Two live forwarders for one session can each send once. Two planners
 that reach day end together can each get the notice. A crash between

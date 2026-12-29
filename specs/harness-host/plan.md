@@ -160,7 +160,8 @@ only before refuses. Reuse Stop for a clean root idle. A reminder repeats
 only when the work changes. Use the CLI's own `plan.pass` row for planner
 evidence. Offer text when a pair of Stop reads agrees, trying at most
 two pairs. The forwarder counts and sends in the same step. Record the
-confirmed text only if it still matches. Reports stay on join.
+confirmed text only if the workspace, host, session and complete work
+list or dated close notice still match the offer. Reports stay on join.
 
 Two live forwarders for one session can each send once. Two planners
 that reach day end together can each get the notice. A crash between
