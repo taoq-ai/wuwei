@@ -308,7 +308,7 @@ def test_concurrent_finish(work, monkeypatch, before, after):
     assert bool(ws.rows(work, 'reply.sent')) == (after == 'done')
 
 
-@pytest.mark.parametrize('label', ['Yes', 'Yes (Recommended)', 'Proceed', 'Approve', 'Accept', 'Yes.', 'Yes!', 'Yes (Recommended).', 'Met', 'Later'])
+@pytest.mark.parametrize('label', ['Yes', 'Yes (Recommended)', 'Proceed', 'Approve', 'Accept', 'Yes.', 'Yes!', 'Yes (Recommended).', 'Met', 'Later', 'yes', 'yes (recommended)'])
 def test_owner_label(work, label):
     rid = owe(work)
     q = question(rid)
