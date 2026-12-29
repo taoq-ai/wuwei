@@ -148,9 +148,7 @@ def pull(root):
         if local == data or name == f'ledger/{ws.clone(root)}.jsonl' or name == 'plan.json' and local is not None and plan.merge(root, data):
             continue
         if name == 'plan.json':
-            plan.parse(data)
-            ws.require(local is None or not any(r.get('kind') == 'reply' and r.get('item') for r in plan.parse(local)),
-                       'cannot merge plan.json, check the plan and its item IDs before pulling')
+            plan.parse(data)  # a fresh clone or a failed merge can take the file whole
         mine = local is not None and not _theirs(root, name) and _digests({name: local})[name] != synced.get(name)
         if name == 'config.toml' and local is not None or mine and (name not in OWNER or branch[name] == synced.get(name)):
             kept += [name] * (branch[name] != synced.get(name))  # changed only here: kept and pushed next, no note
@@ -187,8 +185,8 @@ def push(root):
     for attempt in (1, 2):
         parent, skipped = _fetch(top, state), set()
         names = {name for name, blob in _tree(top, parent) if blob} if parent else set()
-        if 'plan.json' in here and ('plan.json' in names or any(map(plan.numeric_reply, plan.parse(here['plan.json'])))):
-            if not plan.merge(root, _git(top, 'cat-file', 'blob', f'{parent}:plan.json') if 'plan.json' in names else b'{"items":[]}'):
+        if 'plan.json' in names and 'plan.json' in here:
+            if not plan.merge(root, _git(top, 'cat-file', 'blob', f'{parent}:plan.json')):
                 raise ValueError('cannot merge plan.json, check the plan and its item IDs before pushing')
             here = _sendable(root)[0]
         with tempfile.TemporaryDirectory() as temp:

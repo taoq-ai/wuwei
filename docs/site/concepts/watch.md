@@ -88,9 +88,11 @@ a result, run `wuwei plan done <reply-id>` and ask the owner the exact `scope:`
 question in the refusal. Only the owner's verified answer counts here. A scope delegate
 cannot release the promise. Use exactly `Yes` or `Yes (Recommended)`. Other labels,
 punctuation and added conditions leave the promise open.
-Restoring or re-adding the reply gives it a fresh question and wakes watch again
-if a result is due. Sync gives older linked replies with numeric IDs a new ID
-to keep them separate from plain replies. Check status for the current ID.
+A closed reply of this kind stays closed. Record a new promise with `wuwei owe`.
+
+With `owner-on-github`, ask without an item so the question does not park the work.
+Offer exactly Yes and No. Copy the full `scope:` question into
+`wuwei ask "<question>" --repo <repo> --option Yes --option No --recommend No`.
 
 The report shows replies owed, closed, open and overdue, and the median response time.
 

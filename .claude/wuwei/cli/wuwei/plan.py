@@ -1,6 +1,6 @@
 """The plan: goal-linked items, ranked by WSJF or RICE. The plan file is the day's contract."""
 
-import contextlib, datetime, decimal, json, os, random, re, threading, uuid
+import contextlib, datetime, decimal, json, os, random, re, threading
 from pathlib import Path
 
 from wuwei import ws
@@ -124,11 +124,8 @@ def save(root, rows):
     old = {o.get('id'): o for o in items(root, strict=True)}
     for r in checked(rows):
         was = old.get(r['id'], {})
-        if r.get('status') == 'open' and was.get('status', 'open') != 'open':
-            if r.get('kind') == 'reply' and r.get('item'):
-                r['reopened'] = uuid.uuid4().hex
-            if r.get('approved') and str(r.get('goal')).upper() in limits(root, goals(root)):
-                r['approved'] = False
+        if r.get('approved') and r.get('status') == 'open' and was.get('status', 'open') != 'open' and str(r.get('goal')).upper() in limits(root, goals(root)):
+            r['approved'] = False
         if r.get('changed') == was.get('changed') and {**r, 'score': 0} != {**was, 'score': 0}:  # a derived score alone is no edit
             r['changed'] = ws.now().isoformat()
     _write(root, rows)
@@ -138,15 +135,9 @@ def _write(root, rows):  # sync keeps the original stamps, even for items from b
         row['score'] = cost(row, rows) if row.get('scores') else row.get('score', 0)
     rows.sort(key=lambda item: (item.get('status') != 'open', -item.get('score', 0)))
     ws.atomic_write(_path(root), json.dumps({'items': rows}, indent=1) + '\n', root)
-def numeric_reply(row):
-    return row.get('kind') == 'reply' and row.get('item') and re.fullmatch(r'R-[0-9]{1,6}', row['id'])
 def merge(root, data):  # another clone's plan.json merged into this one by item id: the newer change to each item wins, this clone's on a tie
     with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError), lock(root) as rows:
-        combined = parse(data) + rows
-        for row in combined:
-            if numeric_reply(row):  # Give every copy of a legacy promise the same ID before collapsing rows.
-                row['id'] = 'R-' + ws._digest({k: row.get(k) for k in ('id', 'item', 'where', 'opened')})[:32]
-        return _write(root, list({r['id']: r for r in sorted(combined, key=lambda r: r.get('changed') or '')}.values())) or True
+        return _write(root, list({r['id']: r for r in sorted(parse(data) + rows, key=lambda r: r.get('changed') or '')}.values())) or True
 def expedite(rows, item_id):  # at most one expedite item is in progress (open)
     if other := next((r['id'] for r in rows if r.get('class') == 'expedite' and r.get('status') == 'open' and r['id'].lower() != str(item_id).lower()), None):
         raise ValueError(f'{other} is already expedite: at most one expedite item is in progress; free the slot with '
@@ -166,6 +157,8 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         def refuse(message):
             ws.require(refused is not None, message)
             refused.append(' '.join(message.splitlines()))
+        if item and item.get('kind') == 'reply' and item.get('item'):
+            return refuse(again(item))
         if link and (other := next((r for r in rows if r is not item and r.get('link') and r['link'].rstrip('/') == link.rstrip('/')), None)):
             return refuse(f'{item_id}: link already used by {other["id"]} ({other.get("status", "open")}): {other.get("reason") or "no reason"}')
         parked = (item or {}).get('status') == 'parked'
@@ -209,16 +202,19 @@ def finished(rows, reply):
 def closure(question):
     return question.startswith('scope: close ') and ' without a result? It waits for ' in question
 def ask(reply):
-    again = f' (reopened {reply["reopened"]})' if reply.get('reopened') else ''
-    return f'scope: close {reply["id"]}{again} without a result? It waits for {reply["item"]} in {reply["where"]}.'
-def mark(root, item_id, status, reason='', *, receipt=False, owner=None, **fields):
+    return f'scope: close {reply["id"]} without a result? It waits for {reply["item"]} in {reply["where"]}.'
+def again(reply):
+    return f'{reply["id"]} waits for {reply["item"]} and is {reply["status"]}: it is never reopened or edited. A new promise is a new owe: wuwei owe {reply["where"]} "<what>" --who {reply["who"]} --item {reply["item"]}'
+def mark(root, item_id, status, reason='', *, receipt=False, promise=None, **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
-        if item.get('kind') == 'reply' and item.get('item'):
-            if (receipt and not finished(rows, item)) or (owner is not None and (owner != ask(item) or item['status'] != 'open')):
+        mine = item.get('kind') == 'reply' and item.get('item') and ask(item)  # an owe with an item is written twice: open, then closed for good by the close that names it
+        if mine or promise:
+            if not (mine and promise == mine and item['status'] == 'open' and (finished(rows, item) or not receipt)):
+                ws.require(promise or receipt, mine and (mine if item['status'] == 'open' else again(item))
+                           + ('\nUse wuwei owe for a new promise.' if item['status'] == 'open' else ''))
                 return None
-            ws.require(receipt or owner is not None or status == 'open' and 'kind' not in fields, ask(item))
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):
@@ -262,7 +258,7 @@ def owe(root, where, what, who, within='4h', due=None, item=None):
         if found := next((r for r in rows if r.get('item') == item and r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
             return found
         due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
-        item = {**link, 'id': f'R-{uuid.uuid4().hex}' if link else _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+        item = {**link, 'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
         ws.record(root, 'reply.owed', {**link, 'id': item['id'], 'where': where, 'who': who, 'due': due})

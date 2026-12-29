@@ -92,6 +92,8 @@ def cmd_plan(args):
         ws.require(not refused, '\n'.join(refused))
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
         if (item := plan.find(root, args.id)) and (item.get('host') != 'session' or item.get('status', 'open') != 'open' or not args.title):
+            if item.get('kind') == 'reply' and item.get('item'):
+                raise ValueError(plan.again(item))
             raise ValueError(f'plan session needs <id> <session id> for an open item added with --host session ({item["id"]}: host {item.get("host", "agent")}, {item.get("status", "open")}); nothing recorded')
         print(f'{plan.mark(root, args.id, "open", f"builder session {args.title}", session=args.title)["id"]} builder session {args.title} recorded')
     elif args.action in ('park', 'drop', 'done'):
@@ -484,7 +486,7 @@ def _due(root, deadline, tick, reads, checked):
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
     current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and not i.get('item') and (due := board.when(i['due'], local=True)) and due <= now})
-    current.update({f'reply {i["id"]} result due': [done.get('changed') or done['status'], i.get('reopened')] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
+    current.update({f'reply {i["id"]} result due': done.get('changed') or done['status'] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         def snapshot(values):

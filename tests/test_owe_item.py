@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -131,29 +132,45 @@ def test_owner(work, case):
     if case == 'yes':
         row = plan.find(work, rid)
         assert row['status'] == 'done' and row['reason'] == 'closed by the owner'
-        plan.mark(work, rid, 'open')
         hook.handle(work, 'PostToolUse', payload)
-        assert plan.find(work, rid)['status'] == 'open'
+        assert plan.find(work, rid) == row
     else:
         assert plan.find(work, rid) == original
         if case == 'No':
             assert 'already answered' in str(hook.handle(work, 'PreToolUse', payload))
 
 
-def test_question_rechecked_under_lock(work, monkeypatch):
+@pytest.mark.parametrize('close', ['yes', 'receipt'])
+@pytest.mark.parametrize('now', [{'where': 'another'}, {'item': 'B'}, {'item': None}, {'status': 'done'}])
+def test_a_close_names_its_promise(work, monkeypatch, close, now):
+    """A sync or another writer put something else under the id after the hook matched it: nothing closes."""
+    plan.mark(work, 'A', 'done')
+    plan.mark(work, 'B', 'done')
     rid = owe(work)
     mark = plan.mark
 
     def moved(*args, **kwargs):
-        rows = plan.items(work)
-        next(r for r in rows if r['id'] == rid)['where'] = 'another'
-        plan.save(work, rows)
+        write_plan(work, [{k: v for k, v in dict(r, **now).items() if v is not None} if r['id'] == rid else r for r in plan.items(work)])
         return mark(*args, **kwargs)
 
     monkeypatch.setattr(plan, 'mark', moved)
     q = question(rid)
-    hook.handle(work, 'PostToolUse', answered(work, [q], {q: 'Yes'}))
-    assert plan.find(work, rid)['where'] == 'another' and plan.find(work, rid)['status'] == 'open'
+    assert (hook.handle(work, 'PostToolUse', answered(work, [q], {q: 'Yes'})) if close == 'yes' else send(work)) is None
+    row = plan.find(work, rid)
+    assert row['status'] == now.get('status', 'open') and 'reason' not in row and not ws.rows(work, 'reply.sent')
+
+
+def test_a_plain_receipt_never_closes_a_promise(work, monkeypatch):
+    plan.mark(work, 'A', 'done')
+    rid = plan.owe(work, 'thread', 'question', 'reader')['id']
+    mark = plan.mark
+
+    def moved(*args, **kwargs):
+        write_plan(work, [dict(r, item='A') if r['id'] == rid else r for r in plan.items(work)])
+        return mark(*args, **kwargs)
+
+    monkeypatch.setattr(plan, 'mark', moved)
+    assert send(work) is None and plan.find(work, rid)['status'] == 'open' and not ws.rows(work, 'reply.sent') and not ws.rows(work, 'hook.error')
 
 
 def test_github_owner(root, parked):  # noqa: F811
@@ -205,11 +222,12 @@ def test_same_receipts(work, fake, where, data, response, tool, closed):
 
 def test_old_readback_does_not_suggest_manual_close(work):
     rid = owe(work)
-    plan.mark(work, rid, 'open', readback='chat')
+    write_plan(work, [dict(r, readback='chat') if r['id'] == rid else r for r in plan.items(work)])
     assert 'plan done' not in board.replies(work)[0]['gaps'][0]['text']
 
 
-def test_wake(root, watch, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('status', ['done', 'dropped'])
+def test_wake(root, watch, monkeypatch, status):  # noqa: F811
     now = ws.now().replace(microsecond=0)
     monkeypatch.setattr(ws, 'now', lambda: now)
     write_plan(root, [_item('A', status='parked')])
@@ -219,13 +237,13 @@ def test_wake(root, watch, monkeypatch):  # noqa: F811
     assert watch('--due') == [f'reply {plain} due']
     assert '2 (1 overdue)' in str(watch()) and '2 open, 1 overdue' in report.day(root)
     watch('--ack', 'checked')
-    write_plan(root, [dict(_item('A'), status='done') if r['id'] == 'A' else r for r in plan.items(root)])
+    write_plan(root, [dict(_item('A'), status=status) if r['id'] == 'A' else r for r in plan.items(root)])
     due = [f'reply {rid} result due']
     assert watch('--due') == due
     watch('--ack', 'checked')
     assert watch('--due') == []
     plan.mark(root, 'A', 'open')
-    plan.mark(root, 'A', 'done')
+    plan.mark(root, 'A', status)
     assert watch('--due') == due
 
 
@@ -290,30 +308,6 @@ def test_concurrent_finish(work, monkeypatch, before, after):
     assert bool(ws.rows(work, 'reply.sent')) == (after == 'done')
 
 
-@pytest.mark.parametrize('linked', [True, False])
-def test_offline_reply_ids(remote, tmp_path, monkeypatch, linked):  # noqa: F811
-    a = workspace(clone(remote, tmp_path / 'a'))
-    write_plan(a, [_item('A')])
-    sync.push(a)
-    b = clone(remote, tmp_path / 'b')
-    sync.restore(b)
-    monkeypatch.setattr(plan.random, 'randrange', lambda *args: 291234)
-    alpha = owe(a, 'alpha')
-    beta = plan.owe(b, 'beta', 'result', 'reader', item='A' if linked else None)['id']
-    if not linked:
-        send(b, {'text': 'beta'})
-    sync.push(a)
-    sync.push(b)
-    sync.pull(a)
-    for root in (a, b):
-        assert {r['item'] for r in board.replies(root)} == ({alpha, beta} if linked else {alpha})
-        assert alpha != beta and plan.find(root, alpha)['where'] == 'alpha'
-        if linked:
-            q = plan.ask(plan.find(root, alpha))
-            hook.handle(root, 'PostToolUse', answered(root, [q], {q: 'Yes'}))
-            assert plan.find(root, beta)['status'] == 'open'
-
-
 @pytest.mark.parametrize('label', ['Yes', 'Yes (Recommended)', 'Proceed', 'Approve', 'Accept', 'Yes.', 'Yes!', 'Yes (Recommended).', 'Met', 'Later'])
 def test_owner_label(work, label):
     rid = owe(work)
@@ -333,45 +327,6 @@ def test_scope_delegate_cannot_release_another_goal(root, parked, monkeypatch): 
     assert plan.find(root, reply['id'])['status'] == 'open' and not ws.rows(root, 'prompt')
     parked.issue_comments['42'].append(comment(102, 'the-owner', 'Yes q1'))
     assert cli.main(['watch']) == 0 and plan.find(root, reply['id'])['status'] == 'done'
-
-
-@pytest.mark.parametrize('action', ['restore', 'add'])
-def test_restore_missing_target(work, capsys, action):
-    rid = owe(work)
-    write_plan(work, [plan.find(work, rid)])
-    old = question(rid)
-    hook.handle(work, 'PostToolUse', answered(work, [old], {old: 'Yes'}))
-    assert plan.find(work, rid)['status'] == 'done'
-    for _ in range(2):
-        if action == 'restore':
-            assert cli.main(['plan', 'restore', rid]) == 0
-        else:
-            plan.add(work, rid, 'again', 'G-1', 'acme/app', 'light', dict(value=1, time=1, risk=1, size=1))
-        assert cli.main(['plan', 'done', rid]) == 2
-        new = plan.ask(plan.find(work, rid))
-        assert new in capsys.readouterr().err
-        hook.handle(work, 'PostToolUse', answered(work, [old], {old: 'Yes'}))
-        assert plan.find(work, rid)['status'] == 'open'
-        payload = answered(work, [new], {new: 'Yes'})
-        assert hook.handle(work, 'PreToolUse', payload) is None
-        hook.handle(work, 'PostToolUse', payload)
-        assert plan.find(work, rid)['status'] == 'done'
-        old = new
-
-
-@pytest.mark.parametrize('status', ['done', 'dropped'])
-def test_restore_wake(root, watch, status, capsys):  # noqa: F811
-    write_plan(root, [_item('A', status=status)])
-    rid = owe(root)
-    due = [f'reply {rid} result due']
-    assert watch('--due') == due
-    watch('--ack', 'checked')
-    assert watch('--due') == []
-    send(root)
-    assert plan.find(root, rid)['status'] == 'done'
-    assert cli.main(['plan', 'restore', rid]) == 0
-    capsys.readouterr()
-    assert watch('--due') == due
 
 
 def test_owner_comment_is_no_receipt(work, fake):
@@ -399,121 +354,92 @@ def test_one_answer_only_releases_its_own_reply(work):
     assert plan.find(work, first)['status'] == 'done' and plan.find(work, second)['status'] == 'open'
 
 
-def numeric_promise(root, where):
-    """The pre-upgrade row and ledger entry, before linked replies got UUIDs."""
-    row = dict(id='R-291234', kind='reply', where=where, item='A', title='result', who='reader',
-               opened='2026-01-01T00:00:00Z', due='2026-01-02T00:00:00Z', status='open', approved=True)
-    plan.save(root, plan.items(root) + [row])
-    ws.record(root, 'reply.owed', {k: row[k] for k in ('id', 'where', 'item', 'who', 'due')})
-
-
-@pytest.mark.parametrize('peer', ['plain', 'numeric', 'first-push'])
-def test_numeric_upgrade(remote, tmp_path, monkeypatch, peer):  # noqa: F811
-    a = workspace(clone(remote, tmp_path / 'a'))
-    b = workspace(clone(remote, tmp_path / 'b'))
-    for root in (a, b):
-        write_plan(root, [_item('A')])
-    numeric_promise(a, 'alpha')
-    if peer == 'numeric':
-        numeric_promise(b, 'beta')
+def closed(root, how):
+    rid = owe(root)
+    if how == 'receipt':
+        plan.mark(root, 'A', 'done')
+        send(root)
     else:
-        monkeypatch.setattr(plan.random, 'randrange', lambda *args: 291234)
-        plan.owe(b, 'beta', 'question', 'reader')
-        send(b, {'text': 'beta'})
-    if peer == 'first-push':
-        sync.push(a)
-        # An older peer merges by ID alone. The shared copy must already be safe.
-        assert plan.find(a, 'R-291234') is None
-    if peer == 'numeric':
-        # Publish the older peer's state verbatim, without passing it through the upgrade.
-        for name, data in sync.files(b).items():
-            (b / name).parent.mkdir(exist_ok=True, parents=True)
-            (b / name).write_bytes(data)
-            git(b, 'add', name)
-        git(b, 'commit', '-qm', 'numeric reply')
-        git(b, 'push', 'origin', 'HEAD:refs/heads/' + ws.state_branch())
+        q = question(rid)
+        hook.handle(root, 'PostToolUse', answered(root, [q], {q: 'Yes'}))
+    assert plan.find(root, rid)['status'] == 'done'
+    return rid
+
+
+@pytest.mark.parametrize('how', ['receipt', 'owner', 'open'])
+@pytest.mark.parametrize('command', ['restore', 'add', 'add --from', 'done', 'drop', 'park', 'run', 'session'])
+def test_written_twice_only(work, capsys, how, command):
+    """No command reopens or edits a promise: open, then closed for good."""
+    rid = owe(work) if how == 'open' else closed(work, how)
+    before, ledger = plan.find(work, rid), len(ws.ledger(work))
+    path = work / 'again.json'
+    path.write_text(json.dumps([_item(rid, scores=dict(value=1, time=1, risk=1, size=1))]))
+    args = {'add': ['add', rid, 'again', '--repo', 'acme/app', '--goal', 'G-1', '--value', '1', '--time', '1', '--risk', '1', '--size', '1'],
+            'add --from': ['add', '--from', str(path)], 'session': ['session', rid, 'builder']}.get(command, [command, rid, '--reason', 'again'])
+    assert cli.main(['plan', *args]) == 2
+    err = capsys.readouterr().err
+    assert 'wuwei owe' in err
+    assert command == 'session' or (question(rid) if how == 'open' and 'add' not in command else 'wuwei owe thread "<what>" --who reader --item A') in err
+    assert plan.find(work, rid) == before and len(ws.ledger(work)) == ledger
+
+
+@pytest.mark.parametrize('how', ['receipt', 'owner'])
+def test_a_new_promise_is_a_new_owe(root, watch, how):  # noqa: F811
+    write_plan(root, [_item('A', status='dropped')])
+    first = owe(root)
+    assert watch('--due') == [f'reply {first} result due']
+    watch('--ack', 'seen')
+    old = question(first)
+    if how == 'receipt':
+        send(root)
     else:
-        sync.push(b)
-    sync.pull(a)
-    sync.push(a)
-    sync.pull(b)
-    for root in (a, b):
-        replies = {r['where']: r for r in plan.items(root) if r.get('kind') == 'reply'}
-        assert set(replies) == {'alpha', 'beta'} and len(plan.items(root)) == 3
-        assert replies['alpha']['status'] == 'open'
-        if peer != 'numeric':
-            assert replies['beta']['id'] == 'R-291234'
-        assert replies['beta']['status'] == ('open' if peer == 'numeric' else 'done')
-        assert len(ws.rows(root, 'reply.owed')) == 2
-        assert 'alpha' in str(board.replies(root))
-    assert {r['item'] for r in board.replies(a)} == {r['item'] for r in board.replies(b)}
+        hook.handle(root, 'PostToolUse', answered(root, [old], {old: 'Yes'}))
+    assert plan.find(root, first)['status'] == 'done' and f'reply {first} result due' not in watch('--due')
+    second = owe(root)
+    assert second != first and re.fullmatch('R-[0-9]+', second) and [r['data']['id'] for r in ws.rows(root, 'reply.owed')] == [first, second]
+    assert f'reply {second} result due' in watch('--due')  # the old acknowledgement does not hide it
+    hook.handle(root, 'PostToolUse', answered(root, [old], {old: 'Yes'}))
+    assert plan.find(root, second)['status'] == 'open'  # the old answer does not close it
+    new = answered(root, [question(second)], {question(second): 'Yes'})
+    assert hook.handle(root, 'PreToolUse', new) is None  # and its own question can be asked at once
+    hook.handle(root, 'PostToolUse', new)
+    assert plan.find(root, second)['reason'] == 'closed by the owner' and plan.find(root, first)['status'] == 'done'
 
 
-@pytest.mark.parametrize('linked', [True, False])
-def test_failed_merge_keeps_promise(remote, tmp_path, monkeypatch, linked):  # noqa: F811
+def test_a_plain_reply_reopens_as_before(work, capsys):
+    rid = plan.owe(work, 'thread', 'question', 'reader')['id']
+    send(work)
+    row = plan.find(work, rid)
+    assert cli.main(['plan', 'restore', rid]) == 0 and plan.find(work, rid) == dict(row, status='open', reason='restored', changed=plan.find(work, rid)['changed'])
+    send(work)
+    assert cli.main(['plan', 'add', rid, 'again', '--repo', 'acme/app', '--goal', 'G-1', '--value', '1', '--time', '1', '--risk', '1', '--size', '1']) == 0
+    assert plan.find(work, rid)['status'] == 'open' and cli.main(['plan', 'done', rid, '--reason', 'read back']) == 0
+
+
+@pytest.mark.parametrize('peer', ['finished the item', 'closed the reply'])
+def test_a_pull_between_match_and_write(remote, tmp_path, monkeypatch, peer):  # noqa: F811
+    """The id never changes, so the write finds the promise the hook matched, in the state the pull left it."""
     a = workspace(clone(remote, tmp_path / 'a'))
-    write_plan(a, [_item('A')])
+    write_plan(a, [_item('A', status='open' if peer == 'finished the item' else 'done')])
+    rid = owe(a)
     sync.push(a)
     b = clone(remote, tmp_path / 'b')
     sync.restore(b)
-    numeric_promise(b, 'beta')
-    sync.push(b)
-    if linked:
-        numeric_promise(a, 'alpha')
+    if peer == 'finished the item':
+        plan.mark(b, 'A', 'done')
     else:
-        plan.owe(a, 'alpha', 'q', 'reader')
-    monkeypatch.setattr(plan, 'merge', lambda *args: None)
-    if not linked:
-        assert 'kept local' in sync.pull(a)
-        return
-    with pytest.raises(ValueError, match='plan.json'):
-        sync.pull(a)
-    assert 'alpha' in str(board.replies(a))
-
-
-@pytest.mark.parametrize('source', [False, True])
-def test_add_reopens_reply(root, watch, capsys, source):  # noqa: F811
-    write_plan(root, [_item('A', status='dropped')])
-    rid = owe(root)
-    old = plan.ask(plan.find(root, rid))
-    due = [f'reply {rid} result due']
-    assert watch('--due') == due
-    watch('--ack', 'seen')
-    send(root)
-    assert plan.find(root, rid)['status'] == 'done'
-    if source:
-        path = root / 'again.json'
-        path.write_text(json.dumps([_item(rid, scores=dict(value=1, time=1, risk=1, size=1))]))
-        args = ['--from', str(path)]
-    else:
-        args = [rid, 'again', '--repo', 'acme/app', '--goal', 'G-1', '--value', '1', '--time', '1', '--risk', '1', '--size', '1']
-    assert cli.main(['plan', 'add', *args]) == 0
-    capsys.readouterr()
-    assert watch('--due') == due
-    hook.handle(root, 'PostToolUse', answered(root, [old], {old: 'Yes'}))
-    assert plan.find(root, rid)['status'] == 'open'
-    assert plan.ask(plan.find(root, rid)) != old
-
-
-def test_independent_restores(remote, tmp_path, monkeypatch, watch):  # noqa: F811
-    a = workspace(clone(remote, tmp_path / 'a'))
-    monkeypatch.chdir(a)
-    write_plan(a, [_item('A', status='done')])
-    rid = owe(a)
-    send(a)
-    sync.push(a)
-    b = clone(remote, tmp_path / 'b')
-    sync.pull(workspace(b))
-    old = plan.ask(plan.mark(a, rid, 'open'))
-    due = [f'reply {rid} result due']
-    assert watch('--due') == due
-    watch('--ack', 'seen')
-    send(a)
-    new = plan.ask(plan.mark(b, rid, 'open'))
-    sync.push(a)
+        send(b)
     sync.push(b)
-    sync.pull(a)
-    assert watch('--due') == due
-    assert new != old and plan.ask(plan.find(a, rid)) == new
-    hook.handle(a, 'PostToolUse', answered(a, [old], {old: 'Yes'}))
-    assert plan.find(a, rid)['status'] == 'open'
+    pull, mark = sync.pull, plan.mark
+
+    def late(*args, **kwargs):
+        monkeypatch.setattr(plan, 'mark', mark)
+        pull(a)
+        return mark(*args, **kwargs)
+
+    monkeypatch.setattr(plan, 'mark', late)
+    note = send(a)
+    assert (rid in str(note)) == (peer == 'finished the item') and [r['data']['id'] for r in ws.rows(a, 'reply.sent')] == [rid]  # closed once, never written again
+    sync.push(a)
+    sync.pull(b)
+    assert plan.find(a, rid) == plan.find(b, rid) and plan.find(a, rid)['status'] == 'done' and not board.replies(a) and not board.replies(b)

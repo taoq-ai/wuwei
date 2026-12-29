@@ -15,17 +15,20 @@ confirms the exact question for this reply.
 6. Manual closure fails and prints a scope question. Only the owner's verified
    `Yes` or `Yes (Recommended)` to that question releases the promise without a
    receipt. A scope delegate cannot release a promise.
-7. Offline clones can add separate promises without losing one at sync, even with old numeric IDs.
-8. Each restore or re-add, including on separate clones, gives the reply a new
-   question and a fresh notice when the result is due.
+7. Given a closed owe with an item, when it is restored or added again, then the
+   command is refused and names `wuwei owe`, and a new owe there gets its own id,
+   question and watch notice.
 
 ## How this fails
 
 A send made before completion can close the reply if its hook runs afterwards.
-An older clone can close it like a plain reply. A host without receipts needs the
-owner for every closure.
+An older clone can close or reopen a promise like a plain reply. A host without
+receipts needs the owner for every closure. Two clones can draw the same ID and
+lose a row at sync. A failed merge during pull can lose a concurrent write.
+Clock disagreement can bring back a closed reply.
 
 ## Assumptions
 
 Parking pauses work and a merge counts when the plan marks the item done.
-A new promise after delivery gets a new reply.
+Promises use the same numeric IDs as plain replies (#1366). If the owner needs
+a uniqueness guarantee, address it separately for every R- and X- row.
