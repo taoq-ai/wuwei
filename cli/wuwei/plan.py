@@ -157,6 +157,8 @@ def add(root, item_id, title, goal, repo, tier, scores, why='', promise='', acce
         def refuse(message):
             ws.require(refused is not None, message)
             refused.append(' '.join(message.splitlines()))
+        if item and item.get('kind') == 'reply' and item.get('item'):
+            return refuse(again(item))
         if link and (other := next((r for r in rows if r is not item and r.get('link') and r['link'].rstrip('/') == link.rstrip('/')), None)):
             return refuse(f'{item_id}: link already used by {other["id"]} ({other.get("status", "open")}): {other.get("reason") or "no reason"}')
         parked = (item or {}).get('status') == 'parked'
@@ -195,10 +197,24 @@ def add_from(root, path, lane=None, refused=None):  # the lead's list or {"candi
     ws.require(refused is not None or not errors, '\n'.join(errors))
     return list(filter(None, added))
 
-def mark(root, item_id, status, reason='', **fields):
+def finished(rows, reply):
+    return next((r for r in rows if r['id'] == reply.get('item') and r.get('status') in ('done', 'dropped')), None)
+def closure(question):
+    return question.startswith('scope: close ') and ' without a result? It waits for ' in question
+def ask(reply):
+    return f'scope: close {reply["id"]} without a result? It waits for {reply["item"]} in {reply["where"]}.'
+def again(reply):
+    return f'{reply["id"]} waits for {reply["item"]} and is {reply["status"]}: it is never reopened or edited. A new promise is a new owe: wuwei owe {reply["where"]} "<what>" --who {reply["who"]} --item {reply["item"]}'
+def mark(root, item_id, status, reason='', *, receipt=False, promise=None, **fields):
     with lock(root) as rows:
         if (item := next((row for row in rows if row['id'].lower() == item_id.lower()), None)) is None:
             raise ValueError(f'{item_id} is not in the plan')
+        mine = item.get('kind') == 'reply' and item.get('item') and ask(item)  # an owe with an item is written twice: open, then closed for good by the close that names it
+        if mine or promise:
+            if not (mine and promise == mine and item['status'] == 'open' and (finished(rows, item) or not receipt)):
+                ws.require(promise or receipt, mine and (mine if item['status'] == 'open' else again(item))
+                           + ('\nUse wuwei owe for a new promise.' if item['status'] == 'open' else ''))
+                return None
         if ('job' in fields or 'session' in fields) and (problem := lane_problem(item)):
             raise ValueError(problem)
         if (fields.get('job') or fields.get('kind') == 'run' and item.get('status') == 'parked') and (problem := builder_problem(item_id, item)):
@@ -232,14 +248,18 @@ def approve(root, answer, line='', goals=(), shown=None):
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
         return ids
 
-def owe(root, where, what, who, within='4h', due=None):
-    """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place; a send there closes it (hook.post_tool)."""
+def owe(root, where, what, who, within='4h', due=None, item=None):
+    """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place and item."""
     with lock(root) as rows:
-        if found := next((r for r in rows if r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
+        if item is not None:
+            ws.require(item.strip() and (target := find(root, item)) and target.get('kind') != 'reply', f'--item needs a plan item, got {item!r}')
+            item = target['id']
+        link = {'item': item} if item else {}
+        if found := next((r for r in rows if r.get('item') == item and r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
             return found
         due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
-        item = {'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
+        item = {**link, 'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
                 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
-        ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due})
+        ws.record(root, 'reply.owed', {**link, 'id': item['id'], 'where': where, 'who': who, 'due': due})
         return item

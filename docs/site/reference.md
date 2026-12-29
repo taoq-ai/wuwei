@@ -34,7 +34,7 @@
 | `wuwei andon owner/repo --reason "..."` / `--clear` | Pull or clear the cord on one repository |
 | `wuwei ask [<id>] "<class: question>" [--option <label>] ... --recommend <label> [--repo <owner/name>] [--key <key>]` | Post an [owner question](#owner-questions) on GitHub and park the linked item. |
 | `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key or ID, your answer's label or none, and the URL. `--json` adds the options, the recommendation and the answer's time, author and URL. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
-| `wuwei owe <thread link> "<what>" --who <name> [--within 4h]` | Record a reply someone is waiting for. Use `--due <ISO>` for an absolute deadline. |
+| `wuwei owe <thread link> "<what>" --who <name> [--within 4h] [--item <id>]` | Use `--due <ISO>` for an absolute deadline. With `--item`, [wait for a result](concepts/watch.md#owed-replies) until the item is done or dropped. For example, `wuwei owe thread-42 "Post the rollout result" --who team --item A`. |
 | `wuwei watch [--record "<summary>"]` | Collect [owner replies](#owner-replies), show the last pass and replies owed, or record a pass. |
 | `wuwei watch --shepherd` | Request [unattended merges](#unattended-merges) for eligible PRs with `auto-merge` enabled. |
 | `wuwei watch --wait [--max 1h]` | Wait for a job, seat, owner answer, reply deadline, planned PR change, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d. |

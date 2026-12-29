@@ -815,9 +815,13 @@ def _replied(root, tool, sent, landed):  # Close matching replies and flag missi
             continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
-        if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
-            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
-            landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+        if landed is not False and (any(all(key in sent for key in place) for place in keys) or (landed is None or item.get('item')) and evidence.refs(item['where']) & evidence.refs(sent)):
+            if landed:
+                if plan.mark(root, item['id'], 'done', f'replied via {tool}', receipt=True, promise=item.get('item') and plan.ask(item)) is None:
+                    continue
+                ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+            elif not item.get('item'):
+                plan.mark(root, item['id'], 'open', f'sent without a delivery receipt via {tool}', readback=tool)
             if not plan.lane_problem(item):
                 closed.append(item['id'])
     if closed:
@@ -925,6 +929,10 @@ def _answers(root, kept):
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
         yes = bool((word := re.fullmatch(r'(yes|approve|accept|proceed|(met))(?: \(recommended\))?[.!]?', answer.strip().lower())) and not word[2])  # one offered label: added text grants nothing (#1350)
+        if answer in ('Yes', 'Yes (Recommended)') and plan.closure(question):
+            for reply in plan.items(root):
+                if reply.get('kind') == 'reply' and reply.get('item') and question == plan.ask(reply):
+                    plan.mark(root, reply['id'], 'done', 'closed by the owner', promise=question)
         found = re.match(r'\s*(?i:owner review|(breaking)):\s*' + REF.pattern, question)
         treat = 'Treat as breaking?' in question and 'Announced at http' not in question  # each breaking: shape by its own marker (#1294)
         go = re.search(r'Announced at https?://\S+ Proceed\?', question) and 'Treat as breaking?' not in question

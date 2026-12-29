@@ -92,6 +92,8 @@ def cmd_plan(args):
         ws.require(not refused, '\n'.join(refused))
     elif args.action == 'session':  # a host-session builder has no seat.started row: the board counts it live from this record
         if (item := plan.find(root, args.id)) and (item.get('host') != 'session' or item.get('status', 'open') != 'open' or not args.title):
+            if item.get('kind') == 'reply' and item.get('item'):
+                raise ValueError(plan.again(item))
             raise ValueError(f'plan session needs <id> <session id> for an open item added with --host session ({item["id"]}: host {item.get("host", "agent")}, {item.get("status", "open")}); nothing recorded')
         print(f'{plan.mark(root, args.id, "open", f"builder session {args.title}", session=args.title)["id"]} builder session {args.title} recorded')
     elif args.action in ('park', 'drop', 'done'):
@@ -214,7 +216,7 @@ def cmd_answers(args):
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 def cmd_owe(args):
-    item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
+    item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due, item=args.item)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
@@ -263,7 +265,7 @@ def _answered(root, questions, login=None):
         q, cls, repo, qid, n, bound = d['question'], d['class'], d['repo'], d['id'], at[2], d.get('head')
         key = {'plan:': 'PLAN', 'goal:': 'GOAL' * bool(re.match(r'\s*goal: *G-[0-9]+ met\?', q, re.I)), 'scope:': 'SCOPE' * bool(
             item and str(item.get('goal')).upper() in {g.upper() for g in view.goals(root)} - set(view.goal_status(root)[1]))}.get(cls, '')
-        allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key else ''} - {''}
+        allowed = {owner, os.environ.get(f'WUWEI_ANSWERER_{key}', '').strip() if key and not plan.closure(q) else ''} - {''}
         try:
             comments = read[(repo, n)] = read.get((repo, n)) or gh.pages(f'repos/{repo}/issues/{n}/comments')  # each issue once per pass
             if login and not (me := login.result()):  # never accept an answer with an unknown writer login
@@ -483,7 +485,8 @@ def _due(root, deadline, tick, reads, checked):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
-    current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and (due := board.when(i['due'], local=True)) and due <= now})
+    current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and not i.get('item') and (due := board.when(i['due'], local=True)) and due <= now})
+    current.update({f'reply {i["id"]} result due': done.get('changed') or done['status'] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         def snapshot(values):
@@ -703,6 +706,7 @@ def main(argv=None):
     command('answers', cmd_answers, '--key', switches=('--json',), help="each question asked with no item, with the owner's answer or none")
     p = command('owe', cmd_owe, 'where', 'what', help='record a reply someone is waiting for at where (the thread link or id)')
     p.add_argument('--who', required=True)
+    p.add_argument('--item', help='wait for this plan item to finish before posting the result')
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')
     p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')
