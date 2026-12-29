@@ -396,3 +396,9 @@ def test_stamp_shepherd(root, merges, stamp, capsys, monkeypatch):
     assert cli.main(args) == 0 and merges
     monkeypatch.setenv('WUWEI_CALL', token)
     assert cli.main(args) == 2 and capsys.readouterr().err.count('doors are OFF') == 1
+
+
+def test_require_approval_holds_shepherd(root, merges, capsys):
+    ws.set_config(root, 'allow', 'auto-merge, require-approval')
+    shepherd()
+    assert not merges and 'approval needed at aaaaaaa' in capsys.readouterr().out

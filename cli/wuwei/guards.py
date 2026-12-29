@@ -644,7 +644,7 @@ def ready_door(root, repo, number, body=None, rewrites=False):  # body: the one 
 
 def merge_door(root, repo, number, auto=False, delegate=True):
     """Check merge evidence or defer to a verified GitHub policy on the PR base."""
-    if repo and number is not None and delegate and (branch := _delegated(root, repo)):
+    if repo and number is not None and delegate and 'require-approval' not in ws.config(root)['allow'] and (branch := _delegated(root, repo)):
         with contextlib.suppress(gh.GhError, KeyError, TypeError):
             if gh.run(['api', f'repos/{repo}/pulls/{number}'])['base']['ref'] == branch:
                 ws.record(root, 'merge.checked', {'pr': f'{repo}#{number}', 'auto': auto, 'delegated': True})

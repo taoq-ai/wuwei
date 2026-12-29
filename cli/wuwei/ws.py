@@ -206,6 +206,7 @@ def set_config(root, key, value):
     elif isinstance(DEFAULTS[key], dict):  # models: "<role>[ <tier>]=<model> <effort>, ..."
         value = {k.strip(): v.strip() for k, _, v in (part.partition('=') for part in value.split(',')) if k.strip() and len(v.split()) > 1}
     require(key != 'allow' or 'repo-settings' not in value or 'repo-settings' in data[key], SETTINGS)
+    require(key != 'allow' or 'require-approval' not in data[key] or 'require-approval' in value, 'Remove require-approval by hand in .wuwei/config.toml.')
     data[key] = value
     write_config(root, data)
     return data
