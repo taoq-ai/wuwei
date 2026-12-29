@@ -553,7 +553,17 @@ consumes the job even if the process dies before recording `seat.claimed`. The j
 PASS. Release is independent of the harness callback. The planner gets context on start and after compaction.
 The verdict is the review report. A builder join appends the masked report
 path after the bundle path. Both files come from the checked bytes in memory. On a confirmed, uninterrupted
-root idle, OpenCode uses the Stop check below, with at most one synthetic reminder per session across resumes.
+root idle, OpenCode uses Stop. A reminder repeats only when the work changes.
+Two matching reads supply the text. The forwarder checks cancellation,
+counts and sends in one step, then confirms the text to the CLI.
+The CLI records only an exact match with the current reminder.
+
+Two live forwarders for one session can each send once. Two planners
+that reach day end together can each get the notice. A crash between
+sending and recording can cause one repeat. If sending throws, that
+forwarder skips the same reminder for the rest of the day. After seven
+quiet days, the same work can prompt one more reminder.
+
 The CLI consumes the stamp once for that session, call and argv within five seconds.
 Without it, the CLI warns on stderr and withholds seat starts and joins, init, auto-approval, GitHub answer
 intake and shepherd merges. Reads and ordinary planning continue. Only queued answer
@@ -563,7 +573,7 @@ writes recheck expiry. Use `wuwei ask` for every owner decision.
 |---|---|
 | SessionStart | under Claude Code's 10,000-character cap: the CLI path, the way of working, `_common.md` Decisions and Done, where the planner charter, goals and standards are, answers received here or in sessions silent for 24 hours, from the last 7 days (the latest 12, those not recorded first, with their reason), the board with how many items it left out; at every source, compaction included. After a compaction (`source: compact`) the planner-charter line becomes a re-orientation: re-read the planner charter and the running skill's SKILL.md, re-arm `/wuwei-watch`, read `wuwei plan` and `wuwei status`, and keep `Item: <id>`, `wuwei plan run` and the ADR rule. Only a planner session (one that ran `wuwei plan pass` or launched a seat for an item) gets the board; every session gets andons. Other sessions get no open count. |
 | PreToolUse | the doors, including the builder item and lane checks; an owner question answered in the last 7 days (same class and text, case and spacing aside) sent back with its answer and date, unless it is `plan:` and the plan has an unapproved item; the PR standard with a ready body once per session; a gate's verdict lint and attestation at its hand-back, the file masked for `guards.SECRETS` and the canary first, and the refused row masked too; outside auto mode a hand-back, which the harness refuses, is answered with the plain-text report rule so the seat ends instead of retrying; a note, never a refusal, on a launch that takes this session's live seats over the seat ceiling |
-| PostToolUse | traces; a `plan.session` row with the session id when a Bash command runs `<path>/wuwei plan pass` or its output has the CLI's `plan pass recorded` reply first or after a handover (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason. A Codex planner can attest a Claude gate on its Bash launch or a later transcript check |
+| PostToolUse | traces. OpenCode uses the CLI’s own `plan.pass` row for the host and session. Other hosts record a `plan.session` row when a Bash command runs `<path>/wuwei plan pass` or its output has the CLI's `plan pass recorded` reply first or after a handover (the CLI cannot see the session id); what a new PR lacks; prompts, rulings, exceptions, ADR notes, recorded only once the session transcript shows the answer (below). A Claude planner's Bash `status` or `result` read of a completed Codex companion gate checks the launch, job and rollout and attests the verdict or returns a masked reason. A Codex planner can attest a Claude gate on its Bash launch or a later transcript check |
 | SubagentStop | seat stops with tokens and confidence; verdict lint and attestation of the file masked for `guards.SECRETS` and the canary, or a masked `verdict.missing` when a block can no longer reach the seat; all only when the session transcript shows the seat's launch, else `seat.unconfirmed`; outside auto mode a seat's report is kept for the planner, with `guards.SECRETS` and the canary masked, once per text, and given once on its next call or stop; one the seat's own task notification enqueued after it was kept gave (or its hand-back), and no cleared queue dropped, is a pointer on a call and never blocks a Stop |
 | Stop | in a planner session only, a reminder only when actionable work is new since the last one, naming only what changed, in board order for this session (queued and dependent work stays out); once, to arm the watch when only waiting work is left and no watch pass ran in the last hour; once a day past `WUWEI_DAY_END` with no retro written, to start no new seats and close, and no other reminder past that end; never a loop |
 

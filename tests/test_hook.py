@@ -4560,13 +4560,12 @@ def test_opencode_reads(root, monkeypatch, tool, data):
     assert hook.handle(root, 'OpenCode', oc(root, tool, data)) == {'kind': 'before', 'ok': True, 'text': ''}
 
 
-def test_opencode_after_only_records_a_successful_pass(root):
+def test_opencode_after_never_registers_a_planner(root):
     for status, code, meta in [('failed', 0, 0), ('completed', 1, 0), ('completed', 0, 1), ('completed', False, 0), ('completed', 0, 0)]:
         result = {'output': {'exitCode': code, 'output': 'plan pass recorded'}, 'metadata': {'exit': meta}}
         event = oc(root, data={'command': 'wuwei plan pass'}, kind='after', status=status, result=result)
         hook.handle(root, 'OpenCode', event)
-        assert len(list(ws.rows(root, 'plan.session'))) == int(status == 'completed' and type(code) is int and code == meta == 0)
-    assert ws.identity(next(iter(ws.rows(root, 'plan.session')))) == ('opencode', 'root')
+        assert not ws.rows(root, 'plan.session')
 
 
 def test_opencode_entry(root, monkeypatch, capsys, tmp_path_factory):

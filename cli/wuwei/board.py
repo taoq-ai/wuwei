@@ -75,7 +75,7 @@ def names(root, pr, repo):
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
 def planners(book):
-    return {(h, sid) for r in book if r.get('kind') == 'plan.session' or r.get('kind') == 'plan.pass' and r.get('data', {}).get('claim') or r.get('kind') == 'seat.started' and r.get('data', {}).get('item')
+    return {(h, sid) for r in book if r.get('kind') == ('plan.pass' if r.get('host') == 'opencode' else 'plan.session') or r.get('kind') == 'plan.pass' and r.get('data', {}).get('claim') or r.get('kind') == 'seat.started' and r.get('data', {}).get('item')
             for host, sid in [ws.identity(r)] if sid for h in ws.compatible(host)}
 def scope(root, book, taking=False):
     # A live seat wins. Otherwise only planners transfer work.

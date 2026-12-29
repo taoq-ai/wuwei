@@ -1,8 +1,11 @@
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from test_seat import start as start
@@ -208,9 +211,12 @@ def idle(root, monkeypatch):
                              capture_output=True, input="""
 import plugin from './plugin.mjs'
 import {renameSync} from 'node:fs'
+import * as fs from 'node:fs'
+const c = new AbortController()
+const flag = async name => { while (!fs.existsSync(name)) await new Promise(resolve=>setTimeout(resolve,10)) }
 const hooks = {}, sent = [], system = [], hook = (k,f)=>hooks[k]=f
 const session = {id:'root',location:{directory:process.cwd()}}
-const get = async()=>session
+const get = async ({sessionID})=>({...session,id:sessionID})
 const api = {hook,get,synthetic:e=>sent.push(e)}
 await plugin.setup({tool:{hook},session:api})
 const idle = (change={})=>hooks['experimental.idle']({sessionID:session.id,interrupted:false,
@@ -229,7 +235,7 @@ def work(root, sid='root', text='finish this', planner=True):
     plan_one(root)
     with ws.calling(('opencode', sid)):
         if planner:
-            ws.record(root, 'plan.session', {})
+            ws.record(root, 'plan.pass', {})
         row = ws.record(root, 'item.added', {'id': 'I-1'})
         gap = dict(text=text, actionable=True)
         ws.cache_put(root, 'board', dict(signature=row['hash'], rows=[dict(item='I-1', pr=None, gaps=[gap])]))
@@ -260,21 +266,6 @@ def test_idle_session_shape(root, idle, sid):
     assert not ws.rows(root, 'stop.reminded')
 
 
-def test_idle_once(root, idle):
-    work(root)
-    with ws.calling(('opencode', 'other')):
-        ws.record(root, 'stop.reminded', {})
-    with ws.calling(('codex', 'root')):
-        ws.record(root, 'stop.reminded', {})
-    sent = idle('await Promise.all([idle(), idle()]); await idle()')
-    message, = sent
-    assert message['sessionID'] == 'root' and 'I-1: finish this' in message['text']
-    work(root, text='next task')
-    assert idle('await idle()') == []
-    _, _, row = ws.rows(root, 'stop.reminded')
-    assert ws.identity(row) == ('opencode', 'root')
-
-
 def test_idle_no_own_work(root, idle):
     work(root, 'other')
     with ws.calling(('opencode', 'root')):
@@ -282,34 +273,6 @@ def test_idle_no_own_work(root, idle):
     assert idle('await idle()') == []
     work(root)
     assert len(idle('await idle()')) == 1
-
-
-def test_idle_planner(root, idle, monkeypatch):
-    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
-    work(root, planner=False)
-    assert idle('await idle()') == []
-    work(root)
-    with ws.calling(('opencode', 'root')):
-        ws.record(root, 'seat.started', dict(agent='a', role='builder', item='I-1'))
-        assert idle('await idle()') == []
-        ws.record(root, 'seat.stopped', dict(agent='a'))
-    message, = idle('await idle(); await idle()')
-    assert 'WUWEI_DAY_END' in message['text']
-    assert len(ws.rows(root, 'day.ended')) == 1
-    monkeypatch.delenv('WUWEI_DAY_END')
-    work(root)
-    assert idle('await idle()') == []
-
-
-def test_idle_encoded_limit(root, idle):
-    work(root, 'probe', text='x')
-    probe, = idle("session.id='probe'; await idle()")
-    size = len(json.dumps(dict(kind='idle', ok=True, text=probe['text'])))
-    extra = (1 << 20) - size
-    work(root, text='x' + 'é' * (extra // 6) + 'x' * (extra % 6))  # exactly 1 MiB before newline
-    message, = idle('await idle()')
-    assert 'wuwei status' in message['text']
-    assert len(ws.rows(root, 'stop.reminded')) == 2
 
 
 def test_idle_write_failure(root, idle):
@@ -331,113 +294,375 @@ def test_idle_missing_parent(root, idle):
     assert len(idle('await idle({signal:undefined})')) == 1
 
 
-def test_idle_final_signal(root, idle):
-    work(root)
-    assert idle("""
-const controller = new AbortController()
-const judged = globalThis[Symbol.for("wuwei.judged")]
-judged.add = () => controller.abort()  // abort as the forwarder accepts the CLI reply
-await idle({signal:controller.signal})
-""") == []
-
-
-@pytest.mark.parametrize('args', ['--help', '-h', '--reason', '--reason ready'])
-def test_idle_pass(root, idle, monkeypatch, args):
-    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
-    monkeypatch.setenv('OPENCODE_SESSION_ID', 'root')
-    monkeypatch.setenv('PATH', str(ws.PLUGIN / 'bin') + ':' + os.environ['PATH'])
-    sent = idle("""
-import {spawnSync} from 'node:child_process'
-const input={command:'wuwei plan pass """ + args + """'}
-const e={sessionID:'root',id:'pass',agent:'build',tool:'shell',codemode:false,input}
-await hooks['execute.before'](e)
-const {status:exit,stdout:output}=spawnSync('sh',['-c',input.command],{encoding:'utf8'})
-await hooks['execute.after']({...e,status:'completed',result:{output:{output,exitCode:exit},metadata:{exit}}})
-await idle()
-""")
-    assert len(ws.rows(root, 'plan.session')) == len(sent) == len(ws.rows(root, 'day.ended')) == int(args == '--reason ready')
-
-
 def wait_until(check):
-    import time
     deadline = time.monotonic() + 10
     while not check():
         assert time.monotonic() < deadline
         time.sleep(0.01)
 
 
-def lock_entry(root, waiting):
-    with open('/proc/locks') as locks:
-        inode = (root / ws.DIR / 'cache/plan.lock').stat().st_ino
-        return any(('->' in line) == waiting and f':{inode} ' in line for line in locks)
+def reading(path):
+    for pid in os.listdir('/proc'):
+        if pid.isdigit() and int(pid) != os.getpid():
+            with contextlib.suppress(OSError):
+                folder = f'/proc/{pid}/fd'
+                if any(os.readlink(f'{folder}/{fd}') == str(path) for fd in os.listdir(folder)):
+                    return True
+    return False
 
 
-@pytest.mark.parametrize('change', ['running', 'gone', 'reminded', 'transfer', 'closed', 'removed', 'done',
-                                    'ended', 'retro', 'abort', 'abort-held'])
-def test_idle_during_plan_change(root, idle, change, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
+@contextlib.contextmanager
+def held(root, idle, script='await idle()', confirmation=False):
+    """Stop the real CLI on its first plan read. It gets the original bytes after the change."""
+    path = root / ws.DIR / 'plan.json'
+    old = path.read_bytes()
+    with ThreadPoolExecutor() as pool:
+        if confirmation:
+            future = pool.submit(idle, script)
+            wait_until(lambda: future.done() or (root / 'sent').exists())
+            assert not future.done()
+        path.unlink()
+        os.mkfifo(path)
+        with os.fdopen(os.open(path, os.O_RDWR), 'wb') as pipe:
+            if confirmation:
+                (root / 'confirm').touch()
+            else:
+                future = pool.submit(idle, script)
+            wait_until(lambda: future.done() or reading(path))
+            assert not future.done()
+            path.unlink()
+            path.write_bytes(old)
+            yield future
+            pipe.write(old)
+
+
+def unused(root):
+    assert not ws.rows(root, 'stop.reminded') and not ws.rows(root, 'day.ended')
+    assert not ws._cached(root, 'stop-opencode-root').exists()
+
+
+CANCEL = """
+const pending = idle({signal:c.signal})
+await flag('abort')
+c.abort()
+fs.writeFileSync('cancelled','')
+await pending
+"""
+
+
+def cancel(root):
+    (root / 'abort').touch()
+    wait_until((root / 'cancelled').exists)
+
+
+def after_exit(root, idle):
+    wrapper = root / 'wrapper'
+    cli = ws.PLUGIN / 'bin/wuwei'
+    wrapper.write_text(f'#!/bin/sh\n"{cli}" "$@"\ncode=$?\ntouch exited\nexit "$code"\n')
+    wrapper.chmod(0o700)
+    module = root / 'plugin.mjs'
+    original = module.read_text()
+    module.write_text(original.replace(json.dumps(str(cli)), json.dumps(str(wrapper))))
+    try:
+        return idle("""
+const pending = idle({signal:c.signal})
+await new Promise(setImmediate)
+const until = Date.now()+15000
+while (!fs.existsSync('exited')) {
+  if (Date.now()>until) throw Error('CLI did not exit')
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10)
+}
+c.abort()
+await pending
+""")
+    finally:
+        module.write_text(original)
+
+
+@pytest.mark.parametrize('point', ['arrival', 'lookup', 'read', 'exit', 'accept'])
+def test_cancel_before_send(root, idle, point):
+    work(root)
+    if point == 'read':
+        with held(root, idle, CANCEL) as future:
+            cancel(root)
+        sent = future.result()
+    elif point == 'exit':
+        sent = after_exit(root, idle)
+    else:
+        trigger = {'arrival': 'c.abort()', 'lookup': 'api.get = q => { c.abort(); return get(q) }',
+                   'accept': 'globalThis[Symbol.for("wuwei.judged")].add = () => c.abort()'}
+        sent = idle(trigger[point] + '\nawait idle({signal:c.signal})')
+    assert not sent
+    unused(root)
+    assert len(idle('await idle()')) == 1
+
+
+@pytest.mark.parametrize('point', ['send', 'confirmation'])
+def test_cancel_after_send(root, idle, point):
+    work(root)
+    if point == 'send':
+        sent = idle('api.synthetic = e => { sent.push(e); c.abort() }; await idle({signal:c.signal})')
+    else:
+        script = """
+api.synthetic = async e => {
+  sent.push(e)
+  fs.writeFileSync('sent','')
+  await flag('confirm')
+}
+""" + CANCEL
+        with held(root, idle, script, confirmation=True) as future:
+            unused(root)
+            cancel(root)
+        sent = future.result()
+    assert len(sent) == len(ws.rows(root, 'stop.reminded')) == 1
+    assert not idle('await idle()')
+
+
+RELOAD = """
+const copy = await import('./plugin.mjs?again')
+await copy.default.setup({tool:{hook},session:api})
+await idle()
+"""
+
+
+@pytest.mark.parametrize('count', [3, 12])
+def test_idle_once(root, idle, count):
+    work(root)
+    for caller in [('opencode', 'other'), ('codex', 'root')]:
+        with ws.calling(caller):
+            ws.record(root, 'stop.reminded', {})
+            ws.cache_put(root, 'stop-' + ws.session_key(), dict(lines=['I-1: finish this'], ts=''))
+    message, = idle("""
+api.synthetic = async e => {
+  sent.push(e)
+  if (sent.length === 1) await idle()
+}
+await Promise.all(Array.from({length:""" + str(count) + """}, () => idle()))
+""" + RELOAD)
+    assert message['sessionID'] == 'root' and 'I-1: finish this' in message['text']
+    _, _, row = ws.rows(root, 'stop.reminded')
+    assert ws.identity(row) == ('opencode', 'root')
+    assert not idle('await idle()')
+
+
+@pytest.mark.parametrize('cache', [True, False])
+def test_failed_record(root, idle, cache):
+    work(root)
+    folders = [root / ws.DIR / 'ledger']
+    if not cache:
+        folders.append(root / ws.DIR / 'cache')
+    try:
+        for folder in folders:
+            for path in folder.iterdir():
+                path.chmod(0o444)
+            folder.chmod(0o555)
+        sent = idle("""
+for (let i=0; i<4; i++) await idle()
+""" + RELOAD + """
+if (sent.length !== 1) throw Error('repeat')
+Date.prototype.toDateString = () => 'tomorrow'
+await idle()
+await idle()
+""")
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+            for path in folder.iterdir():
+                path.chmod(0o644)
+    assert len(sent) == (1 if cache else 2)
+    assert not ws.rows(root, 'stop.reminded')
+    assert ws._cached(root, 'stop-opencode-root').exists() == cache
+
+
+def test_send_throws(root, idle):
+    work(root)
+    tries = idle("""
+api.synthetic = e => { sent.push(e); throw Error('failed') }
+for (let i=0; i<3; i++) await idle()
+""")
+    assert len(tries) == 1
+    unused(root)
+    assert len(idle('await idle()')) == 1
+
+
+def test_changed_work(root, idle):
+    work(root)
+    assert len(idle('await idle()')) == 1
+    sent = idle("""
+const path='.wuwei/cache/board.json'
+const board=JSON.parse(fs.readFileSync(path))
+const gaps=board.rows[0].gaps
+gaps.push({text:'second',actionable:true})
+for (const text of ['A','B','A']) {
+  gaps[1].text=text
+  fs.writeFileSync(path,JSON.stringify(board))
+  await idle()
+  await idle()
+}
+""")
+    assert [m['text'].splitlines()[1] for m in sent] == ['- I-1: A', '- I-1: B', '- I-1: A']
+    assert all('finish this' not in m['text'] for m in sent)
+    assert len(ws.rows(root, 'stop.reminded')) == 4
+
+
+def test_long_work(root, idle):
+    work(root, text='é' * 200000)
+    message, = idle('await idle(); await idle()')
+    assert len(message['text']) == 10000
+    assert len(ws.rows(root, 'stop.reminded')) == 1
+    assert not idle('await idle()')
+
+
+def test_idle_confirmation(root, idle):
+    work(root)
+    event = dict(kind='idle', sessionID='root', directory=str(root), parentID=None, interrupted=False)
+    def cli(data):
+        out = subprocess.check_output([ws.PLUGIN / 'bin/wuwei', 'hook', 'OpenCode'], cwd=root, text=True, input=json.dumps(data))
+        return json.loads(out)['text']
+    with ThreadPoolExecutor() as pool:
+        a, b = pool.map(cli, [event, event])
+    assert a and a == b
+    unused(root)
+    for value in (None, 0, [a], 'other text'):
+        cli(dict(event, said=value))
+        unused(root)
+    confirm = dict(event, said=a)
+    for change in (dict(parentID='child'), dict(interrupted=True), dict(directory=str(root / 'sub')), dict(sessionID='bad.id'), {}):
+        data = dict(confirm, **change)
+        if not change:
+            del data['parentID']
+        assert not cli(data)
+        unused(root)
+    cli(confirm)
+    assert ws.cache_get(root, 'stop-opencode-root', 60)['lines'] == ['I-1: finish this']
+    assert not cli(confirm)
+    assert len(ws.rows(root, 'stop.reminded')) == 1
+
+
+@pytest.mark.parametrize('change', ['transfer', 'dependency', 'closed', 'removed', 'running', 'done', 'gone'])
+def test_change_during_read(root, idle, change, monkeypatch):
     from wuwei import plan
     work(root)
-    if change in ('ended', 'retro'):
-        monkeypatch.setenv('WUWEI_DAY_END', '00:00')
-    abort = change.startswith('abort')
-    script = """
-import {existsSync,writeFileSync} from 'node:fs'
-const controller = new AbortController()
-const pending = idle({signal:controller.signal})
-while (!existsSync('abort')) await new Promise(resolve=>setTimeout(resolve,10))
-controller.abort()
-writeFileSync('cancelled','')
-await pending
-""" if abort else 'await idle()'
-    def cancel():
-        (root / 'abort').touch()
-        wait_until((root / 'cancelled').exists)
-    path = root / ws.DIR / 'plan.json'
-    with ThreadPoolExecutor() as pool:
-        with plan.lock(root) as items:
-            future = pool.submit(idle, script)
-            wait_until(lambda: future.done() or lock_entry(root, True))
-            assert not future.done()
-            with ws.calling(('opencode', 'other' if change in ('transfer', 'ended') else 'root')):
-                if change == 'gone':
-                    (root / ws.DIR / 'config.toml').unlink()
-                elif change == 'running':
-                    ws.record(root, 'seat.started', dict(agent='a', role='builder', item='I-1'))
-                elif change == 'reminded':
-                    ws.record(root, 'stop.reminded', {})
-                elif change == 'transfer':
-                    ws.record(root, 'plan.session', {})
-                    ws.record(root, 'item.updated', {'id': 'I-1'})
-                elif change == 'closed':
-                    ws.record(root, 'day.closed', {})
-                elif change == 'removed':
-                    path.unlink()
-                elif change == 'done':
-                    plan.save(root, [dict(items[0], status='done')])
-                elif change == 'ended':
+    config = root / ws.DIR / 'config.toml'
+    if change in ('dependency', 'done'):
+        (root / 'gh').write_text("#!/bin/sh\necho '[]'\n")
+        (root / 'gh').chmod(0o700)
+        monkeypatch.setenv('PATH', str(root) + ':' + os.environ['PATH'])
+        ws._cached(root, 'board').unlink()
+        idle("await hooks.context({sessionID:'root',system:[]})")
+    with held(root, idle) as future, ws.calling(('opencode', 'other' if change == 'transfer' else 'root')):
+        if change == 'transfer':
+            ws.record(root, 'plan.pass', {})
+            ws.record(root, 'item.updated', {'id': 'I-1'})
+        elif change == 'dependency':
+            item, = plan.items(root)
+            plan.save(root, [dict(item, after=['I-2']), dict(item, id='I-2', title='first')])
+            ws.record(root, 'item.added', {'id': 'I-2'})
+            ws.record(root, 'item.updated', {'id': 'I-1'})
+        elif change == 'closed':
+            ws.record(root, 'day.closed', {})
+        elif change == 'removed':
+            (root / ws.DIR / 'plan.json').unlink()
+        elif change == 'running':
+            ws.record(root, 'seat.started', dict(agent='a', role='builder', item='I-1'))
+        elif change == 'done':
+            plan.mark(root, 'I-1', 'done', 'merged')
+        else:
+            config.rename(root / 'saved')
+    if change == 'dependency':
+        message, = future.result()
+        assert 'I-2: no pull request yet' in message['text'] and 'I-1:' not in message['text']
+    else:
+        assert not future.result()
+        unused(root)
+    if change == 'gone':
+        (root / 'saved').rename(config)
+        assert len(idle('await idle()')) == 1
+
+
+@pytest.mark.parametrize('change', ['ended', 'retro'])
+def test_day_change(root, monkeypatch, change):
+    from wuwei import hook
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    work(root)
+    original, reads = hook.stop, []
+    def stop(*args):
+        reply = original(*args)
+        if not reads:
+            with ws.calling(('opencode', 'other')):
+                if change == 'ended':
                     ws.record(root, 'day.ended', {'date': ws.local_day()})
-                elif change == 'retro':
+                else:
                     (root / ws.DIR / 'retro').mkdir()
                     (root / ws.DIR / 'retro' / f'{ws.local_day()}.md').touch()
-                elif change == 'abort':
-                    cancel()
-                else:
-                    path.rename(root / 'saved')
-                    os.mkfifo(path)  # hold the CLI on the locked plan read
-                    pipe = os.open(path, os.O_RDWR)
-        if change == 'abort-held':
-            wait_until(lambda: lock_entry(root, False))
-            cancel()
-            path.unlink()
-            (root / 'saved').rename(path)
-            os.write(pipe, path.read_bytes())
-            os.close(pipe)
-        assert future.result() == []
-    assert len(ws.rows(root, 'stop.reminded')) == int(change == 'reminded')
-    assert len(ws.rows(root, 'day.ended')) == int(change == 'ended')
-    if abort:
-        assert len(idle('await idle()')) == 1
+        reads.append(bool(reply))
+        return reply
+    monkeypatch.setattr(hook, 'stop', stop)
+    event = dict(kind='idle', sessionID='root', directory=str(root), parentID=None, interrupted=False)
+    assert not hook.handle(root, 'OpenCode', event)['text']
+    assert reads == [True, False, False, False]
+
+
+@pytest.mark.parametrize('cancelled', [False, True])
+def test_day_end(root, idle, monkeypatch, cancelled):
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    for sid in ('root', 'B', 'C'):
+        work(root, sid)
+    if cancelled:
+        assert not after_exit(root, idle)
+        unused(root)
+        assert len(idle("await idle({sessionID:'B'})")) == 1
+    else:
+        sent = idle("""
+api.synthetic = async e => {
+  sent.push(e)
+  if (e.sessionID==='root') await idle({sessionID:'B'})
+}
+await idle()
+await idle({sessionID:'B'})
+await idle()
+""")
+        assert [m['sessionID'] for m in sent] == ['root', 'B']
+    assert len(ws.rows(root, 'day.ended')) == 1
+    assert not idle("await idle({sessionID:'C'})")
+
+
+@pytest.mark.parametrize('command', [
+    'cat old.log', "printf 'plan pass recorded yesterday'", "echo 'plan pass recorded; the day is open'",
+    'wuwei plan pass --help', 'wuwei plan pass -h', 'wuwei plan pass --reason',
+    'wuwei plan pass --reason ready', 'wuwei plan pass --reason ready > /dev/null',
+])
+def test_planner_evidence(root, idle, monkeypatch, command):
+    monkeypatch.setenv('OPENCODE_SESSION_ID', 'root')
+    monkeypatch.setenv('PATH', str(ws.PLUGIN / 'bin') + ':' + os.environ['PATH'])
+    (root / 'old.log').write_text('Handover: waiting\nplan pass recorded; the day is open\n')
+    idle("""
+import {spawnSync} from 'node:child_process'
+const input={command:""" + json.dumps(command) + """}
+const e={sessionID:'root',id:'pass',agent:'build',tool:'shell',codemode:false,input}
+await hooks['execute.before'](e)
+const {status:exit,stdout:output}=spawnSync('sh',['-c',input.command],{encoding:'utf8'})
+await hooks['execute.after']({...e,status:'completed',result:{output:{output,exitCode:exit},metadata:{exit}}})
+""")
+    success = 'ready' in command
+    assert not ws.rows(root, 'plan.session')
+    assert bool(ws.rows(root, 'plan.pass')) == success
+    work(root, planner=False)
+    assert len(idle('await idle()')) == int(success)
+    monkeypatch.setenv('WUWEI_DAY_END', '00:00')
+    assert len(idle('await idle()')) == len(ws.rows(root, 'day.ended')) == int(success)
+
+
+def test_no_planner_id(root, idle, monkeypatch):
+    monkeypatch.setenv('OPENCODE', '1')
+    subprocess.run([ws.PLUGIN / 'bin/wuwei', 'plan', 'pass', '--reason', 'ready'], cwd=root, check=True)
+    with ws.calling(('claude', 'root')):
+        ws.record(root, 'plan.session', {})
+    work(root, planner=False)
+    assert not idle('await idle()')
+    with ws.calling(('opencode', 'root')):
+        ws.record(root, 'plan.session', {})
+    assert not idle('await idle()')
 
 
 def test_idle_report_paths(root, idle, start, monkeypatch):

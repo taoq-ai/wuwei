@@ -308,7 +308,7 @@ def make_pr(number=42, head=HEAD, files=('src/app.py', 'tests/test_app.py'), che
             body=footer(), reviews=(), requests=('alice',), state='OPEN', author='wuwei-bot',
             lines=20, created=None):
     return {'number': number, 'title': f'feat: change {number}', 'body': body, 'state': state, 'isDraft': False,
-            'headRefName': f'i-1-change', 'headRefOid': head, 'baseRefName': 'main',
+            'headRefName': 'i-1-change', 'headRefOid': head, 'baseRefName': 'main',
             'author': {'login': author}, 'url': f'https://github.com/acme/app/pull/{number}',
             'mergedAt': None, 'createdAt': created or ws.now().isoformat(timespec='seconds'),
             'files': [{'path': path, 'additions': lines, 'deletions': 0} for path in files],
@@ -361,7 +361,7 @@ def stamp(root, monkeypatch):
     from wuwei import hook
     monkeypatch.chdir(root)
     monkeypatch.setenv('OPENCODE_SESSION_ID', 'root')
-    ws.record(root, 'plan.session', {})
+    ws.record(root, 'plan.pass', {})
 
     def issue(*argv, call='call'):
         reply = hook.handle(root, 'OpenCode', oc(root, data={'command': shlex.join(['wuwei', *argv])}, id=call))

@@ -19,7 +19,7 @@ observation cannot undo an effect. Unsupported means WUWEI grants no authority.
 | Post-tool | detected only | `execute.after` maps result and status to PostToolUse. A move to background reports a running shell. Never throw or ask for a retry [B4][b4], [D4][d4], [E1][e1] |
 | Seat launch | refused | Judge the shell call before it runs. Apply launch checks to recognized seat requests [B2][b2], [B6][b6], [D4][d4] |
 | Native subagent as a credited seat | unsupported | Refuse that launch and child calls. A parent ID proves no role or verdict [B2][b2], [D4][d4] |
-| Session stop reminder | detected only | One synthetic reminder per session. See [B3][b3] |
+| Session stop reminder | detected only | A reminder repeats only when the work changes. See [B3][b3] |
 | Owner question in the UI | unsupported | Refuse the question tool. Local answers have no trustworthy author [B4][b4] |
 | Owner question on GitHub | refused | [Watch][cli] rejects answers lacking the required GitHub evidence [B4][b4] |
 
@@ -109,7 +109,9 @@ refuse before, drop audit data afterward. No confirmation from a question event.
 
 Before errors include a failed lookup, missing executable, timeout, unreadable
 response or unknown decision. Log a masked reason where possible. After errors
-cannot reverse the tool. A successful plan pass records `plan.session`.
+cannot reverse the tool. A successful plan pass writes `plan.pass` under the
+OpenCode host and session. Shell output and `plan.session` rows cannot
+establish an OpenCode pass.
 Never run local answer confirmation on these events. Use the independent child
 proof below in place of a native parent transcript.
 
@@ -187,8 +189,20 @@ relative `path`, `sha256`, `verdict` and `confidence` with the existing model,
 effort and finding fields. Builders earn no gate credit.
 The verdict itself is the review report. A builder returns a path to its
 masked report. Never inject reports into orientation. Join delivers reports by
-path. Ignore child, interrupted and uncertain idle. Send at most one Stop
-reminder per session across resumes. A hand-back, tool
+path. Ignore child, interrupted and uncertain idle. A Stop reminder repeats
+only when the work changes. Two matching reads supply up to 10,000
+characters. The forwarder checks cancellation, remembers the day and
+text for the session and calls `session.synthetic` in one step. After
+success it returns that text as `said`. Record only a match with the
+current Stop reply, saving the work lines before appending the ledger row.
+
+Two live forwarders for one session can each send once. Two planners
+that reach day end together can each get the notice. A crash between
+sending and recording can cause one repeat. If sending throws, that
+forwarder skips the same reminder for the rest of the day. After seven
+quiet days, the same work can prompt one more reminder.
+
+A hand-back, tool
 notification or partial stream is progress only. Never synthesize a native
 SubagentStop or turn a local reply into a pass.
 

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 const judged = globalThis[Symbol.for("wuwei.judged")] ??= new Set() // outlives a plugin reload: a moved session loads the plugin again
+const said = globalThis[Symbol.for("wuwei.said")] ??= new Map() // last day and text per session, across plugin reloads
 export default { id: "wuwei", async setup(ctx) {
   const calls = new Map()
   async function send(kind, e) {
@@ -18,7 +19,7 @@ export default { id: "wuwei", async setup(ctx) {
       input.command = original
     }
     const body = JSON.stringify({kind, sessionID, id, agent, tool, input, codemode, status, token,
-      result, interrupted: e.interrupted, parentID: s.parentID ?? null, directory: s.location.directory})
+      result, interrupted: e.interrupted, said: e.said, parentID: s.parentID ?? null, directory: s.location.directory})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
         {cwd: s.location.directory, timeout: 30000, signal: kind === "idle" ? e.signal : undefined, killSignal: "SIGKILL", maxBuffer: 1048576},
@@ -46,7 +47,11 @@ export default { id: "wuwei", async setup(ctx) {
   await ctx.tool.hook("execute.after", audit(e => send("after", e)))
   await ctx.session.hook?.("experimental.idle", audit(async ({sessionID, interrupted, signal}) => {
     const text = await send("idle", {sessionID, interrupted, signal})
-    if (text && !signal?.aborted) await ctx.session.synthetic({sessionID, text})
+    const key = new Date().toDateString() + text
+    if (!text || said.get(sessionID) === key || signal?.aborted) return
+    said.set(sessionID, key) // no await between checking, counting and sending
+    await ctx.session.synthetic({sessionID, text})
+    await send("idle", {sessionID, interrupted: false, said: text})
   }))
   const compact = new Set()
   await ctx.session.hook?.("compaction", async e => { compact.add(e.sessionID) })

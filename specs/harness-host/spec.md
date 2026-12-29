@@ -11,15 +11,22 @@ the end-to-end OpenCode pass. This proposal ships no runtime.
 
 ## H8 idle reminder (OC-IDLE-WUWEI)
 
-An OpenCode planner with work of its own gets one reminder across repeated
-idle events and resumes. An interrupted or uncertain event, a child or a
-missing workspace leaves that chance intact. Each join gives the planner
-a report path even when the reports together exceed the hook reply limit.
+An OpenCode planner with open work of its own gets one reminder for that
+work, and another only when the work changes. A child, an interrupted or
+uncertain idle, or a missing workspace produces no message and no record
+of a send. Each join returns a report path even when the reports together
+exceed the hook reply limit.
+
+Two live forwarders for one session can each send once. Two planners
+that reach day end together can each get the notice. A crash between
+sending and recording can cause one repeat. If sending throws, that
+forwarder skips the same reminder for the rest of the day. After seven
+quiet days, the same work can prompt one more reminder.
 
 | Place | Search | Next effect |
 |---|---|---|
-| Forwarder | `session.hook` | Send a certain idle and put a nonempty reply in a synthetic message |
-| CLI | `def stop` | Check eligibility, serialize competing reminders and record after output |
+| Forwarder | `session.hook` | Check cancellation, remember the text and send it in one step |
+| CLI | `def stop` | Offer text on two matching reads and record only an exact confirmation |
 | Release | `def join` | Print each checked report path on the tool channel |
 | Native reports | `_keep_report` | Require native stop or transcript evidence unavailable to OpenCode |
 
@@ -90,7 +97,7 @@ the warning point, the five-second entry limit and recovery.
   The stamped [join](contracts/planner-host.md#seats-and-stop) must exclusively create the
   job’s `claim` file before release, independently of its callback. Print the verdict
   path or the bundle and masked report paths. Keep report contents out of orientation
-  and idle messages. Limit the idle reminder to one per session.
+  and idle messages. Repeat a reminder only when the work changes.
 - FR-006 Record host and session on every new row, preserve old ledgers and state
   verification limits. Price and test the design per supported pin.
 
@@ -108,7 +115,8 @@ shares items, GitHub question IDs and evidence. A child job retains its own iden
 - SC-003 No local answer grants authority. A valid GitHub answer survives replay once.
 - SC-004 One report path per successful join, zero attestations on incomplete proof,
   no premature bundle release or cross-session credit in the mixed workspace test.
-  Two concurrent idle events and a resume yield at most one reminder.
+  Two concurrent idle events and a resume give one reminder for unchanged
+  work. New gaps get a new reminder. An aborted idle records no send.
 
 ## Assumptions
 

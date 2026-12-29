@@ -36,7 +36,13 @@ Defer H7a and H7b. An OpenCode planner can credit only OpenCode seats in this re
 | ID | Change | Test and expected result |
 |---|---|---|
 | H7c | Check CLI release with the ordinary command stamp | test_hybrid_gates.py covers release without a callback, stamp reuse, claim file persistence across a missing row, fractional expiry, changed output, target outage and two simultaneous joins. |
-| [x] H8 | Restore planner orientation and remind once at idle | test_host_plugin.py checks large join paths, child and interrupted idle, day end, resume and concurrent events. test_hybrid_gates.py checks orientation. |
+| [x] H8 | Restore orientation and remind once for the current work | test_host_plugin.py checks that a reminder repeats only when the work changes, cancellation records no send, and join returns every path. test_hybrid_gates.py checks orientation. |
+
+Two live forwarders for one session can each send once. Two planners
+that reach day end together can each get the notice. A crash between
+sending and recording can cause one repeat. If sending throws, that
+forwarder skips the same reminder for the rest of the day. After seven
+quiet days, the same work can prompt one more reminder.
 
 ## Phase 5. Qualification
 
@@ -86,7 +92,11 @@ scripted model and the real interactive UI. Never change an owner's configuratio
    session lookup, real result shape and before stamp visible inside the call.
    Require zero forbidden effects live, one allowed execution even with a broken
    after hook, and no secret in errors, traces or records.
-5. Exercise H6-H8 end to end with orientation after compaction. Use
+5. Exercise H6-H8 end to end with orientation after compaction. Check
+   that the shell exports `OPENCODE_SESSION_ID` and the forwarder process
+   survives across idle events. Verify parent lookup, interruption and
+   signal timing, session ID across resume and whether a synthetic message
+   triggers another idle. Use
    the same harness for every seat. Confirm that Claude Code and Codex child
    output under OpenCode earns nothing. For a builder and each gate, run
    `wuwei seat opencode --role R --item I --repo O/N --ref BRANCH --head SHA --model M --effort E --brief ID`.

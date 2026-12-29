@@ -156,8 +156,18 @@ alone ([D6](research.md#d6)). Match the exact prefix on after against the saved
 launch before comparing the original command. Remove it before tracing.
 Mask secrets and canary before clipping diagnostics. No raw envelope in records.
 Return bounded orientation at start and compaction. If the workspace disappears,
-only before refuses. Reuse Stop for a clean root idle. Check prior reminders
-under lock and flush the bounded reply before recording it. Reports stay on join.
+only before refuses. Reuse Stop for a clean root idle. A reminder repeats
+only when the work changes. Use the CLI's own `plan.pass` row for planner
+evidence. Offer text when a pair of Stop reads agrees, trying at most
+two pairs. The forwarder counts and sends in the same step. Record the
+confirmed text only if it still matches. Reports stay on join.
+
+Two live forwarders for one session can each send once. Two planners
+that reach day end together can each get the notice. A crash between
+sending and recording can cause one repeat. If sending throws, that
+forwarder skips the same reminder for the rest of the day. After seven
+quiet days, the same work can prompt one more reminder.
+
 Qualify session lookup, event fields, CLI transport and timeouts on the real pin.
 
 ## Complexity Tracking
@@ -184,7 +194,7 @@ account described in [ADR 0003](../../docs/adr/0003-opencode-guards-against-mist
 | H7a | Claude Code seat under OpenCode, deferred | 0 | 0 | 0 |
 | H7b | Codex seat under OpenCode, deferred | 0 | 0 | 0 |
 | H7c | Join uses the ordinary stamp. S7 owns release. | 0 | 0 | 0 |
-| H8 | Orientation and one idle reminder | 10 | 0 | 10 |
+| H8 | Orientation and idle reminders for changed work | 10 | 0 | 10 |
 | H9 | Release, documentation and tests | 0 | 0 | 0 |
 | Total | Planner host | 138 | 36 | 174 |
 

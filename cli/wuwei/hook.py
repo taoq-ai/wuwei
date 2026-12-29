@@ -123,22 +123,18 @@ def closed(root, book=None):
 def planner(root, book=None):  # a plan pass or a seat launched for an item (#1276)
     return ws.masked(root) in board.planners(ws.ledger(root) if book is None else book)
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
-def can_stop(root, book):
-    return planner(root, book) and not any(ws.owns(root, s) for s in board.running(root, book=book))
-def past_end(root):
-    if (end := ws.day_end(root)) and ws.now() >= end:
-        return end
-def stop(root, payload, notify=None, found=None):
-    def remind(kind, data, reason):
-        data['session'] = payload.get('session_id')
-        if notify:
-            return notify(kind, data, reason)
-        ws.record(root, kind, data)
+def stop(root, payload, said=None):  # said: None at a Stop hook. An OpenCode idle only reads, and records the reminder its forwarder says it sent
+    def remind(kind, data, reason, lines=None):
+        reason = reason if said is None else reason[:SESSION_CAP]
+        if said in (None, reason):
+            if lines and said:  # first what silences a repeat, then the row that counts it
+                ws.cache_put(root, name, {'lines': lines, 'ts': ws.now().isoformat(timespec='minutes')})
+            ws.record(root, kind, dict(data, session=payload.get('session_id')))
         return {'decision': 'block', 'reason': reason}
     book = ws.ledger(root)
-    if payload.get('stop_hook_active') or not can_stop(root, book):
+    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
         return None  # a running seat's completion wakes the planner anyway
-    if end := past_end(root):  # day-end: said once a day, and past the end no nudge starts new work
+    if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
             return None
         return remind('day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}'},
@@ -146,9 +142,7 @@ def stop(root, payload, notify=None, found=None):
                       'then run /wuwei-close. A close never stops a seat or answers an owner question.')
     if closed(root, book):
         return None
-    if found is None:
-        found = board.rows(root, book)
-    rows = [r for r in board.personal(root, found, book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
+    rows = [r for r in board.personal(root, board.rows(root, book), book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
@@ -162,7 +156,7 @@ def stop(root, payload, notify=None, found=None):
     last = ws.cache_get(root, name, 7 * 86400)
     seen, since = (last.get('lines', []), last.get('ts', '')) if isinstance(last, dict) else ([], '')
     new = [line for line in open_work if line not in seen]  # only what changed since the last reminder (#1099)
-    if not notify:
+    if said is None:
         ws.cache_put(root, name, {'lines': open_work, 'ts': ws.now().isoformat(timespec='minutes') if new else since})
     if not new:
         return None
@@ -170,7 +164,7 @@ def stop(root, payload, notify=None, found=None):
     more = f'\nand {len(new) - 10} more (wuwei status lists all)' if len(new) > 10 else ''
     more += f'\n{len(open_work) - len(new)} more unchanged since {since} (wuwei status lists all)' if len(new) < len(open_work) else ''
     return remind('stop.reminded', {'open': len(open_work)}, 'WUWEI: open work you can close now:\n' + shown + more +
-                  '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.')
+                  '\nThe plan is your mandate: do not ask the owner whether to continue. Close the listed work or give one line per listed wait, then stop.', open_work)
 def transcript_rows(path, key, *roots):  # rows naming key in a regular file under an account transcript root, links resolved
     with contextlib.suppress(OSError, TypeError, ValueError, RuntimeError, AttributeError):  # AttributeError for a non-string key. Split bytes since str.splitlines() splits raw U+2028 in JSON.
         real = Path(path).resolve(strict=True)
@@ -810,9 +804,9 @@ def post_tool(root, payload):
         if landed and (named := sorted(evidence.refs(json.dumps(data)))):  # True: a receipt; None: no receipt, read it back; False: it failed
             ws.record(root, 'sent', {'tool': tool, 'refs': named})
         return _replied(root, tool, json.dumps(data), landed)
-    if tool == 'Bash' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
+    if tool == 'Bash' and ws.caller()[0] != 'opencode' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
                            or reply.startswith('Handover: ') and '\nplan pass recorded; the day is open' in reply
-                           or ws.caller()[0] != 'opencode' and any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
+                           or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id'), 'lane': plan.session_lane()})  # the CLI cannot see the session id; its reply covers $W plan pass
     if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
@@ -1148,28 +1142,8 @@ def read_brief(root, name):
         return body
 
 
-def idle(root, sid, emit):
-    quiet = dict(kind='idle', ok=True, text='')
-    def notify(kind, data, reason):
-        reply = dict(quiet, text=reason)
-        if len(json.dumps(reply)) + 1 > 1 << 20:  # ASCII JSON and the final newline
-            reply['text'] = 'WUWEI: open work exceeds the reply limit. Read wuwei status.'
-        if emit:
-            emit(reply)
-        ws.record(root, kind, data)
-        return reply
-    book = ws.ledger(root)
-    if not can_stop(root, book):
-        return quiet
-    found = [] if past_end(root) else board.rows(root, book)  # host reads stay outside the lock
-    with plan.lock(root) as items:
-        if ws.find(root) != root or any(r.get('kind') in ('stop.reminded', 'day.ended') and ws.owns(root, r) for r in ws.ledger(root)):
-            return quiet
-        inactive = {i['id'] for i in items if i.get('status', 'open') != 'open'}
-        rows = [r for r in found if r['item'] not in inactive]  # personal drops removed and transferred items
-        return stop(root, {'session_id': sid}, notify, rows) or quiet
 SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
-def opencode(root, e, emit=None):
+def opencode(root, e):
     if not isinstance(e, dict):
         return {'ok': False, 'text': 'WUWEI: invalid OpenCode event.'}
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
@@ -1179,11 +1153,13 @@ def opencode(root, e, emit=None):
         text, sid = '', e.get('sessionID')
         if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
             with ws.calling(('opencode', sid)):
-                if kind == 'idle':
-                    if e.get('interrupted') is not False:
-                        return dict(kind=kind, ok=True, text='')
-                    return idle(root, sid, emit)
-                text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
+                if kind != 'idle':
+                    text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
+                elif e.get('interrupted') is False:
+                    said = e['said'] if isinstance(e.get('said'), str) else ''
+                    def read():
+                        return ws.find(root) == root and (stop(root, {'session_id': sid}, said) or {}).get('reason') or ''
+                    text = read() if said else next((a for a, b in ((read(), read()) for _ in range(2)) if a == b), '')
         return dict(kind=kind, ok=True, text=text)
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
@@ -1322,11 +1298,7 @@ def main(event):
             raise
         return 0
     if event == 'OpenCode':
-        def emit(reply):
-            print(json.dumps(reply), flush=True)
-        reply = opencode(ws.find(), payload, emit)
-        if reply.get('kind') != 'idle' or not reply['text']:
-            emit(reply)
+        print(json.dumps(handle(ws.find(), event, payload)))
         return 0
     root = ws.find(payload.get('cwd'))
     if sync.remote(True) and event == 'SessionStart':
