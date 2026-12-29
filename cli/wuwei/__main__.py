@@ -214,7 +214,7 @@ def cmd_answers(args):
            for d in [r['data'] for r in ws.rows(root, 'ask.posted')] if not d.get('item') and args.key in (None, d.get('key'))]
     print(json.dumps(out, indent=1) if args.json else '\n'.join(f'{q["key"] or q["id"]} {q["answer"]["label"] if q["answer"] else "none"} {q["url"]}' for q in out))
 def cmd_owe(args):
-    item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due)
+    item = plan.owe(_root(), args.where, args.what, args.who, within=args.within, due=args.due, item=args.item)
     print(f'{item["id"]} reply owed to {item["who"]} in {item["where"]}, due {item["due"]}')
 def _label(body, labels, qid):  # the offered label a reply names with its question id, ASCII case and spacing aside: no look-alike letter (gh-ask-in)
     body = '\n'.join(line for line in body.split('\n') if not re.match(r' *>', line))  # GitHub's quote reply: the quoted lines are not the answer
@@ -483,7 +483,15 @@ def _due(root, deadline, tick, reads, checked):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
-    current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and (due := board.when(i['due'], local=True)) and due <= now})
+    by_id = {i['id']: i for i in planned}
+    for i in items:
+        if i.get('kind') != 'reply':
+            continue
+        if i.get('item'):
+            if result := plan.result(i, by_id):
+                current[f'reply {i["id"]} in {i["where"]} due a result for {i["item"]}'] = result.get('changed') or result['status']
+        elif (due := board.when(i['due'], local=True)) and due <= now:
+            current[f'reply {i["id"]} due'] = i['due']
     for repo in repos:
         ids = {i['id'].lower() for i in items if i.get('repo') == repo}
         def snapshot(values):
@@ -550,6 +558,8 @@ def cmd_watch(args):
     open_replies = [r for r in board.replies(root) if mine is None or r['item'] in mine]
     print(f'last pass: {passes[-1]["ts"] if passes else "never"}; replies owed: {len(open_replies)} '
           f'({sum(1 for r in open_replies if "overdue" in r["gaps"][0]["text"])} overdue)')
+    for reply in open_replies:
+        print(reply['item'], reply['gaps'][0]['text'])
 
 def cmd_andon(args):
     root = _root()
@@ -703,6 +713,7 @@ def main(argv=None):
     command('answers', cmd_answers, '--key', switches=('--json',), help="each question asked with no item, with the owner's answer or none")
     p = command('owe', cmd_owe, 'where', 'what', help='record a reply someone is waiting for at where (the thread link or id)')
     p.add_argument('--who', required=True)
+    p.add_argument('--item', help='wait for this plan item before closing on a reply')
     p.add_argument('--within', default='4h', help='30m, 4h, 1d')
     p.add_argument('--due', help='an ISO time instead of --within')
     p = command('watch', cmd_watch, help='the last watch pass and replies owed; --record notes a pass')

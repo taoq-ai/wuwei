@@ -211,6 +211,119 @@ def _item(id_, **extra):
     return {'id': id_, 'title': id_, 'goal': 'G-1', 'repo': 'acme/app', 'tier': 'light', 'status': 'open', **extra}
 
 
+@pytest.fixture
+def promise(root, fake, monkeypatch, capsys):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    write_plan(root, [_item('A'), _item('B')])
+    now = ws.now().replace(microsecond=0)
+    monkeypatch.setattr(ws, 'now', lambda: now)
+
+    def run(*args):
+        capsys.readouterr()
+        assert cli.main(list(args)) == 0
+        return capsys.readouterr().out
+    run('owe', THREAD, 'ship', '--who', 'Ana', '--item', 'a')
+    return run
+
+
+def test_progress_receipt_waits_for_item(root, promise):
+    _post(root, {'ok': True})
+    assert not ws.rows(root, 'reply.sent')
+    assert 'R-1' not in promise('watch', '--due')
+    for command in ('watch', 'status'):
+        assert f'{THREAD}, waiting on A' in promise(command)
+    assert not board.replies(root)[0]['gaps'][0]['actionable']
+
+
+@pytest.mark.parametrize('status', ['done', 'merged', 'parked', 'dropped'])
+def test_result_due_on_next_pass(root, promise, status):
+    plan.mark(root, 'A', status)
+    assert f'{THREAD} due a result for A' in promise('watch', '--due')
+    promise('watch', '--ack', 'seen')
+    assert 'R-1' not in promise('watch', '--due')
+    for command in ('watch', 'status'):
+        assert f'{THREAD}, due a result for A' in promise(command)
+
+
+def test_merge_found_during_status_shows_result(root, promise, fake):
+    fake.prs['9'] = make_pr(9, body='WUWEI-Item: A')
+    fake.prs['9'].update(state='MERGED', mergedAt=ws.now().isoformat(timespec='seconds'))
+    assert 'due a result for A' in promise('status')
+
+
+def test_only_later_receipt_counts(root, promise, monkeypatch):
+    _post(root, {'ok': True})
+    plan.mark(root, 'A', 'done')
+    later = ws.now() + datetime.timedelta(seconds=1)
+    monkeypatch.setattr(ws, 'now', lambda: later)
+    assert 'due a result for A' in promise('watch')
+    _post(root, {'ok': True})
+    assert plan.find(root, 'R-1')['status'] == 'done'
+    assert len(ws.rows(root, 'reply.sent')) == 1
+
+
+def test_same_second_receipt_waits(root, promise):
+    plan.mark(root, 'A', 'done')
+    _post(root, {'ok': True})
+    assert 'due a result for A' in promise('watch')
+
+
+def test_missing_finish_time_keeps_promise(root, promise):
+    rows = plan.items(root)
+    target = next(i for i in rows if i['id'] == 'A')
+    target.update(status='done')
+    target.pop('changed', None)
+    write_plan(root, rows)
+    _post(root, {'ok': True})
+    assert 'due a result for A' in promise('watch')
+
+
+def test_restored_item_waits_again(root, promise):
+    plan.mark(root, 'A', 'dropped')
+    assert 'due a result' in promise('watch')
+    plan.mark(root, 'A', 'open')
+    _post(root, {'ok': True})
+    assert 'waiting on A' in promise('watch')
+
+
+def test_plain_reply_on_same_thread_closes_alone(root, promise):
+    plan.owe(root, THREAD, 'question', 'Ana')
+    _post(root, {'ok': True})
+    assert [r['item'] for r in board.replies(root)] == ['R-1']
+    assert plan.find(root, 'R-2')['status'] == 'done'
+
+
+def test_restart_lists_all_promises(root, promise, monkeypatch):
+    import subprocess
+    import sys
+    from pathlib import Path
+    for target in ('A', 'B'):
+        promise('owe', THREAD, 'ship', '--who', 'Ana', '--item', target)
+    assert [r['data']['item'] for r in ws.rows(root, 'reply.owed')] == ['A', 'B']
+    plan.mark(root, 'B', 'done')
+    monkeypatch.setenv('PYTHONPATH', str(Path(plan.__file__).parents[1]))
+    output = subprocess.check_output([sys.executable, '-m', 'wuwei', 'watch'], text=True)
+    assert f'{THREAD}, waiting on A' in output and f'{THREAD}, due a result for B' in output
+
+
+def test_pr_mention_cannot_clear_promise(root, promise):
+    plan.owe(root, 'acme/app#7', 'review', 'Ana', item='A')
+    _post(root, {'ok': True})
+    plan.mark(root, 'A', 'done')
+    assert 'acme/app#7, due a result for A' in promise('watch')
+
+
+@pytest.mark.parametrize('target', ['', 'A\n', 'missing'])
+def test_invalid_owe_item_writes_nothing(root, monkeypatch, capsys, target):
+    from wuwei import __main__ as cli
+    monkeypatch.chdir(root)
+    write_plan(root, [_item('A')])
+    assert cli.main(['owe', THREAD, 'ship', '--who', 'Ana', '--item', target]) == 2
+    assert 'not in the plan' in capsys.readouterr().err
+    assert len(plan.items(root)) == 1 and not ws.rows(root, 'reply.owed')
+
+
 def test_a_pr_naming_two_items_links_both_and_closes_both_once_merged(root, fake):
     write_plan(root, [_item('A'), _item('B')])
     fake.prs['9'] = make_pr(9, body='Fixes both.\n\nWUWEI-Item: A\nWUWEI-Item: B')

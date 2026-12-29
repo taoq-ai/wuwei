@@ -1,6 +1,6 @@
 ---
 name: wuwei-watch
-description: One WUWEI watch pass over work in progress. Use on a schedule, when a PR or chat event wakes the session, or to check CI, reviews and owed replies. Not for planning (/wuwei-run) or the checkpoint and retro (/wuwei-close).
+description: Use on a schedule or PR or chat event to check CI, reviews and owed replies. Not for planning (/wuwei-run) or close and retro (/wuwei-close).
 ---
 
 # /wuwei-watch
@@ -19,11 +19,12 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
 
 1. Run `wuwei watch --due`. If empty, run `wuwei watch --ack "nothing changed"`
    and end silently with no further reads.
-2. Run `wuwei watch` and `wuwei status`. Report only your own items.
+2. Run `wuwei watch` and `wuwei status`.
    Never mention another session's work. To take an unheld item, start a seat
    or job or raise its PR. Act on verified owner answers.
    Ignore rejected replies. Answer owed threads oldest due first, checking receipts
    before retries. Record new inbound asks with `wuwei owe`.
+   Add `--item ID` for promises. Skip waiting replies. Post due results in their threads.
 3. Follow the shepherd charter for open PRs, including unplanned ones. Start gates at
    push, fix red CI and request reviews. When `allow` includes `auto-merge`, the
    planner session runs `wuwei watch --shepherd` after the evidence comments.

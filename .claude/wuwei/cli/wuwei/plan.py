@@ -232,14 +232,24 @@ def approve(root, answer, line='', goals=(), shown=None):
             ws.record(root, 'plan.approved', {'items': ids, 'answer': answer, **({'auto': True, 'line': line} if line else {})})
         return ids
 
-def owe(root, where, what, who, within='4h', due=None):
-    """A reply someone is waiting for: where (a thread link or id), what was asked, who asked, when due. One open reply per place; a send there closes it (hook.post_tool)."""
+def result(reply, by_id):
+    target = by_id.get(reply.get('item'))
+    if target and target.get('status') in ('done', 'merged', 'parked', 'dropped'):
+        return target
+
+def owe(root, where, what, who, within='4h', due=None, item=None):
+    """One open reply per thread and optional plan item."""
     with lock(root) as rows:
-        if found := next((r for r in rows if r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where), None):
+        link = {}
+        if item is not None:
+            target = next((r for r in rows if r['id'].lower() == item.lower()), None)
+            ws.require(item.strip() and target, f'{item!r} is not in the plan')
+            link['item'] = target['id']
+        if found := next((r for r in rows if r.get('kind') == 'reply' and r.get('status') == 'open' and r['where'] == where and r.get('item') == link.get('item')), None):
             return found
         due = due or (ws.now() + datetime.timedelta(**{{'m': 'minutes', 'h': 'hours', 'd': 'days'}[within[-1]]: int(within[:-1])})).isoformat(timespec='seconds')
         item = {'id': _fresh('R', rows), 'kind': 'reply', 'lane': session_lane(), 'title': what, 'where': where, 'who': who, 'due': due, 'status': 'open', 'score': 0, 'approved': True,
-                'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
+                **link, 'added': ws.today(), 'opened': ws.now().isoformat(timespec='seconds')}
         save(root, rows + [item])
-        ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due})
+        ws.record(root, 'reply.owed', {'id': item['id'], 'where': where, 'who': who, 'due': due, **link})
         return item

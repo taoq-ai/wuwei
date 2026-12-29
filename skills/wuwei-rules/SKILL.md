@@ -70,7 +70,9 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
 3. Inbound asks: read the connected chat and tracker tools
    for mentions of the owner or the team and direct questions since the last pass. Record each one
    not yet owed: `wuwei owe <thread link> "<what was asked>" --who <name> [--within 4h]`. Skip what
-   is already answered.
+   is already answered. For a promised result use
+   `wuwei owe thread-42 "Post the rollout result" --who Ana --item APP-7`. Skip replies waiting on
+   the item. When a result is due, post it in the thread, even if work is on hold.
 4. Open PRs, as the shepherd charter says: red CI; conflicts; unanswered review threads; a missing
    reviewer; a review request not yet posted where the team asks (`review not requested in ...`); a
    PR open three days or more (finish, rebase or close it); process gaps that are cheap to close.

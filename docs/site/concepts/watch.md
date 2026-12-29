@@ -76,6 +76,13 @@ remembering to tick a box. An explicit failure (`isError` true or `ok` false) le
 A result with neither keeps it open and adds `sent via <tool> without a delivery receipt` to its
 board line: read the thread back before any retry, then close it with `wuwei plan done <id>`.
 
+If you promise to post a result, link the reply to an existing plan item.
+For example, `wuwei owe thread-42 "Post the rollout result" --who Ana --item APP-7`.
+Watch and status show `waiting on APP-7` until the item is done, merged, parked or
+dropped. Then they show `due a result for APP-7`. A pause is news too. Restoring
+the item before you reply makes the thread wait again. Only a receipt in that
+thread from a later second closes the reply.
+
 The report shows replies owed, closed, open and overdue, and the median response time.
 
 ## Review requests

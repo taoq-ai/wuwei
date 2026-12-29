@@ -810,9 +810,15 @@ def post_tool(root, payload):
                 return context('PostToolUse', f'WUWEI: {match[1]}#{match[2]} still needs: ' + '; '.join(g['text'] for g in gaps))
 def _replied(root, tool, sent, landed):  # Close matching replies and flag missing receipts for readback.
     closed = []
-    for item in plan.items(root):
+    received = ws.now().replace(microsecond=0)
+    by_id = {i['id']: i for i in plan.items(root)}
+    for item in by_id.values():
         if item.get('kind') != 'reply' or item.get('status') != 'open':
             continue
+        if item.get('item'):
+            result = plan.result(item, by_id)
+            if not result or not (finished := board.when(result.get('changed'))) or received <= finished:
+                continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
         if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
