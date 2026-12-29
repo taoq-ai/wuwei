@@ -21,7 +21,7 @@ export default { id: "wuwei", async setup(ctx) {
       result, interrupted: e.interrupted, parentID: s.parentID ?? null, directory: s.location.directory})
     const out = await new Promise((resolve, reject) => {
       const child = execFile("WUWEI_BIN", ["hook", "OpenCode"],
-        {cwd: s.location.directory, timeout: 30000, killSignal: "SIGKILL", maxBuffer: 1048576},
+        {cwd: s.location.directory, timeout: 30000, signal: kind === "idle" ? e.signal : undefined, killSignal: "SIGKILL", maxBuffer: 1048576},
         (err, stdout) => err ? reject(err) : resolve(stdout))
       child.stdin.on("error", reject).end(body)
     })
@@ -46,7 +46,7 @@ export default { id: "wuwei", async setup(ctx) {
   await ctx.tool.hook("execute.after", audit(e => send("after", e)))
   await ctx.session.hook?.("experimental.idle", audit(async ({sessionID, interrupted, signal}) => {
     const text = await send("idle", {sessionID, interrupted, signal})
-    if (text) await ctx.session.synthetic({sessionID, text})
+    if (text && !signal?.aborted) await ctx.session.synthetic({sessionID, text})
   }))
   const compact = new Set()
   await ctx.session.hook?.("compaction", async e => { compact.add(e.sessionID) })

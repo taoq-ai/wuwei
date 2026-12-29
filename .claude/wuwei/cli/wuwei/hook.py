@@ -125,7 +125,10 @@ def planner(root, book=None):  # a plan pass or a seat launched for an item (#12
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
 def can_stop(root, book):
     return planner(root, book) and not any(ws.owns(root, s) for s in board.running(root, book=book))
-def stop(root, payload, notify=None):
+def past_end(root):
+    if (end := ws.day_end(root)) and ws.now() >= end:
+        return end
+def stop(root, payload, notify=None, found=None):
     def remind(kind, data, reason):
         data['session'] = payload.get('session_id')
         if notify:
@@ -135,7 +138,7 @@ def stop(root, payload, notify=None):
     book = ws.ledger(root)
     if payload.get('stop_hook_active') or not can_stop(root, book):
         return None  # a running seat's completion wakes the planner anyway
-    if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
+    if end := past_end(root):  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
             return None
         return remind('day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}'},
@@ -143,7 +146,9 @@ def stop(root, payload, notify=None):
                       'then run /wuwei-close. A close never stops a seat or answers an owner question.')
     if closed(root, book):
         return None
-    rows = [r for r in board.personal(root, board.rows(root, book), book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
+    if found is None:
+        found = board.rows(root, book)
+    rows = [r for r in board.personal(root, found, book=book) if not any(g['text'].startswith('queued:') for g in r['gaps'])]
     open_work = [f'{row["item"]}{" (" + row["pr"] + ")" if row["pr"] else ""}: {gap["text"]}'
                  for row in rows for gap in row['gaps'] if gap['actionable']]
     recent = (ws.now() - datetime.timedelta(hours=1)).isoformat(timespec='seconds')
@@ -807,7 +812,7 @@ def post_tool(root, payload):
         return _replied(root, tool, json.dumps(data), landed)
     if tool == 'Bash' and ((reply := str((out.get('stdout') if isinstance(out := payload.get('tool_response'), dict) else out) or '')).startswith('plan pass recorded')
                            or reply.startswith('Handover: ') and '\nplan pass recorded; the day is open' in reply
-                           or any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
+                           or ws.caller()[0] != 'opencode' and any(argv[1:3] == ['plan', 'pass'] and Path(argv[0]).name == 'wuwei' for argv, _ in guards.segments(str(data.get('command', ''))) or ())):
         ws.record(root, 'plan.session', {'session': payload.get('session_id'), 'lane': plan.session_lane()})  # the CLI cannot see the session id; its reply covers $W plan pass
     if tool == 'Bash' and any(argv[:1] == ['gh'] and guards.gh_args(argv[1:])[:2] == ['pr', 'create']
                               for argv, _ in guards.segments(str(data.get('command', ''))) or ()):
@@ -1149,16 +1154,20 @@ def idle(root, sid, emit):
         reply = dict(quiet, text=reason)
         if len(json.dumps(reply)) + 1 > 1 << 20:  # ASCII JSON and the final newline
             reply['text'] = 'WUWEI: open work exceeds the reply limit. Read wuwei status.'
-        with plan.lock(root):  # board reads can call the host, so recheck after them
-            book = ws.ledger(root)
-            if ws.find(root) != root or not can_stop(root, book) or any(
-                    r.get('kind') in ('stop.reminded', 'day.ended') and ws.owns(root, r) for r in book):
-                return quiet
-            if emit:
-                emit(reply)
-            ws.record(root, kind, data)
-            return reply
-    return stop(root, {'session_id': sid}, notify) or quiet
+        if emit:
+            emit(reply)
+        ws.record(root, kind, data)
+        return reply
+    book = ws.ledger(root)
+    if not can_stop(root, book):
+        return quiet
+    found = [] if past_end(root) else board.rows(root, book)  # host reads stay outside the lock
+    with plan.lock(root) as items:
+        if ws.find(root) != root or any(r.get('kind') in ('stop.reminded', 'day.ended') and ws.owns(root, r) for r in ws.ledger(root)):
+            return quiet
+        inactive = {i['id'] for i in items if i.get('status', 'open') != 'open'}
+        rows = [r for r in found if r['item'] not in inactive]  # personal drops removed and transferred items
+        return stop(root, {'session_id': sid}, notify, rows) or quiet
 SEAT_KEYS = ('role', 'item', 'repo', 'ref', 'head', 'model', 'effort', 'brief')
 def opencode(root, e, emit=None):
     if not isinstance(e, dict):
