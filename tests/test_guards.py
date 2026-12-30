@@ -4169,3 +4169,45 @@ def test_tag_push_names_the_owner_question(root, ahead, spec):
     result = guards.bash(root, 'git push origin ' + spec, str(ahead / 'c'), 's1')
     assert result['decision'] == 'deny'
     assert 'tag' in result['reason'] and 'AskUserQuestion' in result['reason'] and 'infra:' in result['reason']
+
+
+@pytest.mark.parametrize('kind', ['lightweight', 'unreachable', 'published', 'new'])
+def test_follow_tags_only_holds_an_outgoing_tag(root, ahead, kind):
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=ahead / 'c')
+
+    if kind != 'lightweight':
+        git('tag', '-a', 'release', '-m', 'release', 'main' if kind == 'unreachable' else 'feature')
+    if kind == 'published':
+        git('push', 'origin', 'release')
+    command = 'git push --follow-tags origin feature'
+    decision = guards.bash(root, command, str(ahead / 'c'), 's1')
+    before = git('--git-dir=../s.git', 'tag')
+    git(*command.split()[1:])
+    assert (git('--git-dir=../s.git', 'tag') != before) == (kind == 'new')
+    if kind == 'new':
+        assert decision['decision'] == 'deny' and 'AskUserQuestion' in decision['reason']
+    else:
+        assert decision is None
+
+
+def test_follow_tags_spends_only_the_missing_tags_together(root, ahead, monkeypatch):
+    from conftest import answered
+    from wuwei import gh
+
+    cwd = str(ahead / 'c')
+    for tag in ('first', 'second', 'published'):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', tag, '-m', tag], cwd=cwd, check=True)
+    sha = guards._git(cwd, 'rev-parse', 'HEAD')
+    replies = {'repos/o/r/tags?per_page=100&page=1': [{'name': 'published'}], 'repos/o/r': 'main',
+               'repos/o/r/branches/main': sha, f'repos/o/r/compare/{sha}...{sha}': {'status': 'identical', 'base_commit': {'sha': sha}}}
+    monkeypatch.setattr(gh, 'run', lambda args: replies[args[1]])
+    command = 'git push --follow-tags gh feature'
+    for tag in ('first', 'second'):
+        assert guards.bash(root, command, cwd, 's1')['decision'] == 'deny'
+        q = f'infra: Create tag {tag} in o/r at {sha}?'
+        hook.handle(root, 'PostToolUse', answered(root, [q], {q: 'Yes'}))
+    assert guards.bash(root, command, cwd, 's1') is None
+    assert guards.bash(root, command, cwd, 's1')['decision'] == 'deny'
+    for tag in ('first', 'second'):
+        assert guards.bash(root, f'gh api repos/o/r/git/refs -f ref=refs/tags/{tag} -f sha={sha}', cwd, 's1')['decision'] == 'deny'

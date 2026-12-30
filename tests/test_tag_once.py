@@ -130,3 +130,27 @@ def test_empty_default_branch_never_selects_a_fallback(root, history):
     for branch in ('', 'main', 'master'):
         history['repos/o/r/branches/' + branch] = OLD
     refused(judge(root))
+
+
+@pytest.mark.parametrize('where', ['issues', 'pull'])
+def test_owner_comment_cannot_authorize_tag(root, history, where):
+    from wuwei import __main__ as cli
+    url = f'https://github.com/o/r/{where}/1#issuecomment-2'
+    cli._accept(root, {'id': 'q', 'class': 'infra:', 'question': QUESTION}, None, 'Yes', url, 'owner', '')
+    assert ws.rows(root, 'prompt')[-1]['data']['url'] == url
+    assert not ws.rows(root, 'ruling')
+    refused(judge(root))
+
+
+def test_release_build_metadata_matches_exactly_once(root, history):
+    tag = 'v1.2.3+build.7'
+    answer(root, question=QUESTION.replace('v1', tag))
+    command = CREATE.replace('v1', tag)
+    refused(judge(root, command.replace('build.7', 'build.8')))
+    assert judge(root, command) is None
+    refused(judge(root, command))
+
+
+def test_unmarked_ruling_cannot_authorize_tag(root, history):
+    ws.record(root, 'ruling', {'kind': 'tag', 'approved': True, 'question': QUESTION, 'answer': 'Yes'})
+    refused(judge(root))
