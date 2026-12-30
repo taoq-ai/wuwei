@@ -5,12 +5,12 @@ import time
 import pytest
 import test_watch_wait
 from conftest import claude_record, planned, write_plan
-from test_day_end import HUMAN, PLUGIN, at, turns
+from test_day_end import HUMAN, PLUGIN, at, idle, turns
 from test_handover import item
 from test_hook import plan_one, stop
 from test_plan import scores
 from wuwei import __main__ as cli
-from wuwei import board, gh, hook, plan, ws
+from wuwei import board, gh, hook, plan, report, ws
 
 watch = test_watch_wait.watch
 
@@ -89,6 +89,14 @@ def test_r6_midnight(root, watch, monkeypatch, boundary):
     with ws.calling(('claude', 's2')):
         line, = offers(watch)
         assert f'{old}, {today}' in line
+
+
+@pytest.mark.parametrize('args', [('--ack', ''), ('--record', ''), ('--source', 'owner'), ('--source', ''), ('--max', '')])
+def test_r6_only_plain_watch_takes_offer(root, watch, args):
+    day = land(root)
+    assert not any('checkpoint due' in line for line in watch(*args))
+    assert not marker(root).exists() and 'checkpoint due' in watch('--due')
+    assert day in offers(watch)[0]
 
 
 def test_r9_no_lock_or_wakeup(root, watch, monkeypatch):
@@ -267,9 +275,9 @@ def test_r12_ceiling(root):
     assert '2 seats running, over the ceiling' in str(board.compute(root))
 
 
-def launch(root, name, session='s1'):
+def launch(root, name, session='s1', prompt='Read yesterday.'):
     payload = {'session_id': session, 'tool_name': 'Agent', 'cwd': str(root),
-               'tool_input': {'subagent_type': name, 'prompt': 'Read yesterday.'}}
+               'tool_input': {'subagent_type': name, 'prompt': prompt}}
     advice = hook.handle(root, 'PreToolUse', payload)
     hook.handle(root, 'PostToolUse', {**payload, 'tool_response': {'agentId': 'reader'}})
     return str(advice)
@@ -298,6 +306,44 @@ def test_r12_stop_reminders(root, watch, name):
         assert 'I-1: no pull request yet' in reminder['reason']
     else:
         assert reminder is None
+
+
+@pytest.mark.parametrize('manual', [True, False])
+def test_day_end_stop_waits_for_steward(root, watch, monkeypatch, manual):
+    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
+    prompt = str(report.close(root)) if manual else land(root)
+    launch(root, 'wuwei:steward', prompt=prompt)
+    monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
+    assert stop(root) is None and not ws.rows(root, 'day.ended')
+    if manual:
+        retro(root, ws.local_day(), 17)
+    claude_record(root, 'seat.stopped', {'session': 's1', 'agent': 'reader'})
+    assert ('/wuwei-close' in str(stop(root))) == (not manual)
+
+
+def test_day_end_watch_excludes_automatic_steward(root, watch, monkeypatch):
+    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
+    day = land(root)
+    assert day in offers(watch)[0]
+    launch(root, 'wuwei:steward', prompt=day)
+    monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
+    assert any('except the automatic steward' in line and '/wuwei-close' in line for line in watch())
+    assert 'except the automatic steward' in (PLUGIN / 'skills/wuwei-watch/SKILL.md').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('manual', [True, False])
+def test_day_end_idle_counts_only_manual_steward(root, watch, capsys, monkeypatch, manual):
+    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
+    monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
+    turns(root, [(30, 'plan', HUMAN)], session='s1')
+    launch(root, 'wuwei:steward', prompt=str(report.close(root)) if manual else land(root))
+    assert idle(capsys)[0] == 1
+    monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
+    code, out = idle(capsys)
+    assert code == (1 if manual else 0)
+    assert ('full close due' in out) == (not manual)
 
 
 def test_r12_no_item_does_not_claim_none(root):

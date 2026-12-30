@@ -145,7 +145,8 @@ role's lines of `.wuwei/standards.md`.
   to its own quiet minutes. A
   watch pass that started nothing and finds it idle ends its loop and checkpoints (`wuwei close`,
   `wuwei sync`); the first idle past the day end with no retro written today runs `/wuwei-close`
-  with the retro instead. The day end is `WUWEI_DAY_END=HH:MM` (host setup, local time), else 17:00.
+  with the retro instead. At day end, watch and idle let the automatic steward keep reading
+  finished days in the background. A manual steward still counts as busy. The day end is `WUWEI_DAY_END=HH:MM` (host setup, local time), else 17:00.
   Only with `WUWEI_DAY_END` set: in the last 30 minutes `wuwei watch` posts one `scope:` notice
   through `wuwei ask` (Close at HH:MM, Extend 1h, Extend 3h; no answer closes on time); the owner's
   Extend answer, or `wuwei watch --extend 1h|3h --source` for a keep going in the session, moves the

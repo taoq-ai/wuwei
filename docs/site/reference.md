@@ -42,7 +42,7 @@
 | `wuwei watch --ack "<summary>"` | Record the scheduled pass silently and acknowledge the last observation. Run plain watch during an active pass to handle day-end notices and extensions. |
 | `wuwei status --all` | Every lane and session, including process fit. Plain status and watch show your own work. |
 | `wuwei digest [--since <time>]` | Show [changes and waits](#digest). |
-| `wuwei idle` | Write the handover for open work and exit 0 when no seat runs, no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
+| `wuwei idle` | Write the handover for open work and exit 0 when no seat runs (except the automatic steward at day end), no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
 | `wuwei watch --extend 1h --source "<where>"` | Extend the day once by `1h` or `3h` at the owner's request (`WUWEI_DAY_END`, else 17:00). See [day end](#day-end) for GitHub notices and OpenCode. |
 | `wuwei config [key value]` | Show, or set one of the seven keys; setting runs in your own session only, a seat is refused |
 | `wuwei verify` | Check the ledger's hash chain |

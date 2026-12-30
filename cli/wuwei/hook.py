@@ -127,9 +127,12 @@ def planner(root, book=None):  # a plan pass or a seat launched for an item (#12
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
 def stop(root, payload):
     book = ws.ledger(root)
-    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book) if s.get('role') != 'steward'):
-        return None  # a running seat's completion wakes the planner anyway
-    if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
+    if payload.get('stop_hook_active') or not planner(root, book):
+        return None
+    ended = (end := ws.day_end(root)) and ws.now() >= end
+    if any(ws.owns(root, s) for s in board.running(root, book=book) if ended or s.get('role') != 'steward'):
+        return None  # only ordinary work reminders can run alongside the steward
+    if ended:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
             return None
         ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
@@ -775,6 +778,8 @@ def post_tool(root, payload):
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
                     'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {}),
                 **({k: p if isinstance(p := payload.get(k), str) else None for k in ('transcript_path', 'agent_transcript_path')} if tool == 'codex_spawn_unconfirmed' else {})}
+        if seat['role'] == 'steward' and ws.caller()[0] == 'claude' and prompt and 'report.md' not in prompt:
+            seat['auto_retro'] = True  # manual close passes the report path, automatic retro passes days
         spawn_hook(root, payload, data, seat['agent'])
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})

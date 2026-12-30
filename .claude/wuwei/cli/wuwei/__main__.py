@@ -317,7 +317,7 @@ def _day(root):
         except ValueError as exc:  # no owner channel: the session still hears it
             out.append(f'the day ends at {end:%H:%M}; notice not posted: {exc}')
     if now >= end:  # past the end no new seat starts, retro or not
-        out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; let running seats finish'
+        out.append(f'the day ended at {end:%H:%M} (WUWEI_DAY_END): start no new seats; wait for all except the automatic steward'
                    + (', then run /wuwei-close' if ws.retro_due(root) else '; the retro ran today'))
     return out
 def _codex_speech(session):
@@ -354,7 +354,9 @@ def _codex_speech(session):
 def cmd_idle(args):
     """Return 0 after 20 quiet minutes with no work moving, or 2 if owner activity alone is unknown."""
     root, now = _root(), ws.now()
-    why = [f'{s.get("role")} seat {board.seat_state(s)} for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)]
+    ended = now >= ws.day_end(root, '17:00')
+    why = [f'{s.get("role")} seat {board.seat_state(s)} for {s.get("item") or "no item"} in session {s["session"]}' for s in board.running(root, hosted=True)
+           if not (ended and s.get('role') == 'steward' and s.get('auto_retro'))]
     why += [f'{r["item"]}: {g["text"]}' for r in board.rows(root) for g in r['gaps'] if g['text'] == 'CI running' or 'job running' in g['text'] or ' unreadable: ' in g['text']]
     if why and ws.session_key():
         why = ['work in progress']
@@ -375,7 +377,7 @@ def cmd_idle(args):
         return 1 if why else 2
     board.handover(root, book := ws.ledger(root), board.rows(root, book), checkpoint=True)
     ws.record(root, 'day.idle', {'lane': plan.session_lane()})
-    full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
+    full = ws.retro_due(root) and ended
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 def _watch_cache(root):
     name = 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
@@ -557,7 +559,7 @@ def cmd_watch(args):
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     if not args.ack:
         mine, lost = board.scope(root, book := ws.ledger(root))
-        if not (args.record or args.extend) and (days := _checkpoint(root, book, take=True)):
+        if all(v is None for v in (args.ack, args.record, args.extend, args.source, args.max)) and (days := _checkpoint(root, book, take=True)):
             print(f"checkpoint due: {', '.join(days)}. Launch wuwei:steward (vendored: steward) in the background with these days and go on. On return with the file written, apply /wuwei-close step 3 and sync.")
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
