@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.18.0](https://github.com/taoq-ai/wuwei/compare/v5.17.0...v5.18.0) (2026-12-30)
+
+
+### Features
+
+* **evidence:** a workspace can require someone else's approval before a merge ([#1460](https://github.com/taoq-ai/wuwei/issues/1460)) ([aecf62d](https://github.com/taoq-ai/wuwei/commit/aecf62d96bdaf96654d2bbb0ef1c156aeeb52ada))
+* **guards:** allow one owner-approved tag on default branch history ([#1469](https://github.com/taoq-ai/wuwei/issues/1469)) ([b181ec8](https://github.com/taoq-ai/wuwei/commit/b181ec84325a97506d7e9ff50c867564935d91a6))
+* join a finished OpenCode seat and release its work once ([#1444](https://github.com/taoq-ai/wuwei/issues/1444)) ([7c79a89](https://github.com/taoq-ai/wuwei/commit/7c79a892c6c9ec565b1f15e252741d5ccb27ecab))
+* **owe:** an owe can wait for a plan item, and the owner can close it ([#1463](https://github.com/taoq-ai/wuwei/issues/1463)) ([3ec3e5e](https://github.com/taoq-ai/wuwei/commit/3ec3e5e762d548a55941dcf8a143e7d77a66185b))
+* **watch:** offer unread finished days for a background retro ([#1467](https://github.com/taoq-ai/wuwei/issues/1467)) ([fe45504](https://github.com/taoq-ai/wuwei/commit/fe4550413faee2475bcc17f4d5aeef2169f2d9fe))
+
 ## [5.17.0](https://github.com/taoq-ai/wuwei/compare/v5.16.0...v5.17.0) (2026-12-28)
 
 
