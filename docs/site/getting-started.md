@@ -92,7 +92,7 @@ replaces the whole list, so name every repository you want to keep.
    `.wuwei/plan.html` and approve it or request changes.
 3. Work as usual. Check the [owner question classes](concepts/decisions.md#asking-the-owner)
    for decisions that need you.
-4. Use the `wuwei-close` skill when you stop. A checkpoint writes the report. Where seats run, the steward handles the retro. Planning again reopens the day.
+4. Use the `wuwei-close` skill when you stop. It writes the report and, where seats run, starts the retro. Claude Code planners also [checkpoint finished days](concepts/the-day.md#checkpoints) automatically. Planning again reopens the day.
 
 ## Give agents their own identity
 

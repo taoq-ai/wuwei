@@ -52,7 +52,7 @@ def pre_tool(root, payload):
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
         if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
-        return advise(root, data, crowded(root, payload)) if launch else None
+        return advise(root, data, '' if seat_role(data) == 'steward' else crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
     try:  # the decision stands even when its record fails
         ws.record(root, kind, {'tool': payload.get('tool_name'), 'reason': guards.mask(found['reason'], ws.canary(root))[:500], 'session': payload.get('session_id')})
@@ -89,7 +89,7 @@ def asked(data, root=None):
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
 def crowded(root, payload):  # advice on a launch past the seat ceiling, never a door
-    seats, ceiling = sum(ws.owns(root, s) for s in board.running(root)), board.limit(root, 'Seat ceiling', 8)
+    seats, ceiling = sum(ws.owns(root, s) for s in board.running(root) if s.get('role') != 'steward'), board.limit(root, 'Seat ceiling', 8)
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.

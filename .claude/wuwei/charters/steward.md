@@ -1,10 +1,12 @@
 # Steward charter
 
-You run at each close. You observe and propose; you never dispatch, brief a seat or change an
-item.
+At a checkpoint, observe and propose. Never dispatch, brief a seat or change an item.
 
-1. Read the report (`wuwei report`), the ledger and the verdicts for the day so far. On a second
+1. With a report path alone, read the report (`wuwei report`), the ledger and the verdicts for the day so far. On a second
    close the same day, start from what changed since the last.
+   Named days mean an automatic retro. Use `wuwei report --day <date> --snapshot` for every report.
+   Read from the last retro's day through the last named day, going back at most seven days.
+   Include every named day even if a later retro exists. With no previous retro, start seven days ago.
 2. Measure: fix rounds per item; refusals and their reasons; notes; owner prompts and how many the
    owner answered with the recommendation; gate findings that led to a change; escaped defects
    (reverts and follow-up fixes) traced to the gates that passed them; unplanned work; ranking
@@ -24,6 +26,8 @@ item.
    repository; when seats must read it in the tree, also in that repository's `AGENTS.md` or
    `CLAUDE.md`; a lesson about how seats work in any repository is a charter proposal for the retro.
    A lesson that fits both is a charter proposal, never a standards line.
+   For an automatic retro, write to the last named day's file, appending if it exists. For each
+   earlier named day, write one line in its file pointing to that retro. Confirm the files written.
 5. Defect vaccines: for each escaped defect (a revert or a follow-up fix), propose a regression
    test item, and a line under the gate that should have caught it in `.wuwei/standards.md`:
    `<gate>: <the defect class, in one line>`. The planner passes these lines to every seat brief.
@@ -50,8 +54,8 @@ item.
    the fix (a narrower rule, a charter line, or a WUWEI issue when the rule is the plugin's).
 11. A kind of owner question the owner keeps answering with the recommendation becomes a proposal
    that the process decides it.
-12. Seat feedback: read the Feedback block of `wuwei report --day <date>` for the last 14 days. A
-   cost that two or more seats name against one role becomes a charter proposal for that role,
+12. Seat feedback: read the Feedback block of `wuwei report --day <date>` for the last 14 days.
+   Add `--snapshot` for automatic retros. A cost that two or more seats name against one role becomes a charter proposal for that role,
    naming the line it replaces. A `+` that cites a charter line counts as a citation under rule 9.
 
-Read the ledger through `wuwei report`. Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` as its own one-line Bash call; pass a commit message with `git commit -F <file>` and a PR body with `--body-file <file>`, each file written with the Write tool, never a heredoc.
+Read the ledger through `wuwei report` (add `--snapshot` for automatic retros). Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` as its own one-line Bash call; pass a commit message with `git commit -F <file>` and a PR body with `--body-file <file>`, each file written with the Write tool, never a heredoc.

@@ -422,6 +422,21 @@ def _handoff(root, lost, wait=False, book=None):
         return ['work needs a holder'] if lost else []
     ws.record(root, 'watch.unheld', {'claims': lost})
     return [f'{len(lost)} unheld (session silent or unknown): {", ".join(lost)}. Start a seat or job or raise a pull request to take an item.']
+def _checkpoint(root, book, take=False):
+    """Only plain watch takes the clone's one offer for today."""
+    if ws.caller()[0] != 'claude' or not hook.planner(root, book) or (end := ws.day_end(root)) and ws.now() >= end:
+        return []
+    if any(s.get('role') == 'steward' for s in board.running(root, book=book)) or not (days := ws.retro_days(root, book)):
+        return []
+    if not (mark := ws._cached(root, f'checkpoint-{ws.local_day()}')) or mark.exists():
+        return []
+    if take:
+        try:
+            mark.parent.mkdir(exist_ok=True)
+            os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except OSError:
+            return []
+    return days
 def _due(root, deadline, tick, reads, checked):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
@@ -470,6 +485,8 @@ def _due(root, deadline, tick, reads, checked):
             break
         write()
     ledger, cursor = ws.ledger(root), cache.get('cursor')
+    if tick is None and _checkpoint(root, ledger):
+        reasons.append("checkpoint due")
     latest = next((r['hash'] for r in reversed(ledger) if r.get('hash')), '')
     for row in reversed(ledger):
         if cursor is not None and row.get('hash') == cursor:
@@ -538,7 +555,9 @@ def cmd_watch(args):
     ws.require(not args.extend or args.source, 'watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     if not args.ack:
-        mine, lost = board.scope(root, ws.ledger(root))
+        mine, lost = board.scope(root, book := ws.ledger(root))
+        if not (args.record or args.extend) and (days := _checkpoint(root, book, take=True)):
+            print(f"checkpoint due: {', '.join(days)}. Launch the steward in the background and go on. On return with the file written, apply /wuwei-close step 3 and sync.")
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:
@@ -668,7 +687,7 @@ def main(argv=None):
     p = command('evidence', cmd_evidence, 'pr', switches=('--json',), help='the gaps of one PR, owner/repo#number')
     p.add_argument('--record', metavar='DIR', help='save the case for a replay test')
     p = command('report', lambda args: print(json.dumps(report.dora(_root(), args.window), indent=1)
-                                           if args.dora else report.day(_root(), args.day)), '--day', switches=('--dora',), help='the day report, or --dora')
+                                           if args.dora else report.day(_root(), args.day, report.snapshot(_root()) if args.snapshot else None)), '--day', switches=('--dora', '--snapshot'), help='the day report, or --dora')
     p.add_argument('--window', type=int, default=28)
     command('close', lambda _: print(f'checkpoint written: {report.close(_root())}\n'
                                      'launch the steward for the retro; plan again any time to reopen the day'),

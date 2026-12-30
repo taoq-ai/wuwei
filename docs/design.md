@@ -132,8 +132,12 @@ role's lines of `.wuwei/standards.md`.
   the board before either claimed work. The pass releases the lock before printing.
   If output fails, a repeat pass with `--reason` shows the session's work again but
   skips answers already included in the recorded pass. Those stay in the ledger.
-- A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
-  far. A later pass reopens the day; a second checkpoint reports what changed since the first.
+- `wuwei close` writes the report so far. A later pass reopens the day and the next close
+  reports what changed. `/wuwei-close` also runs the steward for today's retro.
+- Once per clone and local day, plain `wuwei watch` offers a Claude Code planner the
+  [finished days due for a checkpoint](site/concepts/the-day.md#checkpoints). The steward
+  reads snapshot reports in the background outside the seat ceiling. Only the retro files
+  settle the days. A failed launch leaves them eligible tomorrow within the seven-day window.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
   and owner-waiting items do not count) and no owner message (a transcript row the harness marks
   human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. With
@@ -147,8 +151,8 @@ role's lines of `.wuwei/standards.md`.
   Extend answer, or `wuwei watch --extend 1h|3h --source` for a keep going in the session, moves the
   end once a day (`day.extended` with its source); past the end `wuwei watch` says to start no new
   seats, and the planner's next Stop, after its own seats finish, says once to run `/wuwei-close`
-  and nudges no new work after it. The day is the local calendar day, and a checkpoint's report
-  folder (so its retro) is named by it. Only the owner's session runs
+  and nudges no new work after it. The day is the local calendar day, and each close's report
+  folder and the retro file use that date. Only the owner's session runs
   `wuwei watch`: a seat is refused it, as it is `wuwei ask`. A close never stops a seat or answers an
   owner question.
 
@@ -651,7 +655,7 @@ transcript itself stays open (SECURITY.md).
 
 ## 9. Learning
 
-At each checkpoint the steward writes the retro with at most three proposals: defect vaccines (a
+At an automatic checkpoint or a manual `/wuwei-close`, the steward writes up to three proposals in the retro, including defect vaccines (a
 regression test item and a gate standard per escaped defect), calibration and gate yield findings,
 skills and memory lines for a repository (landed through a PR there), and rules to retire (a rule
 that caught nothing in 30 days; a new rule is a note for its first five days). Charters shrink the

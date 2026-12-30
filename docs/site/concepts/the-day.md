@@ -121,6 +121,25 @@ to done, in class order, keeps work flowing.
 
 ## Checkpoints
 
+In Claude Code the planner can run a checkpoint without asking you. An item lands when
+WUWEI marks it done, including after a merge. Owed replies never count. Another completion
+counts only after the item reopens.
+
+Each of the last seven finished local days is due if it has a landing that its
+`.wuwei/retro/<date>.md` file does not cover. The file's modification time covers work
+landed up to that time. A manual retro covers work so far. Later landings can make the
+same day due after midnight. A plain `wuwei close` writes only the report.
+
+Plain `wuwei watch` lists all due days once per clone per local day, for the first
+Claude Code planner to check. It skips a running steward and waits until tomorrow
+if the configured `WUWEI_DAY_END` has passed. With no unread work it says nothing about a
+checkpoint. The planner starts the steward in the background outside the seat ceiling
+and continues the pass. If the launch fails, unread days can appear again tomorrow.
+
+The steward reads snapshot reports, adds the retro to the last named day's file and
+points earlier named days to it. Once the steward confirms the write, the planner
+handles proposals as in a manual close and syncs. No housekeeping or owner summary runs.
+
 The `wuwei-close` skill writes the report so far and, where seats run, launches the steward for the retro. It locks nothing: the next plan pass reopens the day. A second checkpoint starts with what
 changed since the first. A configured `WUWEI_DAY_END` tells the planner when to stop starting seats.
 

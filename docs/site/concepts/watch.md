@@ -7,6 +7,9 @@ a question in a Slack thread, a stale branch. WUWEI does this with a watch pass 
 
 `/wuwei-watch` checks the work you hold in this lane. Report only your items, never another session's.
 
+In Claude Code, `wuwei watch --due` can flag a [checkpoint](the-day.md#checkpoints)
+for the pass without waking `--wait` or spending the daily offer.
+
 1. Owed replies, oldest due first, answered in their own thread.
 2. New asks from the connected chat and tracker tools, recorded as owed replies.
 3. Open PRs, as the shepherd charter says: CI, conflicts, threads, reviewers, stale branches, merges
@@ -30,7 +33,7 @@ limit, as advice:
   sooner, more notifications in the session), then does it. It records your number as a dated
   `WIP limit: <n>` or `Seat ceiling: <n>` line in `.wuwei/standards.md`, which holds until you
   change it. These limits are advisory.
-- **The numbers learn.** At each close the steward measures peak live seats, peak items in
+- **The numbers learn.** At an automatic checkpoint or a manual close the steward measures peak live seats, peak items in
   progress, starts against merges per day, and tool-call duration by live seat count. It
   re-derives the WIP limit by Little's law (merges per day times PR lead time) and the ceiling
   from where tool calls slow down, and proposes a change with those numbers.

@@ -141,6 +141,10 @@ def learning(root):
             if d.get('kind') == 'exception' and d.get('approved')]
     return out
 
+def snapshot(root):
+    return [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap('local plan snapshot')]}
+            for i in plan.items(root) if i.get('status', 'open') == 'open']
+
 def close(root):
     """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
     path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)

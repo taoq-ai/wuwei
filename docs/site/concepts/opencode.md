@@ -3,6 +3,8 @@
 On Linux you can plan and work in OpenCode with the doors active. Owner decisions
 come through GitHub. Builders and reviewers run in a seat box on the same host.
 
+Automatic checkpoints are unavailable on OpenCode. Use the close skill for a retro.
+
 ## Install
 
 1. Keep a full WUWEI checkout or unpack the full release in a stable location.
