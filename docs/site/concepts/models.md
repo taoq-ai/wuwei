@@ -168,7 +168,7 @@ planner still chooses a different gate model when the item's selected settings s
 
 ## Learning from it
 
-At each close the steward reads outcomes by seat, model and effort. The report's Learning section
+The steward reads outcomes by seat, model and effort at manual closes and automatic checkpoints. The report's Learning section
 gives one line for each: launches, blocking findings, escapes traced to a passing gate and tokens,
 and how many launches had no readable model or effort. Across all seats it gives fix rounds per
 item (an item's gate launches on any model, so a second round on another model still counts once),

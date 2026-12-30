@@ -70,6 +70,34 @@ def day_end(root, default=''):
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
+def retro_days(root, book=None, today=None):
+    """Finished local days with unread landings, oldest first."""
+    today = today or local_day()
+    first = (datetime.date.fromisoformat(today) - datetime.timedelta(days=7)).isoformat()
+    book = ledger(root) if book is None else book
+    replies = {i for r in book if r.get('kind') == 'reply.owed' and isinstance(i := r.get('data', {}).get('id'), str)}
+    done, days, read = set(), set(), {}
+    for row in book:
+        kind, item, ts = row.get('kind'), row.get('data', {}).get('id'), row.get('ts', '')
+        if kind not in ('item.done', 'item.open', 'item.updated') or not isinstance(item, str) or not item.strip():
+            continue
+        if 'T' not in ts or not (day := day_of(ts)):  # a date alone cannot establish a transition
+            continue
+        if kind != 'item.done':  # restore or plan add on a completed item
+            done.discard(item)
+        elif item not in done and item not in replies:
+            done.add(item)
+            if first <= day < today:
+                if day not in read:
+                    read[day] = 0
+                    with contextlib.suppress(OSError):
+                        info = (Path(root) / DIR / 'retro' / f'{day}.md').stat()
+                        if stat.S_ISREG(info.st_mode):
+                            read[day] = info.st_mtime
+                if datetime.datetime.fromisoformat(ts).timestamp() > read[day]:
+                    days.add(day)
+    return sorted(days)
+
 def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
     require('..' not in (path if root is None else path.relative_to(root)).parts, 'parent step in write path')
@@ -475,6 +503,8 @@ def read_json(path):  # None for a file that is missing or not JSON, including o
 def cache_prune(root, max_age, *patterns):
     for path in (p for pattern in patterns for p in (Path(root) / DIR / 'cache').glob(f'{pattern}.json')):
         with contextlib.suppress(OSError):  # only a regular file that is itself the entry for its name: never a link or a path out
+            if path.stem.startswith('checkpoint-') and path.stem == f'checkpoint-{local_day()}':
+                continue  # a local day can last longer than 24 hours
             if _cached(root, path.stem) == path and path.is_file() and now().timestamp() - path.stat().st_mtime > max_age:
                 path.unlink()
 def cache_put(root, name, value):

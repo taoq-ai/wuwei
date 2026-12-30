@@ -28,21 +28,21 @@
 | `wuwei status [--json]` | Text shows your items in this lane. `--json` and shells without a session ID keep the whole board. Use `--all` to include process gaps. Past the WIP limit, an approved item with no PR shows `queued` |
 | `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |
 | `wuwei evidence owner/repo#n [--json] [--record DIR]` | List safety gaps and exit 1 if any remain. Use `--record DIR` to save a replay case. |
-| `wuwei report [--day YYYY-MM-DD]` | The day report |
+| `wuwei report [--day YYYY-MM-DD] [--snapshot]` | The day report. `--snapshot` lists open items from the local plan without reconciling the board. Merge history still uses the code host. |
 | `wuwei report --dora [--window 28]` | The DORA keys per repository |
 | `wuwei close` | Write the day report and a handover for open work |
 | `wuwei andon owner/repo --reason "..."` / `--clear` | Pull or clear the cord on one repository |
 | `wuwei ask [<id>] "<class: question>" [--option <label>] ... --recommend <label> [--repo <owner/name>] [--key <key>]` | Post an [owner question](#owner-questions) on GitHub and park the linked item. |
 | `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key or ID, your answer's label or none, and the URL. `--json` adds the options, the recommendation and the answer's time, author and URL. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
 | `wuwei owe <thread link> "<what>" --who <name> [--within 4h] [--item <id>]` | Use `--due <ISO>` for an absolute deadline. With `--item`, [wait for a result](concepts/watch.md#owed-replies) until the item is done or dropped. For example, `wuwei owe thread-42 "Post the rollout result" --who team --item A`. |
-| `wuwei watch [--record "<summary>"]` | Collect [owner replies](#owner-replies), show the last pass and replies owed, or record a pass. |
+| `wuwei watch [--record "<summary>"]` | Collect [owner replies](#owner-replies), show the last pass and replies owed, or record a pass. Plain watch can offer a Claude Code planner [due checkpoints](concepts/the-day.md#checkpoints). |
 | `wuwei watch --shepherd` | Request [unattended merges](#unattended-merges) for eligible PRs with `auto-merge` enabled. |
 | `wuwei watch --wait [--max 1h]` | Wait for a job, seat, owner answer, reply deadline, planned PR change, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d. |
 | `wuwei watch --due` | Check once and list pending reasons. A planner sees every unheld ID in its lane once, in score order. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
 | `wuwei watch --ack "<summary>"` | Record the scheduled pass silently and acknowledge the last observation. Run plain watch during an active pass to handle day-end notices and extensions. |
 | `wuwei status --all` | Every lane and session, including process fit. Plain status and watch show your own work. |
 | `wuwei digest [--since <time>]` | Show [changes and waits](#digest). |
-| `wuwei idle` | Write the handover for open work and exit 0 when no seat runs, no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
+| `wuwei idle` | Write the handover for open work and exit 0 when no seat runs (except the automatic steward at day end), no item moves (a seat, a job or CI on it) and the owner wrote nothing in a planner session for 20 minutes, with `checkpoint` or `full close due` (past the day end, no retro today); exit 2 (unknown) when only that is unmeasured, with no planner transcript readable; else exit 1 and why |
 | `wuwei watch --extend 1h --source "<where>"` | Extend the day once by `1h` or `3h` at the owner's request (`WUWEI_DAY_END`, else 17:00). See [day end](#day-end) for GitHub notices and OpenCode. |
 | `wuwei config [key value]` | Show, or set one of the seven keys; setting runs in your own session only, a seat is refused |
 | `wuwei verify` | Check the ledger's hash chain |
@@ -325,7 +325,7 @@ again. Remove `auto-merge` to turn unattended merges off.
 | `.wuwei/ledger/<clone>.jsonl` | the hash-chained record, one file per clone; its row format is internal and may change, so tools use `wuwei ask` and `wuwei answers` |
 | `.wuwei/.gitignore` | keeps the state out of working branches; it travels on `wuwei/state` |
 | `.wuwei/traces.jsonl` | local telemetry |
-| `.wuwei/days/<date>/report.md` | each checkpoint's report |
+| `.wuwei/days/<date>/report.md` | each close's report |
 | `.wuwei/retro/<date>.md` | the steward's retro |
 | `.wuwei/canary` | the workspace canary token |
 

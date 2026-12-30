@@ -91,7 +91,7 @@ def scope(root, book, taking=False):
               and (d := r.get('data', {})).get('lane', lane) == lane and (kind != 'item.open' or d.get('work')) and ws.identity(r) in eligible]
     mine = {('unplanned', str(d.get('pr'))) for r, d in claims if r['kind'] == 'pr.raised' and not d.get('item') and ws.owns(root, r)}
     work = {str(key).lower(): r for r, d in claims if (key := d.get('claim') if r['kind'] == 'plan.pass' else d.get('item') or d.get('id'))}
-    work.update(live := {str(s.get('item')).lower(): s for s in running(root, book=book)})
+    work.update(live := {str(s['item']).lower(): s for s in running(root, book=book) if s.get('item')})
     holders = {i['id']: work.get(i['id'].lower(), {}) if taking or i.get('kind') != 'reply' else None for i in plan.items(root) if i['lane'] == lane}
     mine.update(key for key, r in holders.items() if r is None or ws.owns(root, r))
     if taking:
@@ -148,7 +148,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
             slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
-            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*', 'checkpoint-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []
         except gh.GhError as exc:
             if digest:
@@ -202,7 +202,7 @@ def seat_state(seat):
     return 'reserved'
 def team(root, out, live, limits, scoped=False):
     prs = [r for r in out if r['pr']]
-    crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
+    crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live if t.get('role') != 'steward')
                  for s in live for host in ws.compatible(s.get('host', 'claude'))), default=0)
     ceiling = limit(root, 'Seat ceiling', 8)
     owed = any(any(evidence.GATES.search(g['text']) for g in r['gaps']) and not any(g['text'].startswith('CI failing') for g in r['gaps']) for r in prs)  # gates start at push (#1221)

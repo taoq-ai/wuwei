@@ -1,6 +1,6 @@
 # Learning
 
-At each checkpoint the steward reads the report, the ledger and the verdicts and writes the retro
+At an automatic checkpoint or a manual `/wuwei-close`, the steward reads the report, the ledger and the verdicts and writes the retro
 to `.wuwei/retro/<date>.md`, with at most three proposals. Process rules land in
 `.wuwei/standards.md`, which the session reads at start and every seat receives in its brief.
 Changes to a repository (its memory or skills) become plan items, built and reviewed like any

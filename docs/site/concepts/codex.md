@@ -5,6 +5,8 @@ evidence. Codex reads Claude-style plugins (`.claude-plugin/plugin.json`, `skill
 `hooks/hooks.json`) and runs Claude-style lifecycle hooks with the same events and output shapes, so
 there is no second plugin to keep in step.
 
+Automatic checkpoints are unavailable on Codex. Use the close skill for a retro.
+
 ## Install
 
 ```sh

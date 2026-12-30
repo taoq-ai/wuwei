@@ -33,11 +33,11 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
    Background builders: `wuwei background` on Codex (Linux/macOS), the companion on Claude Code.
-4. Past day end start no new work. Let workers finish and run `/wuwei-close` if due.
+4. At day end start nothing. Wait for all except the automatic steward. Run `/wuwei-close` if due.
    If nothing started, run `wuwei idle`. On exit 0, Claude Code stops its loop (CronDelete
    or no next ScheduleWakeup). On Codex the owner stops the outside timer.
-   Then run `wuwei close` and `wuwei sync`, or `/wuwei-close`
-   for `full close due`. On exit 1 or 2, go on. When no item is open in the plan and
+   Run `wuwei close` and `wuwei sync`, or `/wuwei-close`
+   for `full close due`. On exit 1 or 2, go on. If no item is open and
    `wuwei idle` exits 1 or 2, run a plan pass from the goals.
 5. Run `wuwei watch --ack "<one line>"`, silently if nothing changed.
 
