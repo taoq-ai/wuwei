@@ -142,11 +142,12 @@ def test_owner_comment_cannot_authorize_tag(root, history, where):
     refused(judge(root))
 
 
-def test_release_build_metadata_matches_exactly_once(root, history):
-    tag = 'v1.2.3+build.7'
+@pytest.mark.parametrize('tag', ['v1.2.3+build.7', 'pkg@1.2.3', '@scope/pkg@1.2.3'])
+def test_release_name_matches_exactly_once(root, history, tag):
     answer(root, question=QUESTION.replace('v1', tag))
+    assert ws.rows(root, 'ruling')[-1]['data']['question'] == QUESTION.replace('v1', tag)
     command = CREATE.replace('v1', tag)
-    refused(judge(root, command.replace('build.7', 'build.8')))
+    refused(judge(root, CREATE.replace('v1', tag + '0')))
     assert judge(root, command) is None
     refused(judge(root, command))
 

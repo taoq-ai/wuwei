@@ -3,16 +3,18 @@
 An owner can authorize one tag on a commit already in the default branch history.
 The first matching REST creation passes. Missing approval or a different repository,
 case-sensitive name or commit gets a tag refusal with the owner question.
-Branch writes keep their existing checks. Tag moves, deletions and explicit
-tag pushes stay closed. A branch push with `--follow-tags` needs approval only
-for each new annotated tag it sends. The recorded routes keep their decisions and reasons.
+Branch writes keep their existing checks. Tag moves and deletions through
+`git/refs` stay closed. A branch-only push with `--follow-tags` needs no ruling.
+One outgoing tag requires approval. Two or more are refused without spending
+any rulings. The recorded routes keep their decisions and reasons.
 
 ## Clarifications
 
 Use a verified interactive infra question for a release action. Comments
-cannot grant permission. The exact tag name includes SemVer build metadata. Spend approval when the
-hook permits the call, even if the command later fails. Only the answering
-clone can spend it, since independent clones cannot lock a shared ledger.
+cannot grant permission. The exact tag name includes package scopes and SemVer build metadata.
+The hook spends approval when it permits the call, even if the command later
+fails. Only the answering clone can spend it, since independent clones cannot
+lock a shared ledger.
 
 ## How this fails
 

@@ -378,7 +378,7 @@ def push_credit(cwd, remote):
                            "If unpublished elsewhere, amend the tip or reword the earlier commit."), 'commit': sha}
 
 TAG_QUESTION = 'infra: Create tag {} in {} at {}?'
-TAG_PATTERN = re.compile(TAG_QUESTION.replace('?', '[?]').format(r'\w[\w./+-]*', r'[\w.-]+/[\w.-]+', '[a-f0-9]{40}'))
+TAG_PATTERN = re.compile(TAG_QUESTION.replace('?', '[?]').format(r'[\w@][\w@./+-]*', r'[\w.-]+/[\w.-]+', '[a-f0-9]{40}'))
 TAG_DENIED = ('Tag write refused. Ask the owner with AskUserQuestion "' + TAG_QUESTION.format('<tag>', '<owner/repo>', '<40-digit-sha>') +
               '" then use gh api repos/<owner>/<repo>/git/refs -f ref=refs/tags/<tag> -f sha=<sha> once on the default branch. Never move or delete a tag.')
 
@@ -422,6 +422,8 @@ def _follow_tags(root, cwd, name, repo, refspecs):
                 return deny(TAG_DENIED)
             published = set(_git(str(Path(top, url)), 'for-each-ref', '--format=%(refname:strip=2)', 'refs/tags').splitlines())
         missing = {tag: sha for tag, sha in tags.items() if tag not in published}
+        if len(missing) > 1:
+            return deny(TAG_DENIED)
         return _tags(root, repo, missing) if missing else None
     return deny(TAG_DENIED)
 
