@@ -93,7 +93,14 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
    itself. When it says the day ended, start no new workers; let running builders finish, then run
    `/wuwei-close` unless it says the retro ran today. When the owner says keep going in the session, record it once:
    `wuwei watch --extend 1h --source "<where and when>"` (`3h` when the owner said so).
-7. Idle: when this pass started nothing, run `wuwei idle`. On exit 0, end the loop (delete the
+7. On `checkpoint due`, run `wuwei watch --checkpoint`. Only the claimant launches the steward
+   in the background with the printed report path and start time. Continue the pass and never wait.
+   On hand-back apply `/wuwei-close` step 3. Skip lines already in `.wuwei/standards.md`.
+   For a defect vaccine, plan a regression test and add its gate line. Leave proposed repository
+   or charter changes for normal plan approval. Name the retro and additions in the pass line
+   for `wuwei watch --ack` and run `wuwei sync`. Skip housekeeping and the owner summary.
+   Do not ask the owner or start a plan pass for the retro.
+8. Idle: when this pass started nothing, run `wuwei idle`. On exit 0, end the loop (delete the
    watch's job with CronDelete, or schedule no next ScheduleWakeup), then checkpoint: run `wuwei close` and
    `wuwei sync`, or run `/wuwei-close` instead when it prints `full close due`. A later plan pass
    reopens the day. On exit 1 or 2, go on.

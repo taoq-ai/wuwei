@@ -92,7 +92,7 @@ replaces the whole list, so name every repository you want to keep.
    `.wuwei/plan.html` and approve it or request changes.
 3. Work as usual. Check the [owner question classes](concepts/decisions.md#asking-the-owner)
    for decisions that need you.
-4. Use the `wuwei-close` skill when you stop. A checkpoint writes the report. Where seats run, the steward handles the retro. Planning again reopens the day.
+4. Use the `wuwei-close` skill when you stop. With steward support, the watch also takes a checkpoint and starts a background retro once landed work is a day old. Planning again reopens the day.
 
 ## Give agents their own identity
 

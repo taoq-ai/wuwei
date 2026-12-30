@@ -14,7 +14,7 @@ def day(root, date=None, found=None):
     out = [f'# WUWEI report {date}', '']
     rows = lambda kind: ws.rows(root, kind, date)  # noqa: E731
     done = rows('item.done')
-    out += ['## Plan', f'Plan passes: {len(rows("plan.pass"))}. Checkpoints: {len(rows("day.closed"))}. '
+    out += ['## Plan', f'Plan passes: {len(rows("plan.pass"))}. Checkpoints: {sum(len(rows(kind)) for kind in ws.MARKS)}. '
             f'Done today: {len(done)}. Parked today: {len(parked := rows("item.parked"))}.']
     out += [f'- parked {r["data"]["id"]}: {r["data"].get("reason", "")}' for r in parked]
     out += [f'Met goals: {", ".join(view.goal_status(root)[1]) or "none"}.']
@@ -72,7 +72,7 @@ def day(root, date=None, found=None):
 def since_checkpoint(root, date):
     """What changed since the day's last checkpoint, so a second close reads as a diff."""
     rows = ws.ledger(root)
-    if not (marks := [i for i, row in enumerate(rows) if row.get('kind') == 'day.closed' and ws.day_of(row.get('ts')) == date]):
+    if not (marks := [i for i, row in enumerate(rows) if row.get('kind') in ws.MARKS and ws.day_of(row.get('ts')) == date]):
         return []
     after = Counter(row['kind'] for row in rows[marks[-1] + 1:] if row.get('kind') != 'day.idle')
     return ['', f'## Since the last checkpoint ({rows[marks[-1]]["ts"][11:16]} UTC)',
@@ -141,10 +141,12 @@ def learning(root):
             if d.get('kind') == 'exception' and d.get('approved')]
     return out
 
-def close(root):
+def close(root, auto=False):
     """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
     path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)
     ws.atomic_write(path, day(root, date, found := board.compute(root)).encode('utf-8', 'backslashreplace'))
+    if auto:
+        return path
     board.handover(root, ws.ledger(root), checkpoint=True, found=found)
     ws.record(root, 'day.closed', {'report': str(path.relative_to(root)), 'lane': plan.session_lane()})
     return path

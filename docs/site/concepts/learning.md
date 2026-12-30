@@ -1,5 +1,8 @@
 # Learning
 
+A planner watch starts a background retro when the first item completed since
+the last checkpoint is 24 hours old. You can also run `/wuwei-close` sooner.
+
 At each checkpoint the steward reads the report, the ledger and the verdicts and writes the retro
 to `.wuwei/retro/<date>.md`, with at most three proposals. Process rules land in
 `.wuwei/standards.md`, which the session reads at start and every seat receives in its brief.

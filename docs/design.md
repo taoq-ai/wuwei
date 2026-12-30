@@ -132,16 +132,20 @@ role's lines of `.wuwei/standards.md`.
   the board before either claimed work. The pass releases the lock before printing.
   If output fails, a repeat pass with `--reason` shows the session's work again but
   skips answers already included in the recorded pass. Those stay in the ledger.
-- A close (`/wuwei-close`, `wuwei close`) is a checkpoint: the report and the retro for the day so
-  far. A later pass reopens the day; a second checkpoint reports what changed since the first.
+- Each `wuwei close` records `day.closed`. The first `item.done` after that or an automatic
+  checkpoint starts a 24-hour clock, excluding owed replies. At expiry a Claude Code or Codex
+  planner sees `checkpoint due` unless the configured day has ended. `wuwei watch --checkpoint`
+  writes the report, tries a local lock without waiting and rechecks before recording
+  `day.checkpoint`. Only the claimant launches the background steward. The session keeps
+  its work. A later checkpoint that day reports what changed since the last one.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
   and owner-waiting items do not count) and no owner message (a transcript row the harness marks
   human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. With
   nothing else moving and no planner transcript readable, it exits 2 (unknown), so a host falls back
   to its own quiet minutes. A
   watch pass that started nothing and finds it idle ends its loop and checkpoints (`wuwei close`,
-  `wuwei sync`); the first idle past the day end with no retro written today runs `/wuwei-close`
-  with the retro instead. The day end is `WUWEI_DAY_END=HH:MM` (host setup, local time), else 17:00.
+  `wuwei sync`). If work landed since the last checkpoint it runs `/wuwei-close` with the retro
+  instead. Set the day end with `WUWEI_DAY_END=HH:MM` (host setup, local time).
   Only with `WUWEI_DAY_END` set: in the last 30 minutes `wuwei watch` posts one `scope:` notice
   through `wuwei ask` (Close at HH:MM, Extend 1h, Extend 3h; no answer closes on time); the owner's
   Extend answer, or `wuwei watch --extend 1h|3h --source` for a keep going in the session, moves the
@@ -651,7 +655,8 @@ transcript itself stays open (SECURITY.md).
 
 ## 9. Learning
 
-At each checkpoint the steward writes the retro with at most three proposals: defect vaccines (a
+At an automatic checkpoint or `/wuwei-close`, the steward reviews up to seven days since the
+last retro and appends to the report day's retro. It makes at most three proposals per run: defect vaccines (a
 regression test item and a gate standard per escaped defect), calibration and gate yield findings,
 skills and memory lines for a repository (landed through a PR there), and rules to retire (a rule
 that caught nothing in 30 days; a new rule is a note for its first five days). Charters shrink the

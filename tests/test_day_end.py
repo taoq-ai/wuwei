@@ -1,4 +1,4 @@
-"""day-end: wuwei idle tells a host when nothing moves; an idle watch pass checkpoints, once a day with the retro; WUWEI_DAY_END
+"""day-end: wuwei idle tells a host when nothing moves; an idle watch pass checkpoints, with a retro when work landed; WUWEI_DAY_END
 closes the day at a set time unless the owner extends it."""
 
 import datetime
@@ -83,21 +83,17 @@ def test_ci_running_on_an_item_is_not_idle(day, fake, capsys):
     assert code == 1 and 'I-1' in out and 'CI running' in out
 
 
-def test_idle_checkpoints_then_the_full_close_once_a_day_after_the_end(day, monkeypatch, capsys):
+def test_idle_requests_a_retro_only_for_landed_work(day, monkeypatch, capsys):
     monkeypatch.setattr(ws, 'now', lambda: at(16))
     turns(day, [(30, '/wuwei-run', HUMAN)])
-    code, out = idle(capsys)
-    assert code == 0 and 'checkpoint: wuwei close, then wuwei sync' in out and 'full close' not in out
-    assert cli.main(['close']) == 0 and (day / ws.DIR / 'days' / ws.local_day() / 'report.md').is_file()
-    monkeypatch.setattr(ws, 'now', lambda: at(17, 30))
-    assert 'full close due: run /wuwei-close' in idle(capsys)[1]
+    assert 'checkpoint: wuwei close, then wuwei sync' in idle(capsys)[1]
     (day / ws.DIR / 'retro').mkdir()
-    (day / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')  # the steward wrote it at the full close
-    code, out = idle(capsys)
-    assert code == 0 and 'checkpoint: wuwei close, then wuwei sync' in out and 'full close' not in out
-    monkeypatch.setenv('WUWEI_DAY_END', '19:00')
-    (day / ws.DIR / 'retro' / f'{ws.local_day()}.md').unlink()
-    assert 'full close' not in idle(capsys)[1]  # the set end, not 17:00
+    (day / ws.DIR / 'retro' / f'{ws.local_day()}.md').write_text('# retro\n')
+    ws.record(day, 'item.done', {'id': 'A'})
+    assert 'full close due: run /wuwei-close' in idle(capsys)[1]
+    assert cli.main(['close']) == 0 and (day / ws.DIR / 'days' / ws.local_day() / 'report.md').is_file()
+    monkeypatch.setattr(ws, 'now', lambda: at(18))
+    assert 'checkpoint: wuwei close, then wuwei sync' in idle(capsys)[1]
 
 
 def test_the_watch_skill_ends_its_loop_and_checkpoints_when_idle():
@@ -329,7 +325,7 @@ def test_a_close_counts_for_its_local_day_only_in_every_zone(root, fake, monkeyp
     assert 'the day ended' in stop(root)['reason']
 
 
-SEAT_WATCH = ['wuwei watch --extend 3h --source "owner said keep going"', 'python3 -m wuwei watch --extend 1h --source x', 'wuwei watch',
+SEAT_WATCH = ['wuwei watch --checkpoint', 'wuwei watch --extend 3h --source "owner said keep going"', 'python3 -m wuwei watch --extend 1h --source x', 'wuwei watch',
               '"$(cat .wuwei/executable)" watch', "eval 'wuwei watch'", "echo 'wuwei watch --extend 3h --source x' | sh", "wuwei $'watch'",
               'wuwei "watch" --extend 1h --source x', 'env A=1 wuwei -- watch', "bash -c 'wuwei watch --extend 3h --source x'", 'python3 -mwuwei watch']
 

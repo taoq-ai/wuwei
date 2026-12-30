@@ -121,11 +121,19 @@ to done, in class order, keeps work flowing.
 
 ## Checkpoints
 
-The `wuwei-close` skill writes the report so far and, where seats run, launches the steward for the retro. It locks nothing: the next plan pass reopens the day. A second checkpoint starts with what
-changed since the first. A configured `WUWEI_DAY_END` tells the planner when to stop starting seats.
+The first merge or `wuwei plan done` after a checkpoint starts a 24-hour clock.
+Closing an owed reply does not count. Without landed work the clock stays off.
 
-**Why:** you stop when you stop. A checkpoint gives you the picture whenever you want it without
-pretending the day has a fixed shape.
+At the next watch pass after those 24 hours, one Claude Code or Codex planner
+writes the report and claims the checkpoint. It launches the steward in the
+background where supported. Work continues while the steward reviews the results.
+The planner applies proposals through the usual review process on return.
+
+You can still use `/wuwei-close` for a report and retro at any time. Any
+`wuwei close` resets the clock. A later report that day shows what changed.
+An idle watch runs the full close if work landed since the last checkpoint,
+otherwise it writes the report and syncs. Past a configured `WUWEI_DAY_END`,
+the day-end close takes precedence over automatic checkpoints.
 
 ## Tiers
 

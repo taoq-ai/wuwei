@@ -2,6 +2,7 @@
 
 On Linux you can plan and work in OpenCode with the doors active. Owner decisions
 come through GitHub. Builders and reviewers run in a seat box on the same host.
+OpenCode has no steward, so its watch leaves automatic checkpoints for another planner.
 
 ## Install
 

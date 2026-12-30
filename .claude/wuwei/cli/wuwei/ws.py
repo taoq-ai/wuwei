@@ -70,6 +70,15 @@ def day_end(root, default=''):
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
+MARKS = ('day.closed', 'day.checkpoint')
+CHECKPOINT = datetime.timedelta(hours=24)  # shortcut: fixed until an owner asks for a configurable cadence
+def landed(root, book=None, age=datetime.timedelta(0)):
+    """Completions since the latest checkpoint, once the oldest is old enough."""
+    book = ledger(root) if book is None else book
+    last = max((i for i, r in enumerate(book) if r.get('kind') in MARKS), default=-1)
+    replies = {r.get('data', {}).get('id') for r in book if r.get('kind') == 'reply.owed'}
+    done = [r for r in book[last + 1:] if r.get('kind') == 'item.done' and r.get('data', {}).get('id') not in replies]
+    return done if done and done[0].get('ts') and done[0]['ts'] <= (now() - age).isoformat(timespec='seconds') else []
 def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
     require('..' not in (path if root is None else path.relative_to(root)).parts, 'parent step in write path')

@@ -30,7 +30,7 @@ limit, as advice:
   sooner, more notifications in the session), then does it. It records your number as a dated
   `WIP limit: <n>` or `Seat ceiling: <n>` line in `.wuwei/standards.md`, which holds until you
   change it. These limits are advisory.
-- **The numbers learn.** At each close the steward measures peak live seats, peak items in
+- **The numbers learn.** At each checkpoint the steward measures peak live seats, peak items in
   progress, starts against merges per day, and tool-call duration by live seat count. It
   re-derives the WIP limit by Little's law (merges per day times PR lead time) and the ceiling
   from where tool calls slow down, and proposes a change with those numbers.

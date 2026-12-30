@@ -375,7 +375,7 @@ def cmd_idle(args):
         return 1 if why else 2
     board.handover(root, book := ws.ledger(root), board.rows(root, book), checkpoint=True)
     ws.record(root, 'day.idle', {'lane': plan.session_lane()})
-    full = ws.retro_due(root) and now >= ws.day_end(root, '17:00')
+    full = bool(ws.landed(root))
     print('idle: ' + ('full close due: run /wuwei-close with the retro' if full else 'checkpoint: wuwei close, then wuwei sync'))
 def _watch_cache(root):
     name = 'watch-' + hashlib.sha256(json.dumps([key, plan.session_lane()]).encode()).hexdigest() if (key := ws.session_key()) else 'watch'
@@ -422,6 +422,29 @@ def _handoff(root, lost, wait=False, book=None):
         return ['work needs a holder'] if lost else []
     ws.record(root, 'watch.unheld', {'claims': lost})
     return [f'{len(lost)} unheld (session silent or unknown): {", ".join(lost)}. Start a seat or job or raise a pull request to take an item.']
+def _checkpoint(root, book=None):
+    if ws.caller()[0] not in ws.NATIVE or (end := ws.day_end(root)) and ws.now() >= end:
+        return []
+    book = ws.ledger(root) if book is None else book
+    return ws.landed(root, book, ws.CHECKPOINT) if hook.planner(root, book) else []
+def _claim_checkpoint(root):
+    if not _checkpoint(root):
+        return
+    path = report.close(root, auto=True)
+    ws.require(lock := ws._cached(root, 'checkpoint', '.lock'), '.wuwei/cache is a link')
+    lock.parent.mkdir(exist_ok=True)
+    with lock.open('a+') as handle, contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(ws._locked(handle, wait=False))
+        except OSError:
+            return
+        if not (done := _checkpoint(root)):
+            return
+        since = done[0]['ts']
+        ws.record(root, 'day.checkpoint', {'report': str(path.relative_to(root)), 'since': since, 'count': len(done), 'lane': plan.session_lane()})
+    launch = 'Agent (subagent_type: steward)' if ws.caller()[0] == 'claude' else 'spawn_agent (agent_type: steward) if the schema supports it'
+    return (f'checkpoint written: {path} ({len(done)} items landed since {since})\n'
+            f'Launch {launch} in the background with {path} and since {since}. Go on. On return apply /wuwei-close step 3, then wuwei sync.')
 def _due(root, deadline, tick, reads, checked):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
@@ -485,6 +508,8 @@ def _due(root, deadline, tick, reads, checked):
     now = ws.now()
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
+    if done := _checkpoint(root, ledger):
+        current['checkpoint due'] = done[0]['ts']
     current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and not i.get('item') and (due := board.when(i['due'], local=True)) and due <= now})
     current.update({f'reply {i["id"]} result due': done.get('changed') or done['status'] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
     for repo in repos:
@@ -519,6 +544,9 @@ def cmd_watch(args):
     if args.max and not args.wait or not (m := re.fullmatch(r'([0-9]+)([smhd])', args.max or '1h')):
         raise ValueError('--max needs --wait and a duration like 30s, 5m or 1h')
     ws.require(not args.extend or ws.caller()[0] != 'opencode', 'Use wuwei ask for an extension on GitHub.')
+    if args.checkpoint:
+        ws.require(not (args.extend or args.source), '--checkpoint cannot extend the day')
+        return print(_claim_checkpoint(root) or 'no checkpoint due')
     if args.shepherd:
         if not args.checked:
             return 2
@@ -538,7 +566,9 @@ def cmd_watch(args):
     ws.require(not args.extend or args.source, 'watch --extend needs --source "<where the owner said it>"; nothing recorded')
     args.extend and print(_extend(root, int(args.extend[0]), args.source))
     if not args.ack:
-        mine, lost = board.scope(root, ws.ledger(root))
+        mine, lost = board.scope(root, book := ws.ledger(root))
+        if done := _checkpoint(root, book):
+            print(f'checkpoint due: {len(done)} items landed since {done[0]["ts"]}: run wuwei watch --checkpoint')
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:
@@ -714,6 +744,7 @@ def main(argv=None):
     p.add_argument('--source', help='with --extend: where and when the owner said it')
     p.add_argument('--extend', choices=('1h', '3h'), help='the owner said keep going: move the day end once (WUWEI_DAY_END)')
     p = p.add_mutually_exclusive_group()
+    p.add_argument('--checkpoint', action='store_true', help='claim a due checkpoint and print steward instructions')
     p.add_argument('--shepherd', action='store_true', help='merge eligible PRs when allow includes auto-merge')
     p.add_argument('--wait', action='store_true', help='wait for a reason to run a pass')
     p.add_argument('--due', action='store_true', help='list reasons to run a pass')
