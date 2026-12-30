@@ -159,7 +159,8 @@ At a checkpoint, observe and propose. Never dispatch, brief a seat or change an 
    `CLAUDE.md`; a lesson about how seats work in any repository is a charter proposal for the retro.
    A lesson that fits both is a charter proposal, never a standards line.
    For an automatic retro, write to the last named day's file, appending if it exists. For each
-   earlier named day, write one line in its file pointing to that retro. Confirm the files written.
+   earlier named day, write one line pointing to that retro. In that day's file, append the line if the file exists.
+   Confirm the files written.
 5. Defect vaccines: for each escaped defect (a revert or a follow-up fix), propose a regression
    test item, and a line under the gate that should have caught it in `.wuwei/standards.md`:
    `<gate>: <the defect class, in one line>`. The planner passes these lines to every seat brief.

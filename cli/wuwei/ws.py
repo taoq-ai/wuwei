@@ -70,24 +70,24 @@ def day_end(root, default=''):
     return at.replace(hour=int(hm[1]), minute=int(hm[2]), second=0, microsecond=0) + datetime.timedelta(hours=(moved or [0])[0])
 def retro_due(root):  # no retro this local day (the report and its retro are named by it): the first close past the end runs it (day-end)
     return not (Path(root) / DIR / 'retro' / f'{local_day()}.md').is_file()
-def retro_days(root, book=None):
+def retro_days(root, book=None, today=None):
     """Finished local days with unread landings, oldest first."""
-    today = now().astimezone().date()
-    first = (today - datetime.timedelta(days=7)).isoformat()
+    today = today or local_day()
+    first = (datetime.date.fromisoformat(today) - datetime.timedelta(days=7)).isoformat()
     book = ledger(root) if book is None else book
     replies = {i for r in book if r.get('kind') == 'reply.owed' and isinstance(i := r.get('data', {}).get('id'), str)}
     done, days, read = set(), set(), {}
     for row in book:
         kind, item, ts = row.get('kind'), row.get('data', {}).get('id'), row.get('ts', '')
-        if not isinstance(item, str) or not item.strip():
+        if kind not in ('item.done', 'item.open', 'item.updated') or not isinstance(item, str) or not item.strip():
             continue
-        if kind == 'item.open':
+        if 'T' not in ts or not (day := day_of(ts)):  # a date alone cannot establish a transition
+            continue
+        if kind != 'item.done':  # restore or plan add on a completed item
             done.discard(item)
-        elif kind == 'item.done' and item not in done and item not in replies:
-            if 'T' not in ts or not (day := day_of(ts)):  # a date alone has no landing time
-                continue
+        elif item not in done and item not in replies:
             done.add(item)
-            if first <= day < today.isoformat():
+            if first <= day < today:
                 if day not in read:
                     read[day] = 0
                     with contextlib.suppress(OSError):

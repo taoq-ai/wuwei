@@ -424,11 +424,12 @@ def _handoff(root, lost, wait=False, book=None):
     return [f'{len(lost)} unheld (session silent or unknown): {", ".join(lost)}. Start a seat or job or raise a pull request to take an item.']
 def _checkpoint(root, book, take=False):
     """Only plain watch takes the clone's one offer for today."""
+    today = ws.local_day()
     if ws.caller()[0] != 'claude' or not hook.planner(root, book) or (end := ws.day_end(root)) and ws.now() >= end:
         return []
-    if any(s.get('role') == 'steward' for s in board.running(root, book=book)) or not (days := ws.retro_days(root, book)):
+    if any(s.get('role') == 'steward' for s in board.running(root, book=book)) or not (days := ws.retro_days(root, book, today)):
         return []
-    if not (mark := ws._cached(root, f'checkpoint-{ws.local_day()}')) or mark.exists():
+    if not (mark := ws._cached(root, f'checkpoint-{today}')) or mark.exists():
         return []
     if take:
         try:
@@ -436,7 +437,7 @@ def _checkpoint(root, book, take=False):
             os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         except OSError:
             return []
-    return days
+    return days if today == ws.local_day() else []  # midnight during the read or exclusive create
 def _due(root, deadline, tick, reads, checked):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
@@ -557,7 +558,7 @@ def cmd_watch(args):
     if not args.ack:
         mine, lost = board.scope(root, book := ws.ledger(root))
         if not (args.record or args.extend) and (days := _checkpoint(root, book, take=True)):
-            print(f"checkpoint due: {', '.join(days)}. Launch the steward in the background and go on. On return with the file written, apply /wuwei-close step 3 and sync.")
+            print(f"checkpoint due: {', '.join(days)}. Launch wuwei:steward (vendored: steward) in the background with these days and go on. On return with the file written, apply /wuwei-close step 3 and sync.")
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:

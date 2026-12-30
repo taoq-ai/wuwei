@@ -65,7 +65,9 @@ def pre_tool(root, payload):
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
 def seat_role(data):
-    return str(data.get('subagent_type', '')).rsplit(':', 1)[-1]
+    name = str(data.get('subagent_type', ''))
+    role = name.rsplit(':', 1)[-1]
+    return name if role == 'steward' and name != 'wuwei:steward' else role
 def brief_item(prompt, gate=True):
     lines = {line.strip() for line in str(prompt).splitlines() if re.match(r'^\s*(?:[-*+]\s+)?\**Item:', line)}
     if gate and not lines and (inline := re.search(r'\bItem:[ \t]*([^\r\n]+)', prompt)):
@@ -125,7 +127,7 @@ def planner(root, book=None):  # a plan pass or a seat launched for an item (#12
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
 def stop(root, payload):
     book = ws.ledger(root)
-    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
+    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book) if s.get('role') != 'steward'):
         return None  # a running seat's completion wakes the planner anyway
     if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):

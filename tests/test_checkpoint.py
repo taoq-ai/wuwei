@@ -4,9 +4,11 @@ import time
 
 import pytest
 import test_watch_wait
-from conftest import claude_record, write_plan
+from conftest import claude_record, planned, write_plan
 from test_day_end import HUMAN, PLUGIN, at, turns
 from test_handover import item
+from test_hook import plan_one, stop
+from test_plan import scores
 from wuwei import __main__ as cli
 from wuwei import board, gh, hook, plan, ws
 
@@ -40,11 +42,13 @@ def test_r6_first_planner_per_local_day(root, watch, monkeypatch):
     claude_record(root, 'plan.session', {'session': 's2'})
     assert 'checkpoint due' in watch('--due')
     assert not marker(root).exists()
+    assert not any('checkpoint due' in line for line in watch('--extend', '1h', '--source', 'owner'))
+    assert ws.rows(root, 'day.extended') and not marker(root).exists()
     watch('--ack', 'quiet')
     assert not any('checkpoint due' in line for line in watch('--record', 'summary'))
     old = marker(root)
     line, = offers(watch)
-    assert all(word in line for word in (day, 'steward', 'background', '/wuwei-close', 'step 3', 'sync'))
+    assert all(word in line for word in (day, 'wuwei:steward', 'background', '/wuwei-close', 'step 3', 'sync'))
     assert marker(root).read_bytes() == b''
     with ws.calling(('claude', 's2')):
         assert not offers(watch)
@@ -61,6 +65,30 @@ def test_r6_first_planner_per_local_day(root, watch, monkeypatch):
     exists = type(path).exists
     monkeypatch.setattr(type(path), 'exists', lambda p: p != path and exists(p))
     assert not offers(watch)
+
+
+@pytest.mark.parametrize('boundary', ['read', 'create'])
+def test_r6_midnight(root, watch, monkeypatch, boundary):
+    old = land(root)
+    today = land(root, 0, 'B')
+    claude_record(root, 'plan.session', {'session': 's2'})
+    before = at(23, 59) + datetime.timedelta(seconds=59)
+    monkeypatch.setattr(ws, 'now', lambda: before)
+    read, create = ws.retro_days, os.open
+
+    def rollover(*args, **kwargs):
+        if boundary == 'read':
+            result = read(*args, **kwargs)
+        elif 'checkpoint-' not in str(args[0]):
+            return create(*args, **kwargs)
+        monkeypatch.setattr(ws, 'now', lambda: before + datetime.timedelta(seconds=1))
+        return result if boundary == 'read' else create(*args, **kwargs)
+
+    monkeypatch.setattr(ws if boundary == 'read' else os, 'retro_days' if boundary == 'read' else 'open', rollover)
+    assert not offers(watch)
+    with ws.calling(('claude', 's2')):
+        line, = offers(watch)
+        assert f'{old}, {today}' in line
 
 
 def test_r9_no_lock_or_wakeup(root, watch, monkeypatch):
@@ -97,6 +125,26 @@ def test_r2_replies_and_replays(root):
     assert ws.retro_days(root) == [first, last]
 
 
+def test_r2_readd_reopens_done_item(root, watch, monkeypatch):
+    for ago in (3, 1):
+        with monkeypatch.context() as patch:
+            patch.setattr(ws, 'now', lambda ago=ago: at(12) - datetime.timedelta(days=ago))
+            assert plan.add(root, 'A', 'change', 'G-1', 'acme/app', 'light', scores())['status'] == 'open'
+            plan.mark(root, 'A', 'done')
+            day = ws.local_day()
+            if ago == 3:
+                retro(root, day, 13)
+    assert day in offers(watch)[0]
+
+
+@pytest.mark.parametrize('kind', ['item.open', 'item.updated'])
+def test_r2_bad_reopen(root, kind):
+    land(root, 9)
+    day = land(root, 1)
+    first, repeat = ws.rows(root, 'item.done')
+    assert not ws.retro_days(root, [first, dict(first, kind=kind, ts=day), repeat])
+
+
 def retro(root, day, hour):
     path = root / ws.DIR / 'retro' / f'{day}.md'
     path.parent.mkdir(exist_ok=True)
@@ -110,6 +158,9 @@ def test_r3_landing_after_retro(root):
     day = land(root)
     assert ws.retro_days(root) == [day]
     path = retro(root, day, 13)
+    assert not ws.retro_days(root)
+    stamp = datetime.datetime.fromisoformat(ws.rows(root, 'item.done')[0]['ts']).timestamp()
+    os.utime(path, (stamp, stamp))
     assert not ws.retro_days(root)
     retro(root, day, 11)
     assert ws.retro_days(root) == [day]
@@ -183,11 +234,14 @@ def steward():
 def test_r11_snapshot_never_reconciles(root, watch, monkeypatch, capsys):
     day = land(root)
     write_plan(root, [item('OPEN'), item('CLOSED', status='done')])
-    for module, name in [(board, 'compute'), (plan, 'mark')]:
+    for module, name in [(board, 'compute'), (plan, 'mark'), (plan, 'lock')]:
         monkeypatch.setattr(module, name, lambda *a, **k: pytest.fail('reconciled'))
     assert cli.main(['report', '--day', day, '--snapshot']) == 0
     out = capsys.readouterr().out
     assert 'OPEN' in out and 'CLOSED' not in out
+    write_plan(root, [item('CLOSED', status='done')])
+    assert cli.main(['report', '--day', day, '--snapshot']) == 0
+    assert 'CLOSED' not in capsys.readouterr().out
     text = steward()
     assert '--snapshot' in text.split('2. Measure')[0]
     assert '--snapshot' in text.split('12. ')[1].split('\n\n')[0]
@@ -213,6 +267,51 @@ def test_r12_ceiling(root):
     assert '2 seats running, over the ceiling' in str(board.compute(root))
 
 
+def launch(root, name, session='s1'):
+    payload = {'session_id': session, 'tool_name': 'Agent', 'cwd': str(root),
+               'tool_input': {'subagent_type': name, 'prompt': 'Read yesterday.'}}
+    advice = hook.handle(root, 'PreToolUse', payload)
+    hook.handle(root, 'PostToolUse', {**payload, 'tool_response': {'agentId': 'reader'}})
+    return str(advice)
+
+
+@pytest.mark.parametrize('name', ['other:steward', 'other:wuwei:steward'])
+def test_r12_foreign_steward(root, watch, name):
+    land(root)
+    (root / ws.DIR / 'standards.md').write_text('Seat ceiling: 1\n')
+    claude_record(root, 'seat.started', {'session': 's1', 'agent': 'a', 'role': 'builder'})
+    assert 'over the ceiling' in launch(root, name)
+    assert '2 seats running, over the ceiling' in str(board.compute(root))
+    assert 'seat 3 running' in hook.crowded(root, {})
+    assert offers(watch)
+
+
+@pytest.mark.parametrize('name', ['steward', 'wuwei:steward', 'other:steward', 'wuwei:lead'])
+def test_r12_stop_reminders(root, watch, name):
+    land(root)
+    plan_one(root)
+    planned(root)
+    assert offers(watch)
+    launch(root, name)
+    reminder = stop(root)
+    if name in ('steward', 'wuwei:steward'):
+        assert 'I-1: no pull request yet' in reminder['reason']
+    else:
+        assert reminder is None
+
+
+def test_r12_no_item_does_not_claim_none(root):
+    plan.add(root, 'NONE', 'change', 'G-1', 'acme/app', 'light', scores())
+    assert board.scope(root, ws.ledger(root))[0] == {'NONE'}
+    launch(root, 'wuwei:steward', 's2')
+    assert board.scope(root, ws.ledger(root))[0] == {'NONE'}
+
+
+def test_r13_malformed_reply(root, watch):
+    ws.record(root, 'reply.owed', {'id': ['A']})
+    assert land(root) in offers(watch)[0]
+
+
 def test_r13_malformed_landings(root):
     day = land(root)
     row = ws.rows(root, 'item.done')[0]
@@ -232,6 +331,13 @@ def test_r15_background_handoff():
     rules = (PLUGIN / 'skills/wuwei-rules/SKILL.md').read_text(encoding='utf-8').split('## Watch pass details')[1]
     step = ' '.join(rules.split('checkpoint due')[1].split('2. Owed')[0].split())
     assert all(word in step for word in ('background', 'never wait', 'only when your steward returns with the file written', '/wuwei-close', 'step 3', 'sync'))
-    assert 'earlier named day, write one line' in ' '.join(steward().split())
+    assert 'skip existing standards lines' in step and 'No housekeeping, summary, question or plan pass' in step
+    assert 'without asking the owner' in step
+    text = ' '.join(steward().split())
+    assert 'Include every named day even if a later retro exists' in text.split('2. Measure')[0]
+    write = text.split('For an automatic retro,')[1].split('5. Defect')[0]
+    assert "last named day's file, appending if it exists" in write
+    assert 'earlier named day, write one line pointing to that retro' in write and 'append the line if the file exists' in write
     planner = (PLUGIN / 'charters/planner.md').read_text(encoding='utf-8')
     assert 'checkpoint due' in planner and 'outside the seat ceiling' in planner
+    assert 'only on the dated' in planner and 'plain `wuwei watch`' in planner

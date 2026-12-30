@@ -91,7 +91,7 @@ def scope(root, book, taking=False):
               and (d := r.get('data', {})).get('lane', lane) == lane and (kind != 'item.open' or d.get('work')) and ws.identity(r) in eligible]
     mine = {('unplanned', str(d.get('pr'))) for r, d in claims if r['kind'] == 'pr.raised' and not d.get('item') and ws.owns(root, r)}
     work = {str(key).lower(): r for r, d in claims if (key := d.get('claim') if r['kind'] == 'plan.pass' else d.get('item') or d.get('id'))}
-    work.update(live := {str(s.get('item')).lower(): s for s in running(root, book=book)})
+    work.update(live := {str(s['item']).lower(): s for s in running(root, book=book) if s.get('item')})
     holders = {i['id']: work.get(i['id'].lower(), {}) if taking or i.get('kind') != 'reply' else None for i in plan.items(root) if i['lane'] == lane}
     mine.update(key for key, r in holders.items() if r is None or ws.owns(root, r))
     if taking:
