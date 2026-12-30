@@ -347,6 +347,11 @@ def record(root, kind, data, wait=True):
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle, wait=wait):
         handle.seek(0)
         mine = _parse(text := handle.read())
+        if kind == 'tag.used':  # only this clone can spend its ruling, under the same lock as the append
+            last = next((r['data'] for r in reversed(mine) if r.get('kind') in ('ruling', 'tag.used')
+                         and r.get('data', {}).get('question') == data['question']), {})
+            if last.get('kind') != 'tag' or last.get('approved') is not True:
+                return None
         if text and not text.endswith('\n'):
             handle.write('\n')
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,

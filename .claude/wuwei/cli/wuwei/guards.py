@@ -361,7 +361,7 @@ def _delegated(root, repo):
 def _sources(cwd, words):  # each symbolic ref's final target, and the ref git resolves each word to; None if git did not finish
     listed = _git(cwd, 'for-each-ref', '--format=%(refname) %(symref)', failed=None)
     found = _git(cwd, '-c', 'core.warnAmbiguousRefs=false', 'rev-parse', '--symbolic-full-name', '--revs-only', '--end-of-options', *words, failed=None)
-    return None if None in (listed, found) else (dict(re.findall(r'(?m)^([^ \n]+) ([^ \n]+)$', listed)), found.split())
+    return None if None in (listed, found) else (dict(re.findall(r'(?m)^([^ \n]+) ([^ \n]+)$', listed)), found.split(), 'refs/tags/' in listed)
 
 STATES = ('refs/heads/wuwei/state', 'heads/wuwei/state', 'wuwei/state')  # each spelling a glob destination may start a state branch with
 
@@ -376,6 +376,29 @@ def push_credit(cwd, remote):
             return {**deny(f"{sha} contains {reason.removeprefix('remove ')} Run git fetch {remote} '+refs/heads/*:refs/remotes/{remote}/*' "
                            f"and push again. If the fetch succeeded and {sha} is still named, it is on no branch of {remote}. "
                            "If unpublished elsewhere, amend the tip or reword the earlier commit."), 'commit': sha}
+
+TAG_QUESTION = 'infra: Create tag {} in {} at {}?'
+TAG_PATTERN = re.compile(TAG_QUESTION.replace('?', '[?]').format(r'\w[\w./-]*', r'[\w.-]+/[\w.-]+', '[a-f0-9]{40}'))
+TAG_DENIED = ('Tag write refused. Ask the owner with AskUserQuestion "' + TAG_QUESTION.format('<tag>', '<owner/repo>', '<40-digit-sha>') +
+              '" then use gh api repos/<owner>/<repo>/git/refs -f ref=refs/tags/<tag> -f sha=<sha> once on the default branch. Never move or delete a tag.')
+
+def _tag(root, repo, tag, sha):
+    question = TAG_QUESTION.format(tag, repo, sha)
+    if os.environ.get('GH_HOST', 'github.com') != 'github.com' or not TAG_PATTERN.fullmatch(question):
+        return deny(TAG_DENIED)
+    with contextlib.suppress(gh.GhError, KeyError, TypeError, AttributeError, OSError):
+        if not any(r['data'].get('question') == question and r['data'].get('approved') for r in ws.rows(root, 'ruling')):
+            return deny(TAG_DENIED)
+        branch = gh.default_branch(repo)  # no cached or fallback branch for a release
+        if not branch:
+            return deny(TAG_DENIED)
+        tip = gh.run(['api', f'repos/{repo}/branches/{quote(branch, safe="/")}', '--jq', '.commit.sha'])
+        if not re.fullmatch('[a-f0-9]{40}', tip):
+            return deny(TAG_DENIED)
+        diff = gh.compare(repo, sha, tip)
+        if diff['status'] in ('ahead', 'identical') and diff['base_commit']['sha'] == sha and ws.record(root, 'tag.used', {'question': question}):
+            return None
+    return deny(TAG_DENIED)
 
 def git_push(root, args, cwd, seat=False, remote='', seen=()):  # git 2.43 (refspec.c): the last colon splits a refspec; main, heads/main and refs/heads/main name main
     flags = _flags(args, PUSH_VALUED, ('--', '--end-of-options'))  # -o x, -vo x, --rep x: x is a value; after the first end, a refspec
@@ -397,7 +420,7 @@ def git_push(root, args, cwd, seat=False, remote='', seen=()):  # git 2.43 (refs
     words = [r for r in refspecs if not re.search('^\\^|[:*]', r) and r != 'tag']  # is read per worktree and only plumbing writes one: refused
     if (read := _sources(cwd, words)) is None:
         return deny('push refused: git could not read the refs in 5 s, so the door cannot tell whether it reaches the default branch. Push fewer refspecs.')
-    (refs, targets), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
+    (refs, targets, has_tags), head = read, current_branch(cwd)  # one read per push, whatever the number of refspecs
     targets += ['refs/heads/*'] if '--' in refspecs or any('all'.startswith(n) or 'branches'.startswith(n) for n in named) else []  # --all, --branches, --
     for ref in refspecs:
         source, colon, destination = ref.rpartition(':')
@@ -407,16 +430,20 @@ def git_push(root, args, cwd, seat=False, remote='', seen=()):  # git 2.43 (refs
         if destination in ('', 'HEAD'):
             destination = '*' if ref == ':' else head  # : pushes each branch both sides hold
         targets.append(destination if '*' in destination else 'refs/heads/' + re.sub('^(refs/)?heads/', '', destination))  # a glob is whole
+    pushes_tag = (has_tags and (tags and tags[-1][0] == 't' or 'tag' in refspecs or any('follow-tags'.startswith(n) for n in named))
+            or any(t.startswith('refs/tags/') for t in targets) or any(re.match(r'(refs/)?tags/', r.rpartition(':')[2]) for r in refspecs))
     protected = _default(root, remote or origin(cwd))  # wuwei sync takes the plan and the config from it
     if seat and any(re.fullmatch('refs/heads/wuwei/state(?:-.+)?', t) or '*' in t and any(
             s.startswith(prefix) or prefix.startswith(s) for prefix in [t.partition('*')[0]] for s in STATES) for t in targets):
         return deny(OWNER_ONLY.strip())
     if hit := [b for b in sorted(protected) for t in targets if t == 'refs/heads/' + b or '*' in t and fnmatchcase('refs/heads/' + b, t)]:
         branch = hit[0]
-        if remote and not deleting and set(targets) == {'refs/heads/' + branch} and (
+        if remote and not pushes_tag and not deleting and set(targets) == {'refs/heads/' + branch} and (
                 _delegated(root, remote) == branch or len(refspecs) == 1 and _first_push(remote, cwd, branch, refspecs[0])):
             return None
         return deny(f'{"deleting" if deleting else "pushing to"} the default branch {branch} ' + PUSHED)
+    if pushes_tag:
+        return deny(TAG_DENIED)
 
 def _first_push(repo, cwd, branch, refspec):
     source = refspec.split(':', 1)[0]
@@ -580,6 +607,14 @@ def gh_command(root, args, cwd, session, command='', interactive=False):
             a.startswith(('--hostname=', '--header', '-H')) for a in args)
         if door in ('merge', 'ready'):
             return merge_door(root, m[1], int(m[2]), auto=m[3].lower() != 'merge', delegate=explicit) if door == 'merge' else ready_door(root, m[1], int(m[2]))
+        if door == 'push' and m[2].lower().startswith('git/refs'):
+            ref = str((body or fields).get('ref', ''))
+            if ref.startswith('refs/tags/') or m[2].lower().startswith('git/refs/tags/'):
+                methods = [v for f, v in opts if f in ('-X', '--method')]
+                if (method == 'POST' and m[2] == 'git/refs' and explicit and rest == [endpoint] and len(methods) <= 1
+                        and len(opts) == len(methods) + 2 and len(pairs) == 2 and all(f in ('-f', '--raw-field') for f, k, v in pairs)):
+                    return _tag(root, m[1], ref.removeprefix('refs/tags/'), fields.get('sha', ''))
+                return deny(TAG_DENIED)
         if door == 'push' and explicit and write is not None:
             resource = m[2].lower()
             if resource.startswith('contents/'):
@@ -808,7 +843,7 @@ def bash(root, command, cwd, session, seat=False, interactive=False):  # seat: t
                 return found
             unsure = not directory or UNSURE.search(re.sub(r"""'[^']*'|"[^"$`]*\"""", '', command.strip()))
             if rest[i:i + 1] == ['push'] and (found := git_push(root, rest[i + 1:], here, seat, _push_repo(here, rest[i + 1:], command), [reduce(_enter, moves, f) for f in seen] if unsure else ())) and (
-                    'commit' in found or not scratch(cwd, rest[:i], rest[i + 1:], command)):
+                    'commit' in found or found['reason'] == TAG_DENIED or not scratch(cwd, rest[:i], rest[i + 1:], command)):
                 return found
         if seat and program in ('git', 'cp'):
             copies.append((program, rest[i:], here) if program == 'git' else (program, argv[1:], cwd))

@@ -941,6 +941,8 @@ def _answers(root, kept):
         if answer and found and found[2] and data is not None:
             ws.record(root, 'ruling', {**({'kind': 'breaking'} if found[1] else {}), 'pr': f'{found[2]}#{found[3]}',
                                        'head': found[4], 'approved': yes, **data, 'question': question, 'answer': answer})
+        if answer and guards.TAG_PATTERN.fullmatch(question):
+            ws.record(root, 'ruling', {'kind': 'tag', 'approved': yes, 'question': question, 'answer': answer})
         refs, gap_text = exception_refs(question)
         if refs and gap_text and answer:
             for repo, number, head in refs:
