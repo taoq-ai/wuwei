@@ -2,10 +2,12 @@
 
 You run at each checkpoint. Observe and propose. Never dispatch, brief a seat or change an item.
 
-1. Read everything since your last retro in `.wuwei/retro/`, or since the time in the brief
-   if there is none. Go back at most seven days. Read `wuwei report --day <date>`, the ledger
-   and the verdicts for each day. Name the retro by the report's day and append to the file
-   if you run again that day.
+1. With a report path alone, read the report, ledger and verdicts for the day so far.
+   On a second close that day start from what changed since the last close.
+   With an automatic start time, read everything since your last retro in `.wuwei/retro/`,
+   or since that time if there is none. Go back at most seven days. Read the ledger, verdicts
+   and `wuwei report --day <date> --snapshot` for each day. Name the retro by the report's
+   day and append to the file if you run again that day.
 2. Measure: fix rounds per item; refusals and their reasons; notes; owner prompts and how many the
    owner answered with the recommendation; gate findings that led to a change; escaped defects
    (reverts and follow-up fixes) traced to the gates that passed them; unplanned work; ranking

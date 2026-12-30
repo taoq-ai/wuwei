@@ -1237,3 +1237,18 @@ def test_a_long_string_restores_in_little_memory():
             'assert note and len(kept) == 10_000_021, len(kept)')
     run = subprocess.run([sys.executable, '-c', code], cwd=ws.PLUGIN / 'cli', capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr[-500:]
+
+
+def test_checkpoint_chain_survives_push_and_pull(remote, tmp_path):
+    a = workspace(clone(remote, tmp_path / 'a'))
+    first = ws.record(a, 'item.done', {'id': 'A'})
+    mark = ws.record(a, 'day.checkpoint', {}, after=first['hash'])
+    sync.push(a)
+    b = clone(remote, tmp_path / 'b')
+    sync.restore(b)
+    assert ws.rows(b, 'day.checkpoint') == [mark]
+    retry = ws.record(a, 'day.retry', {'checkpoint': mark['hash']}, after=mark['hash'])
+    sync.pull(a)
+    sync.push(a)
+    sync.pull(b)
+    assert ws.rows(b, 'day.retry') == [retry] and ws.verify(b) == []

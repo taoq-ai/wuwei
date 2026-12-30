@@ -135,9 +135,12 @@ role's lines of `.wuwei/standards.md`.
 - Each `wuwei close` records `day.closed`. The first `item.done` after that or an automatic
   checkpoint starts a 24-hour clock, excluding owed replies. At expiry a Claude Code or Codex
   planner sees `checkpoint due` unless the configured day has ended. `wuwei watch --checkpoint`
-  writes the report, tries a local lock without waiting and rechecks before recording
-  `day.checkpoint`. Only the claimant launches the background steward. The session keeps
-  its work. A later checkpoint that day reports what changed since the last one.
+  tries the publication lock shared with manual close. The winner rechecks eligibility,
+  writes a local snapshot without reconciling merges, then records `day.checkpoint`.
+  Builders and gates have priority. The steward needs a free slot under the session ceiling.
+  A busy lock or failed report leaves work due even after the watch acknowledges the pass.
+  A missing hand-back after one hour allows one retry (`day.retry`) of the latest checkpoint.
+  A manual close resets the window. A later close that day reports what changed.
 - `wuwei idle` exits 0 when no seat runs, no item moves (a seat, a Codex job or CI on it; parked
   and owner-waiting items do not count) and no owner message (a transcript row the harness marks
   human, never a loop wake-up or a task notification) reached a planner session for 20 minutes. With
@@ -655,8 +658,10 @@ transcript itself stays open (SECURITY.md).
 
 ## 9. Learning
 
-At an automatic checkpoint or `/wuwei-close`, the steward reviews up to seven days since the
-last retro and appends to the report day's retro. It makes at most three proposals per run: defect vaccines (a
+At an automatic checkpoint the steward reviews up to seven days since the last retro.
+The planner applies proposals on return and starts its acknowledgement with `retro <hash>`
+using the checkpoint hash. A manual close reviews the day so far or changes since the
+previous close that day. The steward makes at most three proposals per run: defect vaccines (a
 regression test item and a gate standard per escaped defect), calibration and gate yield findings,
 skills and memory lines for a repository (landed through a PR there), and rules to retire (a rule
 that caught nothing in 30 days; a new rule is a note for its first five days). Charters shrink the
@@ -667,7 +672,7 @@ When the owner always accepts a recommendation, the steward may propose a rule u
 ## 10. Records, report, DORA
 
 `.wuwei/`: `config.toml`, `plan.json`, `goals.md`, `standards.md`, `verdicts/`, `ledger/<clone>.jsonl`
-(hash-chained, versioned rows, one file per clone, `wuwei verify`), `traces.jsonl`, `days/<date>/report.md`,
+and `ledger/<clone>.watch.jsonl` (separate hash chains for ordinary writes and automatic checkpoints, `wuwei verify`), `traces.jsonl`, `days/<date>/report.md`,
 `retro/<date>.md`, `canary`, `cache/`. The state travels on the `wuwei/state` branch, or the `wuwei/state-<name>` that `WUWEI_STATE_BRANCH` names (any other name is
 refused with the reason), created from an empty tree on its first push (`wuwei
 sync`; pulled at a cloud session's start, pushed at its stops, and the same on a host that sets `WUWEI_SYNC=1`,

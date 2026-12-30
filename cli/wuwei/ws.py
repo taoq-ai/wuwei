@@ -77,8 +77,8 @@ def landed(root, book=None, age=datetime.timedelta(0)):
     book = ledger(root) if book is None else book
     last = max((i for i, r in enumerate(book) if r.get('kind') in MARKS), default=-1)
     replies = {r.get('data', {}).get('id') for r in book if r.get('kind') == 'reply.owed'}
-    done = [r for r in book[last + 1:] if r.get('kind') == 'item.done' and r.get('data', {}).get('id') not in replies]
-    return done if done and done[0].get('ts') and done[0]['ts'] <= (now() - age).isoformat(timespec='seconds') else []
+    done = [r for r in book[last + 1:] if r.get('kind') == 'item.done' and r.get('ts') and r.get('data', {}).get('id') and r['data']['id'] not in replies]
+    return done if done and done[0]['ts'] <= (now() - age).isoformat(timespec='seconds') else []
 def atomic_write(path, text, root=None, mode=0o666):  # every folder below root and the file are reached by descriptor: no link is followed
     path = Path(path)
     require('..' not in (path if root is None else path.relative_to(root)).parts, 'parent step in write path')
@@ -256,6 +256,11 @@ def ledger(root):
     for path in _ledgers(root):
         with reading(path):
             rows += _parse(path.read_text(encoding='utf-8'))
+    # A checkpoint has its own writer. Place it after the observed row on a same-second tie.
+    if any('after' in r for r in rows):
+        positions = {r['hash']: i for i, r in enumerate(rows) if isinstance(r.get('hash'), str)}
+        return [r for i, r in sorted(enumerate(rows), key=lambda pair: (
+            pair[1].get('ts', ''), positions.get(str(pair[1].get('after')), pair[0]), 'after' in pair[1]))]
     return sorted(rows, key=lambda row: row.get('ts', ''))
 
 @contextlib.contextmanager
@@ -348,9 +353,9 @@ def native_hosts(root, session):
         hosts.add('codex')
     return hosts
 
-def record(root, kind, data, wait=True):
-    """Append one row to this clone's file; each row carries the hash of the one before it there."""
-    path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
+def record(root, kind, data, wait=True, *, after=None):
+    """Each clone chains checkpoint records separately so ordinary writers never wait for them."""
+    path = Path(root) / DIR / 'ledger' / f'{clone(root)}{".watch" if after is not None else ""}.jsonl'
     require(not path.is_symlink() and path.parent.resolve().is_relative_to(Path(root).resolve()), f'Cannot append to {str(path)!r}')
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle, wait=wait):
@@ -360,6 +365,8 @@ def record(root, kind, data, wait=True):
             handle.write('\n')
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
                'prev': next((r['hash'] for r in reversed(mine) if isinstance(r.get('hash'), str)), GENESIS)}
+        if after is not None:
+            row['after'] = after
         row['host'], row['session'] = masked(root)
         if isinstance(data, dict) and isinstance(data.get('session'), str) and (secret := canary(root)):
             row['data'] = dict(data, session=data['session'].replace(secret, '***'))

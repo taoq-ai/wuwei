@@ -33,7 +33,7 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    record outcomes with `wuwei plan run`. Start approved builders by score only
    under the WIP limit and worker ceiling. See /wuwei-rules, Watch pass details.
    Background builders: `wuwei background` on Codex (Linux/macOS), the companion on Claude Code.
-4. On `checkpoint due`, run `wuwei watch --checkpoint` and do as it prints.
+4. On `checkpoint due` with room and steward support, follow `wuwei watch --checkpoint`.
    If nothing started, run `wuwei idle`. On exit 0, Claude Code stops its loop (CronDelete
    or no next ScheduleWakeup). On Codex the owner stops the outside timer.
    Then run `wuwei close` and `wuwei sync`, or `/wuwei-close`

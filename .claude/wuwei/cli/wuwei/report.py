@@ -1,7 +1,7 @@
 """The day report, the close checkpoint and the DORA keys, all read from the ledger, traces and the code host."""
 
 from collections import Counter
-import datetime, hashlib, re, statistics
+import contextlib, datetime, hashlib, re, statistics
 from pathlib import Path
 
 from wuwei import board, evidence, gh, plan, view, ws
@@ -141,14 +141,36 @@ def learning(root):
             if d.get('kind') == 'exception' and d.get('approved')]
     return out
 
-def close(root, auto=False):
-    """A checkpoint: write the report for the day so far. A later plan pass reopens the day."""
-    path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'  # the local day: the steward names the retro by it (day-end)
-    ws.atomic_write(path, day(root, date, found := board.compute(root)).encode('utf-8', 'backslashreplace'))
-    if auto:
-        return path
-    board.handover(root, ws.ledger(root), checkpoint=True, found=found)
-    ws.record(root, 'day.closed', {'report': str(path.relative_to(root)), 'lane': plan.session_lane()})
+@contextlib.contextmanager
+def publication(root, wait):
+    ws.require(lock := ws._cached(root, 'checkpoint', '.lock'), '.wuwei/cache is a link')
+    lock.parent.mkdir(exist_ok=True)
+    with lock.open('a+') as handle, contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(ws._locked(handle, wait=wait))
+        except OSError:
+            if wait:
+                raise
+            yield False
+        else:
+            yield True
+
+def snapshot(root):
+    return [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap('local plan snapshot')]}
+            for i in plan.items(root) if i.get('status', 'open') == 'open']
+
+def close(root, auto=None):
+    """Only a manual close reconciles the board and hands work over."""
+    path = Path(root) / ws.DIR / 'days' / (date := ws.local_day()) / 'report.md'
+    if auto is not None:  # caller holds publication, the background steward reads the full daily reports
+        lines = [f'# WUWEI report {date}', '', '## Landed since the last checkpoint',
+                 *(f'- {r["ts"]} {r["data"]["id"]}' for r in auto), '', '## Board', board.text(snapshot(root), root)]
+        ws.atomic_write(path, '\n'.join(lines) + '\n', root)
+    else:
+        with publication(root, wait=True):
+            ws.atomic_write(path, day(root, date, found := board.compute(root)).encode('utf-8', 'backslashreplace'))
+            board.handover(root, ws.ledger(root), checkpoint=True, found=found)
+            ws.record(root, 'day.closed', {'report': str(path.relative_to(root)), 'lane': plan.session_lane()})
     return path
 
 def _hours(start, end):

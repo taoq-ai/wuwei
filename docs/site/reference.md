@@ -28,7 +28,7 @@
 | `wuwei status [--json]` | Text shows your items in this lane. `--json` and shells without a session ID keep the whole board. Use `--all` to include process gaps. Past the WIP limit, an approved item with no PR shows `queued` |
 | `wuwei review --shadow` | Compare an offline opinion with your own decision on one PR head (trial) |
 | `wuwei evidence owner/repo#n [--json] [--record DIR]` | List safety gaps and exit 1 if any remain. Use `--record DIR` to save a replay case. |
-| `wuwei report [--day YYYY-MM-DD]` | The day report |
+| `wuwei report [--day YYYY-MM-DD] [--snapshot]` | The day report. Use `--snapshot` for a local plan view without reconciling merges. The report still reads merge and learning data from the host. |
 | `wuwei report --dora [--window 28]` | The DORA keys per repository |
 | `wuwei close` | Write the day report and a handover for open work |
 | `wuwei andon owner/repo --reason "..."` / `--clear` | Pull or clear the cord on one repository |
@@ -36,7 +36,7 @@
 | `wuwei answers [--key <key>] [--json]` | Each question asked with no item: its key or ID, your answer's label or none, and the URL. `--json` adds the options, the recommendation and the answer's time, author and URL. Other tools read questions and answers here and post through `wuwei ask`, never in the ledger |
 | `wuwei owe <thread link> "<what>" --who <name> [--within 4h] [--item <id>]` | Use `--due <ISO>` for an absolute deadline. With `--item`, [wait for a result](concepts/watch.md#owed-replies) until the item is done or dropped. For example, `wuwei owe thread-42 "Post the rollout result" --who team --item A`. |
 | `wuwei watch [--record "<summary>"]` | Collect [owner replies](#owner-replies), show the last pass and replies owed, or record a pass. |
-| `wuwei watch --checkpoint` | When the oldest completion since the last checkpoint is 24 hours old, write the report and print background steward instructions for the planner that claims it. Owed replies do not count. |
+| `wuwei watch --checkpoint` | When the oldest completion since the last checkpoint is 24 hours old, claim a local report and print background steward instructions if there is capacity. Owed replies do not count. Retry once after an hour without a hand-back. |
 | `wuwei watch --shepherd` | Request [unattended merges](#unattended-merges) for eligible PRs with `auto-merge` enabled. |
 | `wuwei watch --wait [--max 1h]` | Wait for a job, seat, owner answer, reply deadline, planned PR change, checkpoint, day-end notice or day end. Poll every 30 seconds. A slow read continues across polls for up to 75 seconds. A timed-out listing retries on the next poll if time remains. Results are checked within one poll of completion. A quiet timeout prints nothing. Durations use s, m, h or d. |
 | `wuwei watch --due` | Check once and list pending reasons. A planner sees every unheld ID in its lane once, in score order. Both checks collect verified replies to posted questions. A queued answer is recorded as stale if the parked item changed or the question was already answered. |
@@ -323,7 +323,7 @@ again. Remove `auto-merge` to turn unattended merges off.
 | `.wuwei/handover.md` | the local handover, rebuilt on each pass and excluded from sync |
 | `.wuwei/standards.md` | rules the retro promoted, per role; a `Review requests: <where>` line names where reviews are asked; a `Generated (<owner/repo>, <date>): <globs>` line names files, off risky, owner and contract paths, whose change after a pass needs no delta review |
 | `.wuwei/verdicts/<item>/` | the sentinels' verdict files |
-| `.wuwei/ledger/<clone>.jsonl` | the hash-chained record, one file per clone; its row format is internal and may change, so tools use `wuwei ask` and `wuwei answers` |
+| `.wuwei/ledger/<clone>.jsonl` | the hash-chained record, with a separate `<clone>.watch.jsonl` chain for automatic checkpoints and retries. Its row format is internal and may change, so tools use `wuwei ask` and `wuwei answers` |
 | `.wuwei/.gitignore` | keeps the state out of working branches; it travels on `wuwei/state` |
 | `.wuwei/traces.jsonl` | local telemetry |
 | `.wuwei/days/<date>/report.md` | each checkpoint's report |

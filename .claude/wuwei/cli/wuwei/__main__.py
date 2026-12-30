@@ -426,25 +426,47 @@ def _checkpoint(root, book=None):
     if ws.caller()[0] not in ws.NATIVE or (end := ws.day_end(root)) and ws.now() >= end:
         return []
     book = ws.ledger(root) if book is None else book
-    return ws.landed(root, book, ws.CHECKPOINT) if hook.planner(root, book) else []
+    if not hook.planner(root, book) or sum(ws.owns(root, s) for s in board.running(root, book=book)) >= board.limit(root, 'Seat ceiling', 8):
+        return
+    if done := ws.landed(root, book, ws.CHECKPOINT):
+        return {'since': done[0]['ts'], 'count': len(done)}, done
+    mark = next((r for r in reversed(book) if r.get('kind') in ws.MARKS), None)
+    if not mark or mark['kind'] != 'day.checkpoint' or not (stamp := board.when(mark.get('ts'))) or ws.now() < stamp + datetime.timedelta(hours=1):
+        return
+    key, data = mark.get('hash'), mark.get('data', {})
+    if not (isinstance(key, str) and re.fullmatch('[a-f0-9]{64}', key) and type(data.get('count')) is int
+            and board.when(data.get('since')) and isinstance(data.get('report'), str)
+            and re.fullmatch(r'\.wuwei/days/[0-9]{4}-[0-9]{2}-[0-9]{2}/report\.md', data['report'].replace('\\', '/'))):
+        return
+    if not any(r.get('kind') == 'day.retry' and r.get('data', {}).get('checkpoint') == key or
+               r.get('kind') == 'watch.pass' and str(r.get('data', {}).get('summary')).split()[:2] == ['retro', key] for r in book):
+        return data, key
 def _claim_checkpoint(root):
+    # An abandoned attempt must survive this pass's acknowledgement.
+    name, cache = _watch_cache(root)
+    if cache and 'checkpoint due' in cache['current']:
+        ws.cache_put(root, name, dict(cache, attempted=True))
     if not _checkpoint(root):
         return
-    path = report.close(root, auto=True)
-    ws.require(lock := ws._cached(root, 'checkpoint', '.lock'), '.wuwei/cache is a link')
-    lock.parent.mkdir(exist_ok=True)
-    with lock.open('a+') as handle, contextlib.ExitStack() as stack:
-        try:
-            stack.enter_context(ws._locked(handle, wait=False))
-        except OSError:
+    with report.publication(root, wait=False) as acquired:
+        if not acquired or not (pending := _checkpoint(root, book := ws.ledger(root))):
             return
-        if not (done := _checkpoint(root)):
-            return
-        since = done[0]['ts']
-        ws.record(root, 'day.checkpoint', {'report': str(path.relative_to(root)), 'since': since, 'count': len(done), 'lane': plan.session_lane()})
+        data, work = pending
+        since, count = data['since'], data['count']
+        after = next((r['hash'] for r in reversed(book) if r.get('hash')), '')
+        if isinstance(work, str):
+            path = root / data['report'].replace('\\', '/')
+            key = work
+            ws.record(root, 'day.retry', {'checkpoint': key}, wait=False, after=after)
+        else:
+            path = report.close(root, auto=work)
+            data.update(report=str(path.relative_to(root)), lane=plan.session_lane())
+            key = ws.record(root, 'day.checkpoint', data, wait=False, after=after)['hash']
     launch = 'Agent (subagent_type: steward)' if ws.caller()[0] == 'claude' else 'spawn_agent (agent_type: steward) if the schema supports it'
-    return (f'checkpoint written: {path} ({len(done)} items landed since {since})\n'
-            f'Launch {launch} in the background with {path} and since {since}. Go on. On return apply /wuwei-close step 3, then wuwei sync.')
+    label = 'retry checkpoint' if isinstance(work, str) else 'checkpoint written'
+    return (f'{label}: {path} ({count} items landed since {since})\n'
+            f'Launch {launch} in the background with {path} and since {since}. Go on. On return apply /wuwei-close step 3, '
+            f'start the watch --ack summary with "retro {key}" and run wuwei sync.')
 def _due(root, deadline, tick, reads, checked):
     name, cache = _watch_cache(root)
     mine, lost = board.scope(root, ws.ledger(root))
@@ -509,7 +531,7 @@ def _due(root, deadline, tick, reads, checked):
     if (end := ws.day_end(root)) and now >= end - datetime.timedelta(minutes=30):
         current['day ended' if now >= end else 'day end notice'] = end.isoformat()
     if done := _checkpoint(root, ledger):
-        current['checkpoint due'] = done[0]['ts']
+        current['checkpoint due'] = done[1] if isinstance(done[1], str) else done[0]['since']
     current.update({f'reply {i["id"]} due': i['due'] for i in items if i.get('kind') == 'reply' and not i.get('item') and (due := board.when(i['due'], local=True)) and due <= now})
     current.update({f'reply {i["id"]} result due': done.get('changed') or done['status'] for i in items if i.get('kind') == 'reply' and i.get('item') and (done := plan.finished(planned, i))})
     for repo in repos:
@@ -536,7 +558,7 @@ def _due(root, deadline, tick, reads, checked):
         reasons.extend(sorted(old.keys() - current.keys()))
     current.update(jobs())
     if cache.get('current') != current or cache.get('latest') != latest:
-        ws.cache_put(root, name, {'seen': seen, 'current': current, 'cursor': cursor, 'latest': latest})
+        ws.cache_put(root, name, dict(cache, seen=seen, current=current, cursor=cursor, latest=latest))
     return _handoff(root, lost, tick is not None, ledger) + reasons + [k for k in current if current[k] != seen.get(k)]
 def cmd_watch(args):
     root = _root()
@@ -568,7 +590,7 @@ def cmd_watch(args):
     if not args.ack:
         mine, lost = board.scope(root, book := ws.ledger(root))
         if done := _checkpoint(root, book):
-            print(f'checkpoint due: {len(done)} items landed since {done[0]["ts"]}: run wuwei watch --checkpoint')
+            print(f'checkpoint due: {done[0]["count"]} items landed since {done[0]["since"]}: run wuwei watch --checkpoint')
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:
@@ -576,6 +598,8 @@ def cmd_watch(args):
         ws.record(root, 'watch.pass', {'summary': summary})
         if cache or args.record:
             current = cache['current'] if cache else _jobs(root, mine, ws.caller(), plan.items(root))
+            if cache.pop('attempted', False):
+                current.pop('checkpoint due', None)
             ws.cache_put(root, name, dict(cache, current=current, seen=current, cursor=cache.get('latest')))
     if args.ack:
         return
@@ -698,7 +722,7 @@ def main(argv=None):
     p = command('evidence', cmd_evidence, 'pr', switches=('--json',), help='the gaps of one PR, owner/repo#number')
     p.add_argument('--record', metavar='DIR', help='save the case for a replay test')
     p = command('report', lambda args: print(json.dumps(report.dora(_root(), args.window), indent=1)
-                                           if args.dora else report.day(_root(), args.day)), '--day', switches=('--dora',), help='the day report, or --dora')
+                                           if args.dora else report.day(_root(), args.day, report.snapshot(_root()) if args.snapshot else None)), '--day', switches=('--dora', '--snapshot'), help='the day report, or --dora')
     p.add_argument('--window', type=int, default=28)
     command('close', lambda _: print(f'checkpoint written: {report.close(_root())}\n'
                                      'launch the steward for the retro; plan again any time to reopen the day'),

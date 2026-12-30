@@ -12,7 +12,9 @@ unreviewed completion is a day old. Proposals follow the usual review process.
 
 ## Clarifications
 
-A configured day end takes precedence. Idle calls for a full close whenever
+Builders and gates take priority. The steward counts toward the session ceiling.
+If no slot is free, defer the checkpoint. Retry an unacknowledged launch once
+after an hour. A configured day end takes precedence. Idle calls for a full close whenever
 work has landed, including before the 24-hour boundary.
 
 ## How this fails

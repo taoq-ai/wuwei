@@ -93,9 +93,12 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
    itself. When it says the day ended, start no new workers; let running builders finish, then run
    `/wuwei-close` unless it says the retro ran today. When the owner says keep going in the session, record it once:
    `wuwei watch --extend 1h --source "<where and when>"` (`3h` when the owner said so).
-7. On `checkpoint due`, run `wuwei watch --checkpoint`. Only the claimant launches the steward
+7. On `checkpoint due`, give builders and gates priority. Only with a free slot under the
+   seat ceiling and a schema that supports the steward, run `wuwei watch --checkpoint`.
+   Count the steward against the ceiling. Only the claimant launches it
    in the background with the printed report path and start time. Continue the pass and never wait.
-   On hand-back apply `/wuwei-close` step 3. Skip lines already in `.wuwei/standards.md`.
+   On hand-back apply `/wuwei-close` step 3. Start the acknowledgement with the printed
+   `retro <hash>` only after applying the proposals. Skip lines already in `.wuwei/standards.md`.
    For a defect vaccine, plan a regression test and add its gate line. Leave proposed repository
    or charter changes for normal plan approval. Name the retro and additions in the pass line
    for `wuwei watch --ack` and run `wuwei sync`. Skip housekeeping and the owner summary.

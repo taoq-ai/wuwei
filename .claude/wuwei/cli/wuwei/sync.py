@@ -1,5 +1,5 @@
 """Durable state in git. .wuwei/ travels on its own branch, wuwei/state or WUWEI_STATE_BRANCH, never in a working branch,
-so a cloud session's fresh clone starts where the last session stopped. Each clone pushes only its own ledger file,
+so a cloud session's fresh clone starts where the last session stopped. Each clone pushes only its own ledger files,
 so no session drops another's rows; plan.json merges by item, the newest change to each winning; other files
 follow the last writer, and a file changed both here and on the branch keeps the local copy, but an owner file (OWNER)
 takes the branch copy and config.toml is never taken over a local one. A file holding a token or the canary, or a link, never leaves the machine."""
@@ -84,8 +84,10 @@ def _sendable(root):
     return {name: data for name, data in found.items() if name not in held}, held
 def _digests(found):
     return {name: hashlib.sha256(data).hexdigest() for name, data in found.items()}
+def _ours(root, name):
+    return name.startswith('ledger/') and name in (f'ledger/{ws.clone(root)}.jsonl', f'ledger/{ws.clone(root)}.watch.jsonl')
 def _theirs(root, name):
-    return name.startswith('ledger/') and name != f'ledger/{ws.clone(root)}.jsonl'
+    return name.startswith('ledger/') and not _ours(root, name)
 TOML = re.compile(r"""#[^\r\n]*|"{3}(?:[^"\\]++|\\[\s\S]|"(?!""))*+"{3,5}|'{3}[\s\S]*?'{3,5}|"(?:[^"\\\r\n]++|\\.)*+"|'[^'\r\n]*'|[][{},=\r\n]""")
 def _spelled(word, more=''):  # its letters, then as a quoted string: every escape of TOML 1.0 and 1.1, whichever this Python reads
     odd = r'\0-\x08\x0b\x0c\x0e-\x1f\x7f\udc80-\udcff'  # no TOML holds these: a repair drops them, wherever they stand in the word or its escapes
@@ -145,7 +147,7 @@ def pull(root):
         data = _git(top, 'cat-file', 'blob', blob)
         branch[name] = hashlib.sha256(data).hexdigest()
         local = here.get(name)
-        if local == data or name == f'ledger/{ws.clone(root)}.jsonl' or name == 'plan.json' and local is not None and plan.merge(root, data):
+        if local == data or _ours(root, name) or name == 'plan.json' and local is not None and plan.merge(root, data):
             continue
         if name == 'plan.json':
             plan.parse(data)  # a fresh clone or a failed merge can take the file whole

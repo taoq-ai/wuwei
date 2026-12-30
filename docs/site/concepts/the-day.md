@@ -125,9 +125,11 @@ The first merge or `wuwei plan done` after a checkpoint starts a 24-hour clock.
 Closing an owed reply does not count. Without landed work the clock stays off.
 
 At the next watch pass after those 24 hours, one Claude Code or Codex planner
-writes the report and claims the checkpoint. It launches the steward in the
-background where supported. Work continues while the steward reviews the results.
+claims the checkpoint when a slot is free after builders and gates start.
+The watch writes a local snapshot and launches the steward in the background
+where supported. The steward reads the daily reports without changing the plan.
 The planner applies proposals through the usual review process on return.
+If the hand-back goes missing, the watch retries once after an hour.
 
 You can still use `/wuwei-close` for a report and retro at any time. Any
 `wuwei close` resets the clock. A later report that day shows what changed.
