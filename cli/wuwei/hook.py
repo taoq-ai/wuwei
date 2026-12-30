@@ -925,11 +925,11 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             notes += [_unconfirmed(root, kept, why, same)] if why else []
             settled, who = ws.settler(ws.ledger(root)), ws.masked(root)
             if new := {q: a for q, a in same.items() if not settled(who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
-                notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
+                notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]}, interactive=True)
             elif same and ws.caller()[0] == 'codex' and not why:
                 notes.append(_unconfirmed(root, kept, 'answer already recorded or superseded'))
     return notes
-def _answers(root, kept):
+def _answers(root, kept, *, interactive=False):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
     ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
                                **({'lane': lane} if (lane := kept.get('lane', plan.session_lane())) != 'default' else {}),
@@ -950,6 +950,8 @@ def _answers(root, kept):
         if answer and found and found[2] and data is not None:
             ws.record(root, 'ruling', {**({'kind': 'breaking'} if found[1] else {}), 'pr': f'{found[2]}#{found[3]}',
                                        'head': found[4], 'approved': yes, **data, 'question': question, 'answer': answer})
+        if interactive and answer and guards.TAG_PATTERN.fullmatch(question):
+            ws.record(root, 'ruling', {'kind': 'tag', 'interactive': True, 'approved': yes, 'question': question, 'answer': answer})
         refs, gap_text = exception_refs(question)
         if refs and gap_text and answer:
             for repo, number, head in refs:

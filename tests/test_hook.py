@@ -2726,7 +2726,7 @@ def test_two_racing_planner_calls_record_an_answer_once(root, monkeypatch):
     real = hook.transcript_rows
     monkeypatch.setattr(hook, 'transcript_rows', lambda *a: (time.sleep(0.2), real(*a))[1])  # both read before either claims
     answers = hook._answers
-    monkeypatch.setattr(hook, '_answers', lambda *a: (time.sleep(0.2), answers(*a))[1])  # and both pass the id check before either records
+    monkeypatch.setattr(hook, '_answers', lambda *a, **k: (time.sleep(0.2), answers(*a, **k))[1])  # and both pass the id check before either records
     calls = [threading.Thread(target=planner_read, args=(root,)) for _ in range(2)]
     for call in calls:
         call.start()
@@ -4390,11 +4390,11 @@ def test_concurrent_answer_replay(root, monkeypatch):
     paused, resume = Event(), Event()
     record = hook._answers
 
-    def pause_first(*args):
+    def pause_first(*args, **kw):
         if not paused.is_set():
             paused.set()
             assert resume.wait(10)
-        return record(*args)
+        return record(*args, **kw)
 
     monkeypatch.setattr(hook, '_answers', pause_first)
     read = {'session_id': ASK['session_id'], 'turn_id': 't', 'tool_name': 'Read'}
@@ -4447,7 +4447,7 @@ def test_stop_returns_while_another_answer_waits_for_the_plan(root, monkeypatch)
 
 
 def test_recording_error_reaches_the_hook(root, monkeypatch):
-    def fail(*args):
+    def fail(*args, **kw):
         raise OSError('record failed')
 
     monkeypatch.setattr(hook, '_answers', fail)

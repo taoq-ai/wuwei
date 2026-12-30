@@ -2613,9 +2613,9 @@ def test_a_refspec_that_moves_main_under_real_git_meets_the_push_door(root, ahea
 
 
 @pytest.mark.skipif(not shutil.which('git') or not shutil.which(BASH), reason='needs git and bash')
-@pytest.mark.parametrize('command', ['git push origin feature', 'git push origin feature:feature', 'git push --tags origin',
+@pytest.mark.parametrize('command', ['git push origin feature', 'git push origin feature:feature',
                                      "git push origin 'refs/heads/f/*:refs/heads/f/*'", 'git push origin feature:refs/heads/f/main',
-                                     'git push origin HEAD:refs/f/main', 'git push origin feature:heads/f', 'git push origin tag v1'])
+                                     'git push origin HEAD:refs/f/main', 'git push origin feature:heads/f'])
 def test_a_refspec_that_cannot_reach_main_passes_the_push_door(root, ahead, monkeypatch, command):
     before = main_at(ahead / 's.git')
     subprocess.run([BASH, '-c', command], cwd=ahead / 'c', check=True, capture_output=True, timeout=30)
@@ -2634,7 +2634,7 @@ def test_a_push_from_main_reads_at_and_tags_as_git_does(root, ahead, monkeypatch
     subprocess.run([BASH, '-c', command], cwd=ahead / 'c', check=True, capture_output=True, timeout=30)
     assert (main_at(ahead / 's.git') != before) == moves, command
     monkeypatch.setattr(guards, 'TEMP', (str(ahead / 'c'),))
-    assert door_reached(guards.bash(root, command, str(ahead / 'c'), 's1')) == ('push' if moves else 'pass'), command
+    assert door_reached(guards.bash(root, command, str(ahead / 'c'), 's1')) == 'push', command
 
 
 @pytest.mark.parametrize('command', ['git push --branches origin', 'git push origin --bra', 'git push origin +:',
@@ -2664,10 +2664,10 @@ VALUES_FROM_MAIN = ['git push --repo --tags origin', 'git push -o --tags origin'
 
 
 @pytest.mark.skipif(not shutil.which('git') or not shutil.which(BASH), reason='needs git and bash')
-@pytest.mark.parametrize('command, moves', [(c, True) for c in VALUES_FROM_MAIN] + [
-    ('git push --repo=x --tags origin', False), ('git push -o --all origin feature', False), ('git push --repo --mirror origin feature', False),
-    ('git push --tags -n origin', False)])
-def test_a_word_an_option_takes_is_no_refspec_or_option_of_the_push(root, ahead, monkeypatch, command, moves):
+@pytest.mark.parametrize('command, moves, verdict', [(c, True, 'push') for c in VALUES_FROM_MAIN] + [
+    ('git push --repo=x --tags origin', False, 'push'), ('git push -o --all origin feature', False, 'pass'),
+    ('git push --repo --mirror origin feature', False, 'pass'), ('git push --tags -n origin', False, 'push')])
+def test_a_word_an_option_takes_is_no_refspec_or_option_of_the_push(root, ahead, monkeypatch, command, moves, verdict):
     """Gates push-refspecs at b16d799: -o, -vo and --repo (any unique prefix) take the next word as their value, and the last of
     --tags and --no-tags wins. From the main clone on main with its upstream set, real git pushes main; the door refuses it."""
     run = lambda *a, at='c': subprocess.run(['git', *a], cwd=ahead / at, check=True, capture_output=True)  # noqa: E731
@@ -2679,7 +2679,7 @@ def test_a_word_an_option_takes_is_no_refspec_or_option_of_the_push(root, ahead,
     subprocess.run([BASH, '-c', command], cwd=ahead / 'c', check=True, capture_output=True, timeout=30)
     assert (main_at(ahead / 's.git') != before) == moves, command
     monkeypatch.setattr(guards, 'TEMP', (str(ahead / 'c'),))
-    assert door_reached(guards.bash(root, command, str(ahead / 'c'), 's1')) == ('push' if moves else 'pass'), command
+    assert door_reached(guards.bash(root, command, str(ahead / 'c'), 's1')) == verdict, command
 
 
 CLUSTERS = ['-4f', '-f4', '-6f', '-qf6', '-4vf', '-uf6', '-vq4f', '-qvu46f', '-fo=x', '-fo.x']  # git's parse-options: f in a cluster forces, -o takes the rest
@@ -4162,3 +4162,60 @@ def test_require_approval_does_not_hold_ready(root, drafts):
     gated_draft(root, drafts, [{'name': 'test', 'conclusion': 'SUCCESS', 'status': 'COMPLETED'}])
     ws.set_config(root, 'allow', 'require-approval')
     assert guards.bash(root, 'gh pr ready 7', str(root), 's1') is None
+
+
+@pytest.mark.parametrize('spec', ['v1', 'tag v1', 'refs/tags/v1', 'HEAD:refs/tags/v1', ':refs/tags/v1', '--tags'])
+def test_tag_push_names_the_owner_question(root, ahead, spec):
+    result = guards.bash(root, 'git push origin ' + spec, str(ahead / 'c'), 's1')
+    assert result['decision'] == 'deny'
+    assert 'tag' in result['reason'] and 'AskUserQuestion' in result['reason'] and 'infra:' in result['reason']
+
+
+@pytest.mark.parametrize('kind', ['lightweight', 'unreachable', 'published', 'new'])
+def test_follow_tags_only_holds_an_outgoing_tag(root, ahead, kind):
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=ahead / 'c')
+
+    if kind != 'lightweight':
+        git('tag', '-a', 'release', '-m', 'release', 'main' if kind == 'unreachable' else 'feature')
+    if kind == 'published':
+        git('push', 'origin', 'release')
+    command = 'git push --follow-tags origin feature'
+    decision = guards.bash(root, command, str(ahead / 'c'), 's1')
+    before = git('--git-dir=../s.git', 'tag')
+    git(*command.split()[1:])
+    assert (git('--git-dir=../s.git', 'tag') != before) == (kind == 'new')
+    if kind == 'new':
+        assert decision['decision'] == 'deny' and 'AskUserQuestion' in decision['reason']
+    else:
+        assert decision is None
+
+
+@pytest.mark.parametrize('outgoing', [('first',), ('first', 'second')])
+def test_follow_tags_spends_at_most_one_approval(root, ahead, monkeypatch, outgoing):
+    from conftest import answered
+    from wuwei import gh
+
+    cwd = str(ahead / 'c')
+    for tag in (*outgoing, 'published'):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', tag, '-m', tag], cwd=cwd, check=True)
+    sha = guards._git(cwd, 'rev-parse', 'HEAD')
+    replies = {'repos/o/r/tags?per_page=100&page=1': [{'name': 'published'}], 'repos/o/r': 'main',
+               'repos/o/r/branches/main': sha, f'repos/o/r/compare/{sha}...{sha}': {'status': 'identical', 'base_commit': {'sha': sha}}}
+    monkeypatch.setattr(gh, 'run', lambda args: replies[args[1]])
+    command = 'git push --follow-tags gh feature'
+    for tag in outgoing:
+        assert guards.bash(root, command, cwd, 's1')['decision'] == 'deny'
+        q = f'infra: Create tag {tag} in o/r at {sha}?'
+        hook.handle(root, 'PostToolUse', answered(root, [q], {q: 'Yes'}))
+    if len(outgoing) == 1:
+        assert guards.bash(root, command, cwd, 's1') is None
+        assert guards.bash(root, command, cwd, 's1')['decision'] == 'deny'
+        return
+    refusal = guards.bash(root, command, cwd, 's1')
+    assert refusal['decision'] == 'deny' and 'AskUserQuestion' in refusal['reason']
+    assert not ws.rows(root, 'tag.used')
+    for tag in outgoing:
+        create = f'gh api repos/o/r/git/refs -f ref=refs/tags/{tag} -f sha={sha}'
+        assert guards.bash(root, create, cwd, 's1') is None
+        assert guards.bash(root, create, cwd, 's1')['decision'] == 'deny'

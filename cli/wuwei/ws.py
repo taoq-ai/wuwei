@@ -367,6 +367,19 @@ def native_hosts(root, session):
         hosts.add('codex')
     return hosts
 
+def tag_approvals(rows):
+    approved = set()
+    for row in rows:
+        d = row.get('data', {})
+        if row.get('kind') == 'tag.used':
+            approved.difference_update(d.get('questions', [d.get('question')]))
+        elif row.get('kind') == 'ruling' and d.get('kind') == 'tag':
+            if d.get('interactive') is True and d.get('approved') is True:
+                approved.add(d['question'])
+            else:
+                approved.discard(d['question'])
+    return approved
+
 def record(root, kind, data, wait=True):
     """Append one row to this clone's file; each row carries the hash of the one before it there."""
     path = Path(root) / DIR / 'ledger' / f'{clone(root)}.jsonl'
@@ -375,6 +388,8 @@ def record(root, kind, data, wait=True):
     with open(path, 'a+', encoding='utf-8', newline='', opener=lambda p, f: os.open(p, f | getattr(os, 'O_NOFOLLOW', 0))) as handle, _locked(handle, wait=wait):
         handle.seek(0)
         mine = _parse(text := handle.read())
+        if kind == 'tag.used' and not set(data['questions']) <= tag_approvals(mine):  # all or none under this clone's append lock
+            return None
         if text and not text.endswith('\n'):
             handle.write('\n')
         row = {'v': FORMAT, 'ts': now().isoformat(timespec='seconds'), 'kind': kind, 'data': data,
