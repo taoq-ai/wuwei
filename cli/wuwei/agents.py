@@ -8,7 +8,7 @@ from pathlib import Path
 DESCRIPTIONS = {'lead': 'Discovery, scope, tier and ranked candidates for a WUWEI plan pass.',
     'builder': 'Builds one WUWEI plan item test first in its own branch and worktree.',
     'shepherd': 'Owns WUWEI pull requests from raise to merge, with reviewers, threads, CI and conflicts.',
-    'steward': 'Reads the WUWEI day at a close and writes the retro with the smallest rule changes.',
+    'steward': 'Reads the WUWEI day at a checkpoint and writes the retro with the smallest rule changes.',
     'sentinel-arch': 'Independent WUWEI architecture gate for one item at one head.', 'sentinel-quality': 'Independent WUWEI quality gate for one item at one head.',
     'sentinel-security': 'Independent WUWEI security gate for one item at one head.', 'sentinel-goal': 'Independent WUWEI goal gate for one item at one head.'}
 AUTHORING = {'lead', 'builder', 'shepherd', 'steward'}

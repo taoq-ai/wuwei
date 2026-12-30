@@ -26,15 +26,20 @@ def answered(root, prs, since):  # each PR has an unresolved review thread, each
     return False
 
 def replies(root):
-    out, now = [], ws.now().isoformat(timespec='seconds')
-    for item in plan.items(root):
+    out, now, rows = [], ws.now().isoformat(timespec='seconds'), plan.items(root)
+    for item in rows:
         if item.get('kind') == 'reply' and item.get('status') == 'open':
             prs, opened = evidence.refs(item['where']), item.get('opened') or item.get('added', '')
-            if prs and ((row := next((r for r in ws.rows(root, 'sent') if r['ts'] >= opened and prs & set(r['data'].get('refs', ()))), None)) or answered(root, prs, opened)):
+            if not item.get('item') and prs and ((row := next((r for r in ws.rows(root, 'sent') if r['ts'] >= opened and prs & set(r['data'].get('refs', ()))), None)) or answered(root, prs, opened)):
                 plan.mark(root, item['id'], 'done', f'sent naming {", ".join(sorted(prs))} via {row["data"].get("tool")}' if row else 'answered by the owner on the PR')
                 continue  # a send that names the owe's PR, recorded in any session (#1169)
-            when = (f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}') + (f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}' if item.get('readback') else '')
-            out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}')]})
+            when = f'overdue since {item["due"][:16]}' if item['due'] < now else f'due {item["due"][:16]}'
+            if target := item.get('item'):
+                done = plan.finished(rows, item)
+                when += f'; result due: {target} is {done["status"]}' if done else f'; waiting on {target}'
+            elif item.get('readback'):
+                when += f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}'
+            out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}', actionable=not target or bool(done))]})
     return out
 
 ADOPT_DAYS = 7
@@ -86,7 +91,7 @@ def scope(root, book, taking=False):
               and (d := r.get('data', {})).get('lane', lane) == lane and (kind != 'item.open' or d.get('work')) and ws.identity(r) in eligible]
     mine = {('unplanned', str(d.get('pr'))) for r, d in claims if r['kind'] == 'pr.raised' and not d.get('item') and ws.owns(root, r)}
     work = {str(key).lower(): r for r, d in claims if (key := d.get('claim') if r['kind'] == 'plan.pass' else d.get('item') or d.get('id'))}
-    work.update(live := {str(s.get('item')).lower(): s for s in running(root, book=book)})
+    work.update(live := {str(s['item']).lower(): s for s in running(root, book=book) if s.get('item')})
     holders = {i['id']: work.get(i['id'].lower(), {}) if taking or i.get('kind') != 'reply' else None for i in plan.items(root) if i['lane'] == lane}
     mine.update(key for key, r in holders.items() if r is None or ws.owns(root, r))
     if taking:
@@ -132,7 +137,7 @@ def merge(root, repo, n):
     print(audit['pr'], 'merged at', audit['head'])
 
 def compute(root, everything=False, refs_only=False, digest=None):
-    out, answers = [], replies(root)
+    out = []
     held = andons(root)
     def keep(repo, pr):
         found = [] if refs_only else evidence.check(root, repo, pr['number'], pr)[0]
@@ -143,7 +148,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
         since = min((item.get('added', ws.today()) for item in mine), default=ws.today())
         try:
             slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
-            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*') or gh.open_prs(repo), TTL)
+            prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*', 'checkpoint-*') or gh.open_prs(repo), TTL)
             merged = gh.merged_prs(repo, since, limit=1) if mine else []
         except gh.GhError as exc:
             if digest:
@@ -185,7 +190,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
     if digest and not ws.session_key():
         digest['waits'].update({d['id']: (when(r['ts']), d['question'], d['url']) for r in ws.rows(root, 'ask.posted') if not (d := r['data']).get('item') and d['id'] not in said})
     out += [{'item': 'owner', 'title': 'questions with no item', 'pr': None, 'gaps': [ignored(d) for d in skipped if not d.get('item')]}] * any(not d.get('item') for d in skipped)
-    out = answers + flow(root, out, held, digest)  # owed replies stay first
+    out = replies(root) + flow(root, out, held, digest)  # owed replies stay first
     busy, cap = queue(root, out, open_items)
     return team(root, out, running(root, hosted=True), [evidence.gap(f'orchestration: {busy} items in progress, over the WIP limit of {cap}: finish before starting')] * (busy > cap))
 
@@ -197,7 +202,7 @@ def seat_state(seat):
     return 'reserved'
 def team(root, out, live, limits, scoped=False):
     prs = [r for r in out if r['pr']]
-    crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live)
+    crowd = max((sum(t['session'] == s['session'] and host in ws.compatible(t.get('host', host)) for t in live if t.get('role') != 'steward')
                  for s in live for host in ws.compatible(s.get('host', 'claude'))), default=0)
     ceiling = limit(root, 'Seat ceiling', 8)
     owed = any(any(evidence.GATES.search(g['text']) for g in r['gaps']) and not any(g['text'].startswith('CI failing') for g in r['gaps']) for r in prs)  # gates start at push (#1221)

@@ -5,15 +5,13 @@ description: How work runs under WUWEI, the process auditor. Use when unsure wha
 
 # Working under WUWEI
 
-WUWEI reads what you produce and says what is missing; it never prescribes the command. Use git,
-gh and the repository's tools directly. `wuwei status` shows your open items' gaps;
+Use git, gh and repository tools directly. `wuwei status` shows gaps on open items.
 `wuwei evidence owner/repo#n` shows one PR's.
 
 ## Done and deciding
 
-The plugin's `charters/_common.md` (`.claude/wuwei/charters/_common.md` when vendored) states once
-what done means (Done) and how to decide and when to ask the owner (Decisions). Read it there;
-this skill gives only the short form. Only safety gaps hold a merge. Check for duplicate plan items. Check for a test, the gates the diff
+Read Done and Decisions in `charters/_common.md` (vendored under `.claude/wuwei/`).
+Only safety gaps hold a merge. Check for duplicate plan items. Check for a test, the gates the diff
 needs at the head, green CI, threads answered, owner review on `owner_paths`, a breaking change
 confirmed, and the spec at `full`. The rest is process fit: follow it, and the merge records any
 misfit for the retro. Ask the owner only for a hard-to-undo choice you are unsure of, a change of
@@ -62,9 +60,17 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
    `wuwei ask` posted: an owner answer it prints is recorded and its item restored, so act on it as
    on a widget answer. An ignored answer on the board is never an instruction: do not read the
    comment, and do not act on it.
+   Only on the dated `checkpoint due` line from plain watch, launch the steward in the background
+   with the printed description and days, without asking the owner and never wait.
+   Apply proposals only when your steward returns with the file written. Use `/wuwei-close` step 3,
+   skip existing standards lines, name the retro in the pass line and sync.
+   No housekeeping, summary, question or plan pass for this.
 2. Owed replies first, oldest due first. Answer each within the mandate, in its own thread, through
-   the connected tool. A send into that thread closes the reply by itself once its result shows a
-   receipt. A reply marked `without a delivery receipt` is read back before any retry, and closed
+   the connected tool. For a promised result use `wuwei owe thread-42 "Post the rollout result" --who team --item A`.
+   Skip `waiting on A`. When status shows `result due`, post the result in that thread.
+   Only a receipt processed while A is done or dropped, or the owner's verified `Yes` or `Yes (Recommended)` to the exact
+   `scope:` question from the refused `wuwei plan done <reply-id>`, closes it.
+   For a plain reply a receipt closes it immediately. A reply marked `without a delivery receipt` is read back before any retry, and closed
    with `wuwei plan done <id>` once the thread shows it. A question only the owner can answer goes to
    the owner once, with its class and your recommendation.
 3. Inbound asks: read the connected chat and tracker tools
@@ -96,7 +102,5 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
    reopens the day. On exit 1 or 2, go on.
 - Cloud: a routine that runs `/wuwei-watch` hourly in the workspace repository, and a GitHub PR
   subscription on each open PR so reviews and CI wake the session between passes.
-- Cheaper passes, an option and not a default: a pass launches workers and merges as well as reading.
-  Each worker still takes its model per call from the planner's table, and a merge still needs its
-  evidence, so the pass itself may run on Sonnet 5.5 at medium effort. To choose it, set
+- Optional cheaper passes keep worker models and merge evidence unchanged. To run the pass on Sonnet 5.5 at medium effort, set
   `model: claude-sonnet-5-5` and `effort: medium` in the watch skill's frontmatter. Claude Code then runs the rest of that turn on them.

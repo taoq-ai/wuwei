@@ -52,7 +52,7 @@ def pre_tool(root, payload):
     found = {'decision': 'deny', 'reason': (problem + '\n' if problem else '') + (AWAY if away else 'Then hand back again.')} \
         if problem or away else fork_problem or guards.pre_tool(root, payload) or (launch_problem(root, payload, data) if launch else None)
     if found is None:
-        return advise(root, data, crowded(root, payload)) if launch else None
+        return advise(root, data, '' if seat_role(data) == 'steward' else crowded(root, payload)) if launch else None
     kind = {'deny': 'refused', 'ask': 'asked', 'note': 'note'}[found['decision']]
     try:  # the decision stands even when its record fails
         ws.record(root, kind, {'tool': payload.get('tool_name'), 'reason': guards.mask(found['reason'], ws.canary(root))[:500], 'session': payload.get('session_id')})
@@ -65,7 +65,9 @@ def pre_tool(root, payload):
                                    **({'additionalContext': found['additionalContext']} if 'additionalContext' in found else {})}}
 
 def seat_role(data):
-    return str(data.get('subagent_type', '')).rsplit(':', 1)[-1]
+    name = str(data.get('subagent_type', ''))
+    role = name.rsplit(':', 1)[-1]
+    return name if role == 'steward' and name != 'wuwei:steward' else role
 def brief_item(prompt, gate=True):
     lines = {line.strip() for line in str(prompt).splitlines() if re.match(r'^\s*(?:[-*+]\s+)?\**Item:', line)}
     if gate and not lines and (inline := re.search(r'\bItem:[ \t]*([^\r\n]+)', prompt)):
@@ -89,7 +91,7 @@ def asked(data, root=None):
 def requested(data):
     return data.get('model') or ((re.findall(r'^Model:[ \t]*(\S+)', str(data.get('prompt', '')), re.M) or [None])[0] if 'agent_type' in data else None)
 def crowded(root, payload):  # advice on a launch past the seat ceiling, never a door
-    seats, ceiling = sum(ws.owns(root, s) for s in board.running(root)), board.limit(root, 'Seat ceiling', 8)
+    seats, ceiling = sum(ws.owns(root, s) for s in board.running(root) if s.get('role') != 'steward'), board.limit(root, 'Seat ceiling', 8)
     return (f'WUWEI: seat {seats + 1} running in this session, over the ceiling of {ceiling}: turns slow and rate limits come sooner. '
             'Tell the owner once; start it if the owner asked.') if seats >= ceiling else ''
 def advise(root, data, note='', check=False):  # Model advice after the ceiling note. With check, return yes, no or unmeasured.
@@ -125,9 +127,12 @@ def planner(root, book=None):  # a plan pass or a seat launched for an item (#12
 WATCH_PASS = '$wuwei-watch Run one scheduled watch pass now. End with one line.'
 def stop(root, payload):
     book = ws.ledger(root)
-    if payload.get('stop_hook_active') or not planner(root, book) or any(ws.owns(root, s) for s in board.running(root, book=book)):
-        return None  # a running seat's completion wakes the planner anyway
-    if (end := ws.day_end(root)) and ws.now() >= end:  # day-end: said once a day, and past the end no nudge starts new work
+    if payload.get('stop_hook_active') or not planner(root, book):
+        return None
+    ended = (end := ws.day_end(root)) and ws.now() >= end
+    if any(ws.owns(root, s) for s in board.running(root, book=book) if ended or s.get('role') != 'steward'):
+        return None  # only ordinary work reminders can run alongside the steward
+    if ended:  # day-end: said once a day, and past the end no nudge starts new work
         if not ws.retro_due(root) or any(r['data'].get('date') == ws.local_day() for r in ws.rows(root, 'day.ended')):
             return None
         ws.record(root, 'day.ended', {'date': ws.local_day(), 'end': f'{end:%H:%M}', 'session': payload.get('session_id')})
@@ -773,6 +778,10 @@ def post_tool(root, payload):
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
                     'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {}),
                 **({k: p if isinstance(p := payload.get(k), str) else None for k in ('transcript_path', 'agent_transcript_path')} if tool == 'codex_spawn_unconfirmed' else {})}
+        if seat['role'] == 'steward' and ws.caller()[0] == 'claude':
+            marker = re.fullmatch(r'retro ([0-9]{4}-[0-9]{2}-[0-9]{2}) --snapshot', seat['description'])
+            if marker and ws.day_of(marker[1]):
+                seat['auto_retro'] = True
         spawn_hook(root, payload, data, seat['agent'])
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})
@@ -815,9 +824,13 @@ def _replied(root, tool, sent, landed):  # Close matching replies and flag missi
             continue
         thread = re.search(r'/archives/([A-Z0-9]+)/p([0-9]{10})([0-9]{6})(?:\?\S*?\bthread_ts=([0-9]{10}\.[0-9]{6}))?', item['where'])
         keys = [[f'"{thread[1]}"', f'"{ts}"'] for ts in (f'{thread[2]}.{thread[3]}', thread[4]) if ts] if thread else [[item['where']]]
-        if landed is not False and (any(all(key in sent for key in place) for place in keys) or landed is None and evidence.refs(item['where']) & evidence.refs(sent)):  # a receipt closes a PR owe on the board
-            plan.mark(root, item['id'], 'done' if landed else 'open', f'{"replied" if landed else "sent without a delivery receipt"} via {tool}', **({} if landed else {'readback': tool}))
-            landed and ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+        if landed is not False and (any(all(key in sent for key in place) for place in keys) or (landed is None or item.get('item')) and evidence.refs(item['where']) & evidence.refs(sent)):
+            if landed:
+                if plan.mark(root, item['id'], 'done', f'replied via {tool}', receipt=True, promise=item.get('item') and plan.ask(item)) is None:
+                    continue
+                ws.record(root, 'reply.sent', {'id': item['id'], 'tool': tool})
+            elif not item.get('item'):
+                plan.mark(root, item['id'], 'open', f'sent without a delivery receipt via {tool}', readback=tool)
             if not plan.lane_problem(item):
                 closed.append(item['id'])
     if closed:
@@ -912,11 +925,11 @@ def _confirm(root, final):  # Claim each pending answer once. Only Stop waits fo
             notes += [_unconfirmed(root, kept, why, same)] if why else []
             settled, who = ws.settler(ws.ledger(root)), ws.masked(root)
             if new := {q: a for q, a in same.items() if not settled(who, kept.get('id'), q, a)}:  # a replayed answer records nothing more
-                notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]})
+                notes += _answers(root, {**kept, 'answers': new, 'questions': [q for q in kept.get('questions') or () if q in new]}, interactive=True)
             elif same and ws.caller()[0] == 'codex' and not why:
                 notes.append(_unconfirmed(root, kept, 'answer already recorded or superseded'))
     return notes
-def _answers(root, kept):
+def _answers(root, kept, *, interactive=False):
     questions, answers = kept.get('questions') or [], kept.get('answers') or {}
     ws.record(root, 'prompt', {'id': kept.get('id'), 'questions': questions, 'answers': answers if isinstance(answers, dict) else str(answers)[:500],
                                **({'lane': lane} if (lane := kept.get('lane', plan.session_lane())) != 'default' else {}),
@@ -925,6 +938,10 @@ def _answers(root, kept):
     for question in questions:
         answer = str(answers.get(question, '')) if isinstance(answers, dict) else ''
         yes = bool((word := re.fullmatch(r'(yes|approve|accept|proceed|(met))(?: \(recommended\))?[.!]?', answer.strip().lower())) and not word[2])  # one offered label: added text grants nothing (#1350)
+        if answer in ('Yes', 'Yes (Recommended)') and plan.closure(question):
+            for reply in plan.items(root):
+                if reply.get('kind') == 'reply' and reply.get('item') and question == plan.ask(reply):
+                    plan.mark(root, reply['id'], 'done', 'closed by the owner', promise=question)
         found = re.match(r'\s*(?i:owner review|(breaking)):\s*' + REF.pattern, question)
         treat = 'Treat as breaking?' in question and 'Announced at http' not in question  # each breaking: shape by its own marker (#1294)
         go = re.search(r'Announced at https?://\S+ Proceed\?', question) and 'Treat as breaking?' not in question
@@ -933,6 +950,8 @@ def _answers(root, kept):
         if answer and found and found[2] and data is not None:
             ws.record(root, 'ruling', {**({'kind': 'breaking'} if found[1] else {}), 'pr': f'{found[2]}#{found[3]}',
                                        'head': found[4], 'approved': yes, **data, 'question': question, 'answer': answer})
+        if interactive and answer and guards.TAG_PATTERN.fullmatch(question):
+            ws.record(root, 'ruling', {'kind': 'tag', 'interactive': True, 'approved': yes, 'question': question, 'answer': answer})
         refs, gap_text = exception_refs(question)
         if refs and gap_text and answer:
             for repo, number, head in refs:
@@ -1142,6 +1161,12 @@ def opencode(root, e):
     kind, tool, data = e.get('kind'), e.get('tool'), e.get('input')
     if root is None:  # the user's forwarder runs everywhere, WUWEI judges only its workspaces; the forwarder refuses this for a session judged before
         return {'kind': kind, 'ok': True, 'text': '', 'workspace': False}
+    if kind in ('context', 'compact'):
+        text, sid = '', e.get('sessionID')
+        if e.get('parentID', False) is None and isinstance(sid, str) and re.fullmatch(r'[\w-]+', sid, re.ASCII) and e.get('directory') == str(root):
+            with ws.calling(('opencode', sid)):
+                text = session_start(root, dict(source=kind))['hookSpecificOutput']['additionalContext']
+        return dict(kind=kind, ok=True, text=text)
     refused = {'kind': kind, 'ok': False, 'text': 'WUWEI: invalid or unsupported OpenCode call. Use a root session and direct tools. Send owner questions to GitHub with wuwei ask.'}
     if (kind not in ('before', 'after') or e.get('parentID', False) is not None or e.get('codemode') is not False
             or not isinstance(data, dict) or not all(isinstance(e.get(k), str) and e[k].strip() for k in ('sessionID', 'id', 'agent', 'directory', 'tool'))
@@ -1174,7 +1199,7 @@ def opencode(root, e):
         if kind == 'before':
             spec = (pre_tool(root, payload) or {}).get('hookSpecificOutput', {})
             if 'permissionDecision' in spec:
-                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))
+                text = guards.mask(spec['permissionDecisionReason'], ws.canary(root))[:SESSION_CAP]
             elif tool == 'Bash' and re.fullmatch(
                     r"""(?:[\w./:@%+=,#-]|[ \t](?!#)|\\[ \t]|'[^'\n]*'|"(?:[^"$`\\\n]|\\[ \t])*")+\n?""", data['command']):
                 exe, *argv = shlex.split(data['command'])

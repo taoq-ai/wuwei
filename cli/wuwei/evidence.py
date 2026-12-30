@@ -467,13 +467,28 @@ def duplicates(body):  # each item a PR body names twice, with the line to remov
                 f'WUWEI-Item: {old[0][1]}' if 0 < len(old) < len(group) else f'all but one link to {group[0][1]}')))
     return found
 
+def approved(repo, author, head, reviews):
+    # REST lists reviews oldest first. Association alone does not establish write access.
+    latest = {(r['author']['login'] or '').lower(): r for r in reviews}
+    bot = os.environ.get('WUWEI_BOT_LOGIN', '').strip().lower()
+    for login, review in latest.items():
+        if (author and login and login not in (author.lower(), bot) and review['type'] == 'User'
+                and review['state'] == 'APPROVED' and review['commit'] == head and SHA.fullmatch(head)):
+            try:
+                if gh.run(['api', f'repos/{repo}/collaborators/{login}/permission'])['permission'] in ('write', 'admin'):
+                    return True
+            except (gh.GhError, KeyError, TypeError):
+                continue
+    return False
+
 def gaps(root, repo, number, listed=None, audit=None, created=False):
     """Only listed PRs reuse a settled host read while the head and update time hold (#1161)."""
     try:
-        name, sig = pr_key(repo, number), audit is None and listed and [listed.get('headRefOid'), listed.get('updatedAt')]
+        required = 'require-approval' in ws.config(root)['allow']
+        name, sig = pr_key(repo, number), not required and audit is None and listed and [listed.get('headRefOid'), listed.get('updatedAt')]
         hit = (sig and ws.cache_get(root, name, PR_TTL)) or {}
         hit = hit if hit.get('sig') == sig else {}
-        pr = hit.get('pr') or gh.pr(repo, number, audit is not None)
+        pr = hit.get('pr') or gh.pr(repo, number, audit is not None, required)
         item, ref, generated = item_for(root, pr, repo), f'{repo}#{number}', release(repo, pr)
         if created:
             for key in ITEM.findall(pr.get('body') or '') or [(item or {}).get('id')]:
@@ -554,6 +569,8 @@ def gaps(root, repo, number, listed=None, audit=None, created=False):
         found += [gap(f'open {age} days: finish, rebase or close')] if age >= STALE_DAYS and pr.get('state', 'OPEN') == 'OPEN' else []
         if pr.get('mergeableState') == 'blocked' and not blocking(found) and 'admin-merge' not in ws.config(root)['allow']:  # a hold no gap names, or the owner's bypass
             found.append(gap('GitHub reports the merge blocked for a reason WUWEI cannot name: read the merge box on the PR', False))
+        if required and not approved(repo, author, head, pr['reviews']):
+            found.append(gap(f'approval needed at {head[:7]} from a person other than the author'))
         if audit is not None:
             paths = [p for f in pr['files'] for p in (f['path'], f.get('renamed')) if p]
             owned_paths = owned(root, paths) + [p for p in paths if OWNER_ONLY.search(p)]
