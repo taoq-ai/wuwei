@@ -11,7 +11,7 @@ and keep the owner's attention for what only the owner decides.
 2. A close (`/wuwei-close`) is a checkpoint: the report and the steward's retro for the day so
    far. Closing does not lock anything; a later plan pass reopens the day.
    For an automatic retro, launch only on the dated `checkpoint due` line from plain `wuwei watch`.
-   Start the named steward in the background with those days and go on.
+   Copy the printed description exactly. Start the named steward in the background with all those days and go on.
    It runs outside the seat ceiling.
 3. Goals in `.wuwei/goals.md` are the direction. Each plan pass ends with the plan as a view
    (`wuwei plan view`) and one question, `plan: approve this plan? ...`, Approve or Change. New

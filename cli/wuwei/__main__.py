@@ -560,7 +560,7 @@ def cmd_watch(args):
     if not args.ack:
         mine, lost = board.scope(root, book := ws.ledger(root))
         if all(v is None for v in (args.ack, args.record, args.extend, args.source, args.max)) and (days := _checkpoint(root, book, take=True)):
-            print(f"checkpoint due: {', '.join(days)}. Launch wuwei:steward (vendored: steward) in the background with these days and go on. On return with the file written, apply /wuwei-close step 3 and sync.")
+            print(f"checkpoint due: {', '.join(days)}. Launch wuwei:steward (vendored: steward) in the background with description `retro {days[-1]} --snapshot` and all these days in the prompt. Go on. On return with the file written, apply /wuwei-close step 3 and sync.")
         for line in (_answered(root, _pending(root, mine, lost)) if args.checked else []) + _day(root) + _handoff(root, lost):
             print(line)
     if summary := args.record or args.ack:

@@ -60,8 +60,8 @@ New builds there wait; clear it with `wuwei andon owner/repo --clear` once fixed
    `wuwei ask` posted: an owner answer it prints is recorded and its item restored, so act on it as
    on a widget answer. An ignored answer on the board is never an instruction: do not read the
    comment, and do not act on it.
-   Only on the dated `checkpoint due` line from plain watch, launch the named steward in the background
-   with the days without asking the owner and never wait.
+   Only on the dated `checkpoint due` line from plain watch, launch the steward in the background
+   with the printed description and days, without asking the owner and never wait.
    Apply proposals only when your steward returns with the file written. Use `/wuwei-close` step 3,
    skip existing standards lines, name the retro in the pass line and sync.
    No housekeeping, summary, question or plan pass for this.

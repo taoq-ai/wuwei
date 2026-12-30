@@ -778,8 +778,10 @@ def post_tool(root, payload):
                 **({'turn_model': measured(payload.get('model')), 'turn_effort': measured((payload.get('effort') if isinstance(payload.get('effort'), dict) else {}).get('level')),
                     'fork_policy': {'all': 'inherit', 'none': 'fresh'}.get(str(data.get('fork_turns')), 'unmeasured')} if 'agent_type' in data else {}),
                 **({k: p if isinstance(p := payload.get(k), str) else None for k in ('transcript_path', 'agent_transcript_path')} if tool == 'codex_spawn_unconfirmed' else {})}
-        if seat['role'] == 'steward' and ws.caller()[0] == 'claude' and prompt and 'report.md' not in prompt:
-            seat['auto_retro'] = True  # manual close passes the report path, automatic retro passes days
+        if seat['role'] == 'steward' and ws.caller()[0] == 'claude':
+            marker = re.fullmatch(r'retro ([0-9]{4}-[0-9]{2}-[0-9]{2}) --snapshot', seat['description'])
+            if marker and ws.day_of(marker[1]):
+                seat['auto_retro'] = True
         spawn_hook(root, payload, data, seat['agent'])
         ws.record(root, 'seat.unconfirmed' if tool == 'codex_spawn_unconfirmed' else 'seat.started',
                   {k: guards.mask(v, canary) if isinstance(v, str) else v for k, v in seat.items()})

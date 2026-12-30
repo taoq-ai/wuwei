@@ -121,6 +121,7 @@ def test_r1_finished_days_only(root, watch):
     recent = land(root, 1, 'C')
     line, = offers(watch)
     assert line.startswith(f'checkpoint due: {old}, {recent}.')
+    assert f'description `retro {recent} --snapshot`' in line
 
 
 def test_r2_replies_and_replays(root):
@@ -275,9 +276,9 @@ def test_r12_ceiling(root):
     assert '2 seats running, over the ceiling' in str(board.compute(root))
 
 
-def launch(root, name, session='s1', prompt='Read yesterday.'):
+def launch(root, name, session='s1', prompt='Read yesterday.', description=''):
     payload = {'session_id': session, 'tool_name': 'Agent', 'cwd': str(root),
-               'tool_input': {'subagent_type': name, 'prompt': prompt}}
+               'tool_input': {'subagent_type': name, 'prompt': prompt, 'description': description}}
     advice = hook.handle(root, 'PreToolUse', payload)
     hook.handle(root, 'PostToolUse', {**payload, 'tool_response': {'agentId': 'reader'}})
     return str(advice)
@@ -313,7 +314,7 @@ def test_day_end_stop_waits_for_steward(root, watch, monkeypatch, manual):
     monkeypatch.setenv('WUWEI_DAY_END', '17:00')
     monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
     prompt = str(report.close(root)) if manual else land(root)
-    launch(root, 'wuwei:steward', prompt=prompt)
+    launch(root, 'wuwei:steward', prompt=prompt, description='' if manual else f'retro {prompt} --snapshot')
     monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
     assert stop(root) is None and not ws.rows(root, 'day.ended')
     if manual:
@@ -326,24 +327,49 @@ def test_day_end_watch_excludes_automatic_steward(root, watch, monkeypatch):
     monkeypatch.setenv('WUWEI_DAY_END', '17:00')
     monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
     day = land(root)
-    assert day in offers(watch)[0]
-    launch(root, 'wuwei:steward', prompt=day)
+    line, = offers(watch)
+    description = line.split('description `')[1].split('`')[0]
+    launch(root, 'wuwei:steward', prompt=day, description=description)
+    assert ws.rows(root, 'seat.started')[-1]['data']['auto_retro']
     monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
     assert any('except the automatic steward' in line and '/wuwei-close' in line for line in watch())
     assert 'except the automatic steward' in (PLUGIN / 'skills/wuwei-watch/SKILL.md').read_text(encoding='utf-8')
 
 
-@pytest.mark.parametrize('manual', [True, False])
-def test_day_end_idle_counts_only_manual_steward(root, watch, capsys, monkeypatch, manual):
-    monkeypatch.setenv('WUWEI_DAY_END', '17:00')
+@pytest.mark.parametrize('end', [None, '17:00'])
+@pytest.mark.parametrize('instruction', [
+    None, '{day}', 'Use snapshot for {day}, do not write report.md',
+    'Automatic retro for {day}. Use --snapshot, do not read report.md.', '{day} do not read report.md',
+])
+def test_day_end_idle_counts_only_manual_steward(root, watch, capsys, monkeypatch, instruction, end):
+    if end:
+        monkeypatch.setenv('WUWEI_DAY_END', end)
     monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
     turns(root, [(30, 'plan', HUMAN)], session='s1')
-    launch(root, 'wuwei:steward', prompt=str(report.close(root)) if manual else land(root))
+    manual = instruction is None
+    if manual:
+        launch(root, 'wuwei:steward', prompt=str(report.close(root)))
+    else:
+        day = land(root)
+        assert day in offers(watch)[0]
+        launch(root, 'wuwei:steward', prompt=instruction.format(day=day), description=f'retro {day} --snapshot')
     assert idle(capsys)[0] == 1
     monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
     code, out = idle(capsys)
     assert code == (1 if manual else 0)
     assert ('full close due' in out) == (not manual)
+
+
+@pytest.mark.parametrize('description', ['', 'retro {day}', 'retro --snapshot', 'retro 2026-02-31 --snapshot',
+                                         'Read retro {day} --snapshot'])
+def test_unmarked_steward_stays_busy(root, watch, capsys, monkeypatch, description):
+    monkeypatch.setattr(ws, 'now', lambda: at(16, 59))
+    turns(root, [(30, 'plan', HUMAN)], session='s1')
+    day = land(root)
+    assert day in offers(watch)[0]
+    launch(root, 'steward', prompt=f'retro {day} --snapshot', description=description.format(day=day))
+    monkeypatch.setattr(ws, 'now', lambda: at(17, 1))
+    assert idle(capsys)[0] == 1
 
 
 def test_r12_no_item_does_not_claim_none(root):
@@ -378,12 +404,13 @@ def test_r15_background_handoff():
     step = ' '.join(rules.split('checkpoint due')[1].split('2. Owed')[0].split())
     assert all(word in step for word in ('background', 'never wait', 'only when your steward returns with the file written', '/wuwei-close', 'step 3', 'sync'))
     assert 'skip existing standards lines' in step and 'No housekeeping, summary, question or plan pass' in step
-    assert 'without asking the owner' in step
+    assert 'printed description' in step and 'without asking the owner' in step
     text = ' '.join(steward().split())
     assert 'Include every named day even if a later retro exists' in text.split('2. Measure')[0]
     write = text.split('For an automatic retro,')[1].split('5. Defect')[0]
     assert "last named day's file, appending if it exists" in write
     assert 'earlier named day, write one line pointing to that retro' in write and 'append the line if the file exists' in write
     planner = (PLUGIN / 'charters/planner.md').read_text(encoding='utf-8')
+    assert 'Copy the printed description exactly' in planner
     assert 'checkpoint due' in planner and 'outside the seat ceiling' in planner
     assert 'only on the dated' in planner and 'plain `wuwei watch`' in planner
