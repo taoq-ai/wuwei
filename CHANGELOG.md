@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.18.2](https://github.com/taoq-ai/wuwei/compare/v5.18.1...v5.18.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* keep declined pull requests off the board's start list ([#1475](https://github.com/taoq-ai/wuwei/issues/1475)) ([70bd6bb](https://github.com/taoq-ai/wuwei/commit/70bd6bb07900c6b86238482ea7d4b8938ea31a0d))
+
 ## [5.18.1](https://github.com/taoq-ai/wuwei/compare/v5.18.0...v5.18.1) (2026-12-31)
 
 
