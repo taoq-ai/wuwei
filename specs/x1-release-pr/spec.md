@@ -10,7 +10,7 @@ still apply.
 
 A PR is a release PR only when all three hold:
 
-1. Its author is `github-actions[bot]` or `release-please[bot]`.
+1. Its author's login is the workspace owner's login, `github-actions[bot]` or `release-please[bot]`.
 2. Its head branch starts with `release-please--`.
 3. Every changed file is `.release-please-manifest.json`, `CHANGELOG.md`, or an `extra-files` path
    that `release-please-config.json` names, read from the base branch. In the manifest and each
@@ -26,7 +26,7 @@ CHANGELOG.md count, so `plugin.json` keeps the gaps.
 
 1. The 1.2.1 shape (bot author, `release-please--` branch, plugin.json, manifest, CHANGELOG): neither
    "no test in the diff" nor a gates gap is listed.
-2. The same files from a person, or on a branch not starting with `release-please--`: both gaps, as today.
+2. The same files from any other person, or on a branch not starting with `release-please--`, keep both gaps.
 3. A bot `release-please--` PR that also changes `cli/wuwei/guards.py`: both gaps.
 4. `release-please-config.json` unreadable on the base branch: only the manifest and CHANGELOG count;
    plugin.json keeps both gaps.
@@ -37,10 +37,12 @@ CHANGELOG.md count, so `plugin.json` keeps the gaps.
    a line such as `"hooks": "1.0.0.md"` or `"mcpServers": "1.0.0.json"`: both gaps. #1072's patches still pass.
 8. (Fix round 1) A config of `{}`, an extra-files entry with no `path`, a string `extra-files`, or a config
    nested too deep to parse: only the manifest and CHANGELOG count.
+9. The same release as in scenario 1 under the workspace owner's login has no test or gate gap.
+10. If the owner's login cannot be read, a person's release keeps both gaps. Both bots still qualify.
 
 ## Requirements
 
-- FR-1: `evidence.release(repo, pr)` is true only when the author, branch and file conditions all hold.
+- FR-1: `evidence.release(root, repo, pr)` is true only when the author, branch and file conditions all hold.
 - FR-2: the config is read with `gh.file` at the PR's base branch, never at its head, so a PR cannot
   widen its own allow list.
 - FR-3: an `extra-files` path resolves under its package path; a leading `/` means the repository root.
@@ -52,8 +54,9 @@ CHANGELOG.md count, so `plugin.json` keeps the gaps.
 
 ## Assumptions
 
-- `release-please[bot]` is the login the Release Please GitHub App posts as; the action with the default
-  token posts as `github-actions[bot]`. Overturned if the owner's release workflow uses another app token.
+- The Release Please GitHub App posts as `release-please[bot]`. The action with the default token
+  posts as `github-actions[bot]`. A release workflow with a personal token posts as that person.
+  If the owner opens a PR by hand with the same branch and diff, WUWEI also reads it as generated.
 - A release PR follows the docs rule exactly: when the change failure budget is overrun, every gate is
   required again, as for docs. Overturned if the owner wants release PRs exempt even then.
 - Only the root `CHANGELOG.md` counts, as the item says; a monorepo package's own changelog keeps the gaps.

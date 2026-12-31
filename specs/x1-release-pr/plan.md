@@ -2,8 +2,7 @@
 
 ## Approach
 
-- `cli/wuwei/evidence.py`: a `RELEASE_BOTS` tuple and a `release(repo, pr)` predicate. It checks the
-  author and the branch first, so other PRs make no extra API call. It then reads
+- `cli/wuwei/evidence.py`: `release(root, repo, pr)` checks the branch prefix and requires an author in `RELEASE_BOTS` or a match with `owner_login(root)`. It then reads
   `release-please-config.json` at `pr['baseRefName']`, collects each package's `extra-files` paths,
   and requires every changed path to be in that set plus the manifest and CHANGELOG.md. Outside
   CHANGELOG.md every `+`/`-` line of the file's patch, split on `\n`, must fullmatch `VERSION_LINE`
