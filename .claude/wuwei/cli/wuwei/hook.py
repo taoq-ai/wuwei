@@ -760,6 +760,15 @@ def post_tool(root, payload):
         if launch := READ.match(command) or CLAUDE.match(command) or (re.search(r'\bclaude\s+.*?--agent (?:wuwei:)?sentinel-', command) and
                 re.search(r'--session-id (?P<job>[a-f0-9-]{36})\b', command)):
             return _external_gate(root, payload, launch, launch['job'])
+    if (tool == 'TaskStop' and not payload.get('agent_id') and not payload.get('agent_type') and isinstance(result := payload.get('tool_response'), dict)
+            and result.keys() == {'message', 'task_id', 'task_type', 'command'} and all(isinstance(v, str) for v in result.values())
+            and result['task_type'] == 'local_agent' and (task := result['task_id']).strip() and task == data.get('task_id')):
+        agent = seat_identity(task, ws.canary(root))
+        for row in reversed(ws.ledger(root)):
+            if row.get('kind') in ('seat.started', 'seat.stopped') and row.get('data', {}).get('agent') == agent and ws.owns(root, row):
+                if row['kind'] == 'seat.started':
+                    ws.record(root, 'seat.stopped', dict(role=row['data'].get('role', 'unrecorded'), agent=agent, session=ws.identity(row)[1], killed=True))
+                return
     response = payload.get('tool_response') if tool in ('Agent', 'Task', 'codex_spawn_unconfirmed') else None
     if isinstance(response, dict) and isinstance(response.get('agentId'), str) and response['agentId']:
         canary = ws.canary(root)

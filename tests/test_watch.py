@@ -593,6 +593,64 @@ def test_a_seat_past_the_live_bound_no_longer_counts_in_any_session(root, fake, 
     assert refused(launch(root, 'B', 'Item: I-2')) is None
 
 
+STOPPED = dict(task_id='b1', task_type='local_agent', message='Successfully stopped task: b1 (build)', command='build')
+
+
+@pytest.mark.parametrize('change', [
+    dict(tool_response=dict(STOPPED, task_type='local_bash')),
+    dict(tool_input=dict(task_id='other'), tool_response=dict(STOPPED, task_id='other', message='Successfully stopped task: other (build)')),
+    dict(session_id='B'), dict(tool_response='Error: No task found with ID: b1'), dict(tool_response=STOPPED['message']),
+    *(dict(tool_response={**STOPPED, key: value}) for key, value in
+      [('ok', False), ('success', False), ('status', 'error'), ('error', 'failed'), ('is_error', True)]),
+    dict(tool_response={k: v for k, v in STOPPED.items() if k != 'command'}),
+    dict(tool_response=dict(STOPPED, message=42)),
+    dict(tool_response=dict(STOPPED, command=42)),
+    dict(tool_input=dict(task_id='other')), dict(agent_id='child'), dict(agent_type='builder'), dict(tool_name='Read'),
+])
+def test_only_the_planners_successful_taskstop_releases_the_item(root, fake, change):
+    open_prs(root, fake)
+    prompt = 'Item: I-1'
+    assert not refused(launch(root, 'A', prompt, agent='b1'))
+    event = dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id='b1'), tool_response=STOPPED)
+    assert 'held by session A' in refused(launch(root, 'B', prompt))
+    hook.handle(root, 'PostToolUse', {**event, **change})
+    assert 'held by session A' in refused(launch(root, 'B', prompt))
+    assert not ws.rows(root, 'seat.stopped') and not ws.rows(root, 'hook.error')
+    conftest.claude_record(root, 'trace', dict(session='A', agent='b1'))
+    hook.handle(root, 'PostToolUse', event)
+    assert not refused(launch(root, 'B', prompt))
+
+
+def test_taskstop_uses_the_success_event_regardless_of_wording(root, fake):
+    open_prs(root, fake)
+    prompt = 'Item: I-1'
+    assert not refused(launch(root, 'A', prompt, agent='b1'))
+    event = dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id='b1'),
+                 tool_response=dict(STOPPED, message='Agent stopped.'))
+    assert 'held by session A' in refused(launch(root, 'B', prompt))
+    hook.handle(root, 'PostToolUseFailure', event)
+    assert not ws.rows(root, 'seat.stopped') and not ws.rows(root, 'hook.error')
+    assert 'held by session A' in refused(launch(root, 'B', prompt))
+    hook.handle(root, 'PostToolUse', event)
+    assert not refused(launch(root, 'B', prompt))
+    hook.handle(root, 'PostToolUse', event)
+    [stop] = ws.rows(root, 'seat.stopped')
+    assert stop['data'] == dict(role='builder', session='A', agent='b1', killed=True)
+
+
+@pytest.mark.parametrize('missing', ['role', 'session'])
+def test_taskstop_releases_an_incomplete_start(root, fake, missing):
+    open_prs(root, fake)
+    start = dict(role='builder', session='A', agent='b1', item='I-1')
+    del start[missing]
+    with ws.calling(('claude', 'A')):
+        ws.record(root, 'seat.started', start)
+    assert 'held by session A' in refused(launch(root, 'B', 'Item: I-1'))
+    hook.handle(root, 'PostToolUse', dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id='b1'), tool_response=STOPPED))
+    assert not ws.rows(root, 'hook.error')
+    assert not refused(launch(root, 'B', 'Item: I-1'))
+
+
 def test_a_launch_for_an_item_another_live_session_holds_is_sent_back_naming_it(root, fake):
     open_prs(root, fake)
     launch(root, 'A', 'Model: claude-opus-5-5 high\nItem: I-1\nBuild it.', agent='b1')
