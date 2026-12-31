@@ -153,9 +153,9 @@ BOX_IMAGE=localhost/wuwei-box@sha256:<digest> python3 -m pytest tests/test_box.p
 They use a scripted provider and a synthetic key. `qualify.py` runs the same tests without any inherited pytest or Python
 setting, fails unless every case ran and passed, and then does the live part:
 
-1. The key has a spend cap, the provider serves each model without retention, and a request for another provider
-   gets 404.
-2. A builder commits and returns one bundle. A gate runs a probe and reports its output.
+1. Both the spend cap and remaining credit are positive finite numbers. The provider serves each model without retention.
+   A request for another provider gets 404.
+2. A builder commits and returns one bundle. A gate returns exactly the requested PASS line and the probe result on the next line.
 3. Each final text matches the relay's digest, and each answer carries its own record of the pinned provider.
 4. The key is in no output, no job file, and no file, environment or command line of the running box. A look into the
    box counts only if everything could be read. The looks repeat until the box ends, and nothing is seen between two of them.

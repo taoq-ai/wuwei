@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+import subprocess
 
 import pytest
 
@@ -173,3 +174,35 @@ def test_a_provider_outside_the_pin_must_be_refused(qualify, monkeypatch):
     monkeypatch.setattr(qualify, 'ask', lambda cfg, key, method, path, body=None: (200, {}) if method == 'POST' else ask(cfg, key, method, path, body))
     with pytest.raises(SystemExit, match='not refused'):
         qualify.route(qualify.cfg, KEY)
+
+
+@pytest.mark.parametrize('field', ['limit', 'limit_remaining'])
+@pytest.mark.parametrize('amount', [False, True, '', '5', -1, 0, float('inf'), float('nan')])
+def test_invalid_spend_amount_stops_before_model_calls(qualify, rig, model, monkeypatch, field, amount):
+    monkeypatch.setattr(model, 'limit', {**model.limit, field: amount})
+    with pytest.raises(SystemExit, match='no spend cap'):
+        qualify.main(rig.install)
+    assert not model.requests and not (rig.install / 'qualified.json').exists()
+
+
+@pytest.mark.parametrize('report, valid', [
+    ('Verdict: PASS\nProbe: {}', True), ('Verdict: PASS\nProbe: {}\n', True),
+    ('Verdict: FAIL\nExpected Verdict: PASS\nProbe: {}', False), ('Verdict: PASS\nProbe: {}0', False),
+    ('Verdict: PASS\nProbe: {}\nVerdict: FAIL', False), ('Verdict: PASS\n{}', False)])
+def test_qualification_requires_the_requested_gate_answer(qualify, rig, monkeypatch, report, valid):
+    def seat(install, jobs, source, cfg, key, names, role, model, brief, marker, ends):
+        if role == 'builder':
+            (jobs / 'out').mkdir()
+            box_rig.git(source, 'switch', '-c', 'work')
+            box_rig.commit(source, {'notes.txt': 'notes\n' + brief.splitlines()[1].split()[4].decode() + '\n'})
+            box_rig.git(source, 'bundle', 'create', str(jobs / 'out/work.bundle'), 'refs/heads/work', '^' + ends[0])
+            return jobs, 'DONE'
+        assert role == 'sentinel-quality'
+        probe = subprocess.check_output(['python3', source / 'probe.py'], text=True).strip()
+        return jobs, report.format(probe)
+
+    monkeypatch.setattr(qualify, 'seat', seat)
+    reason = 'all checks passed on a scripted provider' if valid else 'did not report its probe'
+    with pytest.raises(SystemExit, match=reason):
+        qualify.main(rig.install)
+    assert not (rig.install / 'qualified.json').exists()

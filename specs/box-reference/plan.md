@@ -44,6 +44,9 @@ any Linux with openssl. macOS and Windows skip all three files.
 - **Qualification.** The candidate runs from a private folder with a link to the key. The live part also reads the
   running box through `podman exec` and looks for the key.
 
+Test B1d with the scripted key endpoint and substitute only the seats for the paired fixture.
+Run the real local Git bundle checks and offline probe. Keep the existing live release check.
+
 ## Alternatives not taken
 
 - A supervisor service per job: it needs installation as a unit and a second configuration.

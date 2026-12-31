@@ -16,6 +16,9 @@ Artifacts read: spec.md, plan.md, tasks.md, checklists/requirements.md, against 
 
 No open finding above MEDIUM.
 
+T017 covers FR-006 before the first model call and after the second seat returns.
+The scripted pair can check the evidence rules. A4 still requires a live run.
+
 ## Coverage
 
 | Requirement | Tasks | Tests |
