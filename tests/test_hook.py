@@ -698,7 +698,8 @@ def test_taskstop_counts_one_masked_seat_without_a_result(root, fake):
                                               tool_response=dict(agentId=agent)))
         for _ in range(2):
             hook.handle(root, 'PostToolUse', dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id=agent),
-                                                  tool_response=dict(task_type='local_agent', task_id=agent)))
+                                                  tool_response=dict(task_type='local_agent', task_id=agent,
+                                                                     message=f'Successfully stopped task: {agent} (build)')))
     [row] = ws.rows(root, 'seat.stopped')
     assert row['data'] == dict(session='A', role='builder', agent=ws.rows(root, 'seat.started')[-1]['data']['agent'], killed=True)
     assert 'Seats: builder 1.' in report.day(root)
