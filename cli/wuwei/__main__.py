@@ -499,7 +499,7 @@ def _due(root, deadline, tick, reads, checked):
         if cursor is None and row.get('kind') == 'watch.pass':
             break
         if row.get('kind') == 'seat.stopped':
-            reasons.append(f'{row.get("data", {}).get("agent", "worker")} finished')
+            reasons.append(f'{row.get("data", {}).get("agent", "worker")} {"killed" if row.get("data", {}).get("killed") else "finished"}')
         if row.get('kind') == 'prompt' and row.get('data', {}).get('answers'):
             reasons.append('owner answer')
     now = ws.now()

@@ -593,6 +593,30 @@ def test_a_seat_past_the_live_bound_no_longer_counts_in_any_session(root, fake, 
     assert refused(launch(root, 'B', 'Item: I-2')) is None
 
 
+def test_only_the_planners_successful_taskstop_releases_the_item(root, fake):
+    open_prs(root, fake)
+    prompt = 'Item: I-1'
+    assert not refused(launch(root, 'A', prompt, agent='b1'))
+    stopped = dict(task_id='b1', task_type='local_agent', message='Successfully stopped task: b1 (build)', command='build')
+    assert 'held by session A' in refused(launch(root, 'B', prompt))
+    for session, task, response in [
+        ('A', 'b1', dict(stopped, task_type='local_bash')),
+        ('A', 'other', dict(stopped, task_id='other')),
+        ('B', 'b1', stopped),
+        ('A', 'b1', 'failed'),
+        ('A', 'b1', dict(stopped, error='failed')),
+        ('A', 'b1', {'task_id': 'b1'}),
+        ('A', 'b1', {'task_type': 'local_agent'}),
+        ('A', 'other', stopped),
+    ]:
+        hook.handle(root, 'PostToolUse', dict(session_id=session, tool_name='TaskStop', tool_input=dict(task_id=task),
+                                              tool_response=response))
+        assert 'held by session A' in refused(launch(root, 'B', prompt)), response
+        assert not ws.rows(root, 'seat.stopped') and not ws.rows(root, 'hook.error')
+    hook.handle(root, 'PostToolUse', dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id='b1'), tool_response=stopped))
+    assert not refused(launch(root, 'B', prompt))
+
+
 def test_a_launch_for_an_item_another_live_session_holds_is_sent_back_naming_it(root, fake):
     open_prs(root, fake)
     launch(root, 'A', 'Model: claude-opus-5-5 high\nItem: I-1\nBuild it.', agent='b1')

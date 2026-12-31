@@ -691,6 +691,19 @@ def test_a_rejected_agent_launch_records_no_seat(root):
     assert ws.rows(root, 'seat.started') == []
 
 
+def test_taskstop_counts_one_masked_seat_without_a_result(root, fake):
+    (root / ws.DIR / 'canary').write_text('hidden')
+    for agent in (' ', 'hidden'):
+        hook.handle(root, 'PostToolUse', dict(session_id='A', tool_name='Agent', tool_input=dict(subagent_type='builder'),
+                                              tool_response=dict(agentId=agent)))
+        for _ in range(2):
+            hook.handle(root, 'PostToolUse', dict(session_id='A', tool_name='TaskStop', tool_input=dict(task_id=agent),
+                                                  tool_response=dict(task_type='local_agent', task_id=agent)))
+    [row] = ws.rows(root, 'seat.stopped')
+    assert row['data'] == dict(session='A', role='builder', agent=ws.rows(root, 'seat.started')[-1]['data']['agent'], killed=True)
+    assert 'Seats: builder 1.' in report.day(root)
+
+
 def test_an_accepted_launch_records_its_seat_with_the_agent_id(root):
     hook.handle(root, 'PostToolUse', {'session_id': 's1', 'tool_name': 'Agent', 'cwd': str(root),
                                       'tool_input': {'subagent_type': 'wuwei:builder', 'description': 'build I-1',

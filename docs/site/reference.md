@@ -85,6 +85,7 @@ Changing the promise or acceptance clears approval. Use `--lane` to choose an [i
   Missing items and cycles are refused.
 - `--host` accepts only `agent` (default, a native seat) or `session` (a separate
   builder session). It selects the builder only. Gates stay with the planner.
+  A planner’s successful `TaskStop` releases the seat’s item immediately. If the session dies or the process is killed another way, the seat counts as live for six hours from launch. Resuming a stopped seat does not make it count as live again.
 - Link a taken-over PR without a footer with `--pr owner/repo#n`. Otherwise the
   board reports `PR owner/repo#n not linked`.
 

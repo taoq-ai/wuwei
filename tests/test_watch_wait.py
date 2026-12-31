@@ -88,6 +88,11 @@ def test_only_planned_pr_changes_wake(root, watch, monkeypatch):
     assert watch('--due') == ['acme/app#42 changed']
 
 
+def test_watch_distinguishes_a_killed_seat_from_a_finished_one(root, watch):
+    ws.record(root, 'seat.stopped', {'agent': 'worker', 'killed': True})
+    assert watch('--due') == ['worker killed']
+
+
 def test_local_events_once(root, watch, monkeypatch):
     watch('--ack', 'nothing changed')
     ws.record(root, 'seat.stopped', {'agent': 'worker'})
