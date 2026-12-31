@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.18.1](https://github.com/taoq-ai/wuwei/compare/v5.18.0...v5.18.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **box:** require finite spend limits and the exact gate probe report ([#1470](https://github.com/taoq-ai/wuwei/issues/1470)) ([7091c8c](https://github.com/taoq-ai/wuwei/commit/7091c8c3b21e4ad06e54f8ed2bececf3734021b5))
+* **evidence:** recognize release-please PRs opened with the owner token ([#1474](https://github.com/taoq-ai/wuwei/issues/1474)) ([e06e148](https://github.com/taoq-ai/wuwei/commit/e06e14800841b34cd750aea53771cf0e25d7e269))
+* **hook:** keep goals open for padded Met answers ([#1471](https://github.com/taoq-ai/wuwei/issues/1471)) ([9af6417](https://github.com/taoq-ai/wuwei/commit/9af6417fe4cb722b554661f5af4b12938176bb33))
+
 ## [5.18.0](https://github.com/taoq-ai/wuwei/compare/v5.17.0...v5.18.0) (2026-12-30)
 
 
