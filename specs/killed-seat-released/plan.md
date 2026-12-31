@@ -1,3 +1,3 @@
 # Plan
 
-Match a successful local agent stop to the latest start owned by the session. Record a killed stop without result data. Check the existing launch decision and stop readers.
+Match the four string fields on `PostToolUse` to an owned local agent by task ID. Record one killed stop. Check launch, replay and reporting.

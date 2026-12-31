@@ -762,8 +762,7 @@ def post_tool(root, payload):
             return _external_gate(root, payload, launch, launch['job'])
     if (tool == 'TaskStop' and not payload.get('agent_id') and not payload.get('agent_type') and isinstance(result := payload.get('tool_response'), dict)
             and result.keys() == {'message', 'task_id', 'task_type', 'command'} and all(isinstance(v, str) for v in result.values())
-            and result['task_type'] == 'local_agent' and (task := result['task_id']).strip() and task == data.get('task_id')
-            and (result['message'] == (success := f"Successfully stopped task: {task} ({result['command']})") or result['message'].startswith(success + '. Also stopping '))):
+            and result['task_type'] == 'local_agent' and (task := result['task_id']).strip() and task == data.get('task_id')):
         agent = seat_identity(task, ws.canary(root))
         for row in reversed(ws.ledger(root)):
             if row.get('kind') in ('seat.started', 'seat.stopped') and row.get('data', {}).get('agent') == agent and ws.owns(root, row):

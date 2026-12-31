@@ -85,7 +85,7 @@ Changing the promise or acceptance clears approval. Use `--lane` to choose an [i
   Missing items and cycles are refused.
 - `--host` accepts only `agent` (default, a native seat) or `session` (a separate
   builder session). It selects the builder only. Gates stay with the planner.
-  A planner’s successful `TaskStop` releases the seat’s item immediately. A seat stopping its own child leaves the child’s record unchanged. If the session dies, the process is killed another way, or the reply differs from the formats observed in Claude Code 2.1.355 to 2.1.358, the seat counts as live for six hours from launch. Resuming a stopped seat does not make it count as live again.
+  WUWEI trusts the planner’s `TaskStop` success event (`PostToolUse`) with a matching four-field reply, regardless of wording. It cannot verify that the agent or its children exited. Child-issued stops, other kills and unrecognized replies leave the six-hour hold from launch in place. Resuming a stopped seat does not restore the hold.
 - Link a taken-over PR without a footer with `--pr owner/repo#n`. Otherwise the
   board reports `PR owner/repo#n not linked`.
 

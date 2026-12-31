@@ -1,3 +1,3 @@
 # Release a killed seat
 
-When the planner stops its builder with TaskStop, another session can launch on the same item immediately. A failed stop or a stop for another task or session leaves the running builder in control of the item.
+Trust the planner’s structured `TaskStop` success event to release the item immediately. Failures, malformed replies and unrelated stops leave it held. Ignore wording. Process exit and resumed agents remain outside this check.
