@@ -972,7 +972,7 @@ def _answers(root, kept, *, interactive=False):
                 notes.append('WUWEI: the owner asked for a change: apply it, show the view again and re-ask.')
         if (goal := re.match(r'\s*goal: *(G-[0-9]+) met\?', question, re.I)) and answer:  # what the plan pass asks (#975)
             name, outcome = goal[1].upper(), {k.upper(): v[0] for k, v in view.goals(root).items()}.get(goal[1].upper(), '')  # the goal answered
-            ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := bool(word)), 'question': question, 'answer': answer})
+            ws.record(root, 'ruling', {'kind': 'goal.met', 'goal': name, 'outcome': outcome, 'approved': (met := yes or bool(word and answer == answer.strip())), 'question': question, 'answer': answer})
             notes.append(f'WUWEI: goal {name} recorded as ' + ('met.' if met else 'open; the plan pass offers it again once its date moves.'))
         if question.strip().lower().startswith(('one-way:', 'trust:', 'infra:')) and answer:
             notes.append("WUWEI: unless this is cheap to undo or an ADR already compares its options, record the decision as an ADR (context, decision, "

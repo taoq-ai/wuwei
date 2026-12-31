@@ -469,6 +469,7 @@ def test_an_accepted_exception_becomes_a_follow_up_item(root):
 
 
 @pytest.mark.parametrize('said, yes', [('Approve only after the remaining tests pass', False), ('Yes, but fix the lint first', False),
+                                       ('YES!!', False), ('Yes..', False), ('Approve(Recommended)', False),
                                        ('Met', False), ('Met (Recommended)', False), ('Approve (Recommended)', True), ('Yes.', True),
                                        (' Yes! ', True), ('accept', True), ('Proceed', True)])
 @pytest.mark.parametrize('question', ['plan: approve this plan? 1 item', 'exception: acme/app#42 at aaaaaaa: no test in the diff. Merge without a test?',
@@ -1592,6 +1593,7 @@ def test_a_yes_to_a_goal_met_question_records_the_goal_as_met(root):
 
 
 @pytest.mark.parametrize('said, met', [("No, move the date but let's try to finish today.", False),
+                                       (' Met ', False), (' yes ', True),
                                        ('Yes, and close the item too', False), ('Nope', False), ('Met (Recommended)', True)])
 def test_a_free_text_goal_answer_is_kept_and_counts_as_met_only_on_an_exact_label(root, said, met):
     """#1211: the owner answered a goal question in the free-text field; the answer is recorded and not asked again.
