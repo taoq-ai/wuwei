@@ -599,11 +599,15 @@ STOPPED = dict(task_id='b1', task_type='local_agent', message='Successfully stop
 @pytest.mark.parametrize('change', [
     dict(tool_response=dict(STOPPED, task_type='local_bash')),
     dict(tool_input=dict(task_id='other'), tool_response=dict(STOPPED, task_id='other', message='Successfully stopped task: other (build)')),
-    dict(session_id='B'), dict(tool_response='failed'), dict(tool_response=dict(STOPPED, error='failed')),
-    dict(tool_response=dict(STOPPED, is_error=True)), dict(tool_response=dict(STOPPED, isError=True)),
-    dict(tool_response={'task_id': 'b1'}), dict(tool_response={'task_type': 'local_agent'}),
-    dict(tool_response=dict(task_id='b1', task_type='local_agent')),
-    dict(tool_response=dict(STOPPED, message=42)), dict(tool_response=dict(STOPPED, message='Failed')),
+    dict(session_id='B'), dict(tool_response='failed'),
+    *(dict(tool_response={**STOPPED, key: value}) for key, value in
+      [('ok', False), ('success', False), ('status', 'error'), ('error', 'failed'), ('is_error', True)]),
+    dict(tool_response={k: v for k, v in STOPPED.items() if k != 'command'}),
+    dict(tool_response=dict(STOPPED, message=42)),
+    dict(tool_response=dict(STOPPED, command=42, message='Successfully stopped task: b1 (42)')),
+    dict(tool_response=dict(STOPPED, message='Successfully stopped task: b1 failed')),
+    dict(tool_response=dict(STOPPED, command='other')),
+    dict(tool_response=dict(STOPPED, message=STOPPED['message'] + '. Failed')),
     dict(tool_response=dict(STOPPED, message='Successfully stopped task: b10 (build)')),
     dict(tool_input=dict(task_id='other')), dict(agent_id='child'), dict(agent_type='builder'), dict(tool_name='Read'),
 ])

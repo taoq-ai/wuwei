@@ -761,9 +761,9 @@ def post_tool(root, payload):
                 re.search(r'--session-id (?P<job>[a-f0-9-]{36})\b', command)):
             return _external_gate(root, payload, launch, launch['job'])
     if (tool == 'TaskStop' and not payload.get('agent_id') and not payload.get('agent_type') and isinstance(result := payload.get('tool_response'), dict)
-            and 'error' not in result and not result.get('is_error') and not result.get('isError') and result.get('task_type') == 'local_agent'
-            and (task := ws._batch(result.get('task_id'))) and task == data.get('task_id') and isinstance(message := result.get('message'), str)
-            and re.match(rf'Successfully stopped task: {re.escape(task)}(?: |$)', message)):
+            and result.keys() == {'message', 'task_id', 'task_type', 'command'} and all(isinstance(v, str) for v in result.values())
+            and result['task_type'] == 'local_agent' and (task := result['task_id']).strip() and task == data.get('task_id')
+            and (result['message'] == (success := f"Successfully stopped task: {task} ({result['command']})") or result['message'].startswith(success + '. Also stopping '))):
         agent = seat_identity(task, ws.canary(root))
         for row in reversed(ws.ledger(root)):
             if row.get('kind') in ('seat.started', 'seat.stopped') and row.get('data', {}).get('agent') == agent and ws.owns(root, row):
