@@ -112,12 +112,15 @@ def item_for(root, pr, repo=None):
     branch = (pr.get('headRefName') or '').lower()
     return linked or next((item for item in plan.items(root) if branch == item['id'].lower() or branch.startswith(item['id'].lower() + '-')), None)
 
-def release(repo, pr):
-    """A release-please PR, read as generated (X-1): a bot author, a release-please-- branch, and only CHANGELOG.md, the
+def release(root, repo, pr):
+    """A release-please PR, read as generated (X-1): the owner or a release bot, a release-please-- branch, and only CHANGELOG.md, the
     manifest and the extra-files that release-please-config.json names on the base branch, these changing version lines
     only (a missing patch or a rename does not count). Unreadable keeps every gap."""
     files, allowed = pr.get('files') or (), {'.release-please-manifest.json'}
-    if (pr.get('author') or {}).get('login') not in RELEASE_BOTS or not (pr.get('headRefName') or '').startswith('release-please--'):
+    author = (pr.get('author') or {}).get('login')
+    if not (pr.get('headRefName') or '').startswith('release-please--') or not author:
+        return False
+    if author not in RELEASE_BOTS and author != owner_login(root):
         return False
     with contextlib.suppress(Exception):  # anything unreadable, malformed or nested too deep counts only the manifest
         packages = json.loads(gh.file(repo, 'release-please-config.json', pr['baseRefName']))['packages'].items()
@@ -489,7 +492,7 @@ def gaps(root, repo, number, listed=None, audit=None, created=False):
         hit = (sig and ws.cache_get(root, name, PR_TTL)) or {}
         hit = hit if hit.get('sig') == sig else {}
         pr = hit.get('pr') or gh.pr(repo, number, audit is not None, required)
-        item, ref, generated = item_for(root, pr, repo), f'{repo}#{number}', release(repo, pr)
+        item, ref, generated = item_for(root, pr, repo), f'{repo}#{number}', release(root, repo, pr)
         if created:
             for key in ITEM.findall(pr.get('body') or '') or [(item or {}).get('id')]:
                 ws.record(root, 'pr.raised', {'pr': ref, 'item': key, 'lane': plan.session_lane()})

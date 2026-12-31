@@ -1404,7 +1404,31 @@ def test_a_release_please_pr_is_read_as_generated(root, fake):
     assert release_gaps(root, fake, checks='FAILURE') == ['CI failing: test']
 
 
-def test_a_release_pr_from_a_person_another_branch_or_with_code_keeps_every_gap(root, fake):
+def test_release_with_owner_token(root, fake, monkeypatch):
+    fake.files['release-please-config.json'] = RELEASE_CONFIG
+    assert release_gaps(root, fake, author='owner') == []
+    monkeypatch.setenv('WUWEI_OWNER', 'alice')
+    assert release_gaps(root, fake, author='owner') == BOTH
+    assert release_gaps(root, fake, author='alice') == []
+    assert release_gaps(root, fake, author='alice', checks='FAILURE') == ['CI failing: test']
+    assert release_gaps(root, fake, author='alice', branch='release-1.2.1') == BOTH
+    assert release_gaps(root, fake, author='alice', patches={'.claude-plugin/plugin.json': HOOKS}) == BOTH
+    assert release_gaps(root, fake, author='alice', renamed='src/app.py') == BOTH
+    assert release_gaps(root, fake, author='alice', files=RELEASE + ('src/app.py',)) == BOTH
+
+
+def test_release_with_unreadable_owner_login(root, fake, monkeypatch):
+    def unreadable():
+        raise gh.GhError('login unavailable')
+
+    monkeypatch.setattr(gh, 'login', unreadable)
+    fake.files['release-please-config.json'] = RELEASE_CONFIG
+    assert release_gaps(root, fake, author='owner') == BOTH
+    assert release_gaps(root, fake) == []
+    assert release_gaps(root, fake, author='release-please[bot]') == []
+
+
+def test_a_release_pr_from_a_nonowner_another_branch_or_with_code_keeps_every_gap(root, fake):
     fake.files['release-please-config.json'] = RELEASE_CONFIG
     assert release_gaps(root, fake, author='alice') == BOTH
     assert release_gaps(root, fake, branch='release-1.2.1') == BOTH
@@ -1472,7 +1496,7 @@ def test_the_manifest_takes_path_keys_with_a_strict_version_and_only_changelog_m
     deletes = '@@ -1,4 +1,3 @@\n {\n-  "hooks": {"PreToolUse": []},\n-  ".": "1.2.0"\n+  ".": "1.2.1"\n }'
     assert release_gaps(root, fake, patches={'.release-please-manifest.json': deletes}) == BOTH
     release_gaps(root, fake, files=RELEASE + ('NOTES.md',))
-    assert not evidence.release('acme/app', gh.pr('acme/app', 42))
+    assert not evidence.release(root, 'acme/app', gh.pr('acme/app', 42))
 
 
 def not_started(root, fake, runs=(('1', '.github/workflows/ci.yml', 'pull_request'),), verdict='PASS', head=HEAD):
