@@ -60,9 +60,10 @@ role's lines of `.wuwei/standards.md`.
   `wuwei plan add` approve each open item on an open goal (a `goals.md` heading not ruled met) instead, record a `plan.approved` row
   with `auto: true` and the view line (the report lists them), and print no `Ask:` line once
   nothing waits. Any other goal label still waits for the owner; every other class still asks.
-- A plan pass offers each goal past its date with no ruling as `goal: G-n met? <evidence>`. A Met
-  records the goal as met (the report lists it, and it gets no new items); any other answer waits until its
-  date moves. A ruling holds while the goal keeps the Outcome it answered, so a goal rewritten in
+- A plan pass offers each goal past its date with no ruling as `goal: G-n met? <evidence>`.
+  Met, Yes, Approve, Accept or Proceed marks the goal as met (the report lists it, and it gets no
+  new items). Surrounding whitespace disqualifies Met. For any other answer, the planner waits until
+  the date moves. A ruling holds while the goal keeps the Outcome it answered, so a goal rewritten in
   place is asked again. `goals.md` changes only by the owner.
 - A plan pass (`/wuwei-run`, `wuwei plan pass`) adds, drops or re-ranks items in a running queue.
   Any number per day. The lead returns only ready candidates (promise, acceptance scenarios,
