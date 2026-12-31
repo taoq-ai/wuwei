@@ -46,15 +46,16 @@ def pages(path, limit=30, stop=None, field=None):
                 raise GhError(f'incomplete {field}')
             return found
     raise GhError(f'rows past 3,000 unread for {path}')
-
-def _summary(pr):
-    return {'number': pr['number'], 'title': pr.get('title') or '', 'body': pr.get('body') or '',
+def _summary(pr, closed=False):
+    link = {'number': pr['number'], 'body': pr.get('body') or '', 'closedAt': pr.get('closed_at')}
+    if closed:
+        return dict(link, headRefName=ref if isinstance(head := pr.get('head'), dict) and isinstance(ref := head.get('ref'), str) else None)
+    return {**link, 'title': pr.get('title') or '',
             'state': 'MERGED' if pr.get('merged_at') else (pr.get('state') or '').upper(), 'isDraft': pr.get('draft', True),
             'headRepository': source.get('full_name') if isinstance(source := pr['head'].get('repo'), dict) else None,
             'headRefName': pr['head']['ref'], 'headRefOid': pr['head']['sha'], 'baseRefName': pr['base']['ref'],
             'baseRefOid': pr['base'].get('sha'), 'author': {'login': (pr.get('user') or {}).get('login', '')}, 'url': pr.get('html_url', ''),
             'mergedAt': pr.get('merged_at'), 'createdAt': pr.get('created_at'), 'updatedAt': pr.get('updated_at')}
-
 def check_runs(repo, head, state=None):
     """The check runs at head. A fine-grained token cannot hold the Checks permission (403): the head's Actions jobs, then."""
     try:
@@ -102,9 +103,10 @@ def _before(row, key, since):
         return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
     except (KeyError, TypeError, ValueError) as exc:
         raise GhError(f'missing or invalid {key}') from exc
-def merged_prs(repo, since, limit=30):
+def merged_prs(repo, since, limit=30, include_closed=False):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
-    return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
+    return [_summary(p, closed=p.get('merged_at') is None) for p in found
+            if (include_closed if p.get('merged_at', '') is None else not _before(p, 'merged_at', since))]
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,
     the CCR route in a cloud session, else review comments grouped by reply (no resolved flag there)."""

@@ -41,20 +41,17 @@ def replies(root):
                 when += f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}'
             out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}', actionable=not target or bool(done))]})
     return out
-
-ADOPT_DAYS = 7
-
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
-    since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
+    since = (ws.now() - datetime.timedelta(days=7)).isoformat()
     try:
         login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
     except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
         why = str(exc).replace(' unreadable: ', ' unreadable, ')  # never idle's unreadable-repository mark
         if not (login := os.environ.get('WUWEI_BOT_LOGIN', '').strip()):  # GraphQL refused too (#1343): the host names the bot, as _answered reads it
-            return [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
-    return [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
-            for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
+            return login, [{'item': 'unplanned', 'title': 'adopted PRs', 'pr': None, 'gaps': [evidence.gap(f'adopted PRs not shown, gh cannot name its own login: {why}', actionable=False)]}]
+    return login, [{'item': 'unplanned', 'title': pr['title'], 'pr': f'{repo}#{pr["number"]}', 'gaps': keep(repo, pr)}
+                   for pr in prs if (pr.get('author') or {}).get('login') == login and (pr.get('createdAt') or '') >= since and evidence.item_for(root, pr, repo) is None]
 def notice(row):  # the unknown-login row: no item and no PR, so no hook counts it
     return row['item'] == 'unplanned' and not row['pr']
 def running(root, hours=6, hosted=False, book=None):
@@ -77,6 +74,24 @@ def running(root, hours=6, hosted=False, book=None):
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+def declined(root, repo, item, closed, login):
+    key, added = item['id'].lower(), when(item.get('added', ws.today()))
+    matches = (p for p in closed if not p.get('mergedAt') and key in names(root, p, repo))
+    if pr := max(matches, key=lambda p: when(p['closedAt']) or datetime.datetime.max.replace(tzinfo=datetime.UTC), default=None):
+        restored = max((when(r['ts']) for r in ws.rows(root, 'item.open') if r['data'].get('reason') == 'restored' and r['data'].get('id', '').lower() == key), default=None)
+        n, at = pr['number'], when(pr['closedAt'])
+        if at and (at < added or restored and at <= restored):
+            return
+        why = 'close time unreadable' if not at else 'head unreadable' if not pr['headRefName'] else 'acting login unreadable'
+        if at and pr['headRefName'] and isinstance(login, str) and login.strip():
+            why = 'closer unreadable'
+            with contextlib.suppress(gh.GhError, KeyError, TypeError):
+                closer = evidence._cached(root, f'{evidence.pr_key(repo, n)}-{at.timestamp()}', lambda: gh.run(['api', f'repos/{repo}/issues/{n}'])['closed_by']['login'])
+                if isinstance(closer, str) and closer.strip():
+                    if closer.strip().casefold() == login.strip().casefold():
+                        return
+                    why = f'declined by {closer}'
+        return evidence.gap(f'{repo}#{n} {why}, wuwei plan restore {item["id"]} to build again', actionable=False, owner=True)
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
 def planners(book):
@@ -135,7 +150,6 @@ def merge(root, repo, n):
     ws.record(root, 'auto.merge', dict(audit, merged=True, sha=result.get('sha')))
     ws.record(root, 'merge.checked', {'pr': audit['pr'], 'auto': True, 'head': audit['head'], 'process': audit['process']})
     print(audit['pr'], 'merged at', audit['head'])
-
 def compute(root, everything=False, refs_only=False, digest=None):
     out = []
     held = andons(root)
@@ -149,13 +163,14 @@ def compute(root, everything=False, refs_only=False, digest=None):
         try:
             slug = repo.lower().replace('/', '__')  # a list read also drops PR, compare and launch entries a day old (#1161)
             prs = evidence._cached(root, evidence.pr_key(repo), lambda: ws.cache_prune(root, 86400, f'pr-{slug}-*', f'cmp-{slug}-*', 'launch-*', 'checkpoint-*') or gh.open_prs(repo), TTL)
-            merged = gh.merged_prs(repo, since, limit=1) if mine else []
+            closed = gh.merged_prs(repo, since, limit=1, include_closed=True) if mine else []
         except gh.GhError as exc:
             if digest:
                 digest['failed'].add(repo)
             out += [{'item': i['id'], 'title': i['title'], 'pr': None, 'gaps': [evidence.gap(f'{repo} unreadable: {exc}' + ('; ' + job(root, i['job']) if i.get('job') else ''), actionable=False)]} for i in mine]
             continue
-        out += [r for r in adopted(root, repo, prs, keep) if not (notice(r) and any(map(notice, out)))]
+        login, extra = adopted(root, repo, prs, keep)
+        out += [r for r in extra if not (notice(r) and any(map(notice, out)))]
         if everything or not digest and not ws.session_key():
             print(f'wuwei: reading {repo}: {len(prs)} open PRs', file=sys.stderr)
         links = [[pr for pr in prs if item['id'].lower() in names(root, pr, repo)] for item in mine]
@@ -163,7 +178,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
             read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(repo, pr), want.values())))
         for item, linked in zip(mine, links):
-            done = [pr for pr in merged if when(pr['mergedAt']) >= when(item.get('added', since)) and item['id'].lower() in names(root, pr, repo)]
+            done = [pr for pr in closed if pr.get('mergedAt') and when(pr['mergedAt']) >= when(item.get('added', since)) and item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue
@@ -178,7 +193,10 @@ def compute(root, everything=False, refs_only=False, digest=None):
                          if repo in held else evidence.gap(f'run: {"; ".join(filter(None, [item.get("reason"), item.get("job") and job(root, item["job"])])) or "no run evidence yet"}', actionable=False)
                          if item.get('kind') == 'run' else evidence.gap(f'PR {taken} not linked: add the WUWEI footer naming {item["id"]}' if taken else 'no pull request yet') if item.get('approved', True)
                          else evidence.gap('awaiting plan approval', actionable=False, owner=True))
-                out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first] + evidence.uncounted(root, item['id'])})
+                more = evidence.uncounted(root, item['id'])
+                if first['text'] == 'no pull request yet' and (wait := declined(root, repo, item, closed, login)):
+                    first, more = wait, [dict(g, actionable=False) for g in more]
+                out.append({'item': item['id'], 'title': item['title'], 'pr': None, 'gaps': [first, *more]})
             for pr in linked:
                 out.append({'item': item['id'], 'title': item['title'], 'pr': f'{repo}#{pr["number"]}',
                             'approved': pr.get('approved'), 'gaps': read[pr['number']], 'opened': pr.get('createdAt'), 'updated': pr.get('updatedAt')})
