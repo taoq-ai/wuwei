@@ -453,15 +453,31 @@ def test_declined_restore_while_open(root, declined, monkeypatch):
     assert 'declined' in starts(root)['I-1'][0]['text']
     assert cli.main(['plan', 'restore', 'I-1']) == 0
     assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
+    declined[0][0]['closed_at'] = ws.rows(root, 'item.open')[-1]['ts']
+    assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
     declined[0][0]['closed_at'] = ago(seconds=-10)
     assert 'declined' in starts(root)['I-1'][0]['text']
     assert len(declined[1]) == 2
 
 
-@pytest.mark.parametrize('case', ['self', 'open', 'merged', 'footer', 'old'])
+@pytest.mark.parametrize('case', ['self', 'open', 'merged', 'footer', 'old', 'old merge', 'approval', 'run', 'unlinked', 'tie', 'reversed tie'])
 def test_declined_precedence(root, fake, declined, case, monkeypatch):
     closed, issues = declined
-    if case == 'self':
+    if case.endswith('tie'):
+        monkeypatch.setattr(gh, 'login', lambda: 'REVIEWER[bot]')
+        closed.append(dict(closed[0], number=42))
+        if case.startswith('reversed'):
+            closed.reverse()
+    elif case == 'old merge':
+        closed[0]['merged_at'] = '2024-12-31T23:59:59Z'
+    elif case == 'approval':
+        items(root, 'I-1', I_1={'approved': False})
+    elif case == 'run':
+        items(root, 'I-1', I_1={'kind': 'run'})
+    elif case == 'unlinked':
+        closed.extend([None, {'merged_at': None}])
+        closed[0].update(body=[], head=None)
+    elif case == 'self':
         monkeypatch.setattr(gh, 'login', lambda: 'REVIEWER[bot]')
         closed.append(dict(closed[0], number=42, closed_at=ago(seconds=2)))
     elif case == 'footer':
@@ -475,17 +491,28 @@ def test_declined_precedence(root, fake, declined, case, monkeypatch):
     rows = starts(root)
     if case == 'merged':
         assert 'I-1' not in rows
+    elif case in ('approval', 'run'):
+        assert ('awaiting plan approval' if case == 'approval' else 'run:') in rows['I-1'][0]['text']
     elif case == 'open':
         assert rows['I-1'] == []
     else:
         assert rows['I-1'][0]['text'] == 'no pull request yet'
-    assert issues == (['repos/acme/app/issues/42'] if case == 'self' else [])
+    assert issues == (['repos/acme/app/issues/42'] if case == 'self' or case.endswith('tie') else [])
 
 
-@pytest.mark.parametrize('field,value', [(f, v) for f in ('closer', 'acting') for v in (None, ' ', 7)]
-                         + [('head', None), ('close', 'bad'), ('close', None), ('closer', 'offline'), ('closer', 'missing'), ('close', 'missing')])
+@pytest.mark.parametrize('field,value', [
+    (field, value) for field, values in {
+        'acting': [None, ' ', 7, 'bad name', 'app[bot]x'],
+        'closer': [None, ' ', 7, 'bad name', 'offline', 'missing', 'bad/login'],
+        'number': [None, 'missing', True, 0, -1, '41'],
+        'body': [[], 7, None, 'recorded'],
+        'head': ['missing', 7, {'ref': 7}, {'ref': ' '}],
+        'close time': ['bad', None, 'missing', 20241231, '2024-12-31T12:00:00'],
+        'merge time': ['missing', 'bad', 20241231, '2024-12-31T12:00:00'],
+    }.items() for value in values])
 def test_declined_unreadable(root, declined, monkeypatch, field, value):
-    closed = declined[0][0]
+    closed, issues = declined
+    row = closed[0]
     read = gh.run
 
     def broken(args):
@@ -499,14 +526,34 @@ def test_declined_unreadable(root, declined, monkeypatch, field, value):
         monkeypatch.setattr(gh, 'login', lambda: value)
     elif field == 'closer':
         monkeypatch.setattr(gh, 'run', broken)
-    elif field == 'head':
-        del closed['head']
-    elif value == 'missing':
-        del closed['closed_at']
+    elif value == 'recorded':
+        items(root, 'I-1', 'I-2', I_1={'prs': ['acme/app#41']})
+        row.update(body=7, head={'ref': 'other'})
     else:
-        closed['closed_at'] = value
+        key = {'merge time': 'merged_at', 'close time': 'closed_at'}.get(field, field)
+        if value == 'missing':
+            del row[key]
+        else:
+            row[key] = value
+    if field == 'close time':
+        closed.append(dict(row, number=42, closed_at=ago(seconds=1)))
     rows = starts(root)
     gap = rows['I-1'][0]
     assert gap['owner'] and not gap['actionable']
-    assert all(s in gap['text'] for s in ('#41', field, 'wuwei plan restore I-1'))
-    assert rows['I-2'][0]['actionable']
+    assert field in gap['text'] and 'unreadable' in gap['text']
+    if field != 'number':
+        assert '#41' in gap['text']
+    if field == 'close time':
+        assert 'GitHub' in gap['text'] and 'restore' not in gap['text']
+    else:
+        assert 'wuwei plan restore I-1' in gap['text']
+    assert rows['I-2'][0]['actionable'] and not issues
+
+
+def test_declined_default_merged_summary(fake):
+    fake.prs['41'] = pr(41, 'I-1', state='CLOSED')
+    fake.prs['42'] = dict(pr(42, 'I-2', state='MERGED'), mergedAt=ago(seconds=1))
+    merged, = gh.merged_prs('acme/app', '2025-01-01')
+    assert merged['number'] == 42
+    assert set(merged) == {'number', 'title', 'body', 'state', 'isDraft', 'headRepository', 'headRefName',
+                           'headRefOid', 'baseRefName', 'baseRefOid', 'author', 'url', 'mergedAt', 'createdAt', 'updatedAt'}

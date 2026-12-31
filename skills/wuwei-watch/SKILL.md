@@ -1,6 +1,6 @@
 ---
 name: wuwei-watch
-description: Use on schedule or after a PR or chat event to check CI, reviews and owed replies. Not for planning (/wuwei-run) or closing (/wuwei-close).
+description: Use on schedule or after PR or chat events for CI, reviews and owed replies. Not for planning (/wuwei-run) or closing (/wuwei-close).
 ---
 
 # /wuwei-watch
@@ -12,13 +12,13 @@ Codex uses an outside timer for one `codex exec resume` pass.
 ### Claude Code
 
 Use dynamic `/loop /wuwei-watch`. Run one `wuwei watch --wait` in the background.
-Start a pass when it returns, including at the one-hour heartbeat (`--max 1h`).
+Start a pass on return or hourly heartbeat (`--max 1h`).
 Rearm after each pass unless the loop ended. In the cloud keep the hourly routine and PR subscriptions.
 
 ## Pass
 
 1. Run `wuwei watch --due`. If empty, run `wuwei watch --ack "nothing changed"`
-   and end silently with no further reads.
+   and stop silently.
 2. Run `wuwei watch` and `wuwei status`. Report only your own items.
    Never mention another session's work. To take an unheld item, start a seat
    or job or raise its PR. Act on verified owner answers.
@@ -32,6 +32,7 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    when safe. Check finished jobs and
    record outcomes with `wuwei plan run`. Start approved items the board offers by score
    under the WIP limit and worker ceiling. See /wuwei-rules.
+   A declined item waits for the owner's `wuwei plan restore <id>`.
    Background builders: `wuwei background` on Codex (Linux/macOS), the companion on Claude Code.
 4. At day end start nothing. Wait for all except the automatic steward. Run `/wuwei-close` if due.
    If nothing started, run `wuwei idle`. On exit 0, Claude Code stops its loop (CronDelete

@@ -41,9 +41,12 @@ def replies(root):
                 when += f'; sent via {item["readback"]} without a delivery receipt: read it back, then wuwei plan done {item["id"]}'
             out.append({'item': item['id'], 'lane': item['lane'], 'title': item['title'], 'pr': None, 'gaps': [evidence.gap(f'reply owed to {item["who"]} in {item["where"]}, {when}', actionable=not target or bool(done))]})
     return out
+
+ADOPT_DAYS = 7
+
 def adopted(root, repo, prs, keep):
     """Open PRs, drafts too, this session's identity raised on the repository without a plan link: shepherded all the same."""
-    since = (ws.now() - datetime.timedelta(days=7)).isoformat()
+    since = (ws.now() - datetime.timedelta(days=ADOPT_DAYS)).isoformat()
     try:
         login = evidence._cached(root, 'login', gh.login)  # gh's own identity, never WUWEI_OWNER
     except gh.GhError as exc:  # unknown login (#1332): no PR is adopted by author; a notice row says why, once (compute), on wuwei status only (rows)
@@ -74,24 +77,29 @@ def running(root, hours=6, hosted=False, book=None):
         if i.get('host') == 'session' and i.get('status', 'open') == 'open' and isinstance(i.get('session'), str) and i['session']]
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
+
+LOGIN = re.compile(r'[A-Za-z0-9_-]+(?:\[bot\])?')
+
 def declined(root, repo, item, closed, login):
     key, added = item['id'].lower(), when(item.get('added', ws.today()))
     matches = (p for p in closed if not p.get('mergedAt') and key in names(root, p, repo))
-    if pr := max(matches, key=lambda p: when(p['closedAt']) or datetime.datetime.max.replace(tzinfo=datetime.UTC), default=None):
+    if pr := max(matches, key=lambda p: (p['closedAt'] is None, p['closedAt'], p['number'] or 0), default=None):
         restored = max((when(r['ts']) for r in ws.rows(root, 'item.open') if r['data'].get('reason') == 'restored' and r['data'].get('id', '').lower() == key), default=None)
-        n, at = pr['number'], when(pr['closedAt'])
+        n, at = pr['number'], pr['closedAt']
         if at and (at < added or restored and at <= restored):
             return
-        why = 'close time unreadable' if not at else 'head unreadable' if not pr['headRefName'] else 'acting login unreadable'
-        if at and pr['headRefName'] and isinstance(login, str) and login.strip():
+        why = f'{field} unreadable' if (field := pr['unreadable']) else 'acting login unreadable'
+        if not field and isinstance(login, str) and LOGIN.fullmatch(login):
             why = 'closer unreadable'
             with contextlib.suppress(gh.GhError, KeyError, TypeError):
                 closer = evidence._cached(root, f'{evidence.pr_key(repo, n)}-{at.timestamp()}', lambda: gh.run(['api', f'repos/{repo}/issues/{n}'])['closed_by']['login'])
-                if isinstance(closer, str) and closer.strip():
-                    if closer.strip().casefold() == login.strip().casefold():
+                if isinstance(closer, str) and LOGIN.fullmatch(closer):
+                    if closer.casefold() == login.casefold():
                         return
                     why = f'declined by {closer}'
-        return evidence.gap(f'{repo}#{n} {why}, wuwei plan restore {item["id"]} to build again', actionable=False, owner=True)
+        next_step = f'wuwei plan restore {item["id"]} to build again' if at else "wait until GitHub's data can be read"
+        return evidence.gap(f'{repo}#{n or "?"} {why}, {next_step}', actionable=False, owner=True)
+
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0
 def planners(book):
@@ -150,6 +158,7 @@ def merge(root, repo, n):
     ws.record(root, 'auto.merge', dict(audit, merged=True, sha=result.get('sha')))
     ws.record(root, 'merge.checked', {'pr': audit['pr'], 'auto': True, 'head': audit['head'], 'process': audit['process']})
     print(audit['pr'], 'merged at', audit['head'])
+
 def compute(root, everything=False, refs_only=False, digest=None):
     out = []
     held = andons(root)
@@ -178,7 +187,7 @@ def compute(root, everything=False, refs_only=False, digest=None):
         with concurrent.futures.ThreadPoolExecutor(8) as pool:  # the host calls dominate a cold board (#1121)
             read = dict(zip(want := {pr['number']: pr for linked in links for pr in linked}, pool.map(lambda pr: keep(repo, pr), want.values())))
         for item, linked in zip(mine, links):
-            done = [pr for pr in closed if pr.get('mergedAt') and when(pr['mergedAt']) >= when(item.get('added', since)) and item['id'].lower() in names(root, pr, repo)]
+            done = [pr for pr in closed if pr.get('mergedAt') and pr['mergedAt'] >= when(item.get('added', since)) and item['id'].lower() in names(root, pr, repo)]
             if not linked and done and item.get('kind') != 'run':
                 plan.mark(root, item['id'], 'done', f'merged as {repo}#{done[0]["number"]}')
                 continue

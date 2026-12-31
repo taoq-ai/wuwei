@@ -68,7 +68,7 @@
 `wuwei plan add` updates an existing ID in place. Parked items stay parked until
 `plan restore`, or your answer when they were parked for a question. Reopened items compete for automatic approval again on limited goals.
 When someone else closes the latest PR without merging, the board waits for `wuwei plan restore <id>` even on an open item. A direct launch still works.
-Like merges, declines count only among the newest 100 closed PRs. Cached open lists and logins can delay or offer work early for one cache period.
+Like merges, declines count only among the 100 most recently updated closed pull requests. The higher PR number breaks ties in close time. Cached open lists and logins can delay or offer work early for one cache period.
 Changing the promise or acceptance clears approval. Use `--lane` to choose an [item lane](#item-lanes).
 
 - Give `--link <url>` or a candidate's `link` to record the source in `plan show <id>`.
