@@ -32,7 +32,8 @@ and keep the owner's attention for what only the owner decides.
 Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` as its own one-line Bash call; pass a commit message with `git commit -F <file>` and a PR body with `--body-file <file>`, each file written with the Write tool, never a heredoc.
 
 1. Work the queue highest score first, without waiting to be asked: an approved item with no pull
-   request and no running seat is yours to start. Finish before starting: an item is in progress
+   request and no running seat is yours to start when the board offers it. A declined item waits
+   for the owner's `wuwei plan restore <id>`. Finish before starting: an item is in progress
    while it has an open PR, a running builder or a registered Codex job. Fix rounds, gates,
    shepherd work and merges on open PRs come before any start. Start a new item only while fewer
    than 4 items are in progress across the workspace, and keep at most 8 seats running at once.

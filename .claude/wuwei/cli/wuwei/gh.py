@@ -102,8 +102,26 @@ def _before(row, key, since):
         return stamp.replace(tzinfo=stamp.tzinfo or datetime.UTC) < datetime.datetime.fromisoformat(since).replace(tzinfo=datetime.UTC)
     except (KeyError, TypeError, ValueError) as exc:
         raise GhError(f'missing or invalid {key}') from exc
-def merged_prs(repo, since, limit=30):
+def _closed(row):
+    """Only the board needs partial links when the closed page has an unreadable row."""
+    def stamp(key):
+        with contextlib.suppress(TypeError, ValueError):
+            at = datetime.datetime.fromisoformat(row.get(key))
+            return at if at.tzinfo else None
+    n, body, head = row.get('number'), row.get('body'), row.get('head')
+    ref = head.get('ref') if isinstance(head, dict) else None
+    number = n if type(n) is int else None
+    branch = ref if isinstance(ref, str) and ref.strip() else None
+    merged, closed = stamp('merged_at'), stamp('closed_at')
+    error = ('number' if number is None else 'merge time' if row.get('merged_at', '') is not None and not merged
+             else 'close time' if not closed else 'head' if not branch else 'body' if body is not None and not isinstance(body, str) else None)
+    return {'number': number, 'body': body if isinstance(body, str) else '', 'headRefName': branch,
+            'mergedAt': merged if number is not None else None, 'closedAt': closed, 'unreadable': error}
+
+def merged_prs(repo, since, limit=30, include_closed=False):
     found = pages(f'repos/{repo}/pulls?state=closed&sort=updated&direction=desc', limit, lambda p: p.get('updated_at') is not None and _before(p, 'updated_at', since))
+    if include_closed:
+        return [_closed(p) for p in found if isinstance(p, dict)]
     return [_summary(p) for p in found if p.get('merged_at', '') is not None and not _before(p, 'merged_at', since)]
 def unanswered_threads(repo, number, logins, since=''):
     """Unresolved review threads whose last comment is not by one of logins at or after since (#1199): GraphQL locally,

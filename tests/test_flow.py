@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from conftest import claude_record, planned, footer, make_pr, write_plan
-from wuwei import board, hook, plan, ws
+from wuwei import __main__ as cli, board, evidence, gh, hook, plan, ws
 
 
 def ago(**delta):
@@ -409,3 +409,168 @@ def test_board_signature_precedes_compute(root, fake, monkeypatch):
     assert 'reply owed' in stop(root)['reason']
     assert stop(root) is None
     assert len(calls) == 2
+
+
+@pytest.fixture
+def declined(root, fake, monkeypatch):
+    items(root, 'I-1', 'I-2', I_1={'added': '2025-01-01', 'class': 'expedite'})
+    closed = [dict(fake.rest(pr(41, 'I-1', state='CLOSED')), closed_at=ago(seconds=10))]
+    issues = []
+
+    def read(args, **kwargs):
+        if 'state=closed' in args[1]:
+            return [*closed, *fake(args, **kwargs)]
+        if '/issues/' in args[1]:
+            issues.append(args[1])
+            return {'closed_by': {'login': 'reviewer[bot]' if args[1].endswith('/42') else 'reviewer'}}
+        return fake(args, **kwargs)
+
+    monkeypatch.setattr(gh, 'run', read)
+    return closed, issues
+
+
+def starts(root):
+    return {r['item']: r['gaps'] for r in board.compute(root, refs_only=True)}
+
+
+def test_declined_waits_without_writing_or_taking_a_slot(root, declined, monkeypatch):
+    (root / ws.DIR / 'standards.md').write_text('WIP limit: 1')
+    monkeypatch.setattr(evidence, 'uncounted', lambda *_: [evidence.gap('uncounted')])
+    path = root / ws.DIR / 'plan.json'
+    before = path.read_bytes(), list(ws.ledger(root))
+    for _ in range(2):
+        rows = starts(root)
+        gap = rows['I-1'][0]
+        assert gap['owner'] and all(s in gap['text'] for s in ('declined', 'acme/app#41', 'reviewer', 'wuwei plan restore I-1'))
+        assert not any(g['actionable'] for g in rows['I-1'])
+        assert rows['I-2'][0]['text'] == 'no pull request yet'
+    assert declined[1] == ['repos/acme/app/issues/41']
+    assert before == (path.read_bytes(), list(ws.ledger(root)))
+
+
+def test_declined_restore_while_open(root, declined, monkeypatch):
+    monkeypatch.chdir(root)
+    assert 'declined' in starts(root)['I-1'][0]['text']
+    assert cli.main(['plan', 'restore', 'I-1']) == 0
+    assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
+    declined[0][0]['closed_at'] = ws.rows(root, 'item.open')[-1]['ts']
+    assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
+    declined[0].append(dict(declined[0][0], number=None))  # the restore still clears this unreadable PR
+    declined[0][0]['closed_at'] = ago(seconds=-10)
+    assert 'declined' in starts(root)['I-1'][0]['text']
+    assert len(declined[1]) == 2
+
+
+@pytest.mark.parametrize('case', ['self', 'open', 'merged', 'footer', 'old', 'old merge', 'approval', 'run', 'unlinked', 'tie', 'reversed tie'])
+def test_declined_precedence(root, fake, declined, case, monkeypatch):
+    closed, issues = declined
+    if case.endswith('tie'):
+        monkeypatch.setattr(gh, 'login', lambda: 'REVIEWER[bot]')
+        closed.append(dict(closed[0], number=42))
+        if case.startswith('reversed'):
+            closed.reverse()
+    elif case == 'old merge':
+        closed[0]['merged_at'] = '2024-12-31T23:59:59Z'
+    elif case == 'approval':
+        items(root, 'I-1', I_1={'approved': False})
+    elif case == 'run':
+        items(root, 'I-1', I_1={'kind': 'run'})
+    elif case == 'unlinked':
+        closed.extend([None, {'merged_at': None}])
+        closed[0].update(body=[], head=None)
+    elif case == 'self':
+        monkeypatch.setattr(gh, 'login', lambda: 'REVIEWER[bot]')
+        closed.append(dict(closed[0], number=42, closed_at=ago(seconds=2)))
+    elif case == 'footer':
+        closed[0]['body'] = footer('I-3')
+    elif case == 'old':
+        closed[0]['closed_at'] = '2024-12-31T23:59:59Z'
+    else:
+        fake.prs['42'] = pr(42, 'I-1', state=case.upper())
+        if case == 'merged':
+            fake.prs['42']['mergedAt'] = '2025-01-01T00:00:00Z'
+    rows = starts(root)
+    if case == 'merged':
+        assert 'I-1' not in rows
+    elif case in ('approval', 'run'):
+        assert ('awaiting plan approval' if case == 'approval' else 'run:') in rows['I-1'][0]['text']
+    elif case == 'open':
+        assert rows['I-1'] == []
+    else:
+        assert rows['I-1'][0]['text'] == 'no pull request yet'
+    assert issues == (['repos/acme/app/issues/42'] if case == 'self' or case.endswith('tie') else [])
+
+
+@pytest.mark.parametrize('login,expected', [('reviewer', 'no pull request yet'), ('builder', 'declined by reviewer')])
+def test_declined_null_body_uses_branch(root, declined, monkeypatch, login, expected):
+    closed, issues = declined
+    closed[0].update(body=None, head={'ref': 'I-1-fix'})
+    monkeypatch.setattr(gh, 'login', lambda: login)
+    assert expected in starts(root)['I-1'][0]['text']
+    assert issues == ['repos/acme/app/issues/41']
+
+
+@pytest.mark.parametrize('field,value', [
+    (field, value) for field, values in {
+        'acting': [None, ' ', 7],
+        'closer': [None, ' ', 7, 'offline', 'missing'],
+        'number': [None, 'missing', True, '41', 'tie', 'merged'],
+        'body': [[], 7, 'recorded'],
+        'head': ['missing', 7, {'ref': 7}, {'ref': ' '}],
+        'close time': ['bad', None, 'missing', 20241231, '2024-12-31T12:00:00'],
+        'merge time': ['missing', 'bad', 20241231, '2024-12-31T12:00:00'],
+    }.items() for value in values])
+def test_declined_unreadable(root, declined, monkeypatch, field, value):
+    closed, issues = declined
+    row = closed[0]
+    read = gh.run
+
+    def broken(args):
+        if '/issues/' in args[1]:
+            if value == 'offline':
+                raise gh.GhError('offline')
+            return {} if value == 'missing' else {'closed_by': {'login': value}}
+        return read(args)
+
+    if field == 'acting':
+        monkeypatch.setattr(gh, 'login', lambda: value)
+    elif field == 'closer':
+        monkeypatch.setattr(gh, 'run', broken)
+    elif value == 'tie':
+        monkeypatch.setattr(gh, 'login', lambda: 'reviewer')
+        closed.append(row.copy())
+        del closed[-1]['number']
+    elif value == 'merged':
+        row['merged_at'] = row['closed_at']
+        del row['number']
+    elif value == 'recorded':
+        items(root, 'I-1', 'I-2', I_1={'prs': ['acme/app#41']})
+        row.update(body=7, head={'ref': 'other'})
+    else:
+        key = {'merge time': 'merged_at', 'close time': 'closed_at'}.get(field, field)
+        if value == 'missing':
+            del row[key]
+        else:
+            row[key] = value
+    if field == 'close time':
+        closed.append(dict(row, number=42, closed_at=ago(seconds=1)))
+    rows = starts(root)
+    gap = rows['I-1'][0]
+    assert gap['owner'] and not gap['actionable']
+    assert field in gap['text'] and 'unreadable' in gap['text']
+    if field != 'number':
+        assert '#41' in gap['text']
+    if field == 'close time':
+        assert 'GitHub' in gap['text'] and 'restore' not in gap['text']
+    else:
+        assert 'wuwei plan restore I-1' in gap['text']
+    assert rows['I-2'][0]['actionable'] and not issues
+
+
+def test_declined_default_merged_summary(fake):
+    fake.prs['41'] = pr(41, 'I-1', state='CLOSED')
+    fake.prs['42'] = dict(pr(42, 'I-2', state='MERGED'), mergedAt=ago(seconds=1))
+    merged, = gh.merged_prs('acme/app', '2025-01-01')
+    assert merged['number'] == 42
+    assert set(merged) == {'number', 'title', 'body', 'state', 'isDraft', 'headRepository', 'headRefName',
+                           'headRefOid', 'baseRefName', 'baseRefOid', 'author', 'url', 'mergedAt', 'createdAt', 'updatedAt'}
