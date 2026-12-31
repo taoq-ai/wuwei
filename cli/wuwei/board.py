@@ -78,27 +78,25 @@ def running(root, hours=6, hosted=False, book=None):
 def names(root, pr, repo):
     return {i.lower() for i in evidence.ITEM.findall(pr.get('body') or '')} or {(evidence.item_for(root, pr, repo) or {}).get('id', '').lower()}
 
-LOGIN = re.compile(r'[A-Za-z0-9_-]+(?:\[bot\])?')
-
 def declined(root, repo, item, closed, login):
     key, added = item['id'].lower(), when(item.get('added', ws.today()))
-    matches = (p for p in closed if not p.get('mergedAt') and key in names(root, p, repo))
-    if pr := max(matches, key=lambda p: (p['closedAt'] is None, p['closedAt'], p['number'] or 0), default=None):
+    if matches := [p for p in closed if not p.get('mergedAt') and key in names(root, p, repo)]:
         restored = max((when(r['ts']) for r in ws.rows(root, 'item.open') if r['data'].get('reason') == 'restored' and r['data'].get('id', '').lower() == key), default=None)
-        n, at = pr['number'], pr['closedAt']
-        if at and (at < added or restored and at <= restored):
+        eligible = (p for p in matches if (at := p['closedAt']) is None or at >= added and (not restored or at > restored))
+        if not (pr := max(eligible, key=lambda p: (p['closedAt'] is None, p['number'] is None, p['closedAt'], p['number']), default=None)):
             return
+        n, at = pr['number'], pr['closedAt']
         why = f'{field} unreadable' if (field := pr['unreadable']) else 'acting login unreadable'
-        if not field and isinstance(login, str) and LOGIN.fullmatch(login):
+        if not field and isinstance(login, str) and login.strip():
             why = 'closer unreadable'
             with contextlib.suppress(gh.GhError, KeyError, TypeError):
                 closer = evidence._cached(root, f'{evidence.pr_key(repo, n)}-{at.timestamp()}', lambda: gh.run(['api', f'repos/{repo}/issues/{n}'])['closed_by']['login'])
-                if isinstance(closer, str) and LOGIN.fullmatch(closer):
+                if isinstance(closer, str) and closer.strip():
                     if closer.casefold() == login.casefold():
                         return
                     why = f'declined by {closer}'
         next_step = f'wuwei plan restore {item["id"]} to build again' if at else "wait until GitHub's data can be read"
-        return evidence.gap(f'{repo}#{n or "?"} {why}, {next_step}', actionable=False, owner=True)
+        return evidence.gap(f'{repo}#{n if n is not None else "?"} {why}, {next_step}', actionable=False, owner=True)
 
 def rank(item):
     return item.get('score') if isinstance(item.get('score'), (int, float)) else 0

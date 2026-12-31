@@ -455,6 +455,7 @@ def test_declined_restore_while_open(root, declined, monkeypatch):
     assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
     declined[0][0]['closed_at'] = ws.rows(root, 'item.open')[-1]['ts']
     assert starts(root)['I-1'][0]['text'] == 'no pull request yet'
+    declined[0].append(dict(declined[0][0], number=None))  # the restore still clears this unreadable PR
     declined[0][0]['closed_at'] = ago(seconds=-10)
     assert 'declined' in starts(root)['I-1'][0]['text']
     assert len(declined[1]) == 2
@@ -487,7 +488,7 @@ def test_declined_precedence(root, fake, declined, case, monkeypatch):
     else:
         fake.prs['42'] = pr(42, 'I-1', state=case.upper())
         if case == 'merged':
-            fake.prs['42']['mergedAt'] = ago(seconds=5)
+            fake.prs['42']['mergedAt'] = '2025-01-01T00:00:00Z'
     rows = starts(root)
     if case == 'merged':
         assert 'I-1' not in rows
@@ -500,12 +501,21 @@ def test_declined_precedence(root, fake, declined, case, monkeypatch):
     assert issues == (['repos/acme/app/issues/42'] if case == 'self' or case.endswith('tie') else [])
 
 
+@pytest.mark.parametrize('login,expected', [('reviewer', 'no pull request yet'), ('builder', 'declined by reviewer')])
+def test_declined_null_body_uses_branch(root, declined, monkeypatch, login, expected):
+    closed, issues = declined
+    closed[0].update(body=None, head={'ref': 'I-1-fix'})
+    monkeypatch.setattr(gh, 'login', lambda: login)
+    assert expected in starts(root)['I-1'][0]['text']
+    assert issues == ['repos/acme/app/issues/41']
+
+
 @pytest.mark.parametrize('field,value', [
     (field, value) for field, values in {
-        'acting': [None, ' ', 7, 'bad name', 'app[bot]x'],
-        'closer': [None, ' ', 7, 'bad name', 'offline', 'missing', 'bad/login'],
-        'number': [None, 'missing', True, 0, -1, '41'],
-        'body': [[], 7, None, 'recorded'],
+        'acting': [None, ' ', 7],
+        'closer': [None, ' ', 7, 'offline', 'missing'],
+        'number': [None, 'missing', True, '41', 'tie', 'merged'],
+        'body': [[], 7, 'recorded'],
         'head': ['missing', 7, {'ref': 7}, {'ref': ' '}],
         'close time': ['bad', None, 'missing', 20241231, '2024-12-31T12:00:00'],
         'merge time': ['missing', 'bad', 20241231, '2024-12-31T12:00:00'],
@@ -526,6 +536,13 @@ def test_declined_unreadable(root, declined, monkeypatch, field, value):
         monkeypatch.setattr(gh, 'login', lambda: value)
     elif field == 'closer':
         monkeypatch.setattr(gh, 'run', broken)
+    elif value == 'tie':
+        monkeypatch.setattr(gh, 'login', lambda: 'reviewer')
+        closed.append(row.copy())
+        del closed[-1]['number']
+    elif value == 'merged':
+        row['merged_at'] = row['closed_at']
+        del row['number']
     elif value == 'recorded':
         items(root, 'I-1', 'I-2', I_1={'prs': ['acme/app#41']})
         row.update(body=7, head={'ref': 'other'})
