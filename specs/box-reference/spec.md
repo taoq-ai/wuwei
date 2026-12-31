@@ -36,6 +36,18 @@ The acceptance scenarios, restated:
 
 ## Clarifications
 
+### B1d qualification evidence
+
+A malformed limit can look like a cap, an exhausted key can pass a truth check, and a failing gate
+can quote the requested PASS line. Require positive finite numbers for both amounts and the exact
+two-line gate answer, allowing a final newline.
+
+| Search in examples/box/qualify.py | Place | Next action |
+|---|---|---|
+| `limit_remaining` | route | Check both amounts before any model request |
+| `Verdict: PASS` | GATE and live | Compare the whole answer with the requested verdict and computed probe |
+| `qualified.json` | main | Remove stale evidence first and publish only after live returns |
+
 ### Session 2026-12-22
 
 - Q: What stays after a clean end? A: the job folder, because the planner collects `final` and the bundle from it.

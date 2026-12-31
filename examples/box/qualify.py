@@ -4,7 +4,7 @@
 Runs the test suite of this checkout against the installed launcher and image, then one builder and one gate through
 OpenRouter with the key in <installation folder>/key. Writes qualified.json there only when all of it passes."""
 import hashlib, http.client, importlib.machinery, importlib.util, json, os, re, secrets, shutil, stat, subprocess, sys
-import tempfile, threading, urllib.parse
+import math, tempfile, threading, urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -78,7 +78,10 @@ def route(cfg, key):
     """The key is capped, the pinned provider serves each model without retention, and another provider is refused.
     Returns the names that provider answers under."""
     status, answer = ask(cfg, key, 'GET', '/key')
-    need(status == 200 and answer['data'].get('limit') and (answer['data'].get('limit_remaining') or 0) > 0,
+    data = answer.get('data') if isinstance(answer, dict) else None
+    need(status == 200 and isinstance(data, dict) and all(
+        type(value) in (int, float) and 0 < value < math.inf
+        for value in (data.get('limit'), data.get('limit_remaining'))),
          'the key has no spend cap or nothing left (status %d)' % status)
     _, answer = ask(cfg, key, 'GET', '/endpoints/zdr')
     only, names = cfg['policy']['provider']['only'][0], set()
@@ -180,7 +183,8 @@ def live(install, cfg, key, names, work):
     git(source, 'merge-base', '--is-ancestor', ends[1], 'built')
     need(nonce in git(source, 'show', 'built:notes.txt'), 'the builder did not make the change')
     _, text = seat(install, jobs, source, cfg, key, names, 'sentinel-quality', models[-1], GATE.encode(), answer.encode(), ends)
-    need('Verdict: PASS' in text and sha((answer + '\n').encode())[:16] in text, 'the gate did not report its probe')
+    expected = 'Verdict: PASS\nProbe: ' + sha((answer + '\n').encode())[:16]
+    need(text.removesuffix('\n') == expected, 'the gate did not report its probe')
 
 
 def suite(image):
