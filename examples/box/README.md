@@ -85,9 +85,9 @@ check=(python3 -I examples/box/import_bundle.py "$released/work.bundle" "$source
 checked=$("${check[@]}") || exit 1
 ```
 
-Recheck the assignment and release before proceeding. This reference supports only a trusted local
-bare receiver using the system Git installation. Run the following replay on that host first.
-Keep the canonical path of the approved receiver and the reviewed SHA-256 of `/usr/bin/git` in the
+Recheck the assignment and release before proceeding. Choose a trusted local bare repository
+or one GitHub repository over HTTPS. Run the following replay on the planner host first.
+Keep the canonical local path or GitHub repository name and the reviewed SHA-256 of `/usr/bin/git` in the
 host qualification, separately from the assignment. Withhold publication if the binary, receiver
 settings, transport or hook installation changes. Use a private, executable temporary filesystem
 with a disk quota. Only direct branch refs and a fixed default branch are supported.
@@ -96,12 +96,40 @@ with a disk quota. Only direct branch refs and a fixed default branch are suppor
 python3 -m pytest -q tests/test_import_bundle.py tests/test_publication.py
 ```
 
+Use exactly one of `--qualified-local` and `--github` with `--publish`, and omit both for a check alone.
 Use a full destination such as `refs/heads/feat/note`. Use forty zeros only for expected absence.
 The second invocation repeats import, checks the OID, runs WUWEI's push door and compares the
 advertised old value in the pinned hook. It checks the update status and reads back the head.
 
 ```bash
 "${check[@]}" --qualified-local "$approved_path" "$git_sha256" --publish "$checked" "$url" "$dest" "$old"
+```
+
+For GitHub, qualify the host's Git installation, HTTPS transport and executable credential
+helper first. Confirm the writer can update only the intended repository and cannot write
+to its default branch. A single push depends on the receiver closing each connection when
+asked. If it keeps a connection open, libcurl can repeat a push after a lost reply.
+Before any push, check with an anonymous read of a public repository on the planner host.
+
+```bash
+GIT_TRACE_CURL=1 git -c http.version=HTTP/1.1 -c http.extraHeader='Connection: close' -c credential.helper= ls-remote https://github.com/OWNER/NAME.git
+```
+
+Require `connection: close` in every response and no `Re-using existing connection` in the
+trace. For a private repository, the same anonymous read returns 401 and that response
+must also show `connection: close`. Stop if either check fails.
+
+Then try a throwaway branch on GitHub. Keep the default branch fixed during publication. A missing or
+unreadable symbolic HEAD stops publication.
+
+Supply the qualified name as `OWNER/NAME` and compare against the assignment's exact
+`https://github.com/OWNER/NAME.git` URL. Use an absolute helper path containing only letters,
+digits, underscores, dots, slashes and hyphens. The helper must work with a scratch HOME,
+without terminal prompts, and arrange any required access itself. Git asks it for credentials
+only for this URL after the checks pass. Never put a token in the URL or command.
+
+```bash
+"${check[@]}" --github "$repository" "$git_sha256" "$helper" --publish "$checked" "$url" "$dest" "$old"
 ```
 
 Only open or update the draft after success. On any uncertain result inspect the branch before
@@ -113,8 +141,8 @@ The example accepts linear SHA-1 history. It scans both sides of each change wit
 patterns and workspace canary. Unknown secret formats can pass. Limits are 45 seconds, 64 MiB per
 bundle or changed blob, 256 MiB per written file and 512 MiB of address space per process.
 
-The local tests pause before push and inside the hook. They cannot detect a change away and back.
-They do not qualify GitHub, any network transport, the host's release decision or a live box.
+The local and loopback HTTPS tests pause before push and inside the hook. They cannot detect a change away and back.
+They do not qualify the live GitHub transport, the host's release decision or a live box.
 
 ## The provider policy
 
