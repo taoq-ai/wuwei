@@ -1279,6 +1279,14 @@ if mode == 'locked':
 else:
     body = sys.stdin.buffer.read()
 Path('received').write_bytes(body)
+script = Path(__file__).parent
+if (script / 'frames').exists():
+    if role == 'builder':
+        (Path(job) / 'out').mkdir()
+        shutil.copyfile(script / 'work.bundle', Path(job) / 'out/work.bundle')
+    note(Path(job) / 'final', (script / 'digest').read_text())
+    os.write(1, (script / 'frames').read_bytes())
+    sys.exit()
 if mode == 'detached':
     parent = os.getppid()
     assert os.getsid(parent) == parent and b'WUWEI_CALL' not in Path(f'/proc/{parent}/environ').read_bytes()
@@ -2209,3 +2217,100 @@ def test_join_shape(root, start, job):
     assert 'admission is unavailable' in str(guards.bash(root, 'wuwei seat join ' + job, str(root), 'ses_root'))
     with pytest.raises(ValueError, match='unknown job'):
         seat.folder(root, job)
+
+
+def test_box_chain(root, start, monkeypatch):
+    import subprocess
+    import sys
+    import time
+    from box_rig import EXAMPLE, commit, git, sha
+    from conftest import FakeGh, make_pr
+    from test_import_bundle import run
+
+    box = root / 'box'
+    source = root / 'source'
+    source.mkdir()
+    git(source, 'init', '-q', '-b', 'work')
+    base = commit(source, {'README': 'base'})
+    tip = commit(source, {'src/test_value.py': 'def test_value(): assert 1\n'})
+    git(source, 'bundle', 'create', box / 'work.bundle', 'work', '^' + base)
+    gh = root / 'gh'
+    gh.write_text(gh.read_text().replace(HEAD, base))
+    monkeypatch.setenv('PYTHONPATH', str(ws.PLUGIN / 'cli'))
+
+    def cli(*args, token='', status=0):
+        proc = subprocess.run([sys.executable, '-m', 'wuwei', *args], capture_output=True, text=True,
+                              env=dict(os.environ, WUWEI_CALL=token), timeout=15)
+        assert proc.returncode == status, proc
+        return proc.stderr if status == 2 else proc.stdout.strip()
+
+    def joined(role, head, answer):
+        frames = probe()
+        frames[-2]['part']['text'] = answer
+        (box / 'frames').write_bytes(replay(*frames))
+        (box / 'digest').write_text(digest(answer))
+        args, _ = start(role=role, head=head, ref='i-1', call=role)
+        job = cli(*args, token=os.environ['WUWEI_CALL'])
+        end = time.monotonic() + 10
+        while 'seat.ready' not in (book := seat.history(root, job)):
+            assert 'seat.unconfirmed' not in book and time.monotonic() < end, book
+            time.sleep(.02)
+        line = cli('seat', 'join', job, token=join_event(root, job, role + '-join')['token'])
+        assert 'used job' in cli('seat', 'join', job, token=join_event(root, job, role + '-again')['token'], status=2)
+        return line.split()
+
+    builder, path, report = joined('builder', base, 'Done')
+    release, = ws.rows(root, 'seat.released')
+    data = release['data']
+    assert (data['agent'], data['path']) == (builder, path)
+    bundle = root / path
+    assert root / report == bundle.with_name('report')
+    assert (root / report).read_bytes() == b'Done'
+    check = [sys.executable, '-I', EXAMPLE / 'import_bundle.py', bundle, source, base, data['sha256'],
+             '--workspace', root, '--allow', 'src/*']
+    imported = subprocess.run(check, capture_output=True, text=True, timeout=15)
+    assert imported.returncode == 0, imported.stderr
+    checked = imported.stdout.strip()
+    assert checked == tip
+
+    remote = root / 'origin'
+    git(root, 'init', '--bare', '-b', 'main', remote)
+    git(remote, 'fetch', source, base + ':refs/heads/main')
+    ref = 'refs/heads/i-1'
+    run([*check, '--qualified-local', remote, sha(Path('/usr/bin/git').read_bytes()),
+         '--publish', checked, remote, ref, '0' * 40], tip)
+    head = git(remote, 'rev-parse', ref)
+    assert head == tip
+
+    pr = FakeGh.rest(make_pr(head=head, files=['src/test_value.py']))
+    pr['head'].update(ref='i-1', repo={'full_name': 'acme/app'})
+    pr['base']['sha'] = base
+    gh.write_text(f"""#!/bin/sh
+case "$2" in
+*/pulls[?]state=open*) echo '{json.dumps([pr])}';;
+*/pulls/42) echo '{json.dumps(pr)}';;
+*/compare/{base}...{head}) echo '{{"merge_base_commit":{{"sha":"{base}"}}}}';;
+*/pulls/42/files*) echo '[{{"filename":"src/test_value.py","additions":1}}]';;
+*/check-runs*) echo '{{"check_runs":[{{"name":"test","conclusion":"success","status":"completed"}}]}}';;
+*/status) echo '{{"statuses":[]}}';;
+*/rules/branches/main*) echo '[]';;
+*/branches/main) echo '{{"protection":{{"required_status_checks":{{"contexts":["test"]}}}}}}';;
+*/pulls/42/reviews*|*/ccr/review_threads|*/pulls[?]state=closed*) echo '[]';;
+*) exit 1;;
+esac
+""")
+
+    def gaps(status):
+        from test_hook import oc
+        from wuwei import hook
+        event = oc(root, sessionID='ses_root', id=f'evidence-{status}', data={'command': 'wuwei evidence acme/app#42 --json'})
+        token = hook.handle(root, 'OpenCode', event)['token']
+        return [g['text'] for g in json.loads(cli('evidence', 'acme/app#42', '--json', token=token, status=status))]
+
+    missing = f'gates missing at head {head[:7]}: quality'
+    assert gaps(1) == [missing]
+    gate, verdict_path = joined('sentinel-quality', head, candidate(head=head))
+    attestation, = ws.rows(root, 'attest')
+    assert attestation['data'].items() >= dict(agent=gate, path=verdict_path, gate='quality', head=head, verdict='PASS').items()
+    assert ws.rows(root, 'seat.released') == [release]
+    assert gaps(0) == []

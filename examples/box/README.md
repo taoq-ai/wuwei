@@ -75,7 +75,9 @@ expected old OID from the assignment made before launch. Never read them from th
 
 Run from the checkout in Bash. Quote each path pattern. Repeat `--allow` and `--protect` as needed.
 Patterns match the whole repository-relative path and `*` includes slashes. The workspace's
-`owner_paths` also apply. The private output folder must contain only `work.bundle`.
+`owner_paths` also apply. Pass the released folder exactly as `wuwei seat join` left it.
+The importer accepts `work.bundle` alone or beside a regular, single-link `report` and ignores
+the report contents. The box itself must still leave only `work.bundle` in `out/`.
 
 ```bash
 check=(python3 -I examples/box/import_bundle.py "$released/work.bundle" "$source" "$base" "$digest"

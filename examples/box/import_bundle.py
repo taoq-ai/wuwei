@@ -36,8 +36,13 @@ def oid(value):
 
 
 def release(path, digest, copy):
-    need(path.name == 'work.bundle' and not path.parent.is_symlink() and list(islice(path.parent.iterdir(), 2)) == [path],
-         'expected only work.bundle')
+    need(path.name == 'work.bundle' and not path.parent.is_symlink(), 'invalid bundle path')
+    report = path.with_name('report')
+    entries = set(islice(path.parent.iterdir(), 3))
+    need(entries in ({path}, {path, report}), 'expected work.bundle and optional report')
+    if report in entries:
+        info = report.lstat()
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'invalid report file')
     info = path.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= LIMIT, 'invalid bundle file')
     with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
