@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.19.0](https://github.com/taoq-ai/wuwei/compare/v5.18.4...v5.19.0) (2027-01-01)
+
+
+### Features
+
+* **box:** publish checked work to a qualified GitHub branch ([#1481](https://github.com/taoq-ai/wuwei/issues/1481)) ([6467633](https://github.com/taoq-ai/wuwei/commit/646763375cbe7f57eb1ace3c8ad4a3f20afa2a28))
+
 ## [5.18.4](https://github.com/taoq-ai/wuwei/compare/v5.18.3...v5.18.4) (2027-01-01)
 
 
