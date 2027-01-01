@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.18.4](https://github.com/taoq-ai/wuwei/compare/v5.18.3...v5.18.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **box:** import the builder release and test publication through quality review ([#1479](https://github.com/taoq-ai/wuwei/issues/1479)) ([adfd6f5](https://github.com/taoq-ai/wuwei/commit/adfd6f5a5df2d093673da2e1e378fadb59a2061a))
+
 ## [5.18.3](https://github.com/taoq-ai/wuwei/compare/v5.18.2...v5.18.3) (2026-12-31)
 
 
