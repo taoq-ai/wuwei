@@ -96,6 +96,7 @@ with a disk quota. Only direct branch refs and a fixed default branch are suppor
 python3 -m pytest -q tests/test_import_bundle.py tests/test_publication.py
 ```
 
+Use exactly one of `--qualified-local` and `--github` with `--publish`, and omit both for a check alone.
 Use a full destination such as `refs/heads/feat/note`. Use forty zeros only for expected absence.
 The second invocation repeats import, checks the OID, runs WUWEI's push door and compares the
 advertised old value in the pinned hook. It checks the update status and reads back the head.

@@ -62,7 +62,7 @@ def test_receive_requires_bound_old_tip(job, origin, window, change, compete):
     assert out.strip() == ('' if compete else job.tip)
 
 
-@pytest.mark.parametrize('sig', ['SIGTERM', 'SIGHUP'])  # Windows has no SIGHUP, and collection reads this line there
+@pytest.mark.parametrize('sig', ['SIGTERM', 'SIGHUP', 'SIGINT'])  # Windows has no SIGHUP, and collection reads this line there
 def test_interrupted_push(job, origin, monkeypatch, sig):
     scratch = job.root / 'scratch'
     scratch.mkdir()
@@ -248,6 +248,7 @@ def github(job, origin, monkeypatch):
                     '-nodes', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
                     '-out', cert, '-keyout', key], check=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     j.helper = j.root / 'helper'
     j.helper.write_text('#!/bin/sh\nif [ "$1" = get ]; then echo username=test; echo password=invented-pass; fi\n')
@@ -256,17 +257,21 @@ def github(job, origin, monkeypatch):
     done = threading.Event()
 
     class Backend(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
         def do_GET(self):
             path, _, query = self.path.partition('?')
             j.requests.append(self.path)
             if j.failure == 'redirect':
                 self.send_response(302)
                 self.send_header('Location', '/elsewhere/info/refs')
+                self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
             if self.headers.get('Authorization') != 'Basic ' + base64.b64encode(b'test:invented-pass').decode():
                 self.send_response(401)
                 self.send_header('WWW-Authenticate', 'Basic realm="test"')
+                self.send_header('Content-Length', '0')
                 self.end_headers()
                 return
             assert path.startswith('/lab/project.git/') and 'X-Stray' not in self.headers
@@ -277,6 +282,11 @@ def github(job, origin, monkeypatch):
                        CONTENT_TYPE=self.headers.get('Content-Type', ''), CONTENT_LENGTH=str(size))
             reply = subprocess.check_output(['git', 'http-backend'], env=env, input=self.rfile.read(size))
             if path.endswith('/git-receive-pack'):
+                if j.failure == 'drop':
+                    git(origin, 'update-ref', '-d', REF, j.tip)
+                    j.failure = ''
+                    self.close_connection = True
+                    return
                 if j.failure == 'hang':
                     done.wait(10)
                     return
@@ -351,13 +361,24 @@ def test_https_uncertain(github, origin, failure):
     assert sum(r.endswith('/git-receive-pack') for r in j.requests) == 1
 
 
+def test_no_replay_after_disconnect(github, origin):
+    j = github
+    j.failure = 'drop'
+    result = subprocess.run(github_args(j, origin), capture_output=True, text=True, timeout=15)
+    assert sum(r.endswith('/git-receive-pack') for r in j.requests) == 1
+    assert not j.failure and REF not in state(origin)
+    assert result.returncode == 1 and not result.stdout and 'inspect destination before retry' in result.stderr
+
+
 def test_https_refusals(github, origin):
     j = github
     args = github_args(j, origin)
+    unsafe = j.root / 'helper;extra'
+    unsafe.symlink_to(j.helper)
     for index, values, reason in [
         (-8, ['', 'lab/..', 'lab/a/b', 'lab/x?', 'a@b/c', 'lab:9/x', 'lab/a..b'], 'repository'),
         (-7, ['0' * 64], 'unqualified'),
-        (-6, ['relative', j.bundle], 'helper'),
+        (-6, ['relative', j.bundle, unsafe], 'helper'),
         (-4, ['', '+' + j.tip], 'wrong new'),
         (-3, [j.url + '/other', j.url.replace('https:', 'http:')], 'unqualified'),
         (-2, ['refs/tags/tag', ':' + REF, '+' + REF, REF + '*'], 'invalid'),
@@ -383,6 +404,10 @@ def test_https_refusals(github, origin):
 
 def test_https_credentials(github, origin, monkeypatch):
     j = github
+    outside = j.root / 'outside-home'
+    outside.mkdir()
+    (outside / '.gitconfig').write_text('[http]\nextraHeader = X-Stray: yes\n')
+    monkeypatch.setenv('HOME', str(outside))
     for i, (key, value) in enumerate([('http.extraHeader', 'X-Stray: yes'), ('remote.origin.pushurl', str(origin)),
                                       ('url.file:///unused.insteadOf', j.url)]):
         monkeypatch.setenv(f'GIT_CONFIG_KEY_{i}', key)
@@ -409,4 +434,5 @@ sys.addaudithook(record)
     log = j.trace.read_text()
     assert proc.returncode == 0 and out.strip() == j.tip and not err
     assert 'cat-file' in log and 'hook [' in log and 'push' in log and 'invented-pass' not in log + out + err
+    assert str(outside) not in log and f"'HOME': '{j.scratch}/" in log
     assert 'GIT_CONFIG_COUNT' not in log and 'GIT_TERMINAL_PROMPT' in log
