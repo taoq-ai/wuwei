@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.18.3](https://github.com/taoq-ai/wuwei/compare/v5.18.2...v5.18.3) (2026-12-31)
+
+
+### Bug Fixes
+
+* release an item when its planner stops the seat with TaskStop ([#1477](https://github.com/taoq-ai/wuwei/issues/1477)) ([6199da7](https://github.com/taoq-ai/wuwei/commit/6199da7035812caeb245e7cf2b37343c49cbff5b))
+
 ## [5.18.2](https://github.com/taoq-ai/wuwei/compare/v5.18.1...v5.18.2) (2026-12-31)
 
 
