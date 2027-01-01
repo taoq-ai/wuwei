@@ -143,7 +143,7 @@ def publish(git, args, repo, tip):
     need(git('remote', 'get-url', '--push', '--all', 'origin') == os.fsencode(url) + b'\n', 'wrong push URL')
     if args.github:
         git('config', 'http.followRedirects', 'false')
-        # A fresh connection prevents libcurl replaying a POST after a lost reply on a reused socket.
+        # Preventing libcurl from replaying a push depends on the receiver closing when asked.
         git('config', 'http.version', 'HTTP/1.1')
         git('config', 'http.extraHeader', 'Connection: close')
         git('config', 'http.proxy', '')

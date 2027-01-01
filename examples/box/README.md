@@ -107,8 +107,19 @@ advertised old value in the pinned hook. It checks the update status and reads b
 
 For GitHub, qualify the host's Git installation, HTTPS transport and executable credential
 helper first. Confirm the writer can update only the intended repository and cannot write
-to its default branch. Verify those restrictions and try a throwaway branch on GitHub as
-part of qualification. Keep the default branch fixed during publication. A missing or
+to its default branch. A single push depends on the receiver closing each connection when
+asked. If it keeps a connection open, libcurl can repeat a push after a lost reply.
+Before any push, check with an anonymous read of a public repository on the planner host.
+
+```bash
+GIT_TRACE_CURL=1 git -c http.version=HTTP/1.1 -c http.extraHeader='Connection: close' -c credential.helper= ls-remote https://github.com/OWNER/NAME.git
+```
+
+Require `connection: close` in every response and no `Re-using existing connection` in the
+trace. For a private repository, the same anonymous read returns 401 and that response
+must also show `connection: close`. Stop if either check fails.
+
+Then try a throwaway branch on GitHub. Keep the default branch fixed during publication. A missing or
 unreadable symbolic HEAD stops publication.
 
 Supply the qualified name as `OWNER/NAME` and compare against the assignment's exact

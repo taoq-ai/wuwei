@@ -250,6 +250,7 @@ def github(job, origin, monkeypatch):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
+    tls.set_alpn_protocols(['h2', 'http/1.1'])
     j.helper = j.root / 'helper'
     j.helper.write_text('#!/bin/sh\nif [ "$1" = get ]; then echo username=test; echo password=invented-pass; fi\n')
     j.helper.chmod(0o700)
