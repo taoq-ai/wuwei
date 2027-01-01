@@ -544,6 +544,8 @@ def test_the_planner_finishes_before_starting_under_a_wip_limit_and_a_seat_ceili
     assert '`WIP limit: <n>`' in planner and '`Seat ceiling: <n>`' in planner and '`Item: <id>`' in planner
     assert 'under the WIP limit' in flat('charters', '_way.md')
     assert 'under the WIP limit' in flat('skills', 'wuwei-watch', 'SKILL.md')
+    for skill in ('wuwei-watch', 'wuwei-close'):
+        assert 'shepherd charter, Merge step 4' in flat('skills', skill, 'SKILL.md')
     close = flat('skills', 'wuwei-close', 'SKILL.md')
     assert 'Housekeeping' in close and '`git worktree remove`' in close and 'never kill' in close
     steward = flat('charters', 'steward.md')

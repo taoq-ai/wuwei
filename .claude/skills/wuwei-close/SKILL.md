@@ -15,7 +15,8 @@ description: Checkpoint the WUWEI day with the report and the steward's retro. U
    light plan item, built and reviewed like any change. A goal change waits for the owner's next
    plan pass.
 4. Housekeeping: advise, and act only on what this session started.
-   - Worktrees whose item is done, parked or dropped: read `git worktree list` against the plan.
+   - For merged items follow the shepherd charter, Merge step 4.
+     For parked or dropped items read `git worktree list` against the plan.
      Remove a clean one with `git worktree remove`; name a dirty one and leave it.
    - Background shells and tasks this session started that still run: stop them with the
      harness's own task tools.

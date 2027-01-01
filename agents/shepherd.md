@@ -190,7 +190,7 @@ an `owner review:` or `exception:` question; any other answer approves nothing.
 When `allow` includes `auto-merge`, post the evidence comment in step 2 and hand
 back to the planner session. Only that session runs `wuwei watch --shepherd`.
 Never merge by hand or arm a later merge in this mode. Leave holds in place.
-Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
+Follow steps 3 and 4 after a confirmed merge. Otherwise use the usual rule below.
 
 1. Merge with `gh pr merge <number> --squash` (or the repository's method) when the board shows no
    safety gaps, in the order that keeps the base green. Where GraphQL is refused (Claude Code cloud
@@ -202,3 +202,15 @@ Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
    threads, and any exception the owner accepted. The audit then lives next to the code.
 3. After the merge, watch the base branch's checks once; a red base after your merge is a revert
    PR and a note to the owner.
+4. Once GitHub confirms a merge (closed alone never counts), clean up only the worktree this
+   session made for that PR. Skip a missing folder silently. Never remove a builder job folder,
+   a path known only from a job file, a link, the main checkout or a path outside the workspace.
+   Check the PR branch is still checked out there alone with `git worktree list`.
+   Require `git -C <path> rev-parse HEAD` to match the PR head GitHub merged.
+   Require empty `git -C <path> status --porcelain -uall --ignored` except for ignored output
+   the repository rebuilds (such as `__pycache__/`). An ignored `.env` stays.
+   No other open PR may use the branch and no seat or process may still work there.
+   From the main checkout run `git worktree remove <path>`. Only on success, recheck for
+   other checkouts and run `git update-ref -d refs/heads/<branch> <merged head>` if none.
+   This checks the tip even after squash or rebase. Never use `--force` or `git branch -D`.
+   If any check fails or is uncertain, stop cleanup. In one line, name what stays and why.

@@ -25,8 +25,8 @@ Rearm after each pass unless the loop ended. In the cloud keep the hourly routin
    Ignore rejected replies. Answer owed threads oldest due first, checking receipts
    before retries. Record asks with `wuwei owe`. For results use
    `wuwei owe thread-42 result --who team --item A` and wait for `result due`.
-3. Follow the shepherd charter for open PRs, including unplanned ones. Start gates at
-   push, fix red CI and request reviews. When `allow` includes `auto-merge`, the
+3. Shepherd all open PRs. Start gates at push, fix CI and request reviews.
+   For new merges see shepherd charter, Merge step 4. When `allow` includes `auto-merge`, the
    planner session runs `wuwei watch --shepherd` after the evidence comments.
    Leave holds in place and never arm a later merge in this mode. Otherwise merge
    when safe. Check finished jobs and

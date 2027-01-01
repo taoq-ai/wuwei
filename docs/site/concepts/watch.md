@@ -38,9 +38,10 @@ limit, as advice:
   re-derives the WIP limit by Little's law (merges per day times PR lead time) and the ceiling
   from where tool calls slow down, and proposes a change with those numbers.
 
-`/wuwei-close` also does housekeeping for what the session started: it removes clean worktrees of
-finished items, stops its own background tasks, clears finished seats' scratch folders, and
-reports the cache size. A process the session did not start is named to you once, never killed.
+After a merge or on the next watch pass, the session removes its clean, idle worktree and
+local branch if safe. It names what stays and why. `/wuwei-close` repeats the check, removes
+clean parked or dropped worktrees, stops its tasks and clears finished seats' scratch folders.
+It reports cache size and names other processes once without killing them.
 
 **Why:** a smaller batch in flight finishes sooner, and a limit you can see is one you can change.
 
