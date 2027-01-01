@@ -48,7 +48,8 @@ def run(args, expected=None):
 
 @pytest.mark.parametrize('case', ['scope', 'rename', 'private', 'owned', 'message', 'content', 'filename', 'canary',
                                   'extra', 'wrong ref', 'missing', 'unrelated', 'unchanged', 'corrupt', 'digest',
-                                  'symlink', 'hardlink', 'extra file', 'oversize', 'fifo', 'empty', 'merge', 'workspace',
+                                  'symlink', 'hardlink', 'extra file', 'report symlink', 'report hardlink',
+                                  'report directory', 'report extra', 'report changed', 'oversize', 'fifo', 'empty', 'merge', 'workspace',
                                   'unreachable', 'duplicate', 'malformed', 'blank', 'fsck', 'large blob', 'nested'])
 def test_import(job, case, monkeypatch):
     j, b, s = job, job.bundle, job.source
@@ -123,6 +124,20 @@ def test_import(job, case, monkeypatch):
             os.mkfifo(b)
         else:
             (b.symlink_to if case == 'symlink' else b.hardlink_to)(target)
+    elif case.startswith('report '):
+        report = b.with_name('report')
+        if case == 'report symlink':
+            report.symlink_to(s / 'outside')
+        elif case == 'report hardlink':
+            report.hardlink_to(s / 'outside')
+        elif case == 'report directory':
+            report.mkdir()
+        elif case == 'report changed':
+            report.touch()
+            git(s, 'bundle', 'create', b, 'work')
+        else:
+            report.touch()
+            (b.parent / 'extra').touch()
     elif case == 'extra file':
         (b.parent / 'extra').touch()
     elif case == 'oversize':
@@ -130,7 +145,7 @@ def test_import(job, case, monkeypatch):
             stream.truncate(64 * 1024**2 + 1)
     elif case == 'empty':
         b.write_bytes(b'')
-    if case != 'fifo':
+    if case not in ('fifo', 'report changed'):
         args = command(j)
     if case == 'digest':
         args[6] = '0' * 64
