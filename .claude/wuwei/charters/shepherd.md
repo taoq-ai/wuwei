@@ -70,15 +70,17 @@ Follow steps 3 and 4 after a confirmed merge. Otherwise use the usual rule below
    threads, and any exception the owner accepted. The audit then lives next to the code.
 3. After the merge, watch the base branch's checks once; a red base after your merge is a revert
    PR and a note to the owner.
-4. Once GitHub confirms a merge (closed alone never counts), clean up only the worktree this
-   session made for that PR. Skip a missing folder silently. Never remove a builder job folder,
-   a path known only from a job file, a link, the main checkout or a path outside the workspace.
-   Check the PR branch is still checked out there alone with `git worktree list`.
-   Require `git -C <path> rev-parse HEAD` to match the PR head GitHub merged.
-   Require empty `git -C <path> status --porcelain -uall --ignored` except for ignored output
-   the repository rebuilds (such as `__pycache__/`). An ignored `.env` stays.
-   No other open PR may use the branch and no seat or process may still work there.
-   From the main checkout run `git worktree remove <path>`. Only on success, recheck for
-   other checkouts and run `git update-ref -d refs/heads/<branch> <merged head>` if none.
-   This checks the tip even after squash or rebase. Never use `--force` or `git branch -D`.
-   If any check fails or is uncertain, stop cleanup. In one line, name what stays and why.
+4. Clean up when you make or see a GitHub-confirmed merge, at the latest at close.
+   Only touch the worktree this session made for that PR. Skip missing folders silently.
+   Reject links first. Exclude builder job folders and paths known only from job files.
+   Exclude the main checkout and paths outside the workspace. From `git worktree list --porcelain`
+   take the PR branch's absolute `<path>` once. Use it unchanged throughout.
+   Require `git -C <path> rev-parse HEAD` to match the merged PR head. Require empty
+   `git -C <path> status --porcelain -uall --ignored` except for ignored output the repository rebuilds.
+   Stop if any `git -C <path> ls-files -v` line starts with a lowercase letter or `S`.
+   Stop if `git -C <path> status --long` shows a merge, rebase, cherry-pick, revert or bisect
+   in progress, including any pending autostash.
+   No other open PR may use the branch. No seat or process may still work there.
+   From the main checkout run `git worktree remove <path>` without `--force`.
+   Only after removal, if `git rev-parse refs/heads/<branch>` still matches the merged PR head,
+   run `git branch -D <branch>`. Stop on doubt, failed checks or Git refusal. Name what stays and why in one line.
