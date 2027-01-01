@@ -1,4 +1,4 @@
-"""Check released box output. Optionally repeat the check and publish to a qualified local origin."""
+"""Check released box output. Optionally repeat the check and publish to a qualified origin."""
 import argparse
 import hashlib
 import os
@@ -20,6 +20,7 @@ from wuwei import evidence, guards, ws
 
 HOOK = '6e50aa570f6738878c0733016f905b17c7538fbd73198a97a9d7433742453616'
 GIT = '/usr/bin/git'
+HOST = 'github.com'
 WORK = 'refs/heads/work'
 ZERO = '0' * 40
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
@@ -102,18 +103,27 @@ def inspect(git, args, bundle):
 def publish(git, args, repo, tip):
     checked, url, dest, old = args.publish
     need(checked == tip and oid(old) and old != tip, 'wrong new or old commit')
-    need(args.qualified_local == [url, hashlib.sha256(Path(GIT).read_bytes()).hexdigest()]
-         and not re.search(r'github\.com[:/]', url) and Path(url).is_absolute() and Path(url).is_dir()
-         and str(Path(url).resolve()) == url, 'unqualified receiver')
-    need(git('-C', url, 'rev-parse', '--is-bare-repository') == b'true\n', 'expected bare receiver')
-    need(re.fullmatch(r'refs/heads/[\w./-]+', dest) and git('-C', url, 'symbolic-ref', 'HEAD').decode().strip() != dest,
-         'invalid or default branch')
+    digest = hashlib.sha256(Path(GIT).read_bytes()).hexdigest()
+    if args.github:
+        name, pin, helper = args.github
+        need(re.fullmatch(r'[A-Za-z0-9](?:-?[A-Za-z0-9])*/[A-Za-z0-9_.-]+', name)
+             and '..' not in name and not name.endswith('/.'), 'invalid repository')
+        need(pin == digest and url == f'https://{HOST}/{name}.git', 'unqualified receiver')
+        # Git executes helper strings through a shell. Accept only a literal executable path.
+        need(re.fullmatch(r'/[\w./-]+', helper) and Path(helper).is_file()
+             and os.access(helper, os.X_OK), 'invalid helper')
+    else:
+        need(args.qualified_local == [url, digest]
+             and not re.search(r'github\.com[:/]', url) and Path(url).is_absolute() and Path(url).is_dir()
+             and str(Path(url).resolve()) == url, 'unqualified receiver')
+        need(git('-C', url, 'rev-parse', '--is-bare-repository') == b'true\n', 'expected bare receiver')
+        need(git('-C', url, 'symbolic-ref', 'HEAD').decode().strip() != dest, 'invalid or default branch')
+    need(re.fullmatch(r'refs/heads/[\w./-]+', dest), 'invalid or default branch')
     git('check-ref-format', dest)
-    git('-C', url, 'symbolic-ref', '-q', dest, status=1)
+    if not args.github:
+        git('-C', url, 'symbolic-ref', '-q', dest, status=1)
     if old != ZERO:
         git('merge-base', '--is-ancestor', old, tip)
-    git('config', 'remote.origin.url', url)
-    need(git('remote', 'get-url', '--push', '--all', 'origin') == os.fsencode(url) + b'\n', 'wrong push URL')
     hook = HERE / 'hooks/pre-push'
     data = hook.read_bytes()
     need(os.access(hook, os.X_OK) and hashlib.sha256(data).hexdigest() == HOOK, 'check pre-push hook')
@@ -126,7 +136,21 @@ def publish(git, args, repo, tip):
     need(git('rev-parse', '--git-path', 'hooks/pre-push').rstrip(b'\n') == os.fsencode(hook), 'inactive hook')
     update = tip + ':' + dest
     words = ['--porcelain', 'origin', update]
+    # Run the door before adding origin so default discovery cannot invoke gh.
     need(not guards.git_push(args.workspace, words, repo, seat=True), 'WUWEI refused push')
+
+    git('config', 'remote.origin.url', url)
+    need(git('remote', 'get-url', '--push', '--all', 'origin') == os.fsencode(url) + b'\n', 'wrong push URL')
+    if args.github:
+        git('config', 'http.followRedirects', 'false')
+        git('config', 'http.proxy', '')
+        git('config', 'http.sslVerify', 'true')
+        git('config', 'credential.useHttpPath', 'true')
+        git('config', f'credential.{url}.helper', helper)
+        os.environ.update(GIT_ALLOW_PROTOCOL='https', GIT_TERMINAL_PROMPT='0', HOME=str(repo))
+        head = git('ls-remote', '--symref', 'origin', 'HEAD')
+        match = re.fullmatch(rb'ref: (refs/heads/[^\s]+)\tHEAD\n[0-9a-f]{40}\tHEAD\n', head)
+        need(match and match[1] != dest.encode(), 'unknown or default branch')
 
     def advertised():
         return git('ls-remote', '--refs', 'origin', dest)
@@ -138,7 +162,7 @@ def publish(git, args, repo, tip):
         flag = '*' if old == ZERO else ' '
         need(any(line.startswith(f'{flag}\t{update}\t') for line in result.decode().splitlines())
              and advertised() == f'{tip}\t{dest}\n'.encode(), 'inspect destination before retry')
-    except (OSError, subprocess.SubprocessError, SystemExit):
+    except (OSError, subprocess.SubprocessError, SystemExit, ValueError, MemoryError, KeyboardInterrupt):
         raise SystemExit('refused: inspect destination before retry')
 
 
@@ -151,9 +175,16 @@ def main():
     parser.add_argument('--workspace', type=Path, required=True)
     parser.add_argument('--allow', action='append', required=True)
     parser.add_argument('--protect', action='append', default=[])
-    parser.add_argument('--publish', nargs=4, metavar=('CHECKED', 'URL', 'DEST', 'OLD'))
-    parser.add_argument('--qualified-local', nargs=2, metavar=('PATH', 'GIT_SHA256'))
+    parser.add_argument('--publish', action='append', nargs=4, metavar=('CHECKED', 'URL', 'DEST', 'OLD'))
+    receivers = parser.add_mutually_exclusive_group()
+    receivers.add_argument('--github', action='append', nargs=3, metavar=('OWNER/NAME', 'GIT_SHA256', 'HELPER'))
+    receivers.add_argument('--qualified-local', action='append', nargs=2, metavar=('PATH', 'GIT_SHA256'))
     args = parser.parse_args()
+    for key in ('publish', 'qualified_local', 'github'):
+        if values := getattr(args, key):
+            need(len(values) == 1, 'duplicate publication option')
+            setattr(args, key, values[0])
+    need(bool(args.publish) == bool(args.github or args.qualified_local), 'expected one qualified receiver')
     for key, limit in ((resource.RLIMIT_AS, 8 * LIMIT), (resource.RLIMIT_FSIZE, 4 * LIMIT)):
         soft, hard = resource.getrlimit(key)
         if soft == resource.RLIM_INFINITY or soft > limit:

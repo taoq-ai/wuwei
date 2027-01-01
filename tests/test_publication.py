@@ -1,8 +1,12 @@
 """Real pushes to a disposable bare origin. Both pauses block until the second writer finishes."""
+import base64
 import signal
+import ssl
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -25,6 +29,9 @@ def origin(job):
 
 
 def push(j, remote, old=ZERO):
+    if hasattr(j, 'url'):
+        return command(j, '--github', 'lab/project', sha(Path('/usr/bin/git').read_bytes()), j.helper,
+                       '--publish', j.tip, j.url, REF, old)
     return command(j, '--qualified-local', remote, sha(Path('/usr/bin/git').read_bytes()), '--publish', j.tip, remote, REF, old)
 
 
@@ -83,6 +90,8 @@ while Path({str(pause)!r}).exists():
 """
     if window == 'advertised':
         held = hook + b"assert os.environ['GIT_NO_REPLACE_OBJECTS'] == '1'\n" + block.encode()
+        if hasattr(j, 'trace'):
+            held += f"with open({str(j.trace)!r}, 'a') as log: print('hook', sys.argv, dict(os.environ), file=log)\n".encode()
         code = code.replace(sha(hook), sha(held))
         hook = held
     args = instrument(j, origin, code, hook, old)
@@ -229,3 +238,175 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     assert {'list-heads': 'wrong commit', 'get-url': 'wrong push URL',
             '--git-path': 'inactive hook', 'push': 'inspect'}[operation] in reason
     assert state(origin).get(REF) == (j.tip if operation == 'push' else None)
+
+
+@pytest.fixture
+def github(job, origin, monkeypatch):
+    j = job
+    cert, key = j.root / 'cert', j.root / 'key'
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+                    '-nodes', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1',
+                    '-out', cert, '-keyout', key], check=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    j.helper = j.root / 'helper'
+    j.helper.write_text('#!/bin/sh\nif [ "$1" = get ]; then echo username=test; echo password=invented-pass; fi\n')
+    j.helper.chmod(0o700)
+    j.requests, j.failure = [], ''
+    done = threading.Event()
+
+    class Backend(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path, _, query = self.path.partition('?')
+            j.requests.append(self.path)
+            if j.failure == 'redirect':
+                self.send_response(302)
+                self.send_header('Location', '/elsewhere/info/refs')
+                self.end_headers()
+                return
+            if self.headers.get('Authorization') != 'Basic ' + base64.b64encode(b'test:invented-pass').decode():
+                self.send_response(401)
+                self.send_header('WWW-Authenticate', 'Basic realm="test"')
+                self.end_headers()
+                return
+            assert path.startswith('/lab/project.git/') and 'X-Stray' not in self.headers
+            size = int(self.headers.get('Content-Length', 0))
+            env = dict(PATH='/usr/bin:/bin', GIT_PROJECT_ROOT=str(j.root), GIT_HTTP_EXPORT_ALL='1',
+                       PATH_INFO='/remote/' + path.split('/')[-1] if self.command == 'POST' else '/remote/info/refs',
+                       QUERY_STRING=query, REQUEST_METHOD=self.command, REMOTE_USER='test',
+                       CONTENT_TYPE=self.headers.get('Content-Type', ''), CONTENT_LENGTH=str(size))
+            reply = subprocess.check_output(['git', 'http-backend'], env=env, input=self.rfile.read(size))
+            if path.endswith('/git-receive-pack'):
+                if j.failure == 'hang':
+                    done.wait(10)
+                    return
+                if j.failure == 'lost':
+                    return self.send_error(500)
+                if j.failure == 'moved':
+                    git(origin, 'update-ref', REF, j.middle)
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(reply.split(b'\r\n\r\n', 1)[1])))
+            self.flush_headers()
+            self.wfile.write(reply)
+
+        do_POST = do_GET
+
+    with HTTPServer(('127.0.0.1', 0), Backend) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        host = f'127.0.0.1:{server.server_port}'
+        j.url = f'https://{host}/lab/project.git'
+        j.scratch = j.root / 'scratch'
+        j.scratch.mkdir()
+        monkeypatch.setenv('TMPDIR', str(j.scratch))
+        code = j.script.read_text().replace("HOST = 'github.com'", f"HOST = '{host}'")
+        assert f"HOST = '{host}'" in code
+        code = code.replace('os.environ.clear()', f"os.environ.clear(); os.environ['GIT_SSL_CAINFO'] = {str(cert)!r}")
+        j.script = j.root / 'copy'
+        j.script.write_text(code)
+        thread = threading.Thread(target=server.serve_forever, args=(.02,))
+        thread.start()
+        try:
+            yield j
+        finally:
+            done.set()
+            server.shutdown()
+            thread.join()
+
+
+def github_args(j, origin):
+    return instrument(j, origin, j.script.read_text(), (EXAMPLE / 'hooks/pre-push').read_bytes())
+
+
+@pytest.mark.parametrize('window', ['before', 'advertised'])
+@pytest.mark.parametrize('old_exists', [False, True])
+@pytest.mark.parametrize('compete', [False, True])
+def test_https_receive(github, origin, window, old_exists, compete):
+    j = github
+    old = j.base if old_exists else ZERO
+    if old_exists:
+        git(origin, 'update-ref', REF, old)
+    with paused_push(j, origin, window, old) as (proc, pause):
+        if compete:
+            git(origin, 'fetch', j.source, j.middle)
+            git(origin, 'update-ref', REF, j.middle, old)
+        pause.unlink()
+        out, err = proc.communicate(timeout=10)
+    assert proc.returncode == int(compete), err
+    assert state(origin)[REF] == (j.middle if compete else j.tip)
+    assert out.strip() == ('' if compete else j.tip)
+    if compete:
+        assert 'inspect destination before retry' in err
+    else:
+        assert j.requests[-1].endswith('git-upload-pack')
+
+
+@pytest.mark.parametrize('failure', ['lost', 'hang', 'moved'])
+def test_https_uncertain(github, origin, failure):
+    j = github
+    j.failure = failure
+    if failure == 'hang':
+        j.script.write_text(j.script.read_text().replace('signal.alarm(45)', 'signal.alarm(4)'))
+    assert 'inspect destination before retry' in run(github_args(j, origin))
+    assert state(origin)[REF] == (j.middle if failure == 'moved' else j.tip)
+    assert sum(r.endswith('/git-receive-pack') for r in j.requests) == 1
+
+
+def test_https_refusals(github, origin):
+    j = github
+    args = github_args(j, origin)
+    for index, values, reason in [
+        (-8, ['', 'lab/..', 'lab/a/b', 'lab/x?', 'a@b/c', 'lab:9/x', 'lab/a..b'], 'repository'),
+        (-7, ['0' * 64], 'unqualified'),
+        (-6, ['relative', j.bundle], 'helper'),
+        (-4, ['', '+' + j.tip], 'wrong new'),
+        (-3, [j.url + '/other', j.url.replace('https:', 'http:')], 'unqualified'),
+        (-2, ['refs/tags/tag', ':' + REF, '+' + REF, REF + '*'], 'invalid'),
+    ]:
+        for value in values:
+            attempt = args.copy()
+            attempt[index] = value
+            assert reason in run(attempt)
+    for extra in [args[-9:-5], args[-5:], ['--qualified-local', origin, args[-7]]]:
+        assert subprocess.run(args + extra, capture_output=True).returncode != 0
+    assert not j.requests
+    j.failure = 'redirect'
+    assert 'ls-remote' in run(args)
+    assert len(j.requests) == 1
+    j.failure = ''
+    args[-2:] = ['refs/heads/trunk', j.base]
+    assert 'default' in run(args)
+    git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/absent')
+    assert 'default' in run(args)
+    assert j.requests and all('receive-pack' not in r for r in j.requests)
+    assert state(origin) == {'refs/heads/trunk': j.base}
+
+
+def test_https_credentials(github, origin, monkeypatch):
+    j = github
+    for i, (key, value) in enumerate([('http.extraHeader', 'X-Stray: yes'), ('remote.origin.pushurl', str(origin)),
+                                      ('url.file:///unused.insteadOf', j.url)]):
+        monkeypatch.setenv(f'GIT_CONFIG_KEY_{i}', key)
+        monkeypatch.setenv(f'GIT_CONFIG_VALUE_{i}', value)
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '3')
+    j.trace = j.root / 'trace'
+    audit = f"""
+def record(event, args):
+    if event == 'subprocess.Popen':
+        with open({str(j.trace)!r}, 'a') as log:
+            print(args[1], dict(os.environ), file=log)
+sys.addaudithook(record)
+"""
+    children = j.root / 'git-events'
+    code = j.script.read_text().replace('def main():', audit + '\ndef main():')
+    j.script.write_text(code.replace('os.environ.clear()', f"os.environ.clear(); os.environ['GIT_TRACE2_EVENT'] = {str(children)!r}"))
+    with paused_push(j, origin, 'advertised', ZERO) as (proc, pause):
+        files = [p.read_bytes() for p in j.scratch.rglob('*') if p.is_file()]
+        assert files and all(b'invented-pass' not in data for data in files)
+        pause.unlink()
+        out, err = proc.communicate(timeout=10)
+    events = children.read_text()
+    assert 'remote-https' in events and str(j.helper) in events and 'invented-pass' not in events
+    log = j.trace.read_text()
+    assert proc.returncode == 0 and out.strip() == j.tip and not err
+    assert 'cat-file' in log and 'hook [' in log and 'push' in log and 'invented-pass' not in log + out + err
+    assert 'GIT_CONFIG_COUNT' not in log and 'GIT_TERMINAL_PROMPT' in log
