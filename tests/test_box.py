@@ -188,6 +188,11 @@ start) read -r brief
   case $brief in end*) unlink "$box"; exit "${brief#end}" ;; esac
   while [ -e "$box" ]; do sleep 0.05; done; exit 137 ;;
 rm) test "$name" != "$STUCK" || exit 1; test -z "$ONCE" || trap '' TERM; : > "$FAKE/removing"
+  if [ "$name" = "$SWAP" ]; then
+    job=${name#seat-}
+    mv "$job" retired
+    if [ "$WITH" = link ]; then ln -s retired "$job"; else mkdir "$job"; echo saved > "$job/report"; fi
+  fi
   if [ -n "$ONCE" ] && mkdir "$FAKE/once" 2>/dev/null; then sleep "$ONCE"; fi  # the first one of all takes its time
   sleep "${SLOW_RM:-0}"; test ! -e "$box" || unlink "$box" ;;
 container) test -e "$box" ;;
@@ -938,7 +943,7 @@ def test_the_exit_status_and_the_disk_agree_whenever_a_signal_comes(standin, ver
     assert 0 in seen and len(seen) > 1, seen  # both sides of the commit were met
 
 
-SWEEP_CHOSEN, SWEEP_HOLDS = 'claimed = claim(root.name)', 'left |= old(root)'
+SWEEP_CHOSEN, SWEEP_HOLDS = 'claimed = claim(root.name)', 'if selected := old(root)'
 
 
 @pytest.mark.parametrize('then', ['idle', 'running'])
@@ -1155,13 +1160,64 @@ def test_workspace_sweep_skips_a_link_above_the_seat(standin, name):
     assert not direct.exists() and old.is_dir() and standin.boxes() == [old.parent.name]
 
 
-def test_workspace_sweep_continues_after_a_stuck_box(standin):
+@pytest.mark.parametrize('replacement', ['folder', 'link'])
+def test_workspace_sweep_keeps_a_replacement(standin, replacement):
+    old, later = (lost_job(standin, digit) for digit in '12')
+    standin.env.update(SWAP=old.parent.name, WITH=replacement)
+    assert standin.call('sweep')[0] == 1
+    assert (old.parent / 'retired').is_dir() and not later.exists() and not standin.boxes()
+    if replacement == 'link':
+        assert old.is_symlink()
+    else:
+        assert (old / 'report').read_text() == 'saved\n'
+
+
+@pytest.mark.parametrize('cache', [False, True])
+def test_workspace_sweep_only_needs_search_on_parent(standin, cache):
+    if not os.geteuid():
+        pytest.skip('root ignores directory modes')
+    parent = standin.jobs / '.wuwei'
+    parent.mkdir()
+    if cache:
+        old = lost_job(standin, '1')
+    parent.chmod(0o111)
+    try:
+        assert standin.call('sweep')[0] == 0
+        assert not cache or not old.exists() and not standin.boxes()
+    finally:
+        parent.chmod(0o700)
+
+
+@pytest.mark.parametrize('name', ['other' + '1' * 32, 'seat-' + '1' * 31])
+def test_workspace_sweep_skips_other_names(standin, name):
+    later = lost_job(standin, '2')
+    other = later.parent.parent / name / name[5:]
+    other.mkdir(parents=True)
+    (other / 'report').touch()
+    assert standin.call('sweep', '0')[0] == 0
+    assert (other / 'report').exists() and not later.exists()
+
+
+@pytest.mark.parametrize('failure', ['box', 'seat', 'claim'])
+def test_workspace_sweep_continues_after_a_failure(standin, failure):
     stuck, later = (lost_job(standin, digit) for digit in '12')
-    standin.env['STUCK'] = stuck.parent.name
-    code, _, err = standin.call('sweep')
+    if failure == 'seat':
+        if not os.geteuid():
+            pytest.skip('root ignores directory modes')
+        stuck.parent.chmod(0)
+    elif failure == 'claim':
+        (stuck.parent / '.lock').mkdir()
+    else:
+        standin.env['STUCK'] = stuck.parent.name
+    try:
+        code, _, err = standin.call('sweep')
+    finally:
+        stuck.parent.chmod(0o700)
     assert code == 1 and err == 'box: box or job folder survived teardown\n'
     assert stuck.is_dir() and not later.exists() and standin.boxes() == [stuck.parent.name]
-    del standin.env['STUCK']
+    if failure == 'claim':
+        (stuck.parent / '.lock').rmdir()
+    standin.env.pop('STUCK', None)
     assert standin.call('sweep')[0] == 0 and not stuck.exists() and not standin.boxes()
 
 
