@@ -430,6 +430,15 @@ def run(job, profile, role, head, model):
             stop('box survived teardown')
 
 
+@contextlib.contextmanager
+def directory(name, parent=None):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def sweep(age='3600'):
     """Remove what a lost host left: job folders that nobody holds, untouched for longer than any launcher lives."""
     limit, left = float(age), False
@@ -440,18 +449,40 @@ def sweep(age='3600'):
         except FileNotFoundError:
             return False
         return stat.S_ISDIR(found.st_mode) and time.time() - found.st_mtime > limit
-    for root in sorted(p for p in Path.cwd().iterdir() if hexa(32, p.name)):
+
+    def check(root):
+        nonlocal left
         try:
             if not old(root):  # a young job is not even claimed, so a sweep never stands in the way of its run
-                continue
+                return
             try:
                 claimed = claim(root.name)
             except BlockingIOError:  # in use, and only the claim can say so
-                continue
+                return
             with open(claimed):
                 left |= old(root) and not remove(root, [claimed])  # looked at again: it may have run in between
         except OSError:
             left = True
+
+    for root in sorted(p for p in Path('.').iterdir() if hexa(32, p.name)):
+        check(root)
+    try:
+        with directory('.wuwei') as workspace, directory('cache', workspace) as cache:
+            for name in sorted(os.listdir(cache)):
+                if not name.startswith('seat-') or not hexa(32, name[5:]):
+                    continue
+                try:
+                    with directory(name, cache) as seat:
+                        os.fchdir(seat)  # claim and teardown stay in this folder even if its name changes
+                        check(Path(name[5:]))
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                except OSError:
+                    left = True
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError:
+        left = True
     if left:
         stop('box or job folder survived teardown')
 

@@ -1115,6 +1115,56 @@ def test_teardown_removes_any_tree_and_never_follows_a_link(standin):
     assert outside.stat().st_mode & 0o777 == 0o755 and (outside / 'kept').read_text() == 'kept'
 
 
+def lost_job(standin, digit):
+    job = digit * 32
+    root = standin.jobs / '.wuwei/cache' / ('seat-' + job) / job
+    root.mkdir(parents=True)
+    os.utime(root, (1, 1))
+    (standin.base / 'fake' / root.parent.name).touch()
+    return root
+
+
+def test_workspace_sweep_takes_only_the_old_free_job(standin):
+    import fcntl
+    old, young, held, linked = (lost_job(standin, digit) for digit in '1234')
+    os.utime(young)
+    saved = [old.parent / name for name in ('released', 'candidate', 'report', 'lock')]
+    for path in saved:
+        path.write_text('kept')
+    other = old.parent / ('f' * 32)
+    other.mkdir()
+    os.utime(other, (1, 1))
+    outside = linked.parent.rename(standin.base / 'outside')
+    linked.parent.symlink_to(outside)
+    with (held.parent / '.lock').open('w') as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        assert standin.call('sweep')[0] == 0
+    assert not old.exists() and other.is_dir() and all(path.read_text() == 'kept' for path in saved)
+    assert linked.parent.is_symlink() and all(path.is_dir() for path in (young, held, linked))
+    assert sorted(standin.boxes()) == [path.parent.name for path in (young, held, linked)]
+
+
+@pytest.mark.parametrize('name', ['.wuwei', '.wuwei/cache'])
+def test_workspace_sweep_skips_a_link_above_the_seat(standin, name):
+    old = lost_job(standin, 'a')
+    folder = standin.jobs / name
+    folder.symlink_to(folder.rename(standin.base / 'outside'))
+    direct = standin.jobs / ('b' * 32)
+    direct.mkdir()
+    assert standin.call('sweep', '0')[0] == 0
+    assert not direct.exists() and old.is_dir() and standin.boxes() == [old.parent.name]
+
+
+def test_workspace_sweep_continues_after_a_stuck_box(standin):
+    stuck, later = (lost_job(standin, digit) for digit in '12')
+    standin.env['STUCK'] = stuck.parent.name
+    code, _, err = standin.call('sweep')
+    assert code == 1 and err == 'box: box or job folder survived teardown\n'
+    assert stuck.is_dir() and not later.exists() and standin.boxes() == [stuck.parent.name]
+    del standin.env['STUCK']
+    assert standin.call('sweep')[0] == 0 and not stuck.exists() and not standin.boxes()
+
+
 def test_sweep_takes_only_old_jobs(engine):
     old, new = engine.prepare(), engine.prepare()
     (engine.jobs / 'notes').mkdir()
