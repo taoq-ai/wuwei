@@ -190,7 +190,7 @@ an `owner review:` or `exception:` question; any other answer approves nothing.
 When `allow` includes `auto-merge`, post the evidence comment in step 2 and hand
 back to the planner session. Only that session runs `wuwei watch --shepherd`.
 Never merge by hand or arm a later merge in this mode. Leave holds in place.
-Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
+Follow steps 3 and 4 after a confirmed merge. Otherwise use the usual rule below.
 
 1. Merge with `gh pr merge <number> --squash` (or the repository's method) when the board shows no
    safety gaps, in the order that keeps the base green. Where GraphQL is refused (Claude Code cloud
@@ -202,3 +202,17 @@ Follow step 3 after a confirmed merge. Otherwise use the usual rule below.
    threads, and any exception the owner accepted. The audit then lives next to the code.
 3. After the merge, watch the base branch's checks once; a red base after your merge is a revert
    PR and a note to the owner.
+4. Clean up when you make or see a GitHub-confirmed merge, at the latest at close.
+   Only touch the worktree this session made for that PR. Skip missing folders silently.
+   Reject links first. Exclude builder job folders and paths known only from job files.
+   Exclude the main checkout and paths outside the workspace. From `git worktree list --porcelain`
+   take the PR branch's absolute `<path>` once. Use it unchanged throughout.
+   Require `git -C <path> rev-parse HEAD` to match the merged PR head. Require empty
+   `git -C <path> status --porcelain -uall --ignored` except for ignored output the repository rebuilds.
+   Stop if any `git -C <path> ls-files -v` line starts with a lowercase letter or `S`.
+   Stop if `git -C <path> status --long` shows any unfinished Git operation, or if
+   `git -C <path> rev-parse -q --verify MERGE_AUTOSTASH` prints a pending autostash.
+   No other open PR may use the branch. No seat or process may still work there.
+   From the main checkout run `git worktree remove <path>` without `--force`.
+   Only after removal, if `git rev-parse refs/heads/<branch>` still matches the merged PR head,
+   run `git branch -D <branch>`. Stop on doubt, failed checks or Git refusal. Name what stays and why in one line.
