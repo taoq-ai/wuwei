@@ -65,6 +65,8 @@ killed right after its commit, and a job whose launcher and worker were lost tog
 stopped. In the last case the box can run on until its 1,800 second limit. `box sweep` removes job folders, and their
 boxes, that nobody holds and nothing has touched for an hour. Run it from an hourly timer and at boot, and such leftovers last
 at most about two hours. `box sweep 0` takes every job that nobody holds, prepared and uncollected ones too.
+Run `box sweep` from the workspace root to sweep both the current folder and the matching job in each
+`.wuwei/cache/seat-<job>` folder. Sweep skips links and leaves the seat folder and saved results in place.
 
 ## Import and publish a builder result
 
@@ -194,8 +196,8 @@ It writes `qualified.json` only for `openrouter.ai` with the system's certificat
 
 ## Uninstall
 
-Unset `WUWEI_BOX`, stop the seats, run `box sweep 0` in the jobs folder, revoke the key, and delete the
-installation folder and the image (`podman rmi localhost/wuwei-box`).
+Unset `WUWEI_BOX`, stop the seats, run `box sweep 0` in the workspace root or standalone jobs folder,
+revoke the key, and delete the installation folder and the image (`podman rmi localhost/wuwei-box`).
 
 ## Limits
 
