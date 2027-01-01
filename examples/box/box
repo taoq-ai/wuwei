@@ -123,8 +123,12 @@ def remove(root, held, boxed=True, selected=None):
     until = time.monotonic() + LIMIT  # for all of it: the claim is held meanwhile
     if boxed and not unbox('seat-' + root.name, held):
         return False
-    if selected is not None and not os.path.samestat(selected, root.lstat()):
-        return False
+    if selected is not None:
+        try:
+            if not os.path.samestat(os.fstat(selected), root.lstat()):
+                return False
+        except FileNotFoundError:
+            return True
     # a box may have left closed folders and any depth, width or length of path. find opens each closed folder before it
     # goes in, and neither tool follows a link. rm comes once more for a file that the relay's thread wrote meanwhile
     opened = ('find', root, '-type', 'd', '!', '-perm', '-u=rwx', '-execdir', 'chmod', 'u+rwx', '{}', ';')
@@ -445,26 +449,27 @@ def sweep(age='3600'):
     """Remove what a lost host left: job folders that nobody holds, untouched for longer than any launcher lives."""
     limit, left = float(age), False
 
-    def old(root):  # a real folder, and nothing was added to it or taken from it for that long
-        try:
-            found = root.lstat()
-        except FileNotFoundError:
-            return None
-        if stat.S_ISDIR(found.st_mode) and time.time() - found.st_mtime > limit:
-            return found
+    def old(found):  # a real folder, and nothing was added to it or taken from it for that long
+        return stat.S_ISDIR(found.st_mode) and time.time() - found.st_mtime > limit
 
     def check(root):
         nonlocal left
         try:
-            if not old(root):  # a young job is not even claimed, so a sweep never stands in the way of its run
+            if not old(root.lstat()):  # a young job is not even claimed, so a sweep never stands in the way of its run
                 return
             try:
                 claimed = claim(root.name)
             except BlockingIOError:  # in use, and only the claim can say so
                 return
-            with open(claimed):
-                if selected := old(root):  # looked at again: it may have run in between
-                    left |= not remove(root, [claimed], selected=selected)
+            # Keep the inode in use through box removal, even if the name disappears.
+            with open(claimed), directory(root, flags=os.O_PATH) as selected:
+                if old(os.fstat(selected)):
+                    try:
+                        left |= not remove(root, [claimed], selected=selected)
+                    except OSError:
+                        left = True
+        except FileNotFoundError:
+            return
         except OSError:
             left = True
 

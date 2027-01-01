@@ -190,8 +190,17 @@ start) read -r brief
 rm) test "$name" != "$STUCK" || exit 1; test -z "$ONCE" || trap '' TERM; : > "$FAKE/removing"
   if [ "$name" = "$SWAP" ]; then
     job=${name#seat-}
-    mv "$job" retired
-    if [ "$WITH" = link ]; then ln -s retired "$job"; else mkdir "$job"; echo saved > "$job/report"; fi
+    if [ "$WITH" = parent ]; then
+      mv "$PARENT" "$PARENT.old"
+      mkdir -p "$NEW"; echo saved > "$NEW/report"
+    elif [ "$WITH" = gone ]; then
+      rmdir "$job"
+    else
+      stat -c %i "$job" > "$FAKE/inodes"
+      if [ "$ACTION" = remove ]; then rmdir "$job"; else mv "$job" retired; fi
+      if [ "$WITH" = link ]; then ln -s retired "$job"; else mkdir "$job"; echo saved > "$job/report"; fi
+      stat -c %i "$job" >> "$FAKE/inodes"
+    fi
   fi
   if [ -n "$ONCE" ] && mkdir "$FAKE/once" 2>/dev/null; then sleep "$ONCE"; fi  # the first one of all takes its time
   sleep "${SLOW_RM:-0}"; test ! -e "$box" || unlink "$box" ;;
@@ -943,18 +952,22 @@ def test_the_exit_status_and_the_disk_agree_whenever_a_signal_comes(standin, ver
     assert 0 in seen and len(seen) > 1, seen  # both sides of the commit were met
 
 
-SWEEP_CHOSEN, SWEEP_HOLDS = 'claimed = claim(root.name)', 'if selected := old(root)'
+SWEEP_CHOSEN, SWEEP_HOLDS = 'claimed = claim(root.name)', 'if old(os.fstat(selected))'
 
 
-@pytest.mark.parametrize('then', ['idle', 'running'])
+@pytest.mark.parametrize('then', ['idle', 'running', 'gone'])
 def test_sweep_never_takes_a_name_that_changed_hands(standin, then):
-    """Sweep chose a job. Before it claims the name, that job is removed and another one is prepared under the same name."""
+    """Before sweep claims the name, the job disappears and another may take its place."""
     job = standin.prepare(brief=b'end0\n')
     os.utime(standin.jobs / job, (1, 1))
     stopped = pause(standin, SWEEP_CHOSEN)
     sweep = standin.start('sweep', *['0'] * (then == 'running'))
     pid = stopped()
     assert standin.call(*standin.run_words(job), stdin=b'other')[0] == 1 and not left(standin)  # a failed run removed it
+    if then == 'gone':
+        os.kill(pid, signal.SIGCONT)
+        assert sweep.wait(30) == 0 and not left(standin)
+        return
     _, *words = standin.words(job=job, brief=b'end0\n')
     assert standin.call(*words)[0] == 0
     launcher = standin.start(*standin.run_words(job))
@@ -1160,16 +1173,52 @@ def test_workspace_sweep_skips_a_link_above_the_seat(standin, name):
     assert not direct.exists() and old.is_dir() and standin.boxes() == [old.parent.name]
 
 
+@pytest.mark.parametrize('action', ['rename', 'remove'])
 @pytest.mark.parametrize('replacement', ['folder', 'link'])
-def test_workspace_sweep_keeps_a_replacement(standin, replacement):
+def test_workspace_sweep_keeps_a_replacement(standin, replacement, action):
     old, later = (lost_job(standin, digit) for digit in '12')
-    standin.env.update(SWAP=old.parent.name, WITH=replacement)
-    assert standin.call('sweep')[0] == 1
-    assert (old.parent / 'retired').is_dir() and not later.exists() and not standin.boxes()
+    standin.env.update(SWAP=old.parent.name, WITH=replacement, ACTION=action)
+    code = standin.call('sweep')[0]
+    before, after = (standin.base / 'fake/inodes').read_text().split()
+    assert before != after and code == 1, (before, after, code)
+    assert (old.parent / 'retired').is_dir() == (action == 'rename')
+    assert not later.exists() and not standin.boxes()
     if replacement == 'link':
         assert old.is_symlink()
     else:
         assert (old / 'report').read_text() == 'saved\n'
+
+
+@pytest.mark.parametrize('workspace,age', [(False, []), (False, ['0']), (True, [])])
+def test_sweep_accepts_a_job_gone_during_box_removal(standin, workspace, age):
+    old = lost_job(standin, '1')
+    standin.env.update(SWAP=old.parent.name, WITH='gone')
+    if not workspace:
+        old = old.rename(standin.jobs / old.name)
+        shutil.rmtree(standin.jobs / '.wuwei')
+    assert standin.call('sweep', *age)[0] == 0 and not old.exists() and not standin.boxes()
+
+
+@pytest.mark.parametrize('level', ['seat', 'cache'])
+def test_workspace_sweep_stays_in_the_open_folder(standin, level):
+    old, later = (lost_job(standin, digit) for digit in '12')
+    parent = old.parent if level == 'seat' else old.parent.parent
+    standin.env.update(SWAP=old.parent.name, WITH='parent', PARENT=str(parent), NEW=str(old))
+    assert standin.call('sweep')[0] == 0
+    moved = parent.with_suffix('.old')
+    assert (old / 'report').read_text() == 'saved\n' and not (moved / old.relative_to(parent)).exists()
+    assert not (moved / later.relative_to(parent) if level == 'cache' else later).exists() and not standin.boxes()
+
+
+def test_workspace_sweep_reports_an_unreadable_cache(standin):
+    if not os.geteuid():
+        pytest.skip('root ignores directory modes')
+    cache = lost_job(standin, '1').parent.parent
+    cache.chmod(0)
+    try:
+        assert standin.call('sweep')[0] == 1
+    finally:
+        cache.chmod(0o700)
 
 
 @pytest.mark.parametrize('cache', [False, True])
