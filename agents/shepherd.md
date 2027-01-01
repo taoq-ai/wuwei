@@ -210,8 +210,8 @@ Follow steps 3 and 4 after a confirmed merge. Otherwise use the usual rule below
    Require `git -C <path> rev-parse HEAD` to match the merged PR head. Require empty
    `git -C <path> status --porcelain -uall --ignored` except for ignored output the repository rebuilds.
    Stop if any `git -C <path> ls-files -v` line starts with a lowercase letter or `S`.
-   Stop if `git -C <path> status --long` shows a merge, rebase, cherry-pick, revert or bisect
-   in progress, including any pending autostash.
+   Stop if `git -C <path> status --long` shows any unfinished Git operation, or if
+   `git -C <path> rev-parse -q --verify MERGE_AUTOSTASH` prints a pending autostash.
    No other open PR may use the branch. No seat or process may still work there.
    From the main checkout run `git worktree remove <path>` without `--force`.
    Only after removal, if `git rev-parse refs/heads/<branch>` still matches the merged PR head,
