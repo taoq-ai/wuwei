@@ -59,6 +59,6 @@ question.
 
 ## Standards travel with the brief
 
-Seats do not see the session's context, so the planner passes each seat the lines of
-`.wuwei/standards.md` for its role: the defects this workspace has seen escape, the rules the retro
-promoted.
+Seats do not see the session's context. In the first brief to each seat, the planner quotes in
+full the lines under that role's heading in `.wuwei/standards.md`. Naming the file is not enough.
+The lines cover defects this workspace has seen escape and rules the retro promoted.

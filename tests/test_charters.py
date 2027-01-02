@@ -216,6 +216,13 @@ def test_a_narrowed_item_keeps_the_default_branch_and_may_end_in_a_drop():
     assert 'When the cause is already gone, brief no fix round: ask `scope: drop <id>?`' in planner
 
 
+def test_the_first_brief_quotes_the_roles_standards_in_full():
+    body = (PLUGIN / 'charters/planner.md').read_text(encoding='utf-8').split('## Running the work', 1)[1]
+    rule = ' '.join(body.split('\n4. ', 1)[1].split('\n5. ', 1)[0].split())
+    assert "The first brief to every seat quotes in full the lines under that role's heading in `.wuwei/standards.md`" in rule
+    assert 'naming the file is not enough' in rule
+
+
 def test_the_planner_numbers_its_rules_in_order():
     body = (PLUGIN / 'charters' / 'planner.md').read_text(encoding='utf-8').split('## Running the work', 1)[1]
     body = body.split('## What goes to the owner', 1)[0]

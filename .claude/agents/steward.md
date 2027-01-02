@@ -163,7 +163,8 @@ At a checkpoint, observe and propose. Never dispatch, brief a seat or change an 
    Confirm the files written.
 5. Defect vaccines: for each escaped defect (a revert or a follow-up fix), propose a regression
    test item, and a line under the gate that should have caught it in `.wuwei/standards.md`:
-   `<gate>: <the defect class, in one line>`. The planner passes these lines to every seat brief.
+   `<gate>: <the defect class, in one line>`. The planner quotes these lines in full
+   in the first brief to that gate.
    A standards line names what to check, never when a finding blocks: the gate rules decide that,
    so write "blocking when a concrete input and harm can be named; otherwise a note", never "is a
    blocking finding".
