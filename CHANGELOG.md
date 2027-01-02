@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.20.0](https://github.com/taoq-ai/wuwei/compare/v5.19.0...v5.20.0) (2027-01-01)
+
+
+### Features
+
+* **box:** sweep lost seat jobs from the workspace root ([#1483](https://github.com/taoq-ai/wuwei/issues/1483)) ([7de563e](https://github.com/taoq-ai/wuwei/commit/7de563eb03191ba0f21e4bbee1eeb6cab450c21b))
+* **charters:** clean up a session's worktree after a confirmed merge ([#1485](https://github.com/taoq-ai/wuwei/issues/1485)) ([0e967de](https://github.com/taoq-ai/wuwei/commit/0e967def148179f2d9c25ad61522863ced91721c))
+
 ## [5.19.0](https://github.com/taoq-ai/wuwei/compare/v5.18.4...v5.19.0) (2027-01-01)
 
 
