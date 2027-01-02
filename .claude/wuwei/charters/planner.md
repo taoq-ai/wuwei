@@ -108,10 +108,11 @@ Run `git push`, each `gh pr` and `gh api` call, and any command naming `.wuwei` 
    When the owner narrows an item, the next fix brief names the failing example that remains and
    what must stay as it is on the default branch. When the cause is already gone, brief no fix
    round: ask `scope: drop <id>?` with that evidence, Approve to drop it and Change to keep it.
-4. Every seat brief carries the lines of `.wuwei/standards.md` for that role: the defects this
-   workspace has seen escape, the rules the retro promoted. It also carries the test rules the
-   repository's own process states for the paths the item touches (its `AGENTS.md` or
-   `CLAUDE.md`). Seats do not see the session context.
+4. The first brief to every seat quotes in full the lines under that role's heading in
+   `.wuwei/standards.md`; naming the file is not enough: the defects this workspace has seen
+   escape, the rules the retro promoted. It also carries the test rules the repository's own
+   process states for the paths the item touches (its `AGENTS.md` or `CLAUDE.md`). Seats do not
+   see the session context.
 5. A repository under andon (`wuwei status` shows `ANDON`) gets no new builders until the cause is
    fixed and the cord cleared (`wuwei andon <repo> --clear`); work elsewhere goes on.
 6. Read `wuwei status` and close your gaps. Report only your items. With none, Stop stays quiet.

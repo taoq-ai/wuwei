@@ -49,8 +49,8 @@ their reviewed tool grants. Each seat's model and effort come from the table in 
 (`docs/site/concepts/models.md`); at least one gate per head runs on a different model than the
 builder. `wuwei agents build` writes each role's default model and effort into its agent file;
 the hook notes a launch that departs from the table and records what ran, and never refuses one.
-Seats cannot ask the owner. The planner passes each seat its
-role's lines of `.wuwei/standards.md`.
+Seats cannot ask the owner. In the first brief to each seat, the planner quotes in full
+the lines under that role's heading in `.wuwei/standards.md`. Naming the file is not enough.
 
 ## 4. The day
 
